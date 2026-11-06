@@ -113,6 +113,14 @@ tasks.register("holdPlaybackRegression", JavaExec) {
     dependsOn tasks.named("testClasses")
 }
 
+tasks.register("playbackDisplayInterpolationRegression", JavaExec) {
+    group = "verification"
+    description = "Runs deterministic playback display interpolation regression checks."
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.frkovo.rhythmcmaker.chart.PlaybackDisplayInterpolationRegression"
+    dependsOn tasks.named("testClasses")
+}
+
 tasks.register("timeFadeRegression", JavaExec) {
     group = "verification"
     description = "Runs deterministic time-of-day fade regression checks."
@@ -133,6 +141,7 @@ tasks.register("noteEditingRegression", JavaExec) {
 tasks.named("check") {
     dependsOn tasks.named("noteEditingRegression")
     dependsOn tasks.named("holdPlaybackRegression")
+    dependsOn tasks.named("playbackDisplayInterpolationRegression")
     dependsOn tasks.named("timeFadeRegression")
 }
 

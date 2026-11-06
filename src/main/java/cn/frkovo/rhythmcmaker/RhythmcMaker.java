@@ -3207,7 +3207,8 @@ private static void showSceneBoundary(MinecraftServer server) {
                     double displayZ = PLAYBACK_FRAME_Z - relativeDistance;
                     if (updateDisplayPositions) {
                         display.setTeleportDuration(1);
-                        display.setInterpolationDuration(0);
+                        display.setInterpolationDuration(cn.frkovo.rhythmcmaker.client.playback.PlaybackDisplayInterpolation
+                                .ticksForUpdateInterval(PLAYBACK_DISPLAY_UPDATE_INTERVAL_TICKS));
                         session.applyNotePose(display, note, songTime, displayZ);
                     }
                 }

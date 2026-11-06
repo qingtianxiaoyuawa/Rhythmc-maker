@@ -22,6 +22,7 @@ public final class NoteEditingRegression {
         require(head.holdGroup >= 0 && head.holdGroup == tail.holdGroup, "long legacy HOLD preserves its group");
         require(HoldGroupRules.otherEndpoint(chart, head) == tail, "multi-member imported HOLD resolves its paired endpoint");
         if (args.length > 0) verifyProvidedChart(Path.of(args[0]));
+        verifyLegacyTimeEffectDefaults();
         verifyRhythmc3ExportContract();
         verifyLayoutHeightAndBounds();
         verifyBeatDraftPersistence();
@@ -39,6 +40,12 @@ public final class NoteEditingRegression {
         try {
             JsonObject source = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
             ChartManifest chart = importLegacy(source);
+            JsonObject converted = ChartStorage.convertRhythmc2ToRhythmc3(source, "regression", 1.0, 0L, "", 4, 120.0);
+            for (var element : converted.getAsJsonArray("effects")) {
+                JsonObject effect = cn.frkovo.rhythmcmaker.common.chart.Rhythmc3EffectCodec.importEffect(element.getAsJsonObject());
+                var errors = cn.frkovo.rhythmcmaker.common.effect.parameter.EffectParameterCodec.getInstance().validateEvent(effect);
+                require(errors.isEmpty(), "all converted provided-chart effects pass the save validator");
+            }
             require(chart.notes.size() > 3000, "provided chart imports all legacy notes");
             int expectedNotes = 0;
             int expectedGroups = 0;
@@ -279,6 +286,10 @@ public final class NoteEditingRegression {
     }
 
     private static void verifyWindowDefaults() {
+        for (float[] viewport : new float[][]{{Float.NaN, 270}, {480, Float.POSITIVE_INFINITY}, {0, 270}, {480, -1}}) {
+            var size = cn.frkovo.rhythmcmaker.common.ui.NoteEditorWindowSize.defaultSize(viewport[0], viewport[1]);
+            require(size.width() == 0.0f && size.height() == 0.0f, "invalid transient viewport skips this frame without crashing");
+        }
         for (float[] viewport : new float[][]{{320, 240}, {640, 360}, {854, 480}, {1280, 720}, {1920, 1080}, {3840, 2160}, {4096, 768}, {768, 4096}}) {
             var size = cn.frkovo.rhythmcmaker.common.ui.NoteEditorWindowSize.defaultSize(viewport[0], viewport[1]);
             require(size.width() > 0 && size.height() > 0 && size.width() <= viewport[0] - 16 && size.height() <= viewport[1] - 16,
@@ -304,6 +315,19 @@ public final class NoteEditingRegression {
         ChartTiming.Prepared timing = ChartTiming.prepare(chart);
         ChartStorage.importRhythmc3Track(chart, timing, converted.getAsJsonArray("tracks").get(0).getAsJsonObject());
         return chart;
+    }
+
+    private static void verifyLegacyTimeEffectDefaults() {
+        JsonObject legacy = JsonParser.parseString("""
+                {"effects":[{"effect-type":"TIME","start-tick":0,"time":1000}]}
+                """).getAsJsonObject();
+        JsonObject converted = ChartStorage.convertRhythmc2ToRhythmc3(legacy, "regression", 1.0, 0L, "", 4, 120.0);
+        JsonObject effect = cn.frkovo.rhythmcmaker.common.chart.Rhythmc3EffectCodec.importEffect(
+                converted.getAsJsonArray("effects").get(0).getAsJsonObject());
+        require(cn.frkovo.rhythmcmaker.common.effect.parameter.EffectParameterCodec.getInstance().validateEvent(effect).isEmpty(),
+                "legacy TIME effect with omitted optional-era direction passes validation after migration");
+        require("CLOCKWISE".equals(effect.getAsJsonObject("properties").get("direction").getAsString()),
+                "legacy TIME effect receives the schema direction default");
     }
 
     private static void require(boolean condition, String message) {

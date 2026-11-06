@@ -310,6 +310,7 @@ public final class ChartStorage {
         for (var entry : old.entrySet()) if (!entry.getKey().equals("properties")) properties.add(entry.getKey(), entry.getValue().deepCopy());
         properties.remove("effect-type"); properties.remove("start-tick"); properties.remove("beat");
         properties.remove("eventType"); properties.remove("effectType");
+        if (type.equals("TIME") && !properties.has("direction")) properties.addProperty("direction", "CLOCKWISE");
         if (type.equals("HOLOGRAM")) convertRhythmc2Hologram(properties, old);
         if (type.equals("TEXT_DISPLAY")) convertRhythmc2TextDisplay(properties, old);
         if (type.equals("TEXT_DISPLAY_EFFECT")) {

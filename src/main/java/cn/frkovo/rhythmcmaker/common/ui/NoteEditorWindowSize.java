@@ -3,7 +3,7 @@ package cn.frkovo.rhythmcmaker.common.ui;
 public record NoteEditorWindowSize(float width, float height) {
     public static NoteEditorWindowSize defaultSize(float displayWidth, float displayHeight) {
         if (!Float.isFinite(displayWidth) || !Float.isFinite(displayHeight) || displayWidth <= 0 || displayHeight <= 0) {
-            throw new IllegalArgumentException("Invalid display dimensions");
+            return new NoteEditorWindowSize(0.0f, 0.0f);
         }
         float availableWidth = Math.max(1.0f, displayWidth - 32.0f);
         float availableHeight = Math.max(1.0f, displayHeight - 32.0f);

@@ -34,6 +34,8 @@ public final class NoteEditScreen extends Screen {
     private String operationStatus = "";
     private int operationStatusColor;
     private long operationStatusUntilNanos;
+    private String pendingEditCommand;
+    private long lastEditCommandNanos;
     private final ImInt beatWhole = new ImInt();
     private final ImInt beatNumerator = new ImInt();
     private final ImInt beatDenominator = new ImInt(1);
@@ -71,6 +73,7 @@ public final class NoteEditScreen extends Screen {
             float displayWidth = ImGui.getIO().getDisplaySizeX();
             float displayHeight = ImGui.getIO().getDisplaySizeY();
             NoteEditorWindowSize size = NoteEditorWindowSize.defaultSize(displayWidth, displayHeight);
+            if (size.width() <= 0.0f || size.height() <= 0.0f) return;
             ImGui.setNextWindowSize(size.width(), size.height(), ImGuiCond.FirstUseEver);
             ImGui.setNextWindowPos(showOnRight ? Math.max(0.0f, displayWidth - size.width() - 16.0f) : 16.0f,
                     Math.max(0.0f, (displayHeight - size.height()) * 0.5f), ImGuiCond.FirstUseEver);
@@ -87,6 +90,7 @@ public final class NoteEditScreen extends Screen {
                         Math.max(1.0f, ImGui.getContentRegionAvailY() - footerHeight), true);
                 if (contentVisible) renderEditableFields(client);
                 ImGui.endChild();
+                if (pendingEditCommand != null && !ImGui.isAnyItemActive()) flushEditCommand(client);
                 ImGui.separator();
                 float buttonWidth = Math.max(1.0f, (ImGui.getContentRegionAvailX() - ImGui.getStyle().getItemSpacingX()) * 0.5f);
                 if (ImGui.button("删除音符##note-delete", buttonWidth, 0.0f)) {
@@ -111,7 +115,10 @@ public final class NoteEditScreen extends Screen {
         if (ImGui.beginCombo("##note-type", group ? NoteKind.HOLD_GROUP.label() : NoteKind.ofType(note.type).label())) {
             for (int type = 0; type <= 3; type++) {
                 if (ImGui.selectable(NoteKind.ofType(type).label() + "##note-type-" + type, type == note.type)
-                        && type != note.type) send(client, "rhythmc_note_type " + note.id + " " + type);
+                        && type != note.type) {
+                    send(client, "rhythmc_note_type " + note.id + " " + type);
+                    fieldsNeedRefresh = true;
+                }
             }
             ImGui.endCombo();
         }
@@ -141,7 +148,7 @@ public final class NoteEditScreen extends Screen {
                 double snapped = Double.isFinite(value.get())
                         ? NoteGeometry.stepped(value.get(), field.minimum(), field.maximum(), field.step()) : previous;
                 value.set(snapped);
-                if (Math.abs(snapped - previous) > 1.0e-9) send(client, "rhythmc_note_transform " + note.id + " "
+                if (Math.abs(snapped - previous) > 1.0e-9) queueEditCommand(client, "rhythmc_note_transform " + note.id + " "
                         + field.name().toLowerCase(Locale.ROOT) + " " + Double.toString(snapped));
             }
         }
@@ -159,7 +166,7 @@ public final class NoteEditScreen extends Screen {
                 "%.2f", ImGuiSliderFlags.AlwaysClamp)) {
             double snapped = Double.isFinite(value.get()) ? NoteGeometry.stepped(value.get(), minimum, maximum, 0.05) : previous;
             value.set(snapped);
-            if (Math.abs(snapped - previous) > 1.0e-9) send(client, "rhythmc_note_coordinate " + note.id + " "
+            if (Math.abs(snapped - previous) > 1.0e-9) queueEditCommand(client, "rhythmc_note_coordinate " + note.id + " "
                     + axis + " " + Double.toString(snapped));
         }
         ImGui.endDisabled();
@@ -219,7 +226,21 @@ public final class NoteEditScreen extends Screen {
         if (client.player != null) client.player.networkHandler.sendChatCommand(command);
     }
 
+    private void queueEditCommand(MinecraftClient client, String command) {
+        pendingEditCommand = command;
+        long now = System.nanoTime();
+        if (now - lastEditCommandNanos >= 50_000_000L) flushEditCommand(client);
+    }
+
+    private void flushEditCommand(MinecraftClient client) {
+        if (pendingEditCommand == null) return;
+        send(client, pendingEditCommand);
+        pendingEditCommand = null;
+        lastEditCommandNanos = System.nanoTime();
+    }
+
     public void showServerStatus(String message, boolean success) {
+        if (pendingEditCommand != null) flushEditCommand(MinecraftClient.getInstance());
         operationStatus = message;
         operationStatusColor = success ? 0xFF66FF66 : 0xFF7777FF;
         operationStatusUntilNanos = System.nanoTime() + 2_500_000_000L;

@@ -34,6 +34,7 @@ public final class ClientChartAccess {
     private static MinecraftServer activeChartServer;
     private static java.nio.file.attribute.FileTime activeChartModifiedTime;
     private static long activeChartFileSize = -1L;
+    private static long activeChartRefreshCheckNanos;
     private static final ExecutorService REFRESH_EXECUTOR = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "rhythmc-maker-chart-refresh");
         thread.setDaemon(true);
@@ -178,6 +179,9 @@ public final class ClientChartAccess {
     static boolean refreshActiveChartIfChanged() {
         MinecraftClient client = MinecraftClient.getInstance();
         if (client.player == null || client.getServer() == null) return false;
+        long now = System.nanoTime();
+        if (now - activeChartRefreshCheckNanos < 100_000_000L) return false;
+        activeChartRefreshCheckNanos = now;
         synchronizeServer(client.getServer());
         boolean changed = applyCompletedRefresh(client.getServer());
         try {
