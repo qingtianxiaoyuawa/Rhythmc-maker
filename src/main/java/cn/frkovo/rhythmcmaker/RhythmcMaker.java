@@ -4678,7 +4678,8 @@ this.rate = 1.0;
             local.mul((float) pose.scaleX(), (float) pose.scaleY(), (float) pose.scaleZ());
             trackRotation(pose).transform(local);
             double baseY = note.type == 2 ? PLAYBACK_PLATFORM_Y : PLAYBACK_PLATFORM_Y + 1.0;
-            return new double[]{PLAYBACK_PLATFORM_X + local.x() + pose.x(), baseY + local.y() + pose.y(), displayZ - local.z() - pose.z()};
+            return PlaybackCoordinates.centeredNotePosition(PLAYBACK_PLATFORM_X + local.x() + pose.x(),
+                    baseY + local.y() + pose.y(), displayZ - local.z() - pose.z());
         }
         private void applyNotePose(DisplayEntity.BlockDisplayEntity display, ChartManifest.Note note, double songTime, double displayZ) {
             double beat = timing.secondsToBeat(songTime - chart.offsetMillis / 1000.0);

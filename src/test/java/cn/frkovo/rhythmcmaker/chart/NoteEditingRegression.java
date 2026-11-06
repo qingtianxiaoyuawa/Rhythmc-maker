@@ -152,6 +152,9 @@ public final class NoteEditingRegression {
     }
 
     private static void verifyGeometryAndOriginRoundTrip() {
+        double[] centeredPosition = PlaybackCoordinates.centeredNotePosition(200.0, 67.0, -2.0);
+        require(centeredPosition[0] == 200.5 && centeredPosition[1] == 67.5 && centeredPosition[2] == -1.5,
+                "playback note origin is centered on the judgment box at 200.5, 67.5, -1.5");
         ChartManifest.Note note = new ChartManifest.Note();
         note.scaleX = 2.0; note.scaleY = 1.5; note.scaleZ = 3.0;
         note.rotationX = 35.0; note.rotationY = 25.0; note.rotationZ = -78.0;

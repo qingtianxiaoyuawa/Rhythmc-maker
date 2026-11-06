@@ -63,6 +63,10 @@ public final class PlaybackCoordinates {
         return editorWorldZAtBeat(chart, beatAtSongTime(chart, timing, songTime));
     }
 
+    public static double[] centeredNotePosition(double x, double y, double z) {
+        return new double[]{x + 0.5, y + 0.5, z + 0.5};
+    }
+
     public static double editorBeatAtBlockZ(ChartManifest chart, double blockZ) {
         double divisions = divisionsPerBeat(chart);
         double blockCenterZ = blockZ + 0.5;
