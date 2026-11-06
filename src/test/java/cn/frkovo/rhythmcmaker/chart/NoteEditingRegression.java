@@ -99,6 +99,9 @@ public final class NoteEditingRegression {
         EditorTrackLayout layout = EditorTrackLayout.of(chart);
         require(layout.halfWidth() == 2 && layout.maximumRelativeY() == 3, "editor ranges use lane and height settings");
         require(EditorTrackLayout.of(3, 4, 5).maximumRelativeY() == 4, "height five exposes relative Y range zero through four");
+        require(EditorTrackLayout.of(3, 4, 3).startBeatFrameTopY() == 68
+                        && EditorTrackLayout.of(3, 4, 5).startBeatFrameTopY() == 70,
+                "start-beat green frame top follows configured track height");
         require(!layout.hasNotesAbove(chart), "empty chart permits reduced height");
         ChartManifest.Note tall = new ChartManifest.Note(); tall.type = 0; tall.y = 70.0; chart.notes.add(tall);
         require(layout.hasNotesAbove(chart), "height decrease detects notes above new track ceiling");

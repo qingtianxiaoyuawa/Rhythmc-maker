@@ -18,6 +18,7 @@ public record EditorTrackLayout(int laneCount, int divisionsPerBeat, int trackHe
     public int halfWidth() { return (laneCount - 1) / 2; }
     public int maximumRelativeY() { return trackHeight - 1; }
     public int maximumWorldY() { return 65 + trackHeight; }
+    public int startBeatFrameTopY() { return maximumWorldY(); }
 
     public boolean hasNotesAbove(ChartManifest chart) {
         return chart.notes != null && chart.notes.stream().anyMatch(note -> note != null && note.type != 2

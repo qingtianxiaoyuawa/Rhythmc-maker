@@ -13,6 +13,14 @@ public final class HoldGroupRules {
                 .toList();
     }
 
+    public static List<ChartManifest.Note> removeGroup(ChartManifest chart, ChartManifest.Note note) {
+        if (note == null) return List.of();
+        List<ChartManifest.Note> removed = note.type == 2 && note.holdGroup >= 0
+                ? members(chart, note.trackId, note.holdGroup) : List.of(note);
+        chart.notes.removeAll(removed);
+        return removed;
+    }
+
     public static boolean canAppend(ChartManifest.Note head, int trackId, double tailBeat) {
         return head != null && head.trackId == trackId && Double.isFinite(tailBeat) && tailBeat > head.beat;
     }

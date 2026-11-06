@@ -22,6 +22,18 @@ public final class HoldPlaybackRegression {
         ChartManifest.Note longHold = note("long-hold-head", 1.0, 2);
         ChartManifest.Note longHoldTail = note("long-hold-tail", 4.0, 2);
         longHoldTail.x = 2.0;
+        ChartManifest.Note holdFill = note("long-hold-fill", 2.0, 2);
+        holdFill.visualOnly = true;
+        ChartManifest.Note otherTrackHold = note("other-track-hold", 2.0, 2);
+        otherTrackHold.trackId = 1;
+        ChartManifest chartForDeletion = chartWith(List.of(longHold, holdFill, longHoldTail, otherTrackHold));
+        require(HoldGroupRules.removeGroup(chartForDeletion, longHold).equals(List.of(longHold, holdFill, longHoldTail))
+                        && chartForDeletion.notes.equals(List.of(otherTrackHold)),
+                "breaking a Hold head removes all real and visual members without crossing tracks");
+        ChartManifest chartForTailDeletion = chartWith(List.of(longHold, holdFill, longHoldTail, otherTrackHold));
+        require(HoldGroupRules.removeGroup(chartForTailDeletion, longHoldTail).equals(List.of(longHold, holdFill, longHoldTail))
+                        && chartForTailDeletion.notes.equals(List.of(otherTrackHold)),
+                "breaking a Hold tail removes the same complete group and preserves other tracks");
         require(NoteEditRules.canEdit(longHold), "long Hold notes remain editable");
         require(!NoteEditRules.usesDisplayEntity(longHold), "integer Hold endpoints retain block representation");
         require(NoteEditRules.hasBlockRepresentationAt(editableNote, editableNote.type, editableNote.x, editableNote.y, editableNote.z), "exact note block break identity matches");
@@ -122,7 +134,7 @@ public final class HoldPlaybackRegression {
 
     private static ChartManifest chartWith(List<ChartManifest.Note> notes) {
         ChartManifest chart = new ChartManifest();
-        chart.notes = notes;
+        chart.notes = new java.util.ArrayList<>(notes);
         return chart;
     }
 

@@ -2501,7 +2501,8 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         int z = (int) Math.floor(PlaybackCoordinates.editorWorldZAtBeat(chart, Math.max(0, selectedBeat - 1.0)));
         int left = laneWallLeftX(chart);
         int right = laneWallRightX(chart);
-        for (int x = left; x <= right; x++) for (int y = 64; y <= 68; y++) {
+        int topY = EditorTrackLayout.of(chart).startBeatFrameTopY();
+        for (int x = left; x <= right; x++) for (int y = 64; y <= topY; y++) {
             if (x != left && x != right && y != 64) continue;
             BlockPos pos = new BlockPos(x, y, z);
             BlockState state = world.getBlockState(pos);
@@ -2510,7 +2511,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
     }
     private static void clearSelectedStartBeatColumn(ServerWorld world, ChartManifest chart, int selectedBeat) {
         int z = (int) Math.floor(PlaybackCoordinates.editorWorldZAtBeat(chart, Math.max(0, selectedBeat - 1.0)));
-        for (int x = laneWallLeftX(chart); x <= laneWallRightX(chart); x++) for (int y = 64; y <= 68; y++) {
+        for (int x = laneWallLeftX(chart); x <= laneWallRightX(chart); x++) for (int y = 64; y <= 65 + EditorTrackLayout.MAX_HEIGHT; y++) {
             BlockPos pos = new BlockPos(x, y, z);
             if (world.getBlockState(pos).isOf(Blocks.LIME_CONCRETE)) world.setBlockState(pos, Blocks.RED_CONCRETE.getDefaultState(), 3);
         }
@@ -2519,7 +2520,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         int length = Math.max(Math.max(1, chart.trackLength), calculateTrackLength(chart));
         for (int slot = 0; slot <= length; slot++) {
             int z = (int) Math.floor(PlaybackCoordinates.editorWorldZAtBeat(chart, slot));
-            for (int x = laneWallLeftX(chart); x <= laneWallRightX(chart); x++) for (int y = 64; y <= 68; y++) {
+            for (int x = laneWallLeftX(chart); x <= laneWallRightX(chart); x++) for (int y = 64; y <= 65 + EditorTrackLayout.MAX_HEIGHT; y++) {
                 BlockPos pos = new BlockPos(x, y, z);
                 if (world.getBlockState(pos).isOf(Blocks.LIME_CONCRETE)) world.setBlockState(pos, Blocks.RED_CONCRETE.getDefaultState(), 3);
             }
@@ -5157,11 +5158,19 @@ this.rate = 1.0;
             && note.x == pos.getX() && note.y == pos.getY() && note.z == pos.getZ();
     }
     private static void removeNote(ChartManifest chart, ServerWorld world, BlockPos pos, int brokenType, UUID playerId) {
-        chart.notes.removeIf(note -> {
-            boolean matches = note != null && note.type == brokenType && isBlockNoteAt(note, pos);
-            if (matches) removeNoteDisplay(world, noteTag(chart.id, note.id));
-            return matches;
-        });
+        ChartManifest.Note broken = chart.notes.stream()
+                .filter(note -> note != null && note.type == brokenType && isBlockNoteAt(note, pos))
+                .findFirst().orElse(null);
+        List<ChartManifest.Note> removed = HoldGroupRules.removeGroup(chart, broken);
+        for (ChartManifest.Note note : removed) {
+            removeNoteDisplay(world, noteTag(chart.id, note.id));
+            if (NoteEditRules.usesDisplayEntity(note)) continue;
+            BlockPos notePosition = BlockPos.ofFloored(note.x, note.y, note.z);
+            boolean occupied = chart.notes.stream().anyMatch(remaining -> remaining != null && isBlockNoteAt(remaining, notePosition));
+            if (!occupied && isNoteBlock(world.getBlockState(notePosition).getBlock())) {
+                world.setBlockState(notePosition, Blocks.AIR.getDefaultState(), 3);
+            }
+        }
         invalidateTrackSnapUndo(playerId);
         try { saveChart(world.getServer(), chart); } catch (IOException ignored) { }
     }
