@@ -565,8 +565,14 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         return Math.max(0.0, Math.min(Math.max(0.0, chart.totalBeats), beat));
     }
 
+    static double selectPlaybackSongTime(boolean audioClockStarted, boolean playbackTransportActive,
+                                         double audioSeconds, double playbackStartSeconds) {
+        return audioClockStarted || playbackTransportActive ? audioSeconds : playbackStartSeconds;
+    }
+
     private static double currentPlaybackSongTime() {
-        return audioTiming.started() ? audioEngine.seconds() : playbackStartSeconds;
+        return selectPlaybackSongTime(audioTiming.started(), playbackSessionActive || playbackAudioRequested
+                || playbackPaused || audioEngine.isPlaying(), audioEngine.seconds(), playbackStartSeconds);
     }
 
     private static double playbackPitchRate() {

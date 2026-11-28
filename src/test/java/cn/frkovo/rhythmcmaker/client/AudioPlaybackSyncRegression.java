@@ -39,6 +39,7 @@ public final class AudioPlaybackSyncRegression {
         verifyPreviewSeekHandoff();
         verifyAudioAuthoritativePlaybackTime();
         verifyPauseResumeUsesAudibleClock();
+        verifyHudTimeRemainsOnAudioAfterPauseSeek();
         verifyEditorHudTimeIncludesChartOffset();
         verifyDenseChartEventBudgets();
         AudioPlaybackReconciliation reconciliation = new AudioPlaybackReconciliation();
@@ -143,6 +144,22 @@ public final class AudioPlaybackSyncRegression {
                 "resumed chart clock must advance at the audio playback rate");
         require(runtime.rebase(audibleTime + 1.0, audibleStart + 100_000_000L),
                 "a deliberate seek must request display-state reconstruction");
+    }
+
+    private static void verifyHudTimeRemainsOnAudioAfterPauseSeek() {
+        double initialBeatSeconds = 1.5;
+        double soughtAudioSeconds = 8.5;
+        var pausedSeekTiming = AudioPlaybackTiming.at(0L, soughtAudioSeconds, 1.0);
+        require(!pausedSeekTiming.started(), "a paused seek must wait for a new audible clock anchor");
+        require(RhythmcMakerClient.selectPlaybackSongTime(pausedSeekTiming.started(), true,
+                        soughtAudioSeconds, initialBeatSeconds) == soughtAudioSeconds,
+                "paused seek HUD must use the audio position instead of the initial beat");
+        require(RhythmcMakerClient.selectPlaybackSongTime(false, true, soughtAudioSeconds, initialBeatSeconds)
+                        == soughtAudioSeconds,
+                "resume HUD must keep the seek position until the first audible timestamp");
+        require(RhythmcMakerClient.selectPlaybackSongTime(false, false, soughtAudioSeconds, initialBeatSeconds)
+                        == initialBeatSeconds,
+                "inactive playback must retain the configured start beat");
     }
 
     private static void verifyEditorHudTimeIncludesChartOffset() {
