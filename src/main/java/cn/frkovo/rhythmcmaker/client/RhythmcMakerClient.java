@@ -668,6 +668,10 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         String context = sidebarContext(client, chart, mode);
         long now = System.nanoTime();
         boolean contextChanged = !context.equals(sidebarSnapshotContext);
+        if (contextChanged) {
+            sidebarAnimationStartedNanos = now;
+            sidebarAnimatedProgress = Double.NaN;
+        }
         boolean intervalChanged = Double.compare(intervalSeconds, sidebarSnapshotIntervalSeconds) != 0;
         boolean due = sidebarSnapshot == null || sidebarRefreshRequested || contextChanged || intervalChanged
                 || now - sidebarSnapshotNanos >= secondsToNanos(intervalSeconds);
@@ -697,8 +701,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         int currentDivision = Math.max(1, Math.min(divisions, (int) Math.floor((songBeats - Math.floor(songBeats)) * divisions) + 1));
         return new SidebarSnapshot(playbackPaused ? "暂停" : "播放中", formatHudTime(currentSeconds),
                 formatHudTime(totalSeconds), currentSeconds / totalSeconds, new String[] {
-                    "BEAT  " + currentBeat + " / " + totalBeatCount,
-                    "STEP  " + currentDivision + " / " + divisions
+                    "Beat " + currentBeat + " / " + totalBeatCount + "  ·  Step " + currentDivision + "/" + divisions
                 }, false);
     }
 
@@ -713,9 +716,8 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                 PlaybackCoordinates.songTimeAtBeat(chart, ChartTiming.prepare(chart), progress)));
         return new SidebarSnapshot("制谱器", formatHudTime(currentSeconds), formatHudTime(totalSeconds),
                 currentSeconds / totalSeconds, new String[] {
-                    "BEAT  " + currentBeat + " / " + totalBeatCount,
-                    "每 Beat " + divisions + " 分",
-                    "轨道 " + Math.max(1, Math.min(9, chart.laneCount)) + " × 高度 " + chart.trackHeight
+                    "Beat " + currentBeat + " / " + totalBeatCount + "  ·  " + divisions + " 分/Beat  ·  轨道 "
+                            + Math.max(1, Math.min(9, chart.laneCount)) + "×" + chart.trackHeight
                 }, false);
     }
 
@@ -746,103 +748,105 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         sidebarSnapshotNanos = 0L;
         sidebarSnapshotContext = "";
         sidebarSnapshotIntervalSeconds = -1.0;
+        sidebarAnimatedProgress = Double.NaN;
+        sidebarAnimationStartedNanos = 0L;
+        sidebarLastRenderNanos = 0L;
         sidebarRefreshRequested = true;
     }
 
     private record SidebarSnapshot(String status, String currentTime, String totalTime, double progress,
                                    String[] details, boolean hubContent) {}
 
-    private static final int HUD_CARD_PADDING = 12;
-    private static final int HUD_CARD_RADIUS = 9;
-    private static final int HUD_ACCENT = 0xFF58D5E6;
+    private static final int HUD_CARD_PADDING = 10;
+    private static final int HUD_CARD_RADIUS = 10;
+    private static final int HUD_ACCENT = 0xFFFFB454;
+    private static double sidebarAnimatedProgress = Double.NaN;
+    private static long sidebarAnimationStartedNanos;
+    private static long sidebarLastRenderNanos;
+
+    static double easeHudProgress(double current, double target, double deltaSeconds) {
+        if (!Double.isFinite(current)) return target;
+        double delta = Double.isFinite(deltaSeconds) ? Math.max(0.0, Math.min(0.1, deltaSeconds)) : 0.0;
+        double amount = 1.0 - Math.exp(-delta * 18.0);
+        return current + (target - current) * amount;
+    }
+
+    private static int withAlpha(int color, int alpha) {
+        return (Math.max(0, Math.min(255, alpha)) << 24) | (color & 0x00FFFFFF);
+    }
 
     private static void drawSidebar(DrawContext drawContext, MinecraftClient client, SidebarSnapshot snapshot) {
         int screenWidth = drawContext.getScaledWindowWidth();
         int screenHeight = drawContext.getScaledWindowHeight();
         if (screenWidth <= 16 || screenHeight <= 16) return;
-        int longestDetail = 0;
-        for (String detail : snapshot.details()) longestDetail = Math.max(longestDetail, client.textRenderer.getWidth(detail));
-        int preferredWidth = Math.max(216, longestDetail + HUD_CARD_PADDING * 2);
-        if (!snapshot.hubContent()) {
-            int timeWidth = client.textRenderer.getWidth(snapshot.currentTime()) + client.textRenderer.getWidth(" / " + snapshot.totalTime()) + 22;
-            preferredWidth = Math.max(preferredWidth, timeWidth + HUD_CARD_PADDING * 2);
-        }
-        int cardWidth = Math.min(Math.min(280, screenWidth - 16), preferredWidth);
-        int x = screenWidth - cardWidth - 8;
+
+        long now = System.nanoTime();
+        if (sidebarAnimationStartedNanos == 0L) sidebarAnimationStartedNanos = now;
+        double delta = sidebarLastRenderNanos == 0L ? 1.0 / 60.0
+                : Math.max(0.0, Math.min(0.1, (now - sidebarLastRenderNanos) / 1_000_000_000.0));
+        sidebarLastRenderNanos = now;
+        double targetProgress = Double.isFinite(snapshot.progress())
+                ? Math.max(0.0, Math.min(1.0, snapshot.progress())) : 0.0;
+        sidebarAnimatedProgress = easeHudProgress(sidebarAnimatedProgress, targetProgress, delta);
+
+        double enter = Math.max(0.0, Math.min(1.0, (now - sidebarAnimationStartedNanos) / 150_000_000.0));
+        double easedEnter = 1.0 - Math.pow(1.0 - enter, 3.0);
+        int alpha = (int) Math.round(255.0 * easedEnter);
+        int cardWidth = Math.min(208, screenWidth - 16);
+        int cardHeight = snapshot.hubContent()
+                ? Math.min(112, 34 + Math.max(1, Math.min(6, snapshot.details().length)) * 10) : 60;
+        cardHeight = Math.min(cardHeight, screenHeight - 16);
+        if (cardWidth < 132 || cardHeight < 42) return;
+        int x = screenWidth - cardWidth - 8 + (int) Math.round((1.0 - easedEnter) * 5.0);
         int y = 8;
-        int innerWidth = cardWidth - HUD_CARD_PADDING * 2;
-        int detailLineHeight = 11;
-        int cardHeight;
-        if (snapshot.hubContent()) {
-            cardHeight = 34 + Math.max(1, snapshot.details().length) * detailLineHeight + 9;
-        } else {
-            cardHeight = 68 + snapshot.details().length * detailLineHeight + 9;
-        }
-        cardHeight = Math.min(cardHeight, screenHeight - y - 8);
-        if (cardHeight <= 20) return;
 
-        drawRoundedRect(drawContext, x + 1, y + 3, cardWidth, cardHeight, HUD_CARD_RADIUS, 0x50000000);
-        drawRoundedRect(drawContext, x, y, cardWidth, cardHeight, HUD_CARD_RADIUS, 0xB047A6B8);
-        drawRoundedRect(drawContext, x + 1, y + 1, cardWidth - 2, cardHeight - 2, HUD_CARD_RADIUS - 1, 0xE10F1922);
-        drawContext.fill(x + HUD_CARD_PADDING, y + 2, x + cardWidth - HUD_CARD_PADDING, y + 3, 0x665FDFEA);
-        drawContext.fill(x + 1, y + 17, x + 3, y + cardHeight - 17, HUD_ACCENT);
+        // Layered translucent fills create a restrained frosted-glass look without a costly full-screen blur pass.
+        drawRoundedRect(drawContext, x + 1, y + 2, cardWidth, cardHeight, HUD_CARD_RADIUS, withAlpha(0x99000000, alpha * 90 / 255));
+        drawRoundedRect(drawContext, x, y, cardWidth, cardHeight, HUD_CARD_RADIUS, withAlpha(0x55FFFFFF, alpha * 75 / 255));
+        drawRoundedRect(drawContext, x + 1, y + 1, cardWidth - 2, cardHeight - 2, HUD_CARD_RADIUS - 1, withAlpha(0xD8171A20, alpha));
+        drawRoundedRect(drawContext, x + 1, y + 1, cardWidth - 2, 1, HUD_CARD_RADIUS - 1, withAlpha(0x35FFFFFF, alpha));
 
-        int headerY = y + 9;
-        String badge = snapshot.status();
-        int badgeWidth = client.textRenderer.getWidth(badge) + 12;
-        int badgeX = x + cardWidth - HUD_CARD_PADDING - badgeWidth;
-        String brand = client.textRenderer.trimToWidth("RHYTHMC MAKER",
-                Math.max(1, badgeX - x - HUD_CARD_PADDING - 6));
-        drawContext.drawTextWithShadow(client.textRenderer, Text.literal(brand),
-                x + HUD_CARD_PADDING, headerY, 0xFFDDEAF0);
-        int badgeY = y + 7;
-        drawRoundedRect(drawContext, badgeX, badgeY, badgeWidth, 14, 7,
-                snapshot.status().equals("暂停") ? 0xA06C5630 : 0xA02B7880);
-        drawContext.fill(badgeX + 5, badgeY + 5, badgeX + 7, badgeY + 7,
-                snapshot.status().equals("暂停") ? 0xFFFFC76A : HUD_ACCENT);
-        drawContext.drawTextWithShadow(client.textRenderer, Text.literal(badge), badgeX + 9, badgeY + 3, 0xFFF0FAFC);
-
-        int contentX = x + HUD_CARD_PADDING;
+        int contentX = x + (snapshot.hubContent() ? HUD_CARD_PADDING : 41);
         if (!snapshot.hubContent()) {
-            drawContext.drawTextWithShadow(client.textRenderer, Text.literal("歌曲时间"), contentX, y + 26, 0xFF9EB1BD);
-            float timeScale = 1.35f;
+            int iconX = x + HUD_CARD_PADDING;
+            int iconY = y + 12;
+            drawRoundedRect(drawContext, iconX, iconY, 22, 22, 7, withAlpha(0x24FFFFFF, alpha));
+            drawRoundedRect(drawContext, iconX + 4, iconY + 4, 2, 5, 1, withAlpha(HUD_ACCENT, alpha));
+            drawRoundedRect(drawContext, iconX + 9, iconY + 4, 2, 10, 1, withAlpha(HUD_ACCENT, alpha));
+            drawRoundedRect(drawContext, iconX + 14, iconY + 4, 2, 7, 1, withAlpha(HUD_ACCENT, alpha));
+
+            String status = client.textRenderer.trimToWidth(snapshot.status(), Math.max(1, cardWidth - 60));
+            drawContext.drawTextWithShadow(client.textRenderer, Text.literal(status), contentX, y + 7, withAlpha(0xFFB6BEC9, alpha));
+            String current = snapshot.currentTime();
             String total = " / " + snapshot.totalTime();
-            int totalWidth = Math.min(client.textRenderer.getWidth(total), Math.max(1, innerWidth / 3));
-            int currentMaxWidth = Math.max(1, (innerWidth - totalWidth - 4) / (int) Math.ceil(timeScale));
-            String current = client.textRenderer.trimToWidth(snapshot.currentTime(), currentMaxWidth);
-            drawScaledHudText(drawContext, client, current, contentX, y + 37, timeScale, 0xFFF5FBFF);
-            int currentWidth = Math.round(client.textRenderer.getWidth(current) * timeScale);
-            total = client.textRenderer.trimToWidth(total, Math.max(1, innerWidth - currentWidth - 4));
-            drawContext.drawTextWithShadow(client.textRenderer, Text.literal(total), contentX + currentWidth + 4, y + 42, 0xFFAFBEC8);
+            int maxTimeWidth = Math.max(1, cardWidth - (contentX - x) - HUD_CARD_PADDING);
+            current = client.textRenderer.trimToWidth(current, maxTimeWidth);
+            int currentWidth = client.textRenderer.getWidth(current);
+            total = client.textRenderer.trimToWidth(total, Math.max(1, maxTimeWidth - currentWidth));
+            drawContext.drawTextWithShadow(client.textRenderer, Text.literal(current), contentX, y + 20, withAlpha(0xFFF4F5F7, alpha));
+            drawContext.drawTextWithShadow(client.textRenderer, Text.literal(total), contentX + currentWidth, y + 22, withAlpha(0xFF9AA3AE, alpha));
 
-            int barY = y + 58;
-            int barWidth = Math.max(1, innerWidth);
-            drawRoundedRect(drawContext, contentX, barY, barWidth, 4, 2, 0xFF293943);
-            double progress = Double.isFinite(snapshot.progress()) ? Math.max(0.0, Math.min(1.0, snapshot.progress())) : 0.0;
-            int filledWidth = (int) Math.round(barWidth * progress);
-            if (filledWidth > 0) drawRoundedRect(drawContext, contentX, barY, filledWidth, 4, 2, HUD_ACCENT);
+            int barY = y + 39;
+            int barWidth = Math.max(1, cardWidth - (contentX - x) - HUD_CARD_PADDING);
+            drawRoundedRect(drawContext, contentX, barY, barWidth, 3, 2, withAlpha(0xFF444850, alpha));
+            int filledWidth = (int) Math.round(barWidth * sidebarAnimatedProgress);
+            if (filledWidth > 0) drawRoundedRect(drawContext, contentX, barY, filledWidth, 3, 2, withAlpha(HUD_ACCENT, alpha));
+
+            int shown = Math.min(1, snapshot.details().length);
+            if (shown > 0) {
+                String detail = client.textRenderer.trimToWidth(snapshot.details()[0], barWidth);
+                drawContext.drawTextWithShadow(client.textRenderer, Text.literal(detail), contentX, y + 47, withAlpha(0xFF9AA3AE, alpha));
+            }
+            return;
         }
 
-        int detailsY = y + (snapshot.hubContent() ? 31 : 68);
-        int availableLines = Math.max(0, (cardHeight - (detailsY - y) - 5) / detailLineHeight);
-        int shownLines = Math.min(snapshot.details().length, availableLines);
-        int maxDetailWidth = Math.max(1, innerWidth);
-        for (int index = 0; index < shownLines; index++) {
-            String detail = client.textRenderer.trimToWidth(snapshot.details()[index], maxDetailWidth);
-            int color = index == 0 && !snapshot.hubContent() ? 0xFFEAF4F8 : 0xFF9EB1BD;
-            drawContext.drawTextWithShadow(client.textRenderer, Text.literal(detail), contentX,
-                    detailsY + index * detailLineHeight, color);
+        String title = "大厅";
+        drawContext.drawTextWithShadow(client.textRenderer, Text.literal(title), contentX, y + 7, withAlpha(0xFFB6BEC9, alpha));
+        int lines = Math.min(6, snapshot.details().length);
+        for (int index = 0; index < lines; index++) {
+            String detail = client.textRenderer.trimToWidth(snapshot.details()[index], cardWidth - HUD_CARD_PADDING * 2);
+            drawContext.drawTextWithShadow(client.textRenderer, Text.literal(detail), contentX, y + 20 + index * 10, withAlpha(0xFFE4E7EB, alpha));
         }
-    }
-
-    private static void drawScaledHudText(DrawContext drawContext, MinecraftClient client, String text,
-                                          int x, int y, float scale, int color) {
-        var matrices = drawContext.getMatrices();
-        matrices.pushMatrix();
-        matrices.translate(x, y);
-        matrices.scale(scale, scale);
-        drawContext.drawTextWithShadow(client.textRenderer, Text.literal(text), 0, 0, color);
-        matrices.popMatrix();
     }
 
     private static void drawRoundedRect(DrawContext drawContext, int x, int y, int width, int height,

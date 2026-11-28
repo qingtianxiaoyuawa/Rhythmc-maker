@@ -40,6 +40,7 @@ public final class AudioPlaybackSyncRegression {
         verifyAudioAuthoritativePlaybackTime();
         verifyPauseResumeUsesAudibleClock();
         verifyHudTimeRemainsOnAudioAfterPauseSeek();
+        verifyHudProgressAnimation();
         verifyEditorHudTimeIncludesChartOffset();
         verifyDenseChartEventBudgets();
         AudioPlaybackReconciliation reconciliation = new AudioPlaybackReconciliation();
@@ -160,6 +161,15 @@ public final class AudioPlaybackSyncRegression {
         require(RhythmcMakerClient.selectPlaybackSongTime(false, false, soughtAudioSeconds, initialBeatSeconds)
                         == initialBeatSeconds,
                 "inactive playback must retain the configured start beat");
+    }
+
+    private static void verifyHudProgressAnimation() {
+        double firstFrame = RhythmcMakerClient.easeHudProgress(0.0, 1.0, 1.0 / 60.0);
+        require(firstFrame > 0.0 && firstFrame < 1.0, "HUD progress must ease instead of jumping");
+        double nextFrame = RhythmcMakerClient.easeHudProgress(firstFrame, 1.0, 1.0 / 60.0);
+        require(nextFrame > firstFrame && nextFrame < 1.0, "HUD progress easing must remain smooth and monotonic");
+        require(RhythmcMakerClient.easeHudProgress(Double.NaN, 0.75, 1.0 / 60.0) == 0.75,
+                "HUD progress must initialize directly to a finite target");
     }
 
     private static void verifyEditorHudTimeIncludesChartOffset() {
