@@ -775,6 +775,37 @@ public final class ChartStorage {
         writeLocalChart(server, chart);
     }
 
+    public static void updateMetadata(MinecraftServer server, ChartManifest metadata) throws IOException {
+        if (metadata == null || metadata.id == null || metadata.id.isBlank() || !metadata.id.matches("[a-zA-Z0-9_-]+")) {
+            throw new IOException("谱面编号无效");
+        }
+        migrateLegacyChart(server, metadata.id);
+        Path path = localChartPath(server, metadata.id);
+        if (!Files.isRegularFile(path)) throw new IOException("谱面文件不存在：" + metadata.id);
+        JsonObject root = JsonParser.parseString(Files.readString(path, StandardCharsets.UTF_8)).getAsJsonObject();
+        JsonObject existingMeta = root.has("meta") && root.get("meta").isJsonObject()
+                ? root.getAsJsonObject("meta") : new JsonObject();
+        ChartManifest merged = GSON.fromJson(existingMeta, CHART_TYPE);
+        if (merged == null) merged = new ChartManifest();
+        applyMetadata(metadata, merged);
+        root.add("meta", GSON.toJsonTree(metadataOnly(merged)));
+        writeJsonAtomically(path, GSON.toJson(root));
+        writeLocalMetadata(server, merged);
+    }
+
+    public static void applyMetadata(ChartManifest source, ChartManifest target) {
+        target.title = source.title; target.artist = source.artist; target.charter = source.charter;
+        target.alias = source.alias; target.description = source.description;
+        target.comments = source.comments == null ? new ArrayList<>() : new ArrayList<>(source.comments);
+        target.initialTime = source.initialTime; target.initialWeather = source.initialWeather;
+        target.initialGlowColor = source.initialGlowColor; target.bpm = source.bpm;
+        target.bpms = source.bpms == null ? new ArrayList<>() : source.bpms.stream()
+                .map(event -> new ChartManifest.BpmEvent(event.beat, event.bpm)).toList();
+        target.offsetMillis = source.offsetMillis; target.difficulty = source.difficulty; target.level = source.level;
+        target.coverItemId = source.coverItemId; target.version = source.version;
+        target.selectedStartBeat = source.selectedStartBeat;
+    }
+
     private static void preventAccidentalContentLoss(MinecraftServer server, ChartManifest incoming) throws IOException {
         Path path = localChartPath(server, incoming.id);
         if (!Files.isRegularFile(path)) return;

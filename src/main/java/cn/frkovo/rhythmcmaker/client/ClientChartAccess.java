@@ -172,6 +172,20 @@ public final class ClientChartAccess {
         return activeChart;
     }
 
+    static ChartManifest chartMenuSnapshot() {
+        ChartManifest current = resolveActiveChart();
+        if (current == null) return null;
+        try {
+            ChartManifest snapshot = cn.frkovo.rhythmcmaker.RhythmcMaker.activeChartMenuSnapshot(server(), current.id);
+            if (snapshot != null) {
+                applyPendingLayout(snapshot);
+                return snapshot;
+            }
+        } catch (IOException ignored) {
+        }
+        return current;
+    }
+
     static ChartManifest refreshActiveChartNow() {
         ChartManifest current = resolveActiveChart();
         if (current == null) return null;
@@ -334,18 +348,35 @@ public final class ClientChartAccess {
     static CompletableFuture<Void> updateAsync(ChartManifest chart) {
         MinecraftServer server;
         try { server = server(); } catch (IOException exception) { return CompletableFuture.failedFuture(exception); }
-        ChartManifest snapshot = ChartStorage.copy(chart);
+        ChartMetadataSnapshot snapshot = ChartMetadataSnapshot.of(chart);
         return runOnServerAsync(server, () -> {
-            ChartManifest complete = ChartStorage.find(server, snapshot.id);
-            if (complete == null) throw new IOException("谱面不存在：" + snapshot.id);
-            complete.title = snapshot.title; complete.artist = snapshot.artist; complete.charter = snapshot.charter;
-            complete.alias = snapshot.alias; complete.description = snapshot.description; complete.comments = snapshot.comments;
-            complete.initialTime = snapshot.initialTime; complete.initialWeather = snapshot.initialWeather; complete.initialGlowColor = snapshot.initialGlowColor;
-            complete.bpm = snapshot.bpm; complete.bpms = snapshot.bpms; complete.offsetMillis = snapshot.offsetMillis;
-            complete.difficulty = snapshot.difficulty; complete.level = snapshot.level; complete.coverItemId = snapshot.coverItemId; complete.version = snapshot.version;
-            complete.selectedStartBeat = snapshot.selectedStartBeat;
-            return cn.frkovo.rhythmcmaker.RhythmcMaker.updateChartAndWaitForPersistence(server, complete);
+            return cn.frkovo.rhythmcmaker.RhythmcMaker.updateChartMetadataAndWaitForPersistence(server, snapshot.toChartManifest());
         }).thenCompose(completion -> completion);
+    }
+
+    private record ChartMetadataSnapshot(String id, String title, String artist, String charter, String alias,
+                                         String description, List<String> comments, String initialTime,
+                                         String initialWeather, String initialGlowColor, double bpm,
+                                         List<ChartManifest.BpmEvent> bpms, long offsetMillis, String difficulty,
+                                         double level, String coverItemId, String version, int selectedStartBeat) {
+        private static ChartMetadataSnapshot of(ChartManifest chart) {
+            return new ChartMetadataSnapshot(chart.id, chart.title, chart.artist, chart.charter, chart.alias,
+                    chart.description, chart.comments == null ? List.of() : new java.util.ArrayList<>(chart.comments),
+                    chart.initialTime, chart.initialWeather, chart.initialGlowColor, chart.bpm,
+                    chart.bpms == null ? List.of() : chart.bpms.stream().map(event -> new ChartManifest.BpmEvent(event.beat, event.bpm)).toList(), chart.offsetMillis,
+                    chart.difficulty, chart.level, chart.coverItemId, chart.version, chart.selectedStartBeat);
+        }
+
+        private ChartManifest toChartManifest() {
+            ChartManifest chart = new ChartManifest();
+            chart.id = id; chart.title = title; chart.artist = artist; chart.charter = charter;
+            chart.alias = alias; chart.description = description; chart.comments = new java.util.ArrayList<>(comments);
+            chart.initialTime = initialTime; chart.initialWeather = initialWeather; chart.initialGlowColor = initialGlowColor;
+            chart.bpm = bpm; chart.bpms = bpms.stream().map(event -> new ChartManifest.BpmEvent(event.beat, event.bpm)).toList();
+            chart.offsetMillis = offsetMillis; chart.difficulty = difficulty; chart.level = level;
+            chart.coverItemId = coverItemId; chart.version = version; chart.selectedStartBeat = selectedStartBeat;
+            return chart;
+        }
     }
 
     static CompletableFuture<NoteEditingSnapshot.Target> noteEditingSnapshotAsync(String chartId, String noteId,

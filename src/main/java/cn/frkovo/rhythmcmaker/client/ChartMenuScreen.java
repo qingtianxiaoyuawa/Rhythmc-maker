@@ -3,6 +3,7 @@ package cn.frkovo.rhythmcmaker.client;
 import cn.frkovo.rhythmcmaker.RhythmcMaker;
 import cn.frkovo.rhythmcmaker.chart.ChartManifest;
 import cn.frkovo.rhythmcmaker.chart.EditorTrackLayout;
+import cn.frkovo.rhythmcmaker.common.effect.WeatherOptions;
 import cn.frkovo.rhythmcmaker.client.render.ImGuiRuntime;
 import imgui.ImGui;
 import imgui.flag.ImGuiCond;
@@ -11,6 +12,7 @@ import imgui.flag.ImGuiWindowFlags;
 import imgui.type.ImDouble;
 import imgui.type.ImInt;
 import imgui.type.ImString;
+import java.util.ArrayList;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
@@ -33,11 +35,14 @@ public final class ChartMenuScreen extends Screen {
     private boolean canUndo;
     private boolean infoSaveInFlight;
     private boolean infoSaveQueued;
+    private long infoSaveAfterNanos;
     private final ImString infoInitialTime = new ImString(64);
     private final ImString infoInitialWeather = new ImString(64);
     private final ImString infoInitialGlow = new ImString(64);
-    private final ImString infoComments = new ImString();
-    private boolean infoCommentsChanged;
+    private final ImString commentType = new ImString(64);
+    private final ImString commentText = new ImString(512);
+    private final ImInt initialTimeValue = new ImInt(6000);
+    private int commentIndex = -1;
     private final ImString infoTitle = new ImString(256);
     private final ImString infoArtist = new ImString(256);
     private final ImString infoCharter = new ImString(256);
@@ -59,7 +64,7 @@ public final class ChartMenuScreen extends Screen {
         refreshMenuState();
     }
     void refreshMenuState() {
-        chartSnapshot = ClientChartAccess.refreshActiveChartNow();
+        chartSnapshot = ClientChartAccess.chartMenuSnapshot();
         ChartManifest chart = chartSnapshot;
         if (chart != null) {
             EditorTrackLayout layout = EditorTrackLayout.of(chart);
@@ -68,19 +73,22 @@ public final class ChartMenuScreen extends Screen {
             height.set(layout.trackHeight());
             teleportBeat.set(Math.max(1, Math.min(Math.max(1, chart.beatCount), chart.selectedStartBeat)));
             infoInitialTime.set(java.util.Objects.toString(chart.initialTime, ""));
+            initialTimeValue.set(StartChartWorkspaceScreen.parseInitialTime(infoInitialTime.get()));
             infoInitialWeather.set(java.util.Objects.toString(chart.initialWeather, ""));
             infoInitialGlow.set(java.util.Objects.toString(chart.initialGlowColor, ""));
-            infoComments.set(chart.comments == null ? "" : String.join("\n", chart.comments));
             infoTitle.set(chart.title == null ? "" : chart.title); infoArtist.set(chart.artist == null ? "" : chart.artist);
             infoCharter.set(chart.charter == null ? "" : chart.charter); infoAlias.set(chart.alias == null ? "" : chart.alias); infoDescription.set(chart.description == null ? "" : chart.description); infoCover.set(chart.coverItemId == null ? "" : chart.coverItemId); infoVersion.set(chart.version == null ? "" : chart.version);
             infoDifficulty.set(chart.difficulty == null ? "" : chart.difficulty); infoLevel.set(chart.level); infoOffset.set((int) Math.max(Integer.MIN_VALUE, Math.min(Integer.MAX_VALUE, chart.offsetMillis)));
         }
-        hasFractional = chart != null && chart.notes != null && chart.notes.stream().anyMatch(note -> note != null
-                && !note.visualOnly && Math.abs(note.z - Math.rint(note.z)) > 1.0e-6);
-        maximumNoteY = chart == null || chart.notes == null ? 0.0 : chart.notes.stream()
-                .filter(note -> note != null && !note.visualOnly && note.type != 2).mapToDouble(note -> note.y).max().orElse(0.0);
-        maximumAbsoluteX = chart == null || chart.notes == null ? 0.0 : chart.notes.stream()
-                .filter(note -> note != null && !note.visualOnly).mapToDouble(note -> Math.abs(note.x)).max().orElse(0.0);
+        hasFractional = false;
+        maximumNoteY = 0.0;
+        maximumAbsoluteX = 0.0;
+        if (chart != null && chart.notes != null) for (ChartManifest.Note note : chart.notes) {
+            if (note == null || note.visualOnly) continue;
+            if (Math.abs(note.z - Math.rint(note.z)) > 1.0e-6) hasFractional = true;
+            maximumAbsoluteX = Math.max(maximumAbsoluteX, Math.abs(note.x));
+            if (note.type != 2) maximumNoteY = Math.max(maximumNoteY, note.y);
+        }
         MinecraftClient client = MinecraftClient.getInstance();
         canUndo = client.player != null && client.getServer() != null && RhythmcMaker.canUndoTrackSnap(client.player.getUuid());
         RhythmcMakerClient.requestSidebarRefresh();
@@ -207,34 +215,71 @@ public final class ChartMenuScreen extends Screen {
         ImGui.text("延迟（毫秒）"); ImGui.setNextItemWidth(-1); changed |= ImGui.inputInt("##chart-info-offset", infoOffset);
         ImGui.separator();
         ImGui.text("开场状态");
-        ImGui.text("时间（留空表示不设置）");
-        ImGui.setNextItemWidth(-1); changed |= ImGui.inputText("##chart-info-initial-time", infoInitialTime);
-        ImGui.text("天气（留空表示不设置）");
-        ImGui.setNextItemWidth(-1); changed |= ImGui.inputText("##chart-info-initial-weather", infoInitialWeather);
-        ImGui.text("发光颜色（留空表示不设置）");
-        ImGui.setNextItemWidth(-1); changed |= ImGui.inputText("##chart-info-initial-glow", infoInitialGlow);
-        ImGui.text("注释（每行一条）");
-        if (ImGui.inputTextMultiline("##chart-info-comments", infoComments, -1, 100,
-                imgui.flag.ImGuiInputTextFlags.CallbackResize)) {
-            infoCommentsChanged = true;
+        ImGui.text("时间");
+        if (StartChartWorkspaceScreen.chooseOption("不设置", infoInitialTime,
+                StartChartWorkspaceScreen.INITIAL_TIME_OPTIONS, "##chart-info-initial-time")) {
+            initialTimeValue.set(StartChartWorkspaceScreen.parseInitialTime(infoInitialTime.get()));
             changed = true;
         }
-        if (changed) infoSaveQueued = true;
-        if (infoSaveQueued && !infoSaveInFlight) {
+        ImGui.setNextItemWidth(-1);
+        int[] timeValue = {initialTimeValue.get()};
+        if (ImGui.sliderInt("时间刻度（0-23999）##chart-info-initial-time-value", timeValue, 0, 23999)) {
+            initialTimeValue.set(timeValue[0]); infoInitialTime.set(Integer.toString(timeValue[0])); changed = true;
+        }
+        changed |= combo("天气", infoInitialWeather, WeatherOptions.initialLabels().toArray(String[]::new), "##chart-info-initial-weather");
+        changed |= combo("发光颜色", infoInitialGlow, StartChartWorkspaceScreen.INITIAL_GLOW_OPTIONS, "##chart-info-initial-glow");
+        ImGui.separator();
+        ImGui.text("注释");
+        if (chart.comments == null) chart.comments = new ArrayList<>();
+        if (chart.comments.isEmpty()) ImGui.textWrapped("暂无注释，点击下方按钮新建一行。");
+        for (int i = 0; i < chart.comments.size(); i++) {
+            String value = chart.comments.get(i);
+            ImGui.text("第 " + (i + 1) + " 行"); ImGui.sameLine();
+            ImGui.textColored(StartChartWorkspaceScreen.commentColor(value), StartChartWorkspaceScreen.commentBody(value)); ImGui.sameLine();
+            if (ImGui.smallButton("编辑##chart-comment-edit-" + i)) {
+                commentIndex = i;
+                commentType.set(StartChartWorkspaceScreen.commentTypeLabel(value));
+                commentText.set(StartChartWorkspaceScreen.commentBody(value));
+            }
+            ImGui.sameLine();
+            if (ImGui.smallButton("删除##chart-comment-remove-" + i)) {
+                chart.comments.remove(i--); changed = true;
+                if (commentIndex == i + 1) commentIndex = -1;
+            }
+        }
+        if (ImGui.button("新建行##chart-comment-add")) {
+            commentType.set("无"); commentText.set(""); chart.comments.add(""); commentIndex = chart.comments.size() - 1;
+            changed = true;
+        }
+        if (commentIndex >= 0 && commentIndex < chart.comments.size()) {
+            changed |= combo("类型", commentType, StartChartWorkspaceScreen.COMMENT_TYPE_LABELS, "##chart-comment-type");
+            if (ImGui.inputText("注释内容##chart-comment-text", commentText)) changed = true;
+            if (ImGui.button("写入当前行##chart-comment-save")) {
+                chart.comments.set(commentIndex, StartChartWorkspaceScreen.composeComment(commentType.get(), commentText.get()));
+                changed = true;
+            }
+        }
+        if (changed) {
+            infoSaveQueued = true;
+            infoSaveAfterNanos = System.nanoTime() + 300_000_000L;
+        }
+        if (infoSaveQueued && !infoSaveInFlight && System.nanoTime() >= infoSaveAfterNanos) {
             chart.title = infoTitle.get().trim(); chart.artist = infoArtist.get().trim(); chart.alias = infoAlias.get().trim(); chart.description = infoDescription.get().trim(); chart.charter = infoCharter.get().trim(); chart.version = infoVersion.get().trim(); chart.coverItemId = infoCover.get().trim();
             chart.difficulty = infoDifficulty.get().trim(); chart.level = Math.max(0.0, Math.min(15.0, infoLevel.get())); chart.offsetMillis = infoOffset.get();
             chart.initialTime = infoInitialTime.get().trim();
             chart.initialWeather = infoInitialWeather.get().trim();
             chart.initialGlowColor = infoInitialGlow.get().trim();
-            if (infoCommentsChanged) {
-                String comments = infoComments.get();
-                chart.comments = comments.isEmpty() ? new java.util.ArrayList<>()
-                        : new java.util.ArrayList<>(java.util.Arrays.asList(comments.split("\\R", -1)));
-                infoCommentsChanged = false;
-            }
             infoSaveInFlight = true; infoSaveQueued = false;
             ClientChartAccess.updateAsync(chart).whenComplete((ignored, failure) -> MinecraftClient.getInstance().execute(() -> { infoSaveInFlight = false; if (failure != null) { infoSaveQueued = true; ClientChartAccess.status("谱面信息保存失败"); } else ClientChartAccess.status("谱面信息已自动保存"); }));
         }
+    }
+    private static boolean combo(String label, ImString value, String[] options, String id) {
+        ImGui.text(label);
+        int selectedIndex = Math.max(0, java.util.Arrays.asList(options).indexOf(value.get()));
+        ImInt selected = new ImInt(selectedIndex);
+        if (!ImGui.combo(id, selected, options)) return false;
+        value.set(options[Math.max(0, Math.min(options.length - 1, selected.get()))]);
+        return true;
     }
     private static int laneOptionIndex(int value) { return switch (value) { case 1 -> 0; case 3 -> 1; case 5 -> 2; case 7 -> 3; default -> 4; }; }
     @Override public void removed() { ImGuiRuntime.saveWindowSettings(); }

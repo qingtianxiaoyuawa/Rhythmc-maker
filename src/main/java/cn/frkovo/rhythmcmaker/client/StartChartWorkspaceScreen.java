@@ -79,9 +79,11 @@ final class StartChartWorkspaceScreen extends Screen {
     private final ImInt initialTimeValue = new ImInt(6000);
     private final ImString initialWeather = new ImString(64);
     private final ImString initialGlow = new ImString(64);
-    private static final String[] COMMENT_TYPE_LABELS = {"无", "FINE", "WARN", "SEVERE"};
+    static final String[] COMMENT_TYPE_LABELS = {"无", "FINE", "WARN", "SEVERE"};
     private static final String[] COMMENT_PREFIXES = {"", "[FINE]", "[WARN]", "[SEVERE]"};
-    private static final String[] INITIAL_WEATHER_OPTIONS = WeatherOptions.initialLabels().toArray(String[]::new);
+    static final String[] INITIAL_TIME_OPTIONS = {"不设置", "日出", "正午", "日落", "午夜"};
+    static final String[] INITIAL_WEATHER_OPTIONS = WeatherOptions.initialLabels().toArray(String[]::new);
+    static final String[] INITIAL_GLOW_OPTIONS = {"不设置", "黑", "蓝", "绿", "青", "红", "紫", "橙", "浅灰", "灰", "亮蓝", "亮绿", "粉", "黄", "白"};
     private final ImString commentType = new ImString(64);
     private final ImString commentText = new ImString(512);
     private int commentIndex = -1;
@@ -427,13 +429,13 @@ final class StartChartWorkspaceScreen extends Screen {
     }
     private void renderInitial() {
         ImGui.text("时间");
-        if (chooseOption("不设置", initialTime, new String[]{"不设置", "日出", "正午", "日落", "午夜"}, "##initial-time")) syncInitialTimeValue();
+        if (chooseOption("不设置", initialTime, INITIAL_TIME_OPTIONS, "##initial-time")) syncInitialTimeValue();
         ImGui.setNextItemWidth(-1);
         int[] timeValue = {initialTimeValue.get()};
         if (ImGui.sliderInt("时间刻度（0-23999）##initial-time-value", timeValue, 0, 23999)) { initialTimeValue.set(timeValue[0]); initialTime.set(Integer.toString(timeValue[0])); }
         ImGui.text("天气");
         combo("天气", initialWeather, INITIAL_WEATHER_OPTIONS, "##initial-weather");
-        combo("发光颜色", initialGlow, new String[]{"不设置", "黑", "蓝", "绿", "青", "红", "紫", "橙", "浅灰", "灰", "亮蓝", "亮绿", "粉", "黄", "白"}, "##initial-glow");
+        combo("发光颜色", initialGlow, INITIAL_GLOW_OPTIONS, "##initial-glow");
         if (ImGui.button("保存开场状态##initial-save")) { syncDraft(); page = Page.FORM; }
     }
     private void renderComments() {
@@ -748,26 +750,26 @@ final class StartChartWorkspaceScreen extends Screen {
     }
     private void chooseScene() { GenericFileChooser.choose("RMA 场景包|*.rma", rma -> scenes.add(new SceneDraft(rma))); }
 
-    private boolean chooseOption(String fallback, ImString value, String[] options, String id) { boolean changed = false; for (int i = 0; i < options.length; i++) { if (i > 0) ImGui.sameLine(); if (ImGui.button(options[i] + id + "-" + i)) { value.set(options[i]); changed = true; } } return changed; }
+    static boolean chooseOption(String fallback, ImString value, String[] options, String id) { boolean changed = false; for (int i = 0; i < options.length; i++) { if (i > 0) ImGui.sameLine(); if (ImGui.button(options[i] + id + "-" + i)) { value.set(options[i]); changed = true; } } return changed; }
     private void syncInitialTimeValue() { initialTimeValue.set(parseInitialTime(initialTime.get())); }
-    private static int parseInitialTime(String value) { return switch (safe(value, "")) { case "日出" -> 0; case "正午" -> 6000; case "日落" -> 12000; case "午夜" -> 18000; default -> { try { yield Math.max(0, Math.min(23999, Integer.parseInt(value))); } catch (NumberFormatException ignored) { yield 6000; } } }; }
-    private static String composeComment(String type, String text) {
+    static int parseInitialTime(String value) { return switch (safe(value, "")) { case "日出" -> 0; case "正午" -> 6000; case "日落" -> 12000; case "午夜" -> 18000; default -> { try { yield Math.max(0, Math.min(23999, Integer.parseInt(value))); } catch (NumberFormatException ignored) { yield 6000; } } }; }
+    static String composeComment(String type, String text) {
         String body = safe(text, "").trim();
         int level = List.of(COMMENT_TYPE_LABELS).indexOf(safe(type, "无"));
         if (level <= 0 || body.isEmpty()) return body;
         return COMMENT_PREFIXES[level] + " " + body;
     }
-    private static String commentBody(String value) {
+    static String commentBody(String value) {
         String text = safe(value, "").trim();
         for (int i = 1; i < COMMENT_PREFIXES.length; i++) if (text.regionMatches(true, 0, COMMENT_PREFIXES[i], 0, COMMENT_PREFIXES[i].length())) return text.substring(COMMENT_PREFIXES[i].length()).trim();
         return text;
     }
-    private static String commentTypeLabel(String value) {
+    static String commentTypeLabel(String value) {
         String text = safe(value, "").trim();
         for (int i = 1; i < COMMENT_PREFIXES.length; i++) if (text.regionMatches(true, 0, COMMENT_PREFIXES[i], 0, COMMENT_PREFIXES[i].length())) return COMMENT_TYPE_LABELS[i];
         return COMMENT_TYPE_LABELS[0];
     }
-    private static int commentColor(String value) {
+    static int commentColor(String value) {
         return switch (commentTypeLabel(value)) { case "FINE" -> 0xFFFFFFFF; case "WARN" -> 0xFF00FFFF; case "SEVERE" -> 0xFF0000FF; default -> 0xFFAAAAAA; };
     }
     private void field(String label, ImString value) { ImGui.text(label); ImGui.setNextItemWidth(-1); ImGui.inputText("##field-" + label, value, ImGuiInputTextFlags.CallbackResize); }

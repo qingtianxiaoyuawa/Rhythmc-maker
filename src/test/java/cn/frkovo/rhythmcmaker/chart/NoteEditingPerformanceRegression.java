@@ -10,6 +10,17 @@ public final class NoteEditingPerformanceRegression {
 
     public static void main(String[] args) {
         ChartManifest chart = largeChart();
+        java.util.List<ChartManifest.Note> originalNotes = chart.notes;
+        java.util.List<ChartManifest.Track> originalTracks = chart.tracks;
+        java.util.List<com.google.gson.JsonObject> originalEffects = chart.effects;
+        ChartManifest metadata = new ChartManifest();
+        metadata.title = "Updated large chart";
+        metadata.comments = java.util.List.of("[WARN] metadata-only edit");
+        ChartStorage.applyMetadata(metadata, chart);
+        require("Updated large chart".equals(chart.title) && chart.comments.size() == 1,
+                "metadata-only update was not applied");
+        require(chart.notes == originalNotes && chart.tracks == originalTracks && chart.effects == originalEffects,
+                "metadata-only update replaced large chart content");
         long buildStarted = System.nanoTime();
         NoteTargetIndex index = NoteTargetIndex.build(chart);
         long buildElapsed = System.nanoTime() - buildStarted;

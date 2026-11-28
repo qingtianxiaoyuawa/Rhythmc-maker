@@ -1280,6 +1280,37 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         CachedChartState state = CHART_CACHE_BY_ID.get(chart.id);
         synchronized (state) { return state.saveCompletion; }
     }
+
+    public static java.util.concurrent.CompletableFuture<Void> updateChartMetadataAndWaitForPersistence(MinecraftServer server, ChartManifest metadata) throws IOException {
+        CachedChartState state = CHART_CACHE_BY_ID.get(metadata.id);
+        if (state == null) state = cacheChart(server, ChartStorage.find(server, metadata.id));
+        if (state == null) throw new IOException("谱面不存在：" + metadata.id);
+        long revision;
+        boolean pendingFullSave;
+        synchronized (state) {
+            pendingFullSave = state.dirty || state.saving;
+            ChartStorage.applyMetadata(metadata, state.chart);
+            revision = ++state.revision;
+            state.dirty = true;
+        }
+        CachedChartState targetState = state;
+        java.util.concurrent.CompletableFuture<Void> persisted = new java.util.concurrent.CompletableFuture<>();
+        CHART_PERSISTENCE_EXECUTOR.submit(() -> {
+            try {
+                ChartStorage.updateMetadata(server, metadata);
+                synchronized (targetState) {
+                    if (!pendingFullSave && targetState.revision == revision && !targetState.saving) targetState.dirty = false;
+                }
+                if (pendingFullSave) server.execute(() -> queueChartSave(server, targetState));
+                persisted.complete(null);
+            } catch (IOException | RuntimeException exception) {
+                synchronized (targetState) { targetState.dirty = true; }
+                persisted.completeExceptionally(exception);
+            }
+        });
+        return persisted;
+    }
+
     public static String activeChart(ServerPlayerEntity player) { return ACTIVE_CHARTS.get(player.getUuid()); }
     public static boolean canUndoTrackSnap(UUID playerId) { return playerId != null && TRACK_SNAP_UNDOS.containsKey(playerId); }
     public static void saveEffectEditor(MinecraftServer server, ServerPlayerEntity player,
@@ -1721,6 +1752,38 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         CachedChartState state = CHART_CACHE_BY_ID.get(chartId);
         if (state == null) return null;
         synchronized (state) { return copyChart(state.chart); }
+    }
+
+    public static ChartManifest activeChartMenuSnapshot(MinecraftServer server, String chartId) {
+        CachedChartState state = CHART_CACHE_BY_ID.get(chartId);
+        if (state == null) return null;
+        synchronized (state) {
+            ChartManifest source = state.chart;
+            ChartManifest snapshot = new ChartManifest();
+            snapshot.id = source.id; snapshot.title = source.title; snapshot.artist = source.artist;
+            snapshot.charter = source.charter; snapshot.alias = source.alias; snapshot.description = source.description;
+            snapshot.comments = source.comments == null ? new java.util.ArrayList<>() : new java.util.ArrayList<>(source.comments);
+            snapshot.initialTime = source.initialTime; snapshot.initialWeather = source.initialWeather;
+            snapshot.initialGlowColor = source.initialGlowColor; snapshot.bpm = source.bpm;
+            snapshot.bpms = source.bpms == null ? new java.util.ArrayList<>() : source.bpms.stream()
+                    .map(event -> new ChartManifest.BpmEvent(event.beat, event.bpm)).toList();
+            snapshot.offsetMillis = source.offsetMillis; snapshot.difficulty = source.difficulty;
+            snapshot.level = source.level; snapshot.coverItemId = source.coverItemId; snapshot.version = source.version;
+            snapshot.durationSeconds = source.durationSeconds; snapshot.beatCount = source.beatCount;
+            snapshot.selectedStartBeat = source.selectedStartBeat; snapshot.divisionsPerBeat = source.divisionsPerBeat;
+            snapshot.laneCount = source.laneCount; snapshot.trackHeight = source.trackHeight;
+            if (source.notes != null) {
+                snapshot.notes = new java.util.ArrayList<>(source.notes.size());
+                for (ChartManifest.Note note : source.notes) {
+                    if (note == null) { snapshot.notes.add(null); continue; }
+                    ChartManifest.Note noteSnapshot = new ChartManifest.Note();
+                    noteSnapshot.type = note.type; noteSnapshot.x = note.x; noteSnapshot.y = note.y;
+                    noteSnapshot.z = note.z; noteSnapshot.visualOnly = note.visualOnly;
+                    snapshot.notes.add(noteSnapshot);
+                }
+            }
+            return snapshot;
+        }
     }
 
     public static NoteEditingSnapshot.Target activeChartNoteEditingSnapshot(MinecraftServer server, String chartId,
@@ -3564,9 +3627,13 @@ private static void showSceneBoundary(MinecraftServer server) {
             player.sendMessage(Text.literal("播放区正在同步，请稍后播放"), true);
             return 0;
         }
+        double returnX = player.getX(), returnY = player.getY(), returnZ = player.getZ();
+        float returnYaw = player.getYaw(), returnPitch = player.getPitch();
         cleanupPlaybackDisplayEntities(world, player.getUuid(), chart.id);
         acquirePlaybackChunkTickets(player.getUuid(), world);
         ensurePlaybackChunksLoaded(world);
+        player.teleport(world, PLAYBACK_PLATFORM_X + 0.5, PLAYBACK_PLATFORM_Y + 1.0, PLAYBACK_PLATFORM_Z + 0.5, Set.of(), 180.0f, 0.0f, false);
+        try {
         int startBeatIndex = requestedStartBeat > 0 ? Math.max(1, Math.min(Math.max(1, chart.beatCount), requestedStartBeat)) : selectedStartBeat(player, chart);
         double startBeat = PlaybackCoordinates.beatAtIndex(startBeatIndex);
         String mode = "scroll".equalsIgnoreCase(requestedMode) ? "scroll" : "formal";
@@ -3583,7 +3650,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             for (net.minecraft.entity.effect.StatusEffectInstance effect : player.getStatusEffects()) {
                 originalEffects.add(new net.minecraft.entity.effect.StatusEffectInstance(effect));
             }
-            PlaybackSession session = new PlaybackSession(player.getUuid(), world, player.getX(), player.getY(), player.getZ(), player.getYaw(), player.getPitch(), chart, startSeconds, startNanos, mode, rate, originalEffects);
+            PlaybackSession session = new PlaybackSession(player.getUuid(), world, returnX, returnY, returnZ, returnYaw, returnPitch, chart, startSeconds, startNanos, mode, rate, originalEffects);
             PLAYBACK_SESSIONS.put(player.getUuid(), session);
             session.rebuildPersistentEffectState(player, Math.nextDown(startSeconds));
             session.runtime.resetEventsAfterEffectState(Math.nextDown(startSeconds));
@@ -3593,6 +3660,16 @@ private static void showSceneBoundary(MinecraftServer server) {
         sendPlaybackHud(player, false);
         player.sendMessage(Text.literal("开始" + ("scroll".equals(mode) ? "滚动" : "正式") + "播放：Beat " + startBeatIndex + "，" + rate + "x"), true);
         return 1;
+        } catch (RuntimeException failure) {
+            if (hasPlaybackSession(player.getUuid())) {
+                stopPlayback(source.getServer(), player, true);
+            } else {
+                SCROLL_JUDGEMENT_SESSIONS.remove(player.getUuid());
+                player.teleport(world, returnX, returnY, returnZ, Set.of(), returnYaw, returnPitch, false);
+                releasePlaybackChunkTickets(source.getServer(), player.getUuid());
+            }
+            throw failure;
+        }
     }
     private static int prepareEffectPreview(net.minecraft.server.command.ServerCommandSource source) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayerEntity player = source.getPlayerOrThrow();
