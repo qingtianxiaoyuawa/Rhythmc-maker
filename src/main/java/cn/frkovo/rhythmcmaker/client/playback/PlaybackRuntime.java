@@ -104,8 +104,10 @@ public final class PlaybackRuntime {
         return discontinuity;
     }
 
-    public synchronized void rebase(double songSeconds, long nowNanos) {
+    public synchronized boolean rebase(double songSeconds, long nowNanos) {
+        boolean discontinuity = Math.abs(Math.max(0.0, songSeconds) - clock.currentSeconds(nowNanos)) >= 0.15;
         clock.rebase(songSeconds, nowNanos);
+        return discontinuity;
     }
 
     public synchronized void resetEvents(double songSeconds) {

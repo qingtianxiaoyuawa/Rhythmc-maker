@@ -143,15 +143,17 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                 if (playbackPaused) {
                     audioEngine.pause();
                     playbackAudioRequested = false;
+                    pendingPlaybackCommand = null;
+                    sendCommand(client, "rhythmc_pause_playback_at "
+                            + String.format(Locale.ROOT, "%.9f", audioEngine.seconds()));
                 } else {
                     audioEngine.resume();
                     playbackAudioRequested = true;
                     audioTiming = AudioPlaybackTiming.at(0L, audioEngine.seconds(), playbackPitchRate());
+                    pendingPlaybackCommand = "rhythmc_resume_playback_at";
                     lastAudioSyncNanos = 0L;
                 }
                 sidebarRefreshRequested = true;
-                sendCommand(client, "rhythmc_playback_pause_toggle");
-                sendCommand(client, "rhythmc_set_playback_time " + String.format(Locale.ROOT, "%.9f", audioEngine.seconds()));
                 return ActionResult.SUCCESS;
             }
             else if (item == RhythmcMaker.PLAYBACK_FORWARD_ITEM || item == RhythmcMaker.PLAYBACK_REWIND_ITEM) {
@@ -162,9 +164,15 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                     double beat = PlaybackCoordinates.beatAtSongTime(chart, playbackTimingProfile, audioEngine.seconds());
                     double targetBeat = Math.max(0.0, Math.min(Math.max(0.0, chart.totalBeats), beat + delta));
                     double targetSeconds = PlaybackCoordinates.songTimeAtBeat(chart, playbackTimingProfile, targetBeat);
-                    audioEngine.seek(targetSeconds, !playbackPaused, playbackPitchRate());
+                    boolean resumeAfterSeek = !playbackPaused;
+                    audioEngine.seek(targetSeconds, resumeAfterSeek, playbackPitchRate());
                     audioTiming = AudioPlaybackTiming.at(0L, targetSeconds, playbackPitchRate());
                     lastAudioSyncNanos = 0L;
+                    if (resumeAfterSeek) {
+                        pendingPlaybackCommand = "rhythmc_resume_playback_at";
+                        sendCommand(client, "rhythmc_pause_playback_at "
+                                + String.format(Locale.ROOT, "%.9f", targetSeconds));
+                    }
                     sendCommand(client, "rhythmc_set_playback_time " + String.format(Locale.ROOT, "%.9f", targetSeconds));
                     sidebarRefreshRequested = true;
                 }
@@ -247,6 +255,8 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                 audioTiming = AudioPlaybackTiming.at(now, audibleSeconds, audioTiming.rate());
                 lastAudioSyncNanos = now - AUDIO_SYNC_INTERVAL_NANOS;
                 if ("rhythmc_effect_preview_resume".equals(pendingPlaybackCommand)) {
+                    sendCommand(client, String.format(Locale.ROOT, "%s %.9f %.9f", pendingPlaybackCommand, audibleSeconds, audioTiming.rate()));
+                } else if ("rhythmc_resume_playback_at".equals(pendingPlaybackCommand)) {
                     sendCommand(client, String.format(Locale.ROOT, "%s %.9f %.9f", pendingPlaybackCommand, audibleSeconds, audioTiming.rate()));
                 } else if (pendingPlaybackCommand.startsWith("rhythmc_play_beat_sync ")) {
                     sendCommand(client, pendingPlaybackCommand + " " + String.format(Locale.ROOT, "%.9f", audibleSeconds));

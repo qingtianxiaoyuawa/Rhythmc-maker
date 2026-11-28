@@ -597,6 +597,15 @@ return true;
                  .executes(context -> stopPlaybackCommand(context.getSource())));
              dispatcher.register(net.minecraft.server.command.CommandManager.literal("rhythmc_playback_pause_toggle")
                  .executes(context -> togglePlaybackPause(context.getSource())));
+             dispatcher.register(net.minecraft.server.command.CommandManager.literal("rhythmc_pause_playback_at")
+                 .then(net.minecraft.server.command.CommandManager.argument("songSeconds", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
+                     .executes(context -> pausePlaybackAt(context.getSource(), com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "songSeconds")))));
+             dispatcher.register(net.minecraft.server.command.CommandManager.literal("rhythmc_resume_playback_at")
+                 .then(net.minecraft.server.command.CommandManager.argument("songSeconds", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
+                     .then(net.minecraft.server.command.CommandManager.argument("rate", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg(0.01, 10.0))
+                         .executes(context -> resumePlaybackAt(context.getSource(),
+                                 com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "songSeconds"),
+                                 com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "rate"))))));
              dispatcher.register(net.minecraft.server.command.CommandManager.literal("rhythmc_playback_seek")
                  .then(net.minecraft.server.command.CommandManager.argument("beats", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg(-1.0, 1.0))
                      .executes(context -> seekPlaybackByBeat(context.getSource(),
@@ -3480,6 +3489,53 @@ private static void showSceneBoundary(MinecraftServer server) {
         scroll.runtime.rebase(target, now);
         scroll.runtime.resetEvents(target);
         scroll.currentBeat = scroll.score.beatAt(target);
+        return 1;
+    }
+
+    private static int pausePlaybackAt(net.minecraft.server.command.ServerCommandSource source, double songSeconds)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        ServerPlayerEntity player = source.getPlayerOrThrow();
+        if (!Double.isFinite(songSeconds)) return 0;
+        long now = System.nanoTime();
+        PlaybackSession formal = PLAYBACK_SESSIONS.get(player.getUuid());
+        if (formal != null && formal.formal) {
+            double target = Math.clamp(songSeconds, 0.0, formal.endSeconds);
+            formal.runtime.pause(now);
+            formal.runtime.rebase(target, now);
+            formal.currentPlaybackBeat = formal.score.beatAt(target);
+            sendPlaybackHud(player, true);
+            return 1;
+        }
+        ScrollJudgementSession scroll = SCROLL_JUDGEMENT_SESSIONS.get(player.getUuid());
+        if (scroll == null || scroll.effectPreview || scroll.world != player.getEntityWorld()) return 0;
+        double target = Math.clamp(songSeconds, 0.0, scroll.endSeconds);
+        scroll.runtime.pause(now);
+        scroll.runtime.rebase(target, now);
+        scroll.currentBeat = scroll.score.beatAt(target);
+        sendPlaybackHud(player, true);
+        return 1;
+    }
+
+    private static int resumePlaybackAt(net.minecraft.server.command.ServerCommandSource source,
+                                        double songSeconds, double rate)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        ServerPlayerEntity player = source.getPlayerOrThrow();
+        if (!Double.isFinite(songSeconds) || !Double.isFinite(rate) || rate <= 0.0) return 0;
+        long now = System.nanoTime();
+        PlaybackSession formal = PLAYBACK_SESSIONS.get(player.getUuid());
+        if (formal != null && formal.formal) {
+            double target = Math.clamp(songSeconds, 0.0, formal.endSeconds);
+            if (!formal.runtime.resumeAt(target, now, rate)) return 0;
+            formal.currentPlaybackBeat = formal.score.beatAt(target);
+            sendPlaybackHud(player, false);
+            return 1;
+        }
+        ScrollJudgementSession scroll = SCROLL_JUDGEMENT_SESSIONS.get(player.getUuid());
+        if (scroll == null || scroll.effectPreview || scroll.world != player.getEntityWorld()) return 0;
+        double target = Math.clamp(songSeconds, 0.0, scroll.endSeconds);
+        if (!scroll.runtime.resumeAt(target, now, rate)) return 0;
+        scroll.currentBeat = scroll.score.beatAt(target);
+        sendPlaybackHud(player, false);
         return 1;
     }
 

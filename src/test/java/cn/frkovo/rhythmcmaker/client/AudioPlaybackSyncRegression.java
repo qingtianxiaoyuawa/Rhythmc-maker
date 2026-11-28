@@ -38,6 +38,7 @@ public final class AudioPlaybackSyncRegression {
         verifyWsolaPreservesPitch();
         verifyPreviewSeekHandoff();
         verifyAudioAuthoritativePlaybackTime();
+        verifyPauseResumeUsesAudibleClock();
         verifyEditorHudTimeIncludesChartOffset();
         verifyDenseChartEventBudgets();
         AudioPlaybackReconciliation reconciliation = new AudioPlaybackReconciliation();
@@ -120,6 +121,28 @@ public final class AudioPlaybackSyncRegression {
         runtime.seekPaused(3.0);
         require(!runtime.reconcile(9.0, now + 800_000_000L) && runtime.currentSeconds(now) == 3.0,
                 "late audio reports must not move a paused chart");
+    }
+
+    private static void verifyPauseResumeUsesAudibleClock() {
+        long startedAt = 3_000_000_000L;
+        var runtime = cn.frkovo.rhythmcmaker.client.playback.PlaybackRuntime.running(
+                12.0, startedAt, 1.0, java.util.List.of(), java.util.List.of(), 0);
+        double pausedAt = runtime.pause(startedAt + 250_000_000L);
+        require(Math.abs(pausedAt - 12.25) < 1e-9, "pause must capture the current chart time");
+        require(runtime.currentSeconds(startedAt + 5_000_000_000L) == pausedAt,
+                "paused chart time must remain frozen while audio output is restarting");
+        require(!runtime.rebase(pausedAt + 0.02, startedAt + 5_000_000_000L),
+                "pause alignment must not request a full display rebuild");
+        long audibleStart = startedAt + 5_000_000_000L;
+        double audibleTime = pausedAt + 0.04;
+        require(runtime.resumeAt(audibleTime, audibleStart, 1.5),
+                "resume must accept the first audible audio timestamp");
+        require(Math.abs(runtime.currentSeconds(audibleStart) - audibleTime) < 1e-9,
+                "chart clock must start at the first audible sample, not the resume-button time");
+        require(Math.abs(runtime.currentSeconds(audibleStart + 100_000_000L) - (audibleTime + 0.15)) < 1e-9,
+                "resumed chart clock must advance at the audio playback rate");
+        require(runtime.rebase(audibleTime + 1.0, audibleStart + 100_000_000L),
+                "a deliberate seek must request display-state reconstruction");
     }
 
     private static void verifyEditorHudTimeIncludesChartOffset() {

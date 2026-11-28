@@ -187,7 +187,7 @@ public final class InternalAudioEngine implements AutoCloseable {
 
     public void pause() {
         synchronized (lock) {
-            frozenSeconds = currentSecondsLocked();
+            frozenSeconds = audibleSecondsLocked();
             requestedPlaying = false;
             seekFrame = frameAtSeconds(frozenSeconds, sampleRate);
             seekCommandNanos = System.nanoTime();
@@ -285,12 +285,16 @@ public final class InternalAudioEngine implements AutoCloseable {
     }
 
     private double currentSecondsLocked() {
-        if (!requestedPlaying) return frozenSeconds;
-        if (audibleSnapshotNanos <= 0L) return frozenSeconds;
+        if (!requestedPlaying || audibleSnapshotNanos <= 0L) return frozenSeconds;
         long elapsed = Math.max(0L, Math.min(100_000_000L, System.nanoTime() - audibleSnapshotNanos));
         long extrapolatedFrame = audibleFrame
                 + Math.round(elapsed / 1.0e9 * sampleRate * playbackRate);
         return Math.min(durationSeconds(), secondsAtFrame(extrapolatedFrame, sampleRate));
+    }
+
+    private double audibleSecondsLocked() {
+        return sampleRate <= 0.0f || audibleSnapshotNanos <= 0L ? frozenSeconds
+                : Math.min(durationSeconds(), secondsAtFrame(audibleFrame, sampleRate));
     }
 
     private void runOutputLoop() {
