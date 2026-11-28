@@ -30,6 +30,15 @@ dependencies {
     include implementation("io.github.spair:imgui-java-binding:${project.imgui_version}")
     include implementation("io.github.spair:imgui-java-lwjgl3:${project.imgui_version}")
     include implementation("io.github.spair:imgui-java-natives-windows:${project.imgui_version}")
+    include implementation("org.lwjgl:lwjgl-tinyfd:3.3.3")
+    include implementation("org.lwjgl:lwjgl-tinyfd:3.3.3:natives-windows")
+    include implementation("com.tianscar.javasound:javasound-mp3:1.9.8")
+    include implementation("com.googlecode.soundlibs:tritonus-share:0.3.7.4")
+    include implementation("com.tianscar.javasound:javasound-flac:1.4.1")
+    include implementation("com.tianscar.javasound:javasound-vorbis:2.1.0")
+    include implementation("com.tianscar.javasound:javasound-aac:0.9.8")
+    include implementation("com.tianscar.javasound:javasound-alac:0.2.3")
+    include implementation("com.tianscar.javasound:javasound-resloader:0.1.3")
     modCompileOnly "com.sk89q.worldedit:worldedit-fabric-mc1.21.11:7.4.2"
     compileOnly "org.jetbrains.kotlin:kotlin-stdlib:2.4.20"
     modLocalRuntime files("libs/fabric-language-kotlin.jar")
@@ -121,6 +130,40 @@ tasks.register("playbackDisplayInterpolationRegression", JavaExec) {
     dependsOn tasks.named("testClasses")
 }
 
+tasks.register("textDisplayPlaybackRegression", JavaExec) {
+    group = "verification"
+    description = "Runs persistent TextDisplay seek reconstruction regression checks."
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.frkovo.rhythmcmaker.chart.TextDisplayPlaybackRegression"
+    dependsOn tasks.named("testClasses")
+}
+
+tasks.register("audioFormatSupportRegression", JavaExec) {
+    group = "verification"
+    description = "Verifies bundled FLAC, Vorbis, and MP3 decode providers."
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.frkovo.rhythmcmaker.client.playback.AudioFormatSupportRegression"
+    dependsOn tasks.named("testClasses")
+    outputs.upToDateWhen { false }
+    if (project.hasProperty("regressionMp3")) args project.property("regressionMp3")
+}
+tasks.register("audioPlaybackSyncRegression", JavaExec) {
+    group = "verification"
+    description = "Runs deterministic internal audio timing and settle regression checks."
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.frkovo.rhythmcmaker.client.AudioPlaybackSyncRegression"
+    dependsOn tasks.named("testClasses")
+    if (project.hasProperty("regressionAudio")) args project.property("regressionAudio")
+}
+
+tasks.register("playbackWeatherTimeRegression", JavaExec) {
+    group = "verification"
+    description = "Runs seek audio clock, weather option, and chart-time policy regression checks."
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.frkovo.rhythmcmaker.chart.PlaybackWeatherTimeRegression"
+    dependsOn tasks.named("testClasses")
+}
+
 tasks.register("timeFadeRegression", JavaExec) {
     group = "verification"
     description = "Runs deterministic time-of-day fade regression checks."
@@ -138,11 +181,76 @@ tasks.register("noteEditingRegression", JavaExec) {
     if (project.hasProperty("regressionChart")) args project.property("regressionChart")
 }
 
+tasks.register("itemSearchRegression", JavaExec) {
+    group = "verification"
+    description = "Runs item registry ID, Chinese name, and pinyin search regression checks."
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.frkovo.rhythmcmaker.client.ItemSearchIndexRegression"
+    dependsOn tasks.named("testClasses")
+}
+
+tasks.register("chartImportRegression", JavaExec) {
+    group = "verification"
+    description = "Runs 2.0 scene name mapping and import progress regression checks."
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.frkovo.rhythmcmaker.chart.ChartImportRegression"
+    dependsOn tasks.named("testClasses")
+    if (project.hasProperty("importChart")) args project.property("importChart")
+}
+
+tasks.register("noteEditingPerformanceRegression", JavaExec) {
+    group = "verification"
+    description = "Runs large-chart note target resolution and snapshot regression checks."
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.frkovo.rhythmcmaker.chart.NoteEditingPerformanceRegression"
+    dependsOn tasks.named("testClasses")
+}
+
+tasks.register("playbackHotbarRegression", JavaExec) {
+    group = "verification"
+    description = "Verifies playback hotbar control slot assignments and snapshot behavior."
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.frkovo.rhythmcmaker.client.PlaybackHotbarRegression"
+    dependsOn tasks.named("testClasses")
+}
+tasks.register("noteTargetBindingRegression", JavaExec) {
+    group = "verification"
+    description = "Runs block/display note target binding regression checks."
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.frkovo.rhythmcmaker.client.NoteTargetBindingRegression"
+    dependsOn tasks.named("testClasses")
+}
+
+tasks.register("editorTrackBuildRegression", JavaExec) {
+    group = "verification"
+    description = "Runs large editor-track generation budget checks."
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.frkovo.rhythmcmaker.chart.EditorTrackBuildRegression"
+    dependsOn tasks.named("testClasses")
+}
+
+tasks.register("scenePackageRegression", JavaExec) {
+    group = "verification"
+    description = "Validates RMA v2 package, crop, draft, and strict-format regression checks."
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.frkovo.rhythmcmaker.common.scene.ScenePackageRegression"
+    dependsOn tasks.named("testClasses")
+}
+
 tasks.named("check") {
+    dependsOn tasks.named("scenePackageRegression")
+    dependsOn tasks.named("audioPlaybackSyncRegression")
+    dependsOn tasks.named("playbackWeatherTimeRegression")
+    dependsOn tasks.named("textDisplayPlaybackRegression")
     dependsOn tasks.named("noteEditingRegression")
+    dependsOn tasks.named("noteEditingPerformanceRegression")
+    dependsOn tasks.named("noteTargetBindingRegression")
+    dependsOn tasks.named("editorTrackBuildRegression")
     dependsOn tasks.named("holdPlaybackRegression")
     dependsOn tasks.named("playbackDisplayInterpolationRegression")
     dependsOn tasks.named("timeFadeRegression")
+    dependsOn tasks.named("itemSearchRegression")
+    dependsOn tasks.named("chartImportRegression")
 }
 
 tasks.named("test", Test) {

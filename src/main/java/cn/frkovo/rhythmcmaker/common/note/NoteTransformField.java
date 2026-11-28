@@ -5,7 +5,7 @@ import cn.frkovo.rhythmcmaker.chart.ChartManifest;
 public enum NoteTransformField {
     SCALE_X, SCALE_Y, SCALE_Z, ROTATION_X, ROTATION_Y, ROTATION_Z;
 
-    public double minimum() { return ordinal() < 3 ? 1.0 : -180.0; }
+    public double minimum() { return ordinal() < 3 ? 0.1 : -180.0; }
     public double maximum() { return ordinal() < 3 ? 3.0 : 180.0; }
     public double step() { return ordinal() < 3 ? 0.1 : 0.5; }
 

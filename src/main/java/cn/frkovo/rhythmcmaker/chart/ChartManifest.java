@@ -9,6 +9,12 @@ public final class ChartManifest {
     public String title;
     public String artist;
     public String charter;
+    public String alias = "";
+    public String description = "";
+    public java.util.List<String> comments = new java.util.ArrayList<>();
+    public String initialTime = "";
+    public String initialWeather = "";
+    public String initialGlowColor = "";
     public double bpm;
     public List<BpmEvent> bpms = new ArrayList<>();
     transient ChartTiming.Prepared timingCache;
@@ -16,7 +22,7 @@ public final class ChartManifest {
     transient boolean timingCacheInitialized;
     /** RhythMC offset in milliseconds; positive values move notes later. */
     public long offsetMillis = 0;
-    public boolean sceneInitialized = false;
+    public boolean playbackStageInitialized = false;
     public boolean sceneImportIncomplete = false;
     public String difficulty;
     public double level;
@@ -26,6 +32,7 @@ public final class ChartManifest {
     public int trackHeight = 3;
     public int beatsPerMeasure = 0;
     public String coverItemId;
+    public String version = "1.0";
     public String audioFile;
     public String lastEdited;
     public double durationSeconds;

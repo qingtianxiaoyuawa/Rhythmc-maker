@@ -1,5 +1,7 @@
 package cn.frkovo.rhythmcmaker.common.effect.parameter;
 
+import cn.frkovo.rhythmcmaker.common.effect.WeatherOptions;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -28,15 +30,13 @@ public final class EffectParameterSchema {
                 enumeration("type", "烟花形状", "BALL", List.of("BALL", "LARGE_BALL", "STAR", "BURST", "CREEPER")),
                 field("flicker", "闪烁", BOOLEAN, "false", ""), field("trail", "拖尾", BOOLEAN, "true", ""));
         add("TIME", "世界时间", true,
-                number("time", "世界时间（游戏刻）", LONG, "6000", 0, Long.MAX_VALUE),
-                optional(number("durationBeats", "渐变时长（拍）", DECIMAL, "1", 0.000001, 1000000)),
-                enumeration("direction", "渐变方向", "CLOCKWISE", List.of("CLOCKWISE", "COUNTERCLOCKWISE")));
+                number("time", "世界时间（游戏刻）", LONG, "6000", 0, Long.MAX_VALUE));
         add("EFFECT", "药水效果", true,
                 number("effectId", "药水效果", INTEGER, "1", 1, 33),
                 number("amplifier", "效果等级（0 为一级）", INTEGER, "0", 0, Integer.MAX_VALUE), duration());
         add("CLEAR_EFFECT", "清除药水效果", true,
                 optional(field("effects", "药水效果", INTEGER_LIST, "[]", "选择要清除的药水效果；选择全部时不写入此字段。")));
-        add("WEATHER", "天气", true, enumeration("weather", "天气", "CLEAR", List.of("CLEAR", "RAIN", "THUNDER")));
+        add("WEATHER", "天气", true, enumeration("weather", "天气", "CLEAR", WeatherOptions.codes()));
         add("ARENA", "切换场景", true, field("arena", "场景名称", TEXT, "\"arena\"", "使用已导入或保存的场景名称。"));
         add("HIDE_NOTES", "隐藏音符", true,
                 choices(field("noteTypes", "隐藏的音符类型", NOTE_TYPES, "[]", ""), List.of("TAP", "LOOK", "HOLD", "DODGE")),

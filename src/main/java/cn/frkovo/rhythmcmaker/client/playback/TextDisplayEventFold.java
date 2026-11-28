@@ -7,7 +7,7 @@ import java.util.Map;
 
 public final class TextDisplayEventFold {
     public enum Kind {
-        DISPLAY, CLEAR_DISPLAY, TRANSFORM, SYNCHRONIZATION, REMOVE;
+        DISPLAY, BLANK_DISPLAY, TRANSFORM, SYNCHRONIZATION, REMOVE;
 
         public static Kind from(String effectType) {
             return switch (effectType) {
@@ -44,28 +44,22 @@ public final class TextDisplayEventFold {
                 states.remove(event.id());
                 continue;
             }
-            if (event.kind() == Kind.CLEAR_DISPLAY) {
-                states.remove(event.id());
-                continue;
-            }
+
             MutableState state = states.computeIfAbsent(event.id(), ignored -> new MutableState());
             switch (event.kind()) {
-                case DISPLAY -> {
+                case DISPLAY, BLANK_DISPLAY -> {
                     if (state.visualStartIndex < 0) state.visualStartIndex = event.sourceIndex();
                     state.displayIndex = event.sourceIndex();
                     state.transformIndexes.clear();
+                    if (event.kind() == Kind.BLANK_DISPLAY) state.synchronizationIndex = -1;
                 }
-                case TRANSFORM -> {
-                    if (state.displayIndex >= 0) state.transformIndexes.add(event.sourceIndex());
-                }
-                case SYNCHRONIZATION -> {
-                    if (state.displayIndex >= 0) state.synchronizationIndex = event.sourceIndex();
-                }
-                case REMOVE, CLEAR_DISPLAY -> { }
+                case TRANSFORM -> state.transformIndexes.add(event.sourceIndex());
+                case SYNCHRONIZATION -> state.synchronizationIndex = event.sourceIndex();
+                case REMOVE -> { }
             }
         }
         Map<String, State> snapshots = new LinkedHashMap<>();
-        for (var entry : states.entrySet()) if (entry.getValue().displayIndex >= 0) snapshots.put(entry.getKey(), entry.getValue().snapshot());
+        for (var entry : states.entrySet()) if (entry.getValue().displayIndex >= 0 || !entry.getValue().transformIndexes.isEmpty() || entry.getValue().synchronizationIndex >= 0) snapshots.put(entry.getKey(), entry.getValue().snapshot());
         return snapshots;
     }
 }

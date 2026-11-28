@@ -129,6 +129,24 @@ public final class ChartTiming {
             return event.beat + (seconds - cumulativeSeconds[index]) * event.bpm / 60.0;
         }
 
+        /** Convert a beat-domain antiderivative to source seconds, split at tempo changes. */
+        java.util.function.DoubleUnaryOperator timeIntegral(java.util.function.DoubleUnaryOperator area, double origin) {
+            double[] atStart = new double[starts.length];
+            double[] accumulated = new double[starts.length];
+            double[] secondsPerBeat = new double[starts.length];
+            for (int i = 0; i < starts.length; i++) {
+                atStart[i] = area.applyAsDouble(starts[i]);
+                secondsPerBeat[i] = 60.0 / timing.get(i).bpm;
+                if (i > 0) accumulated[i] = accumulated[i - 1] + (atStart[i] - atStart[i - 1]) * secondsPerBeat[i - 1];
+            }
+            java.util.function.DoubleUnaryOperator integral = beat -> {
+                int i = Math.max(0, upperBound(starts, beat) - 1);
+                return accumulated[i] + (area.applyAsDouble(beat) - atStart[i]) * secondsPerBeat[i];
+            };
+            double zero = integral.applyAsDouble(origin);
+            return beat -> integral.applyAsDouble(beat) - zero;
+        }
+
         private static int upperBound(double[] values, double value) {
             int low = 0;
             int high = values.length;

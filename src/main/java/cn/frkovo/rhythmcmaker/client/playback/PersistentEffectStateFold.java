@@ -5,6 +5,14 @@ import java.util.EnumMap;
 import java.util.List;
 
 public final class PersistentEffectStateFold {
+    public enum SeekDisposition {
+        FOLD_ONLY,
+        SKIP_HISTORY,
+        APPLY_REMAINING,
+        LATEST_STATE,
+        NORMAL
+    }
+
     private enum Kind {
         TIME, WEATHER, ARENA, GLOW_COLOR, JUDGE_FRAME_COLOR, HIDE_NOTES;
 
@@ -25,6 +33,28 @@ public final class PersistentEffectStateFold {
 
     public static boolean isArenaType(String effectType) {
         return Kind.from(effectType) == Kind.ARENA;
+    }
+
+    public static boolean isPotionStateType(String effectType) {
+        return "EFFECT".equals(effectType) || "CLEAR_EFFECT".equals(effectType);
+    }
+
+    public static boolean isTextStateType(String effectType) {
+        return "TEXT_DISPLAY".equals(effectType)
+                || "TEXT_DISPLAY_EFFECT".equals(effectType)
+                || "TEXT_DISPLAY_SYNC_TRACK".equals(effectType)
+                || "TEXT_DISPLAY_DESYNC_TRACK".equals(effectType)
+                || "TEXT_DISPLAY_REMOVE".equals(effectType)
+                || "HOLOGRAM".equals(effectType)
+                || "REMOVE_HOLOGRAM".equals(effectType);
+    }
+
+    public static SeekDisposition seekDisposition(String effectType) {
+        if (isPotionStateType(effectType) || isTextStateType(effectType)) return SeekDisposition.FOLD_ONLY;
+        if ("MESSAGE".equals(effectType) || "FIREWORK".equals(effectType)) return SeekDisposition.SKIP_HISTORY;
+        if ("TITLE".equals(effectType)) return SeekDisposition.APPLY_REMAINING;
+        if (Kind.from(effectType) != null) return SeekDisposition.LATEST_STATE;
+        return SeekDisposition.NORMAL;
     }
 
     public static List<Integer> latestEventIndexes(List<String> effectTypes, List<Double> effectTimes, double targetSongTime) {

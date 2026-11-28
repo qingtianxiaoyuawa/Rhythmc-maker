@@ -182,8 +182,9 @@ public final class EffectEditorImGuiView {
         divisionsField.set(chart == null ? 1 : chart.divisionsPerBeat);
         this.layoutModel = new EffectTrackLayoutModel(chart == null ? null : chart.effectEditorLayout);
         if (chart != null && chart.effects != null) {
+            java.util.Set<String> seenEffects = new java.util.LinkedHashSet<>();
             for (JsonObject effect : chart.effects) {
-                if (effect != null) workingEffects.add(effect.deepCopy());
+                if (effect != null && seenEffects.add(effect.toString())) workingEffects.add(effect.deepCopy());
             }
         }
         for (int index = 0; index < workingEffects.size(); index++) {
@@ -344,7 +345,8 @@ public final class EffectEditorImGuiView {
         if (!validateParameters()) throw new IllegalStateException(status);
         applyPendingEdits();
         chart.effects = new ArrayList<>();
-        for (JsonObject effect : workingEffects) chart.effects.add(effect.deepCopy());
+        java.util.Set<String> seenEffects = new java.util.LinkedHashSet<>();
+        for (JsonObject effect : workingEffects) if (effect != null && seenEffects.add(effect.toString())) chart.effects.add(effect.deepCopy());
         chart.effectEditorLayout = layoutModel.snapshot();
         chart.effectEditorLayout.keyframes = new ArrayList<>();
         for (EffectEditorLayout.KeyframePosition position : keyframePositions) {

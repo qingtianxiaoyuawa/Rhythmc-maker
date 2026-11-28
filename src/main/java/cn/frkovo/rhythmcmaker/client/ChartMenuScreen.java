@@ -10,6 +10,7 @@ import imgui.flag.ImGuiDataType;
 import imgui.flag.ImGuiWindowFlags;
 import imgui.type.ImDouble;
 import imgui.type.ImInt;
+import imgui.type.ImString;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
@@ -30,6 +31,23 @@ public final class ChartMenuScreen extends Screen {
     private ChartManifest chartSnapshot;
     private boolean hasFractional;
     private boolean canUndo;
+    private boolean infoSaveInFlight;
+    private boolean infoSaveQueued;
+    private final ImString infoInitialTime = new ImString(64);
+    private final ImString infoInitialWeather = new ImString(64);
+    private final ImString infoInitialGlow = new ImString(64);
+    private final ImString infoComments = new ImString();
+    private boolean infoCommentsChanged;
+    private final ImString infoTitle = new ImString(256);
+    private final ImString infoArtist = new ImString(256);
+    private final ImString infoCharter = new ImString(256);
+    private final ImString infoAlias = new ImString(256);
+    private final ImString infoDescription = new ImString(1024);
+    private final ImString infoCover = new ImString(256);
+    private final ImString infoVersion = new ImString(64);
+    private final ImString infoDifficulty = new ImString(32);
+    private final ImDouble infoLevel = new ImDouble();
+    private final ImInt infoOffset = new ImInt();
     private double maximumNoteY;
     private double maximumAbsoluteX;
     public ChartMenuScreen() { super(Text.literal("谱面菜单")); }
@@ -49,6 +67,13 @@ public final class ChartMenuScreen extends Screen {
             lanes.set(layout.laneCount());
             height.set(layout.trackHeight());
             teleportBeat.set(Math.max(1, Math.min(Math.max(1, chart.beatCount), chart.selectedStartBeat)));
+            infoInitialTime.set(java.util.Objects.toString(chart.initialTime, ""));
+            infoInitialWeather.set(java.util.Objects.toString(chart.initialWeather, ""));
+            infoInitialGlow.set(java.util.Objects.toString(chart.initialGlowColor, ""));
+            infoComments.set(chart.comments == null ? "" : String.join("\n", chart.comments));
+            infoTitle.set(chart.title == null ? "" : chart.title); infoArtist.set(chart.artist == null ? "" : chart.artist);
+            infoCharter.set(chart.charter == null ? "" : chart.charter); infoAlias.set(chart.alias == null ? "" : chart.alias); infoDescription.set(chart.description == null ? "" : chart.description); infoCover.set(chart.coverItemId == null ? "" : chart.coverItemId); infoVersion.set(chart.version == null ? "" : chart.version);
+            infoDifficulty.set(chart.difficulty == null ? "" : chart.difficulty); infoLevel.set(chart.level); infoOffset.set((int) Math.max(Integer.MIN_VALUE, Math.min(Integer.MAX_VALUE, chart.offsetMillis)));
         }
         hasFractional = chart != null && chart.notes != null && chart.notes.stream().anyMatch(note -> note != null
                 && !note.visualOnly && Math.abs(note.z - Math.rint(note.z)) > 1.0e-6);
@@ -165,7 +190,52 @@ public final class ChartMenuScreen extends Screen {
         }
         ImGui.endDisabled();
     }
-    private void infoPage(ChartManifest chart) { ImGui.text("谱面信息"); ImGui.separator(); ImGui.textWrapped("谱面信息页面预留，后续接入新的谱面信息菜单。"); }
+    private void infoPage(ChartManifest chart) {
+        ImGui.text("谱面信息"); ImGui.separator();
+        if (chart == null) { ImGui.text("当前未加载谱面"); return; }
+        boolean changed = false;
+        ImGui.text("歌曲名称"); ImGui.setNextItemWidth(-1); changed |= ImGui.inputText("##chart-info-title", infoTitle);
+        ImGui.text("曲师"); ImGui.setNextItemWidth(-1); changed |= ImGui.inputText("##chart-info-artist", infoArtist);
+        ImGui.text("别名"); ImGui.setNextItemWidth(-1); changed |= ImGui.inputText("##chart-info-alias", infoAlias);
+        ImGui.text("描述"); ImGui.setNextItemWidth(-1); changed |= ImGui.inputText("##chart-info-description", infoDescription);
+        ImGui.text("谱师"); ImGui.setNextItemWidth(-1); changed |= ImGui.inputText("##chart-info-charter", infoCharter);
+        ImGui.text("版本"); ImGui.setNextItemWidth(-1); changed |= ImGui.inputText("##chart-info-version", infoVersion);
+        ImGui.text("曲绘物品 ID"); ImGui.setNextItemWidth(-1); changed |= ImGui.inputText("##chart-info-cover", infoCover);
+        ImGui.text("难度"); ImGui.setNextItemWidth(-1); changed |= ImGui.inputText("##chart-info-difficulty", infoDifficulty);
+        ImGui.text("定数"); ImGui.setNextItemWidth(-1); changed |= ImGui.inputDouble("##chart-info-level", infoLevel);
+        ImGui.text("BPM"); ImGui.beginDisabled(); ImGui.setNextItemWidth(-1); ImGui.inputDouble("##chart-info-bpm", new ImDouble(chart.bpm)); ImGui.endDisabled();
+        ImGui.text("延迟（毫秒）"); ImGui.setNextItemWidth(-1); changed |= ImGui.inputInt("##chart-info-offset", infoOffset);
+        ImGui.separator();
+        ImGui.text("开场状态");
+        ImGui.text("时间（留空表示不设置）");
+        ImGui.setNextItemWidth(-1); changed |= ImGui.inputText("##chart-info-initial-time", infoInitialTime);
+        ImGui.text("天气（留空表示不设置）");
+        ImGui.setNextItemWidth(-1); changed |= ImGui.inputText("##chart-info-initial-weather", infoInitialWeather);
+        ImGui.text("发光颜色（留空表示不设置）");
+        ImGui.setNextItemWidth(-1); changed |= ImGui.inputText("##chart-info-initial-glow", infoInitialGlow);
+        ImGui.text("注释（每行一条）");
+        if (ImGui.inputTextMultiline("##chart-info-comments", infoComments, -1, 100,
+                imgui.flag.ImGuiInputTextFlags.CallbackResize)) {
+            infoCommentsChanged = true;
+            changed = true;
+        }
+        if (changed) infoSaveQueued = true;
+        if (infoSaveQueued && !infoSaveInFlight) {
+            chart.title = infoTitle.get().trim(); chart.artist = infoArtist.get().trim(); chart.alias = infoAlias.get().trim(); chart.description = infoDescription.get().trim(); chart.charter = infoCharter.get().trim(); chart.version = infoVersion.get().trim(); chart.coverItemId = infoCover.get().trim();
+            chart.difficulty = infoDifficulty.get().trim(); chart.level = Math.max(0.0, Math.min(15.0, infoLevel.get())); chart.offsetMillis = infoOffset.get();
+            chart.initialTime = infoInitialTime.get().trim();
+            chart.initialWeather = infoInitialWeather.get().trim();
+            chart.initialGlowColor = infoInitialGlow.get().trim();
+            if (infoCommentsChanged) {
+                String comments = infoComments.get();
+                chart.comments = comments.isEmpty() ? new java.util.ArrayList<>()
+                        : new java.util.ArrayList<>(java.util.Arrays.asList(comments.split("\\R", -1)));
+                infoCommentsChanged = false;
+            }
+            infoSaveInFlight = true; infoSaveQueued = false;
+            ClientChartAccess.updateAsync(chart).whenComplete((ignored, failure) -> MinecraftClient.getInstance().execute(() -> { infoSaveInFlight = false; if (failure != null) { infoSaveQueued = true; ClientChartAccess.status("谱面信息保存失败"); } else ClientChartAccess.status("谱面信息已自动保存"); }));
+        }
+    }
     private static int laneOptionIndex(int value) { return switch (value) { case 1 -> 0; case 3 -> 1; case 5 -> 2; case 7 -> 3; default -> 4; }; }
     @Override public void removed() { ImGuiRuntime.saveWindowSettings(); }
     @Override public boolean shouldPause() { return false; } @Override public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {} @Override public boolean keyPressed(net.minecraft.client.input.KeyInput input) { if (input.isEscape()) { MinecraftClient.getInstance().setScreen(null); return true; } return true; }

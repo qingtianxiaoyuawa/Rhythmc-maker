@@ -19,7 +19,7 @@ final class ImportSceneScreen extends RhythmcScreen {
     protected void build(FlowLayout root) {
         root.surface(Surface.VANILLA_TRANSLUCENT);
         FlowLayout page = layout(UIContainers.verticalFlow(Sizing.fixed(pageWidth()), Sizing.content()), 10, 8, 0xEE0E1620, 0xFF5B7596);
-        page.child(menuHeader("上传场景", "导入 .schem 场景并绑定到当前谱面", pageWidth() - 24));
+        page.child(menuHeader("上传场景", "导入 .rma 场景包并绑定到当前谱面", pageWidth() - 24));
         page.child(UIComponents.button(Text.literal(sceneLabel(0)), button -> MinecraftClient.getInstance().setScreen(new ImportChartScreen(draft, 0))).horizontalSizing(Sizing.fill()));
         for (int index = 1; index < draft.scenes.size(); index++) {
             int scene = index;

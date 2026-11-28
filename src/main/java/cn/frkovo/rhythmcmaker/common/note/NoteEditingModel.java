@@ -35,6 +35,8 @@ public final class NoteEditingModel {
         }
         note.x = x;
         if (note.type != 2) note.y = NoteEditRules.editorAbsoluteY(relativeY, note.type);
+        note.sourceX = x;
+        note.sourceY = relativeY;
         if (Math.abs(note.beat - beat) > 1.0e-10) {
             note.beat = beat;
             note.time = ChartTiming.beatToSeconds(chart, beat);
@@ -67,6 +69,7 @@ public final class NoteEditingModel {
         double relativeY = NoteEditRules.editorRelativeY(note.y, note.type);
         note.type = type;
         note.y = NoteEditRules.editorAbsoluteY(type == 2 ? 0.0 : relativeY, type);
+        note.sourceY = type == 2 ? 0.0 : relativeY;
         return true;
     }
 

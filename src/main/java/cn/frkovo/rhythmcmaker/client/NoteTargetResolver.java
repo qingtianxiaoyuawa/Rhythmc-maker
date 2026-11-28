@@ -1,12 +1,12 @@
 package cn.frkovo.rhythmcmaker.client;
 
 import cn.frkovo.rhythmcmaker.chart.ChartManifest;
-import cn.frkovo.rhythmcmaker.chart.NoteEditRules;
-import cn.frkovo.rhythmcmaker.chart.HoldGroupRules;
+import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
+import org.joml.Vector3f;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.decoration.DisplayEntity;
-import net.minecraft.entity.EntityType;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.EntityHitResult;
 import net.minecraft.util.hit.HitResult;
@@ -14,94 +14,93 @@ import net.minecraft.util.math.Vec3d;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.BlockPos;
 
-import java.util.List;
+import java.util.Collection;
 
 final class NoteTargetResolver {
     private static final String NOTE_TAG_PREFIX = "rhythmc_note:";
 
+    private static final Box MODEL_BOUNDS = new Box(0, 0, 0, 1, 1, 1);
+
     private NoteTargetResolver() {
     }
 
-    static NoteTarget resolve(MinecraftClient client, ChartManifest chart) {
-        ChartManifest resolvedChart = ClientChartAccess.refreshActiveChartNow();
-        if (client.player == null || resolvedChart == null || resolvedChart.notes == null) return null;
-        ChartManifest activeChart = resolvedChart;
+    static Reference resolve(MinecraftClient client, ChartManifest chart) {
+        if (client.player == null || chart == null) return null;
+        String chartId = chart.id;
         HitResult target = client.crosshairTarget;
-        if (target instanceof EntityHitResult entityHit) {
-            ChartManifest.Note note = resolveTaggedEntity(entityHit.getEntity(), activeChart);
-            if (note != null) return new NoteTarget(activeChart, note, entityHit.getEntity(), target);
+        if (target instanceof EntityHitResult entityHit && !(entityHit.getEntity() instanceof DisplayEntity)) {
+            String noteId = resolveNoteId(entityHit.getEntity(), chartId);
+            if (noteId != null) return new Reference(chartId, noteId, 0, 0, 0, entityHit.getEntity(), target);
         }
-        NoteTarget displayTarget = resolveDisplayTarget(client, activeChart, target);
+        Reference displayTarget = resolveDisplayTarget(client, chart, target);
         if (displayTarget != null) return displayTarget;
         if (target instanceof BlockHitResult blockHit) {
             BlockPos hitPosition = blockHit.getBlockPos();
-            ChartManifest.Note note = activeChart.notes.stream()
-                    .filter(candidate -> candidate != null
-                            && HoldGroupRules.isEndpoint(activeChart, candidate)
-                            && !cn.frkovo.rhythmcmaker.chart.NoteEditRules.usesDisplayEntity(candidate))
-                    .filter(candidate -> BlockPos.ofFloored(candidate.x, candidate.y, candidate.z).equals(hitPosition))
-                    .findFirst().orElse(null);
-            return note == null ? null : new NoteTarget(activeChart, note, null, target);
+            return new Reference(chartId, null, hitPosition.getX(), hitPosition.getY(), hitPosition.getZ(), null, target);
         }
         return null;
     }
 
-    private static NoteTarget resolveDisplayTarget(MinecraftClient client, ChartManifest chart, HitResult target) {
+    private static Reference resolveDisplayTarget(MinecraftClient client, ChartManifest chart, HitResult target) {
         if (client.world == null || client.player == null) return null;
+        float tickProgress = client.getRenderTickCounter().getTickProgress(false);
         Vec3d origin = client.gameRenderer.getCamera().getCameraPos();
-        Vec3d direction = client.player.getRotationVec(1.0f);
-        double maximumDistance = client.player.getBlockInteractionRange();
-        RayCandidate nearest = null;
-        for (DisplayEntity display : client.world.getEntitiesByClass(DisplayEntity.class,
-                new Box(origin, origin).expand(maximumDistance + 6.0),
-                entity -> hasNoteBinding(entity, chart.id))) {
-            ChartManifest.Note note = resolveTaggedEntity(display, chart);
-            if (note == null) continue;
-            RayCandidate candidate = rayCandidate(note, display, origin, direction, maximumDistance);
-            if (isCloser(candidate, nearest)) nearest = candidate;
+        Vec3d direction = client.player.getRotationVec(tickProgress);
+        double reach = client.player.getBlockInteractionRange();
+        var displays = client.world.getEntitiesByClass(DisplayEntity.BlockDisplayEntity.class,
+                new Box(origin, origin).expand(reach + 6.0), entity -> hasNoteBinding(entity, chart.id));
+        double nearest = target instanceof BlockHitResult blockHit && target.getType() == HitResult.Type.BLOCK
+                ? Math.min(reach, origin.distanceTo(blockHit.getPos())) : reach;
+        Vec3d end = origin.add(direction.multiply(nearest));
+        Reference result = null;
+        for (var display : displays) {
+            String noteId = resolveNoteId(display, chart.id);
+            var state = display.getRenderState();
+            if (noteId == null || state == null) continue;
+            var transform = state.transformation().interpolate(display.getLerpProgress(tickProgress));
+            // Editor note displays are fixed, so use the same entity rotation as their renderer.
+            Matrix4f model = new Matrix4f().rotationYXZ((float) Math.toRadians(-display.getLerpedYaw(tickProgress)),
+                    (float) Math.toRadians(display.getLerpedPitch(tickProgress)), 0).mul(transform.getMatrix());
+            double distance = modelHitDistance(display.getLerpedPos(tickProgress), model, origin, end);
+            if (distance <= nearest && (result == null || distance < nearest)) {
+                nearest = distance;
+                result = new Reference(chart.id, noteId, 0, 0, 0, display, target);
+            }
         }
-        return nearest == null ? null : new NoteTarget(chart, nearest.note(), nearest.entity(), target);
+        return result;
     }
 
-    private static RayCandidate rayCandidate(ChartManifest.Note note, DisplayEntity entity, Vec3d origin, Vec3d direction,
-                                             double maximumDistance) {
-        Box modelBounds = cn.frkovo.rhythmcmaker.common.note.NoteGeometry.transformedBounds(
-                note.x + 0.5, note.y + 0.5, note.z + 0.5,
-                cn.frkovo.rhythmcmaker.common.note.NoteGeometry.editorTransform(note).getMatrix());
-        Vec3d hit = modelBounds
-                .raycast(origin, origin.add(direction.multiply(maximumDistance))).orElse(null);
-        if (hit == null) return null;
-        double alongRay = hit.subtract(origin).dotProduct(direction);
-        if (alongRay < 0.0 || alongRay > maximumDistance) return null;
-        double distanceSquared = hit.squaredDistanceTo(origin.add(direction.multiply(alongRay)));
-        return new RayCandidate(note, entity, distanceSquared, alongRay);
+    static double modelHitDistance(Vec3d anchor, Matrix4fc model, Vec3d origin, Vec3d end) {
+        // Test in model space: a rotated thin note does not fill its world-space bounding box.
+        Matrix4f inverse = model.invertAffine(new Matrix4f());
+        Vector3f from = inverse.transformPosition(origin.subtract(anchor).toVector3f());
+        Vector3f to = inverse.transformPosition(end.subtract(anchor).toVector3f());
+        if (!from.isFinite() || !to.isFinite()) return Double.POSITIVE_INFINITY;
+        Vec3d localOrigin = new Vec3d(from.x, from.y, from.z);
+        Vec3d localEnd = new Vec3d(to.x, to.y, to.z);
+        if (MODEL_BOUNDS.contains(localOrigin)) return 0;
+        var hit = MODEL_BOUNDS.raycast(localOrigin, localEnd);
+        // An affine transform preserves the ray parameter even under nonuniform scale.
+        return hit.isEmpty() ? Double.POSITIVE_INFINITY : origin.distanceTo(end)
+                * (localOrigin.distanceTo(hit.get()) / localOrigin.distanceTo(localEnd));
     }
 
-    private static boolean isCloser(RayCandidate candidate, RayCandidate current) {
-        if (candidate == null) return false;
-        if (current == null) return true;
-        if (Math.abs(candidate.distanceSquared() - current.distanceSquared()) > 1.0e-6) {
-            return candidate.distanceSquared() < current.distanceSquared();
-        }
-        return candidate.alongRay() < current.alongRay();
+    record Reference(String chartId, String noteId, int x, int y, int z, Entity entity, HitResult hitResult) {}
+
+    static String resolveNoteId(Entity entity, String chartId) {
+        return resolveNoteId(entity.getCommandTags(), entity.getCustomName() == null ? null : entity.getCustomName().getString(), chartId);
     }
 
-    private record RayCandidate(ChartManifest.Note note, Entity entity, double distanceSquared, double alongRay) {}
-
-    private static ChartManifest.Note resolveTaggedEntity(Entity entity, ChartManifest chart) {
-        String noteId = entity.getCommandTags().stream()
-                .filter(tag -> tag.startsWith(NOTE_TAG_PREFIX + chart.id + ":"))
-                .map(tag -> tag.substring((NOTE_TAG_PREFIX + chart.id + ":").length()))
+    static String resolveNoteId(Collection<String> commandTags, String customName, String chartId) {
+        String noteId = commandTags.stream()
+                .filter(tag -> tag.startsWith(NOTE_TAG_PREFIX + chartId + ":"))
+                .map(tag -> tag.substring((NOTE_TAG_PREFIX + chartId + ":").length()))
                 .findFirst().orElse(null);
-        if (noteId == null && entity.getCustomName() != null) {
-            String reference = entity.getCustomName().getString();
-            String prefix = "rhythmc_note_ref:" + chart.id + ":";
-            if (reference.startsWith(prefix)) noteId = reference.substring(prefix.length());
+        if (noteId == null && customName != null) {
+            String prefix = "rhythmc_note_ref:" + chartId + ":";
+            if (customName.startsWith(prefix)) noteId = customName.substring(prefix.length());
         }
-        if (noteId == null || noteId.isBlank()) return null;
-        String resolvedNoteId = noteId;
-        return chart.notes.stream().filter(note -> note != null && resolvedNoteId.equals(note.id)
-                && HoldGroupRules.isEndpoint(chart, note)).findFirst().orElse(null);
+        return noteId == null || noteId.isBlank() ? null : noteId;
     }
 
     private static boolean hasNoteBinding(Entity entity, String chartId) {

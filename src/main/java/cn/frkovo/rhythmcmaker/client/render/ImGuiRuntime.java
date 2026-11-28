@@ -25,6 +25,7 @@ public final class ImGuiRuntime {
     private static final ImGuiImplGl3 RENDERER = new ImGuiImplGl3();
     private static boolean initialized;
     private static boolean frameOpen;
+    private static boolean drawDataPending;
 
     private ImGuiRuntime() {
     }
@@ -119,12 +120,21 @@ public final class ImGuiRuntime {
         if (!frameOpen) return;
         ImGui.render();
         frameOpen = false;
+        drawDataPending = true;
     }
 
     /** Submits the prepared draw data after Minecraft's deferred GUI pass. */
     public static synchronized void renderPendingDrawData() {
-        if (!initialized || frameOpen) return;
-        renderWithIsolatedTextureSampler(ImGui.getDrawData());
+        if (!initialized || frameOpen || !drawDataPending) return;
+        try {
+            renderWithIsolatedTextureSampler(ImGui.getDrawData());
+        } finally {
+            drawDataPending = false;
+        }
+    }
+
+    public static synchronized void discardPendingDrawData() {
+        drawDataPending = false;
     }
 
     public static synchronized void markRenderCallback() {
@@ -143,6 +153,7 @@ public final class ImGuiRuntime {
         ImGui.destroyContext();
         EditorFontAtlas.getInstance().release();
         initialized = false;
+        drawDataPending = false;
     }
 
     public static synchronized boolean isInitialized() {

@@ -2,6 +2,7 @@ package cn.frkovo.rhythmcmaker.client.render;
 
 import cn.frkovo.rhythmcmaker.common.effect.parameter.EffectParameterControl;
 import cn.frkovo.rhythmcmaker.common.effect.parameter.EffectParameterField;
+import cn.frkovo.rhythmcmaker.common.effect.WeatherOptions;
 import java.util.List;
 
 public final class EffectParameterLabels {
@@ -21,7 +22,7 @@ public final class EffectParameterLabels {
             case "STAR" -> "星形";
             case "BURST" -> "爆裂状";
             case "CREEPER" -> "苦力怕形";
-            case "CLEAR" -> "晴天";
+            case "CLEAR", "RAIN", "THUNDER", "SNOW" -> WeatherOptions.parse(value).label();
             case "DOWNFALL" -> "雨雪天气";
             case "TEXT" -> "修改文本";
             case "SHADOW" -> "文字阴影";

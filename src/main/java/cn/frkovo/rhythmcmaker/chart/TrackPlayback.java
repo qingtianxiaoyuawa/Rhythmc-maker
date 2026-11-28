@@ -11,12 +11,22 @@ public final class TrackPlayback {
     private TrackPlayback() {}
 
     public static Prepared prepare(ChartManifest.Track track, List<ChartManifest.SpeedEvent> legacySpeedEvents) {
-        return new Prepared(track, legacySpeedEvents);
+        return new Prepared(track, legacySpeedEvents, null);
     }
 
     public record Pose(double distance, double x, double y, double z,
                        double rotationX, double rotationY, double rotationZ,
-                       double scaleX, double scaleY, double scaleZ) {}
+                       double scaleX, double scaleY, double scaleZ) {
+        public org.joml.Quaternionf rotation() {
+            return new org.joml.Quaternionf().rotationXYZ((float) Math.toRadians(rotationX),
+                    (float) Math.toRadians(rotationY), (float) Math.toRadians(rotationZ));
+        }
+        public org.joml.Vector3f noteOffset(double localX, double localY, double localZ, double travel) {
+            var offset = rotation().transform(new org.joml.Vector3f((float) (localX * scaleX),
+                    (float) (localY * scaleY), (float) (travel + localZ * scaleZ)));
+            return offset.add((float) x, (float) y, (float) z);
+        }
+    }
 
     public static final class PoseBuffer {
         private double x;
@@ -53,32 +63,40 @@ public final class TrackPlayback {
 
     public static final class Prepared {
         private final List<ChartManifest.NumEvent> speed;
-        private final List<ChartManifest.NumEvent> xTransform;
-        private final List<ChartManifest.NumEvent> yTransform;
-        private final List<ChartManifest.NumEvent> zTransform;
-        private final List<ChartManifest.NumEvent> xRotate;
-        private final List<ChartManifest.NumEvent> yRotate;
-        private final List<ChartManifest.NumEvent> zRotate;
-        private final List<ChartManifest.NumEvent> xScale;
-        private final List<ChartManifest.NumEvent> yScale;
-        private final List<ChartManifest.NumEvent> zScale;
+        private final MotionCurve xTransform;
+        private final MotionCurve yTransform;
+        private final MotionCurve zTransform;
+        private final MotionCurve xRotate;
+        private final MotionCurve yRotate;
+        private final MotionCurve zRotate;
+        private final MotionCurve xScale;
+        private final MotionCurve yScale;
+        private final MotionCurve zScale;
         private final double[] speedPrefix;
+        private final double[] latestEnd;
+        private final java.util.function.DoubleUnaryOperator distance;
 
-        private Prepared(ChartManifest.Track track, List<ChartManifest.SpeedEvent> legacySpeedEvents) {
+        Prepared(ChartManifest.Track track, List<ChartManifest.SpeedEvent> legacySpeedEvents, ChartTiming.Prepared timing) {
             speed = events(track == null ? null : track.speedEvents, legacySpeedEvents);
-            xTransform = events(track == null ? null : track.xTransformEvents, null);
-            yTransform = events(track == null ? null : track.yTransformEvents, null);
-            zTransform = events(track == null ? null : track.zTransformEvents, null);
-            xRotate = events(track == null ? null : track.xRotateEvents, null);
-            yRotate = events(track == null ? null : track.yRotateEvents, null);
-            zRotate = events(track == null ? null : track.zRotateEvents, null);
-            xScale = events(track == null ? null : track.xScaleEvents, null);
-            yScale = events(track == null ? null : track.yScaleEvents, null);
-            zScale = events(track == null ? null : track.zScaleEvents, null);
+            xTransform = new MotionCurve(track == null ? null : track.xTransformEvents);
+            yTransform = new MotionCurve(track == null ? null : track.yTransformEvents);
+            zTransform = new MotionCurve(track == null ? null : track.zTransformEvents);
+            xRotate = new MotionCurve(track == null ? null : track.xRotateEvents);
+            yRotate = new MotionCurve(track == null ? null : track.yRotateEvents);
+            zRotate = new MotionCurve(track == null ? null : track.zRotateEvents);
+            xScale = new MotionCurve(track == null ? null : track.xScaleEvents);
+            yScale = new MotionCurve(track == null ? null : track.yScaleEvents);
+            zScale = new MotionCurve(track == null ? null : track.zScaleEvents);
             speedPrefix = buildSpeedPrefix(speed);
+            latestEnd = ends(speed);
+            distance = timing == null || speed.isEmpty() ? this::beatArea : timing.timeIntegral(this::beatArea, speed.getFirst().startBeat);
         }
 
         public double distanceAt(double beat) {
+            return distance.applyAsDouble(beat);
+        }
+
+        private double beatArea(double beat) {
             if (speed.isEmpty()) return 0.0;
             int index = upperBound(speed, beat) - 1;
             if (index < 0) {
@@ -86,20 +104,28 @@ public final class TrackPlayback {
                 return first.startValue * (beat - first.startBeat);
             }
             ChartManifest.NumEvent event = speed.get(index);
-            return speedPrefix[index] + eventDistance(event, beat);
+            double area = speedPrefix[index] + eventDistance(event, beat);
+            // Overlapping speed curves add, but their unplayed tails do not.
+            for (int i = index - 1; i >= 0 && latestEnd[i] > beat; i--) {
+                var previous = speed.get(i);
+                if (previous.endBeat > beat) area -= eventDistance(previous, previous.endBeat) - eventDistance(previous, beat);
+            }
+            return area;
         }
 
         public Pose poseAt(double beat) {
             return new Pose(distanceAt(beat),
-                    valueAt(xTransform, beat, 0.0), valueAt(yTransform, beat, 0.0), valueAt(zTransform, beat, 0.0),
-                    valueAt(xRotate, beat, 0.0), valueAt(yRotate, beat, 0.0), valueAt(zRotate, beat, 0.0),
-                    valueAt(xScale, beat, 1.0), valueAt(yScale, beat, 1.0), valueAt(zScale, beat, 1.0));
+                    xTransform.at(beat, 0.0), yTransform.at(beat, 0.0), zTransform.at(beat, 0.0),
+                    xRotate.at(beat, 0.0), yRotate.at(beat, 0.0), zRotate.at(beat, 0.0),
+                    xScale.at(beat, 1.0), yScale.at(beat, 1.0), zScale.at(beat, 1.0));
         }
 
+        double scaleZAt(double beat) { return zScale.at(beat, 1.0); }
+
         public void fillPoseAt(double beat, PoseBuffer target) {
-            target.set(valueAt(xTransform, beat, 0.0), valueAt(yTransform, beat, 0.0), valueAt(zTransform, beat, 0.0),
-                    valueAt(xRotate, beat, 0.0), valueAt(yRotate, beat, 0.0), valueAt(zRotate, beat, 0.0),
-                    valueAt(xScale, beat, 1.0), valueAt(yScale, beat, 1.0), valueAt(zScale, beat, 1.0));
+            target.set(xTransform.at(beat, 0.0), yTransform.at(beat, 0.0), zTransform.at(beat, 0.0),
+                    xRotate.at(beat, 0.0), yRotate.at(beat, 0.0), zRotate.at(beat, 0.0),
+                    xScale.at(beat, 1.0), yScale.at(beat, 1.0), zScale.at(beat, 1.0));
         }
     }
 
@@ -121,12 +147,35 @@ public final class TrackPlayback {
                 && Double.isFinite(event.startValue) && Double.isFinite(event.endValue);
     }
 
-    private static double valueAt(List<ChartManifest.NumEvent> events, double beat, double fallback) {
-        int index = upperBound(events, beat) - 1;
-        if (index < 0) return fallback;
-        ChartManifest.NumEvent event = events.get(index);
-        if (event.endBeat <= event.startBeat || beat >= event.endBeat) return event.endValue;
-        return interpolate(event, (beat - event.startBeat) / (event.endBeat - event.startBeat));
+    private static final class MotionCurve {
+        private final List<ChartManifest.NumEvent> keys;
+        private final double[] maxEnd;
+
+        MotionCurve(List<ChartManifest.NumEvent> source) {
+            keys = events(source, null);
+            maxEnd = ends(keys);
+        }
+
+        double at(double beat, double fallback) {
+            int last = upperBound(keys, beat) - 1;
+            if (last < 0) return fallback;
+            // Charter evaluates the first still-active transform, or the last completed one.
+            int first = 0;
+            while (first < last) {
+                int mid = (first + last) >>> 1;
+                if (maxEnd[mid] > beat) last = mid; else first = mid + 1;
+            }
+            var key = keys.get(first);
+            if (beat >= key.endBeat) return key.endValue;
+            return interpolate(key, (beat - key.startBeat) / (key.endBeat - key.startBeat));
+        }
+    }
+
+    private static double[] ends(List<ChartManifest.NumEvent> keys) {
+        double[] result = new double[keys.size()];
+        double latest = Double.NEGATIVE_INFINITY;
+        for (int i = 0; i < result.length; i++) result[i] = latest = Math.max(latest, keys.get(i).endBeat);
+        return result;
     }
 
     private static int upperBound(List<ChartManifest.NumEvent> events, double beat) {
@@ -199,7 +248,7 @@ public final class TrackPlayback {
             case 29 -> bounce(value);
             case 30 -> value < 0.5 ? (1 - bounce(1 - 2 * value)) / 2 : (1 + bounce(2 * value - 1)) / 2;
             case 31 -> 0;
-            case 32 -> 1;
+            case 32 -> value <= 0 ? 0 : 1;
             case 33 -> value < 0.5 ? 0 : 1;
             default -> value;
         };
@@ -219,26 +268,23 @@ public final class TrackPlayback {
         if (id == 32) return value;
         if (id == 33) return Math.max(0.0, value - 0.5);
         double[] table = EASING_INTEGRALS[id];
-        double position = value * (INTEGRAL_STEPS - 1);
+        double position = value * INTEGRAL_STEPS;
         int lower = (int) position;
-        int upper = Math.min(lower + 1, INTEGRAL_STEPS - 1);
+        int upper = Math.min(lower + 1, INTEGRAL_STEPS);
         double fraction = position - lower;
         return table[lower] * (1.0 - fraction) + table[upper] * fraction;
     }
 
     private static double[][] buildEasingIntegrals() {
-        double[][] result = new double[34][INTEGRAL_STEPS];
+        double[][] result = new double[34][INTEGRAL_STEPS + 1];
         for (int easing = 0; easing < result.length; easing++) {
             double total = 0.0;
             double previous = ease(0.0, easing);
-            for (int index = 1; index < INTEGRAL_STEPS; index++) {
-                double current = ease(index / (double) (INTEGRAL_STEPS - 1), easing);
-                total += (previous + current) * 0.5 / (INTEGRAL_STEPS - 1);
+            for (int index = 1; index <= INTEGRAL_STEPS; index++) {
+                double current = ease(index / (double) INTEGRAL_STEPS, easing);
+                total += (previous + current) * 0.5 / INTEGRAL_STEPS;
                 result[easing][index] = total;
                 previous = current;
-            }
-            if (total > 1.0e-12) {
-                for (int index = 0; index < INTEGRAL_STEPS; index++) result[easing][index] /= total;
             }
         }
         return result;

@@ -1,5 +1,7 @@
 FFmpeg minimal cross-build (audio probe only) for Rhythmc maker
 
+Playback note: ffplay is no longer bundled; audio playback uses the in-process Java Sound engine.
+
 Version:  6.1.1 (official FFmpeg source)
 Build:    cross-compiled for Windows x64 (mingw-w64), audio-only feature set
 License:  LGPL v2.1-or-later (built without --enable-gpl)

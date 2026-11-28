@@ -53,15 +53,14 @@ final class ChartDetailScreen extends RhythmcScreen {
     private void startCharting() {
         try {
             if (!syncChart()) return;
-            ClientChartAccess.update(chart);
-            ClientChartAccess.setActiveChart(chart);
             MinecraftClient client = MinecraftClient.getInstance();
-            if (client.player == null) {
-                ClientChartAccess.status("当前没有可用玩家");
-                return;
-            }
-            client.player.networkHandler.sendChatCommand("rhythmc_enter " + chart.id);
-        } catch (IOException | NumberFormatException exception) {
+            ClientChartAccess.updateAsync(chart).whenComplete((ignored, failure) -> client.execute(() -> {
+                if (failure != null) { ClientChartAccess.status("进入制谱器失败：" + failure.getMessage()); return; }
+                ClientChartAccess.setActiveChart(chart);
+                if (client.player == null) ClientChartAccess.status("当前没有可用玩家");
+                else client.player.networkHandler.sendChatCommand("rhythmc_enter " + chart.id);
+            }));
+        } catch (NumberFormatException exception) {
             ClientChartAccess.status("进入制谱器失败，请查看 latest.log");
         }
     }
@@ -114,14 +113,10 @@ final class ChartDetailScreen extends RhythmcScreen {
                 client.setScreen(this);
                 return;
             }
-            try {
-                ClientChartAccess.delete(chart);
-                ClientChartAccess.status("谱面已删除");
-                client.setScreen(new ChartListScreen());
-            } catch (IOException exception) {
-                ClientChartAccess.status("删除谱面失败：" + exception.getMessage());
-                client.setScreen(this);
-            }
+            ClientChartAccess.deleteAsync(chart).whenComplete((ignored, failure) -> client.execute(() -> {
+                if (failure == null) { ClientChartAccess.status("谱面已删除"); client.setScreen(new ChartListScreen()); }
+                else { ClientChartAccess.status("删除谱面失败：" + failure.getMessage()); client.setScreen(this); }
+            }));
         }, Text.literal("你真的要删除吗？"), Text.literal("此操作不可恢复"), Text.literal("确认"), Text.literal("取消")));
     }
 
@@ -129,25 +124,23 @@ final class ChartDetailScreen extends RhythmcScreen {
         if (!syncChart()) return;
         MinecraftClient.getInstance().setScreen(new ItemPickerScreen(this, stack -> {
             chart.coverItemId = Registries.ITEM.getId(stack.getItem()).toString();
-            try {
-                ClientChartAccess.update(chart);
-            ClientChartAccess.setActiveChart(chart);
-                ClientChartAccess.status("曲绘已保存");
-            } catch (IOException exception) {
-                ClientChartAccess.status("保存曲绘失败：" + exception.getMessage());
-            }
-            MinecraftClient.getInstance().setScreen(new ChartDetailScreen(chart));
+            MinecraftClient client = MinecraftClient.getInstance();
+            ClientChartAccess.updateAsync(chart).whenComplete((ignored, failure) -> client.execute(() -> {
+                if (failure == null) { ClientChartAccess.setActiveChart(chart); ClientChartAccess.status("曲绘已保存"); client.setScreen(new ChartDetailScreen(chart)); }
+                else ClientChartAccess.status("保存曲绘失败：" + failure.getMessage());
+            }));
         }));
     }
 
     private void save() {
         try {
             if (!syncChart()) return;
-            ClientChartAccess.update(chart);
-            ClientChartAccess.setActiveChart(chart);
-            ClientChartAccess.status("谱面信息已保存");
-            MinecraftClient.getInstance().setScreen(new ChartDetailScreen(chart));
-        } catch (IOException | NumberFormatException exception) {
+            MinecraftClient client = MinecraftClient.getInstance();
+            ClientChartAccess.updateAsync(chart).whenComplete((ignored, failure) -> client.execute(() -> {
+                if (failure == null) { ClientChartAccess.setActiveChart(chart); ClientChartAccess.status("谱面信息已保存"); client.setScreen(new ChartDetailScreen(chart)); }
+                else ClientChartAccess.status("保存失败：" + failure.getMessage());
+            }));
+        } catch (NumberFormatException exception) {
             ClientChartAccess.status("保存失败：" + exception.getMessage());
         }
     }

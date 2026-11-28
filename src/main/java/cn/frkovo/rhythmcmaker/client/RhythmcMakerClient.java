@@ -4,9 +4,10 @@ import cn.frkovo.rhythmcmaker.RhythmcMaker;
 import cn.frkovo.rhythmcmaker.chart.ChartManifest;
 import cn.frkovo.rhythmcmaker.chart.ChartTiming;
 import cn.frkovo.rhythmcmaker.chart.PlaybackCoordinates;
-import cn.frkovo.rhythmcmaker.chart.TrackPlayback;
 import cn.frkovo.rhythmcmaker.client.camera.EffectEditorCameraPreferences;
 import cn.frkovo.rhythmcmaker.client.camera.EffectEditorCameraState;
+import cn.frkovo.rhythmcmaker.client.playback.InternalAudioEngine;
+import cn.frkovo.rhythmcmaker.client.playback.AudioPlaybackTiming;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
@@ -36,8 +37,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 
 public final class RhythmcMakerClient implements ClientModInitializer {
     private static KeyBinding settingsKey;
@@ -45,33 +44,28 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     private static boolean controlSpeedHandled;
     private static int selectedPlaybackBeat = 1;
     private static String selectedPlaybackChartId;
-    private static volatile Process audioProcess;
-    private static long audioStartedAtNanos;
-    private static long audioSessionCreatedAtNanos;
-    private static volatile double audioProgressSeconds = Double.NaN;
-    private static volatile long audioProgressUpdatedAtNanos;
-    private static long lastFormalSyncNanos;
-    private static long formalProgressMissingSinceNanos;
+    private static final InternalAudioEngine audioEngine = new InternalAudioEngine();
+
+    private static volatile AudioPlaybackTiming audioTiming = AudioPlaybackTiming.at(0L, 0.0, 1.0);
+    private static long lastAudioSyncNanos;
     private static ChartTiming.Prepared playbackTimingProfile;
-    private static TrackPlayback.Prepared playbackTrackProfile;
-    private static double playbackTrackSpeed = 1.0;
     private static boolean playbackStopRequested;
-    private static double audioDurationSeconds;
     private static double playbackStartSeconds;
     private static boolean audioAttempted;
-    private static Path audioErrorLog;
-    private static CompletableFuture<Path> audioPlayerFuture;
-    private static boolean audioPreparingNoticeShown;
-    private static boolean audioRetryNoticeShown;
     private static int playbackAudioDelayTicks;
     private static int playbackToggleCooldownTicks;
     private static int playbackStartBeatIndex = 1;
     private static double playbackStartBeat;
     private static boolean playbackAudioRequested;
+    private static boolean playbackSessionActive;
+    private static boolean playbackPaused;
     private static String pendingPlaybackCommand;
+    private static String preloadedAudioChartId;
+    private static long audioLoadRequest;
     private static String playbackMode = "formal";
     private static boolean effectEditorPreviewPrepared;
     private static boolean effectEditorPlaybackRequested;
+    private static boolean effectEditorPlaybackPaused;
     private static boolean effectEditorCameraLocked;
     private static double effectEditorPlayheadBeat;
     private static boolean pendingEffectEditorSeek;
@@ -82,6 +76,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     private static final double EFFECT_EDITOR_CAMERA_MIN_HEIGHT = 72.0;
     private static final double EFFECT_EDITOR_CAMERA_MAX_HEIGHT = 90.0;
     private static final double EFFECT_EDITOR_CAMERA_DRAG_SCALE = 0.08;
+    private static final long AUDIO_SYNC_INTERVAL_NANOS = 250_000_000L;
     private static Perspective effectEditorPreviousPerspective;
     private static SidebarSnapshot sidebarSnapshot;
     private static long sidebarSnapshotNanos;
@@ -111,18 +106,13 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     }
 
     @Override public void onInitializeClient() {
+        Runtime.getRuntime().addShutdownHook(new Thread(audioEngine::close, "rhythmc-maker-audio-shutdown"));
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> cn.frkovo.rhythmcmaker.client.render.ImGuiRuntime.dispose());
         WorldRenderEvents.AFTER_ENTITIES.register(RhythmcMakerClient::renderScrollPlaybackBox);
+        WorldRenderEvents.AFTER_ENTITIES.register(SceneEditorGuides::render);
         var category = KeyBinding.Category.create(net.minecraft.util.Identifier.of("rhythmc_maker", "main"));
         settingsKey = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.rhythmc_maker.settings", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_H, category));
         selectPlaybackStartKey = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.rhythmc_maker.select_playback_start", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_LEFT_ALT, category));
-        audioPlayerFuture = CompletableFuture.supplyAsync(() -> {
-            try {
-                return extractAudioPlayer();
-            } catch (IOException exception) {
-                throw new CompletionException(exception);
-            }
-        });
         HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, Identifier.of(RhythmcMaker.MOD_ID, "editor_sidebar"),
                 (drawContext, tickCounter) -> renderEditorSidebar(drawContext));
         HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, Identifier.of(RhythmcMaker.MOD_ID, "operation_progress"),
@@ -137,7 +127,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             Item item = stack.getItem();
             if (ClientSceneAccess.operationBusy() && isRhythmcMenuItem(item)) return ActionResult.SUCCESS;
             MinecraftClient client = MinecraftClient.getInstance();
-            if (item == RhythmcMaker.START_CHART_ITEM) client.setScreen(new ChartListScreen());
+            if (item == RhythmcMaker.START_CHART_ITEM) client.setScreen(new StartChartWorkspaceScreen());
             else if (item == RhythmcMaker.AWA_ITEM) client.setScreen(new PlaceholderScreen("awa~", "awa-menu"));
             else if (item == RhythmcMaker.SETTINGS_ITEM) client.setScreen(new SettingsScreen());
             else if (item == RhythmcMaker.CHART_MENU_ITEM) client.setScreen(new ChartMenuScreen());
@@ -147,6 +137,39 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             else if (item == RhythmcMaker.SCENE_EDITOR_ITEM) client.setScreen(new SceneEditScreen());
             else if (item == RhythmcMaker.EFFECT_TRACK_ITEM) client.setScreen(new EffectTrackScreen());
             else if (item == RhythmcMaker.SAVE_SCENE_ITEM) sendCommand(client, "rhythmc_scene_save");
+            else if (item == RhythmcMaker.PLAYBACK_PAUSE_ITEM) {
+                if (!playbackSessionActive) return ActionResult.SUCCESS;
+                playbackPaused = !playbackPaused;
+                if (playbackPaused) {
+                    audioEngine.pause();
+                    playbackAudioRequested = false;
+                } else {
+                    audioEngine.resume();
+                    playbackAudioRequested = true;
+                    audioTiming = AudioPlaybackTiming.at(0L, audioEngine.seconds(), playbackPitchRate());
+                    lastAudioSyncNanos = 0L;
+                }
+                sidebarRefreshRequested = true;
+                sendCommand(client, "rhythmc_playback_pause_toggle");
+                sendCommand(client, "rhythmc_set_playback_time " + String.format(Locale.ROOT, "%.9f", audioEngine.seconds()));
+                return ActionResult.SUCCESS;
+            }
+            else if (item == RhythmcMaker.PLAYBACK_FORWARD_ITEM || item == RhythmcMaker.PLAYBACK_REWIND_ITEM) {
+                if (!playbackSessionActive) return ActionResult.SUCCESS;
+                double delta = item == RhythmcMaker.PLAYBACK_FORWARD_ITEM ? 1.0 : -1.0;
+                ChartManifest chart = ClientChartAccess.resolveActiveChart();
+                if (chart != null && playbackTimingProfile != null) {
+                    double beat = PlaybackCoordinates.beatAtSongTime(chart, playbackTimingProfile, audioEngine.seconds());
+                    double targetBeat = Math.max(0.0, Math.min(Math.max(0.0, chart.totalBeats), beat + delta));
+                    double targetSeconds = PlaybackCoordinates.songTimeAtBeat(chart, playbackTimingProfile, targetBeat);
+                    audioEngine.seek(targetSeconds, !playbackPaused, playbackPitchRate());
+                    audioTiming = AudioPlaybackTiming.at(0L, targetSeconds, playbackPitchRate());
+                    lastAudioSyncNanos = 0L;
+                    sendCommand(client, "rhythmc_set_playback_time " + String.format(Locale.ROOT, "%.9f", targetSeconds));
+                    sidebarRefreshRequested = true;
+                }
+                return ActionResult.SUCCESS;
+            }
             else if (item == RhythmcMaker.PLAY_ITEM) {
                 if (client.player != null && client.player.getInventory().getStack(0).isOf(RhythmcMaker.SAVE_SCENE_ITEM)) {
                     client.player.sendMessage(Text.literal("场景搭建期间不能播放谱面"), true);
@@ -154,7 +177,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                 }
                 if (isShiftPressed(client)) {
                     syncPlaybackPreference();
-                    client.setScreen(new SettingsScreen());
+                    client.setScreen(new PlaybackMenuScreen());
                     return ActionResult.SUCCESS;
                 }
                 if (playbackToggleCooldownTicks > 0) return ActionResult.SUCCESS;
@@ -179,13 +202,17 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             return ActionResult.FAIL;
         });
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            ScenePreviewCapture.tick(client);
+            if ((effectEditorPreviewPrepared || playbackAudioRequested) && !isEditorDimension(client)) {
+                stopEffectEditorPreview();
+            }
             processEffectEditorSeek(client);
             if (effectEditorPreviewPrepared) applyEffectEditorPerspective();
             if (client.player != null && client.world != null && client.world.getTime() % 5L == 0L
                     && ClientChartAccess.refreshActiveChartIfChanged()) {
                 sidebarRefreshRequested = true;
                 syncSelectedPlaybackBeat(ClientChartAccess.activeChart());
-                if (playbackAudioRequested || audioProcess != null) finishPlayback(client, true);
+                if (playbackAudioRequested || audioEngine.isPlaying()) finishPlayback(client, true);
             }
             if (client.player != null && RhythmcMaker.consumeTrackSnapUndoInvalidation(client.player.getUuid())) PlaceholderScreen.invalidateTrackSnapState();
             String operationNotice = ClientSceneAccess.consumeOperationNotice();
@@ -200,61 +227,41 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             while (settingsKey.wasPressed()) if (!ClientSceneAccess.operationBusy()) client.setScreen(new SettingsScreen());
             boolean inPlaybackArea = client.player != null && isEditorDimension(client) && Math.abs(client.player.getX() - 200.5) < 2.0 && Math.abs(client.player.getY() - 66.0) < 2.0 && Math.abs(client.player.getZ() - 0.0) < 2.0;
             boolean inChartDimension = client.player != null && isEditorDimension(client);
+            if (inChartDimension) preloadActiveChartAudio();
+            else preloadedAudioChartId = null;
             if (playbackToggleCooldownTicks > 0) playbackToggleCooldownTicks--;
             if (inChartDimension && playbackAudioDelayTicks > 0) playbackAudioDelayTicks--;
-            if (playbackAudioRequested && playbackAudioDelayTicks <= 0 && audioProcess == null && !audioAttempted) {
+            if (playbackAudioRequested && playbackAudioDelayTicks <= 0 && !audioAttempted) {
                 if (effectEditorPreviewPrepared) startAudioAtBeat(playbackStartBeat);
                 else startAudio(playbackStartBeatIndex);
             }
-            if (playbackAudioRequested && pendingPlaybackCommand != null && audioProcess != null && audioProcess.isAlive() && audioStartedAtNanos > 0) {
-                sendCommand(client, pendingPlaybackCommand);
+            Throwable audioOutputFailure = audioEngine.outputFailure();
+            if (playbackAudioRequested && audioOutputFailure != null) {
+                ClientChartAccess.status("音频播放失败：" + safeAudioFailure(audioOutputFailure));
+                finishPlayback(client, true);
+            }
+            if (playbackAudioRequested && pendingPlaybackCommand != null
+                    && (audioEngine.isPlaying() || audioEngine.isSettled())) {
+                long now = System.nanoTime();
+                double audibleSeconds = audioEngine.seconds();
+                audioTiming = AudioPlaybackTiming.at(now, audibleSeconds, audioTiming.rate());
+                lastAudioSyncNanos = now - AUDIO_SYNC_INTERVAL_NANOS;
+                if ("rhythmc_effect_preview_resume".equals(pendingPlaybackCommand)) {
+                    sendCommand(client, String.format(Locale.ROOT, "%s %.9f %.9f", pendingPlaybackCommand, audibleSeconds, audioTiming.rate()));
+                } else if (pendingPlaybackCommand.startsWith("rhythmc_play_beat_sync ")) {
+                    sendCommand(client, pendingPlaybackCommand + " " + String.format(Locale.ROOT, "%.9f", audibleSeconds));
+                } else {
+                    sendCommand(client, pendingPlaybackCommand);
+                }
                 pendingPlaybackCommand = null;
             }
-            if (playbackAudioRequested && audioAttempted && audioProcess == null && pendingPlaybackCommand == null) {
-                retryAudioPlayback(client);
-            }
-            if (audioSessionCreatedAtNanos > 0L
-                    && System.nanoTime() - audioSessionCreatedAtNanos >= 1_200_000_000_000L) {
-                ClientChartAccess.statusWarning("Audio output session exceeded 20 minutes");
-                finishPlayback(client, true);
-                return;
-            }
-            if (playbackAudioRequested && !effectEditorPreviewPrepared) {
+            if (playbackAudioRequested && audioEngine.isAtEnd()) finishPlayback(client, true);
+            if (playbackAudioRequested && audioTiming.started() && audioEngine.isSettled()) {
                 long now = System.nanoTime();
-                if (audioProcess != null && audioProcess.isAlive() && audioStartedAtNanos > 0) {
-                    double elapsed = Math.max(0.0, (now - audioStartedAtNanos) / 1_000_000_000.0);
-                    audioProgressSeconds = audioDurationSeconds > 0.0
-                            ? Math.min(elapsed, audioDurationSeconds)
-                            : elapsed;
-                    audioProgressUpdatedAtNanos = now;
+                if (now - lastAudioSyncNanos >= AUDIO_SYNC_INTERVAL_NANOS) {
+                    sendCommand(client, "rhythmc_sync_formal_playback " + String.format(Locale.ROOT, "%.6f", currentPlaybackSongTime()));
+                    lastAudioSyncNanos = now;
                 }
-                boolean progressFresh = Double.isFinite(audioProgressSeconds)
-                        && audioProgressUpdatedAtNanos > 0
-                        && now - audioProgressUpdatedAtNanos < 1_000_000_000L;
-                if (!progressFresh) {
-                    if (formalProgressMissingSinceNanos == 0L) formalProgressMissingSinceNanos = now;
-                    if (now - formalProgressMissingSinceNanos >= 10_000_000_000L) {
-                        ClientChartAccess.statusWarning("正式播放音频进度丢失，已结束播放");
-                        finishPlayback(client, true);
-                    }
-                } else {
-                    formalProgressMissingSinceNanos = 0L;
-                }
-            }
-            if (audioProcess != null && !audioProcess.isAlive()) {
-                double elapsed = audioStartedAtNanos <= 0 ? 0.0 : (System.nanoTime() - audioStartedAtNanos) / 1_000_000_000.0;
-                if (audioDurationSeconds > 0.0 && elapsed + 0.5 < audioDurationSeconds) retryAudioPlayback(client);
-                else finishPlayback(client, true);
-            } else if (audioProcess != null && audioDurationSeconds > 0.0
-                    && (System.nanoTime() - audioStartedAtNanos) / 1_000_000_000.0 >= audioDurationSeconds + 0.5) {
-                finishPlayback(client, true);
-            }
-            if (playbackAudioRequested && !effectEditorPreviewPrepared && System.nanoTime() - lastFormalSyncNanos >= 250_000_000L
-                    && audioStartedAtNanos > 0L) {
-                double songSeconds = playbackStartSeconds
-                        + Math.max(0.0, (System.nanoTime() - audioStartedAtNanos) / 1_000_000_000.0) * playbackPitchRate();
-                sendCommand(client, "rhythmc_sync_formal_playback " + String.format(Locale.ROOT, "%.6f", songSeconds));
-                lastFormalSyncNanos = System.nanoTime();
             }
             if (client.player == null || client.getWindow() == null) return;
             boolean control = GLFW.glfwGetKey(client.getWindow().getHandle(), GLFW.GLFW_KEY_LEFT_CONTROL) == GLFW.GLFW_PRESS || GLFW.glfwGetKey(client.getWindow().getHandle(), GLFW.GLFW_KEY_RIGHT_CONTROL) == GLFW.GLFW_PRESS;
@@ -280,16 +287,16 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     private static void beginPlayback(MinecraftClient client) {
         if (client.player == null) return;
         playbackToggleCooldownTicks = 6;
-        boolean stopping = playbackAudioRequested || audioProcess != null;
+        boolean stopping = playbackSessionActive || playbackAudioRequested || audioEngine.isPlaying();
         if (stopping) {
             finishPlayback(client, true);
             return;
         }
         playbackAudioRequested = true;
+        playbackSessionActive = true;
+        playbackPaused = false;
         playbackStopRequested = false;
         audioAttempted = false;
-        audioPreparingNoticeShown = false;
-        audioRetryNoticeShown = false;
         playbackAudioDelayTicks = 2;
         var activeChart = ClientChartAccess.resolveActiveChart();
         syncSelectedPlaybackBeat(activeChart);
@@ -298,16 +305,10 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         playbackStartBeatIndex = startBeat;
         playbackStartBeat = activeChart == null ? 0.0 : PlaybackCoordinates.beatAtIndex(startBeat);
         playbackStartSeconds = activeChart == null ? 0.0 : PlaybackCoordinates.songTimeAtBeat(activeChart, ChartTiming.prepare(activeChart), playbackStartBeat);
-        audioStartedAtNanos = 0;
-        audioSessionCreatedAtNanos = 0L;
+        audioTiming = AudioPlaybackTiming.at(0L, playbackStartSeconds, playbackPitchRate());
         playbackTimingProfile = null;
-        playbackTrackProfile = null;
-        pendingPlaybackCommand = "rhythmc_play_beat " + startBeat + " " + playbackMode;
+        pendingPlaybackCommand = String.format(Locale.ROOT, "rhythmc_play_beat_sync %d %s %.9f", startBeat, playbackMode, playbackPitchRate());
         startAudio(startBeat);
-        if (audioProcess != null && audioProcess.isAlive()) {
-            sendCommand(client, pendingPlaybackCommand);
-            pendingPlaybackCommand = null;
-        }
     }
 
     static void prepareEffectEditorPreview() {
@@ -321,11 +322,12 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         } catch (java.io.IOException exception) {
             throw new java.io.UncheckedIOException("无法读取特效编辑器摄像头位置", exception);
         }
-        if (playbackAudioRequested || audioProcess != null) finishPlayback(client, true);
+        if (playbackAudioRequested || audioEngine.isPlaying()) finishPlayback(client, true);
         syncPlaybackPreference();
         playbackMode = "scroll";
         effectEditorPreviewPrepared = true;
         effectEditorPlaybackRequested = false;
+        effectEditorPlaybackPaused = false;
         effectEditorCameraLocked = true;
         effectEditorCameraX = cameraState.horizontalOffset();
         effectEditorCameraHeight = cameraState.height();
@@ -337,7 +339,6 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         playbackStartBeat = effectEditorPlayheadBeat;
         playbackTimingProfile = ChartTiming.prepare(chart);
         playbackStartSeconds = PlaybackCoordinates.songTimeAtBeat(chart, playbackTimingProfile, playbackStartBeat);
-        playbackTrackProfile = PlaybackCoordinates.prepareDefaultTrack(chart);
         sendCommand(client, "rhythmc_effect_preview_prepare");
         sendCommand(client, "rhythmc_effect_preview_seek " + String.format(Locale.ROOT, "%.6f", effectEditorPlayheadBeat));
         pendingEffectEditorSeek = false;
@@ -357,6 +358,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         if (client.player == null || chart == null || chart.bpm <= 0
                 || effectEditorPlaybackRequested && playbackAudioRequested) return;
         if (!effectEditorPreviewPrepared) prepareEffectEditorPreview();
+        flushEffectEditorPreviewSeek();
         startEffectEditorPlayback(effectEditorPlayheadBeat);
     }
 
@@ -389,13 +391,22 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     static void pauseEffectEditorPlayback() {
         if (!effectEditorPlaybackRequested || !playbackAudioRequested) return;
         MinecraftClient client = MinecraftClient.getInstance();
-        stopEffectEditorPlaybackAudio();
-        sendCommand(client, "rhythmc_effect_preview_seek " + String.format(Locale.ROOT, "%.6f", effectEditorPlayheadBeat));
+        flushEffectEditorPreviewSeek();
+        audioEngine.pause();
+        playbackStartSeconds = audioEngine.seconds();
+        ChartManifest chart = ClientChartAccess.resolveActiveChart();
+        if (chart != null) effectEditorPlayheadBeat = PlaybackCoordinates.beatAtSongTime(chart, playbackTimingProfile, playbackStartSeconds);
+        effectEditorPlaybackPaused = true;
+        playbackAudioRequested = false;
+        effectEditorPlaybackRequested = false;
+        pendingPlaybackCommand = null;
+        sendCommand(client, "rhythmc_effect_preview_seek " + String.format(Locale.ROOT, "%.9f", effectEditorPlayheadBeat));
     }
 
     private static void stopEffectEditorPlaybackAudio() {
         effectEditorPlayheadBeat = effectEditorCurrentBeat();
         stopAudio();
+        effectEditorPlaybackPaused = false;
         playbackAudioRequested = false;
         effectEditorPlaybackRequested = false;
         pendingPlaybackCommand = null;
@@ -420,26 +431,19 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         if (chart == null) return;
         playbackTimingProfile = ChartTiming.prepare(chart);
         playbackStartSeconds = PlaybackCoordinates.songTimeAtBeat(chart, playbackTimingProfile, playbackStartBeat);
+        sendCommand(client, "rhythmc_effect_preview_seek " + String.format(Locale.ROOT, "%.9f", effectEditorPlayheadBeat));
         if (!effectEditorPlaybackRequested || !playbackAudioRequested) {
-            sendCommand(client, "rhythmc_effect_preview_seek " + String.format(Locale.ROOT, "%.6f", effectEditorPlayheadBeat));
+            if (effectEditorPlaybackPaused) audioEngine.seek(playbackStartSeconds, false, playbackPitchRate());
             return;
         }
-        // Seek the server-side preview session before restarting local audio so the
-        // virtual camera, judgment line, and audio clock move to the same Beat together.
-        sendCommand(client, "rhythmc_effect_preview_seek " + String.format(Locale.ROOT, "%.6f", effectEditorPlayheadBeat));
-        stopAudio();
+        audioTiming = AudioPlaybackTiming.at(0L, playbackStartSeconds, playbackPitchRate());
         playbackAudioRequested = true;
-        audioAttempted = false;
-        audioPreparingNoticeShown = false;
-        audioRetryNoticeShown = false;
+        effectEditorPlaybackRequested = true;
+        audioEngine.seek(playbackStartSeconds, true, playbackPitchRate());
+        audioAttempted = true;
         playbackAudioDelayTicks = 0;
-        pendingPlaybackCommand = null;
+        pendingPlaybackCommand = "rhythmc_effect_preview_resume";
         effectEditorCameraLocked = true;
-        startAudioAtBeat(effectEditorPlayheadBeat);
-        if (audioProcess != null && audioProcess.isAlive() && pendingPlaybackCommand != null) {
-            sendCommand(client, pendingPlaybackCommand);
-            pendingPlaybackCommand = null;
-        }
     }
 
     private static void startEffectEditorPlayback(double beat) {
@@ -450,21 +454,25 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         playbackStartBeat = effectEditorPlayheadBeat;
         playbackTimingProfile = ChartTiming.prepare(chart);
         playbackStartSeconds = PlaybackCoordinates.songTimeAtBeat(chart, playbackTimingProfile, playbackStartBeat);
+        if (effectEditorPlaybackPaused) {
+            playbackStartSeconds = audioEngine.seconds();
+            audioEngine.seek(playbackStartSeconds, true, playbackPitchRate());
+            audioTiming = AudioPlaybackTiming.at(0L, playbackStartSeconds, playbackPitchRate());
+            playbackAudioRequested = true;
+            effectEditorPlaybackRequested = true;
+            effectEditorPlaybackPaused = false;
+            pendingPlaybackCommand = "rhythmc_effect_preview_resume";
+            return;
+        }
+        effectEditorPlaybackPaused = false;
         playbackAudioRequested = true;
         effectEditorPlaybackRequested = true;
         effectEditorCameraLocked = true;
         playbackStopRequested = false;
         audioAttempted = false;
-        audioPreparingNoticeShown = false;
-        audioRetryNoticeShown = false;
         playbackAudioDelayTicks = 0;
         pendingPlaybackCommand = null;
-        sendCommand(client, "rhythmc_stop_playback");
         startAudioAtBeat(effectEditorPlayheadBeat);
-        if (audioProcess != null && audioProcess.isAlive() && pendingPlaybackCommand != null) {
-            sendCommand(client, pendingPlaybackCommand);
-            pendingPlaybackCommand = null;
-        }
     }
 
     static void stopEffectEditorPreview() {
@@ -479,14 +487,16 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                 ClientChartAccess.status("摄像头位置保存失败，请检查日志");
             }
         }
-        boolean active = effectEditorPreviewPrepared || effectEditorPlaybackRequested || playbackAudioRequested || audioProcess != null;
+        boolean active = effectEditorPreviewPrepared || effectEditorPlaybackRequested || playbackAudioRequested || audioEngine.isPlaying();
         effectEditorPreviewPrepared = false;
         effectEditorPlaybackRequested = false;
+        effectEditorPlaybackPaused = false;
         effectEditorCameraLocked = false;
         effectEditorFov = -1.0f;
         restoreEffectEditorPerspective();
         pendingPlaybackCommand = null;
-        if (playbackAudioRequested || audioProcess != null) stopAudio();
+        if (active) stopAudio();
+        pendingEffectEditorSeek = false;
         playbackAudioRequested = false;
         if (active) sendCommand(client, previewActive ? "rhythmc_effect_preview_close" : "rhythmc_stop_playback");
     }
@@ -540,16 +550,13 @@ public final class RhythmcMakerClient implements ClientModInitializer {
 
     public static double effectEditorCurrentBeat() {
         ChartManifest chart = ClientChartAccess.resolveActiveChart();
-        if (chart == null || playbackTimingProfile == null || !effectEditorPlaybackRequested || audioStartedAtNanos <= 0) return effectEditorPlayheadBeat;
-        double beat = PlaybackCoordinates.beatAtSongTime(chart, playbackTimingProfile, effectEditorCurrentSongTime());
+        if (chart == null || playbackTimingProfile == null || !effectEditorPlaybackRequested || !audioTiming.started()) return effectEditorPlayheadBeat;
+        double beat = PlaybackCoordinates.beatAtSongTime(chart, playbackTimingProfile, currentPlaybackSongTime());
         return Math.max(0.0, Math.min(Math.max(0.0, chart.totalBeats), beat));
     }
 
-    private static double effectEditorCurrentSongTime() {
-        if (audioStartedAtNanos <= 0) return playbackStartSeconds;
-        double elapsed = Math.max(0.0, (System.nanoTime() - audioStartedAtNanos) / 1_000_000_000.0)
-                * playbackPitchRate();
-        return playbackStartSeconds + elapsed;
+    private static double currentPlaybackSongTime() {
+        return audioTiming.started() ? audioEngine.seconds() : playbackStartSeconds;
     }
 
     private static double playbackPitchRate() {
@@ -557,7 +564,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     }
 
     public static boolean isEffectEditorPlaybackActive() {
-        return effectEditorPlaybackRequested && playbackAudioRequested && audioProcess != null && audioProcess.isAlive();
+        return effectEditorPlaybackRequested && playbackAudioRequested && audioEngine.isPlaying();
     }
 
     public static boolean isEffectEditorPlaybackRequested() {
@@ -578,14 +585,6 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         long handle = client.getWindow().getHandle();
         return GLFW.glfwGetKey(handle, GLFW.GLFW_KEY_LEFT_SHIFT) == GLFW.GLFW_PRESS
             || GLFW.glfwGetKey(handle, GLFW.GLFW_KEY_RIGHT_SHIFT) == GLFW.GLFW_PRESS;
-    }
-
-    private static String pitchFilter(double pitchPercent) {
-        if (Math.abs(pitchPercent - 100.0) < 0.000000001) return "";
-        int baseSampleRate = 48_000;
-        int shiftedSampleRate = (int) Math.round(baseSampleRate * pitchPercent / 100.0);
-        return "aresample=" + baseSampleRate + ",asetrate=" + shiftedSampleRate
-                + ",aresample=" + baseSampleRate;
     }
 
     static void setFlightSpeed(int multiplier) {
@@ -639,7 +638,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             return;
         }
         ChartManifest chart = ClientChartAccess.resolveActiveChart();
-        boolean playing = playbackAudioRequested || audioProcess != null;
+        boolean playing = playbackSessionActive || playbackAudioRequested || audioEngine.isPlaying();
         String mode = playing && isEditorDimension(client) && chart != null && chart.bpm > 0 ? "playback"
                 : !playing && isEditorDimension(client) && chart != null && chart.bpm > 0 ? "editor"
                 : !playing && isHubDimension(client) ? "hub" : "hidden";
@@ -647,7 +646,9 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             clearSidebarSnapshot();
             return;
         }
-        double intervalSeconds = sidebarRefreshIntervalSeconds();
+        double configuredIntervalSeconds = sidebarRefreshIntervalSeconds();
+        double intervalSeconds = "playback".equals(mode) || "editor".equals(mode)
+                ? 0.05 : configuredIntervalSeconds;
         String context = sidebarContext(client, chart, mode);
         long now = System.nanoTime();
         boolean contextChanged = !context.equals(sidebarSnapshotContext);
@@ -668,12 +669,9 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         }
     }
     private static SidebarSnapshot playbackSidebar(ChartManifest chart) {
-        double startSeconds = playbackStartSeconds;
-        long clockStart = audioStartedAtNanos;
-        double elapsed = clockStart <= 0 ? 0.0 : Math.max(0.0, (System.nanoTime() - clockStart) / 1_000_000_000.0) * playbackPitchRate();
         double totalSeconds = chart.durationSeconds > 0.0 ? chart.durationSeconds : ChartTiming.beatToSeconds(chart, chart.totalBeats);
         if (!Double.isFinite(totalSeconds) || totalSeconds <= 0.0) totalSeconds = Math.max(1.0, chart.beatCount * 60.0 / chart.bpm);
-        double currentSeconds = Math.max(0.0, Math.min(totalSeconds, startSeconds + elapsed));
+        double currentSeconds = Math.max(0.0, Math.min(totalSeconds, currentPlaybackSongTime()));
         int divisions = Math.max(1, Math.min(32, chart.divisionsPerBeat > 0 ? chart.divisionsPerBeat : chart.beatsPerMeasure));
         ChartTiming.Prepared timing = playbackTimingProfile;
         if (timing == null) timing = ChartTiming.prepare(chart);
@@ -681,7 +679,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         int totalBeatCount = Math.max(1, chart.beatCount);
         int currentBeat = Math.max(1, Math.min(totalBeatCount, (int) Math.floor(songBeats) + 1));
         int currentDivision = Math.max(1, Math.min(divisions, (int) Math.floor((songBeats - Math.floor(songBeats)) * divisions) + 1));
-        return new SidebarSnapshot("播放", new String[] {
+        return new SidebarSnapshot(playbackPaused ? "暂停" : "播放", new String[] {
             "歌曲时间 " + formatHudTime(currentSeconds) + "/" + formatHudTime(totalSeconds),
             "beat数 " + currentBeat + "/" + totalBeatCount,
             "节拍数 " + currentDivision + "/" + divisions
@@ -695,7 +693,8 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         int currentBeat = Math.max(1, Math.min(totalBeatCount, (int) Math.floor(progress) + 1));
         double totalSeconds = chart.durationSeconds > 0.0 ? chart.durationSeconds : ChartTiming.beatToSeconds(chart, chart.totalBeats);
         if (!Double.isFinite(totalSeconds) || totalSeconds <= 0.0) totalSeconds = totalBeatCount * 60.0 / chart.bpm;
-        double currentSeconds = Math.max(0.0, Math.min(totalSeconds, ChartTiming.beatToSeconds(chart, progress)));
+        double currentSeconds = Math.max(0.0, Math.min(totalSeconds,
+                PlaybackCoordinates.songTimeAtBeat(chart, ChartTiming.prepare(chart), progress)));
         return new SidebarSnapshot("制谱器", new String[] {
             "歌曲时间 " + formatHudTime(currentSeconds) + "/" + formatHudTime(totalSeconds),
             "beat数 " + currentBeat + "/" + totalBeatCount,
@@ -775,113 +774,88 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             || dimension.equals(RhythmcMaker.CHARTER_DIMENSION.getValue());
     }
 
+    private static void preloadActiveChartAudio() {
+        try {
+            ChartManifest chart = ClientChartAccess.resolveActiveChart();
+            if (chart == null || chart.id == null || chart.id.equals(preloadedAudioChartId)) return;
+            Path audio = ClientChartAccess.activeAudioPath();
+            if (!Files.isRegularFile(audio)) return;
+            preloadedAudioChartId = chart.id;
+            audioEngine.open(audio, 0.0, playbackPitchRate(), ClientChartAccess.config().musicVolumeMultiplier, false);
+        } catch (IOException | RuntimeException ignored) {
+            // Playback reports the actionable error if the chart audio is missing or unreadable.
+        }
+    }
+
     private static void startAudio(int startBeat) {
         startAudioAtBeat(PlaybackCoordinates.beatAtIndex(startBeat));
     }
 
     private static void startAudioAtBeat(double startBeat) {
-        var chart = ClientChartAccess.resolveActiveChart();
+        if (audioAttempted) return;
+        ChartManifest chart = ClientChartAccess.resolveActiveChart();
         if (chart == null || chart.audioFile == null || chart.audioFile.isBlank() || chart.bpm <= 0) {
             audioAttempted = true;
             ClientChartAccess.status("音频播放失败：当前谱面或音频未加载");
-            return;
-        }
-        if (audioPlayerFuture == null || !audioPlayerFuture.isDone()) {
-            if (!audioPreparingNoticeShown) {
-                ClientChartAccess.status("正在准备音频播放器...");
-                audioPreparingNoticeShown = true;
-            }
+            finishPlayback(MinecraftClient.getInstance(), true);
             return;
         }
         try {
             Path audio = ClientChartAccess.activeAudioPath();
             if (!Files.isRegularFile(audio)) throw new IOException("音频文件不存在");
-            Path player = audioPlayerFuture.join();
             playbackStartBeat = Math.max(0.0, Math.min(Math.max(0.0, chart.totalBeats), startBeat));
             playbackTimingProfile = ChartTiming.prepare(chart);
-            double startSeconds = PlaybackCoordinates.songTimeAtBeat(chart, playbackTimingProfile, playbackStartBeat);
+            playbackStartSeconds = PlaybackCoordinates.songTimeAtBeat(chart, playbackTimingProfile, playbackStartBeat);
+            audioTiming = AudioPlaybackTiming.at(0L, playbackStartSeconds, playbackPitchRate());
             audioAttempted = true;
-            audioErrorLog = Path.of(System.getProperty("java.io.tmpdir"), "rhythmc-maker", "audio-error.log");
-            String pitch = pitchFilter(getPlaybackPitchPercent());
-            String audioFilter = "volume=" + String.format(Locale.ROOT, "%.3f", ClientChartAccess.config().musicVolumeMultiplier)
-                    + (pitch.isBlank() ? "" : "," + pitch);
-            audioProcess = new ProcessBuilder(player.toString(), "-nodisp", "-autoexit", "-loglevel", "error", "-probesize", "32", "-analyzeduration", "0", "-ss", String.format(Locale.ROOT, "%.6f", startSeconds), "-i", audio.toString(), "-vn", "-af", audioFilter)
-                .redirectError(ProcessBuilder.Redirect.to(audioErrorLog.toFile()))
-                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                .start();
-            audioStartedAtNanos = System.nanoTime();
-            if (audioSessionCreatedAtNanos == 0L) audioSessionCreatedAtNanos = audioStartedAtNanos;
-            audioProgressSeconds = 0.0;
-            audioProgressUpdatedAtNanos = audioStartedAtNanos;
-            formalProgressMissingSinceNanos = 0L;
-            playbackTrackProfile = PlaybackCoordinates.prepareDefaultTrack(chart);
-            playbackTrackSpeed = ClientChartAccess.config().playerSpeed;
-            playbackStartSeconds = startSeconds;
-            double pitchRate = playbackPitchRate();
-            audioDurationSeconds = Math.max(0, chart.durationSeconds - startSeconds) / pitchRate;
             if (effectEditorPreviewPrepared) {
-                pendingPlaybackCommand = "rhythmc_effect_preview_play " + String.format(Locale.ROOT, "%.6f", playbackStartBeat);
+                pendingPlaybackCommand = "rhythmc_effect_preview_resume";
             }
-        } catch (IOException | CompletionException exception) {
+            long request = ++audioLoadRequest;
+            audioEngine.open(audio, playbackStartSeconds, playbackPitchRate(),
+                    ClientChartAccess.config().musicVolumeMultiplier, true).whenComplete((ignored, failure) -> {
+                if (failure != null) {
+                    MinecraftClient client = MinecraftClient.getInstance();
+                    client.execute(() -> {
+                        if (request != audioLoadRequest) return;
+                        ClientChartAccess.status("音频播放失败：" + safeAudioFailure(failure));
+                        finishPlayback(client, true);
+                    });
+                }
+            });
+        } catch (IOException exception) {
             audioAttempted = true;
-            audioProcess = null;
-            Throwable cause = exception instanceof CompletionException && exception.getCause() != null ? exception.getCause() : exception;
-            System.err.println("RhythMC audio playback unavailable: " + cause);
-            ClientChartAccess.status("音频播放失败，请检查谱面音频文件");
+            ClientChartAccess.status("音频播放失败：" + safeAudioFailure(exception));
+            finishPlayback(MinecraftClient.getInstance(), true);
         }
     }
 
-    private static Path extractAudioPlayer() throws IOException {
-        Path directory = Path.of(System.getProperty("java.io.tmpdir"), "rhythmc-maker", "native");
-        Files.createDirectories(directory);
-        Path executable = directory.resolve("ffplay.exe");
-        java.net.URL bundled = RhythmcMakerClient.class.getResource("/rhythmc_maker/native/windows-x86_64/ffplay.exe");
-        if (bundled == null) throw new IOException("Mod 内置音频播放器缺失");
-        long bundledSize = bundled.openConnection().getContentLengthLong();
-        if (Files.isRegularFile(executable) && Files.size(executable) == bundledSize) return executable;
-        Path temporary = directory.resolve("ffplay.exe.part");
-        try (var input = bundled.openStream()) {
-            Files.copy(input, temporary, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        }
-        Files.move(temporary, executable, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-        executable.toFile().setExecutable(true);
-        return executable;
-    }
-
-    private static void retryAudioPlayback(MinecraftClient client) {
-        audioAttempted = false;
-        playbackAudioDelayTicks = Math.max(playbackAudioDelayTicks, 10);
-        if (!audioRetryNoticeShown) {
-            ClientChartAccess.statusWarning("播放失败：正在重试音频播放器");
-            audioRetryNoticeShown = true;
-        }
-        Process process = audioProcess;
-        audioProcess = null;
-        if (process != null && process.isAlive()) process.destroy();
+    private static String safeAudioFailure(Throwable cause) {
+        Throwable actual = cause instanceof java.util.concurrent.CompletionException && cause.getCause() != null ? cause.getCause() : cause;
+        String message = actual == null ? null : actual.getMessage();
+        return message == null || message.isBlank() ? "内部音频引擎不可用" : message;
     }
 
     private static void stopAudio() {
-        Process process = audioProcess;
-        audioProcess = null;
-        audioDurationSeconds = 0;
+        ++audioLoadRequest;
+        audioEngine.stop();
+        audioAttempted = false;
         playbackStartSeconds = 0;
-        audioStartedAtNanos = 0;
-        audioSessionCreatedAtNanos = 0L;
+        audioTiming = AudioPlaybackTiming.at(0L, 0.0, 1.0);
         playbackTimingProfile = null;
-        playbackTrackProfile = null;
-        if (process != null && process.isAlive()) process.destroy();
-        audioProgressSeconds = Double.NaN;
-        audioProgressUpdatedAtNanos = 0L;
-        formalProgressMissingSinceNanos = 0L;
     }
 
     private static void finishPlayback(MinecraftClient client, boolean stopServer) {
+        effectEditorPlaybackPaused = false;
         if (effectEditorPlaybackRequested) {
             effectEditorPlayheadBeat = effectEditorCurrentBeat();
             effectEditorPlaybackRequested = false;
         }
         stopAudio();
         playbackAudioRequested = false;
+        playbackSessionActive = false;
+        playbackPaused = false;
+        sidebarRefreshRequested = true;
         pendingPlaybackCommand = null;
         if (stopServer && effectEditorPreviewPrepared) {
             sendCommand(client, "rhythmc_effect_preview_seek " + String.format(Locale.ROOT, "%.6f", effectEditorPlayheadBeat));
@@ -902,9 +876,8 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         if (effectEditorPreviewPrepared) {
             centerZ = PlaybackCoordinates.editorWorldZAtBeat(chart, effectEditorCurrentBeat());
         } else {
-            if (playbackTimingProfile == null || playbackTrackProfile == null) return;
-            double songTime = playbackStartSeconds
-                    + Math.max(0.0, (System.nanoTime() - audioStartedAtNanos) / 1_000_000_000.0) * playbackPitchRate();
+            if (playbackTimingProfile == null) return;
+            double songTime = currentPlaybackSongTime();
             double beat = PlaybackCoordinates.beatAtSongTime(chart, playbackTimingProfile, songTime);
             centerZ = PlaybackCoordinates.editorWorldZAtBeat(chart, beat);
         }
@@ -928,16 +901,33 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         if (client.player == null || client.currentScreen != null || !isEditorDimension(client)
                 || !RhythmcMaker.isNoteEditTool(client.player.getMainHandStack())) return false;
         ChartManifest chart = ClientChartAccess.resolveActiveChart();
-        NoteTarget target = NoteTargetResolver.resolve(client, chart);
-        if (target == null) return false;
-        client.setScreen(new NoteEditScreen(target.chart(), target.note()));
+        NoteTargetResolver.Reference reference = NoteTargetResolver.resolve(client, chart);
+        if (reference == null) {
+            client.player.sendMessage(Text.literal("没有选中音符"), true);
+            return true;
+        }
+        ClientChartAccess.noteEditingSnapshotAsync(reference.chartId(), reference.noteId(),
+                reference.x(), reference.y(), reference.z()).whenComplete((target, failure) -> client.execute(() -> {
+            if (failure != null || target == null) {
+                if (client.player != null) client.player.sendMessage(Text.literal("没有选中音符"), true);
+                return;
+            }
+            client.setScreen(new NoteEditScreen(target.chart(), target.note()));
+        }));
         return true;
     }
     private static boolean isRhythmcScreen(net.minecraft.client.gui.screen.Screen screen) {
         return screen instanceof RhythmcScreen || screen instanceof EffectTrackScreen || screen instanceof NoteEditScreen
-                || screen instanceof ChartMenuScreen || screen instanceof SnapConfirmScreen;
+                || screen instanceof ChartMenuScreen || screen instanceof PlaybackMenuScreen
+                || screen instanceof StartChartWorkspaceScreen
+                || screen instanceof ExportChartScreen || screen instanceof SnapConfirmScreen;
+    }
+    public static boolean shouldHideStartChartHud(net.minecraft.client.gui.screen.Screen screen) {
+        return screen instanceof StartChartWorkspaceScreen;
     }
     private static boolean isRhythmcMenuItem(Item item) {
+        if (item == RhythmcMaker.PLAYBACK_PAUSE_ITEM || item == RhythmcMaker.PLAYBACK_FORWARD_ITEM
+                || item == RhythmcMaker.PLAYBACK_REWIND_ITEM) return true;
         return item == RhythmcMaker.START_CHART_ITEM || item == RhythmcMaker.AWA_ITEM
                 || item == RhythmcMaker.SETTINGS_ITEM || item == RhythmcMaker.CHART_MENU_ITEM
                 || item == RhythmcMaker.MORE_SETTINGS_ITEM
@@ -949,6 +939,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     private static void renderOperationProgress(DrawContext drawContext) {
         MinecraftClient client = MinecraftClient.getInstance();
         if (client.player == null || client.getServer() == null) return;
+        if (client.currentScreen instanceof SceneEditScreen sceneScreen && sceneScreen.hasSceneCreationProgress()) return;
         RhythmcMaker.EditorOperationProgress progress = RhythmcMaker.editorOperationProgress(client.player.getUuid());
         if (progress == null) return;
         int width = drawContext.getScaledWindowWidth();

@@ -1,12 +1,14 @@
 package cn.frkovo.rhythmcmaker.client.render;
 
 import cn.frkovo.rhythmcmaker.client.ClientSceneAccess;
+import cn.frkovo.rhythmcmaker.scene.SceneEditStorage;
 import cn.frkovo.rhythmcmaker.common.effect.parameter.EffectParameterCodec;
 import cn.frkovo.rhythmcmaker.common.effect.parameter.EffectParameterControl;
 import cn.frkovo.rhythmcmaker.common.effect.parameter.EffectParameterField;
 import cn.frkovo.rhythmcmaker.common.effect.parameter.EffectParameterResult;
 import cn.frkovo.rhythmcmaker.common.effect.parameter.EffectParameterSchema;
 import cn.frkovo.rhythmcmaker.common.effect.parameter.EffectParameterType;
+import cn.frkovo.rhythmcmaker.common.effect.WeatherOptions;
 import cn.frkovo.rhythmcmaker.common.text.EffectTextFormatter;
 import cn.frkovo.rhythmcmaker.chart.ChartManifest;
 import cn.frkovo.rhythmcmaker.chart.ChartTiming;
@@ -463,31 +465,19 @@ public final class EffectParameterEditor {
     private List<SceneOption> sceneOptions(ChartManifest chart) {
         sceneReadError = "";
         try {
-            Map<String, Set<String>> aliasesBySceneId = new java.util.HashMap<>();
-            if (chart != null && chart.arenaBindings != null) {
-                for (Map.Entry<String, String> entry : chart.arenaBindings.entrySet()) {
-                    String binding = entry.getValue();
-                    if (binding == null || !binding.startsWith("scene-editor:")) continue;
-                    String sceneIndex = binding.substring("scene-editor:".length());
-                    Set<String> aliases = aliasesBySceneId.computeIfAbsent("scene-editor:" + sceneIndex, ignored -> new HashSet<>());
-                    aliases.add(entry.getKey());
-                    aliases.add(binding);
-                }
-            }
-            return ClientSceneAccess.savedScenes().stream().map(scene -> {
-                Set<String> aliases = new HashSet<>();
-                aliases.add(scene.name);
-                aliases.add(scene.displayName);
-                aliases.addAll(aliasesBySceneId.getOrDefault("scene-editor:" + scene.index, Set.of()));
-                return new SceneOption(scene.name, scene.displayName, Set.copyOf(aliases));
-            }).toList();
+            List<SceneEditStorage.Scene> scenes = ClientSceneAccess.savedScenes().stream().filter(scene -> scene.saved).toList();
+            Map<String, Long> nameCounts = scenes.stream().collect(java.util.stream.Collectors.groupingBy(scene -> scene.displayName, java.util.stream.Collectors.counting()));
+            List<SceneOption> options = scenes.stream().filter(scene -> nameCounts.getOrDefault(scene.displayName, 0L) == 1L)
+                    .map(scene -> new SceneOption(scene.sceneId, scene.displayName)).toList();
+            if (options.size() != scenes.size()) sceneReadError = "存在同名场景；请先重命名，歧义场景不会用于特效。";
+            return options;
         } catch (java.io.IOException exception) {
-            sceneReadError = "读取已保存场景失败";
+            sceneReadError = "读取已保存场景失败：" + exception.getMessage();
             return List.of();
         }
     }
 
-    private record SceneOption(String id, String displayName, Set<String> aliases) {}
+    private record SceneOption(String id, String displayName) {}
 
     private List<Integer> trackIds(ChartManifest chart) {
         if (chart == null) return List.of();
@@ -500,18 +490,18 @@ public final class EffectParameterEditor {
     private void renderWeather(EventForm form, FieldState state) {
         String value = state.value == null ? "CLEAR" : state.value.getAsString();
         if (ImGui.beginCombo("##weather", weatherName(value))) {
-            for (String weather : List.of("CLEAR", "RAIN", "THUNDER")) if (ImGui.selectable(weatherName(weather) + "##weather-" + weather, weather.equals(value))) commitValue(form, state, new JsonPrimitive(weather));
+            for (WeatherOptions.Option weather : WeatherOptions.VALUES) {
+                if (ImGui.selectable(weather.label() + "##weather-" + weather.code(), weather.code().equals(value))) {
+                    commitValue(form, state, new JsonPrimitive(weather.code()));
+                }
+            }
             ImGui.endCombo();
         }
     }
 
     private String weatherName(String weather) {
-        return switch (weather) {
-            case "CLEAR" -> "晴天";
-            case "RAIN" -> "雨天";
-            case "THUNDER" -> "雷暴";
-            default -> weather;
-        };
+        WeatherOptions.Option option = WeatherOptions.parse(weather);
+        return option == null ? weather : option.label();
     }
 
     private void renderArena(EventForm form, FieldState state) {
@@ -526,7 +516,7 @@ public final class EffectParameterEditor {
         }
         String storedValue = value;
         SceneOption selected = availableScenes.stream()
-                .filter(scene -> scene.id().equals(storedValue) || scene.aliases().contains(storedValue))
+                .filter(scene -> scene.id().equals(storedValue))
                 .findFirst().orElse(null);
         if (selected != null && !selected.id().equals(value)) {
             commitValue(form, state, new JsonPrimitive(selected.id()));

@@ -9,6 +9,7 @@
     "CameraMixin",
     "GameRendererCameraMixin",
     "GameRendererMixin",
+    "NoteDisplayRendererMixin",
     "InGameHudMixin",
     "ClientPlayerEntityMixin"
   ],

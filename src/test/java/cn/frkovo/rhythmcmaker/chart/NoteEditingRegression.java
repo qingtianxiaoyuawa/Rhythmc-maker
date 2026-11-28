@@ -22,7 +22,7 @@ public final class NoteEditingRegression {
         require(head.holdGroup >= 0 && head.holdGroup == tail.holdGroup, "long legacy HOLD preserves its group");
         require(HoldGroupRules.otherEndpoint(chart, head) == tail, "multi-member imported HOLD resolves its paired endpoint");
         if (args.length > 0) verifyProvidedChart(Path.of(args[0]));
-        verifyLegacyTimeEffectDefaults();
+        verifyLegacyTimeEffectWithoutGradientSettings();
         verifyRhythmc3ExportContract();
         verifyLayoutHeightAndBounds();
         verifyBeatDraftPersistence();
@@ -33,7 +33,13 @@ public final class NoteEditingRegression {
         verifyHoldLifecycleAndNativeRoundTrip();
         verifySnapOrderAndTrackIsolation();
         verifyWindowDefaults();
+        verifyVoidDifficultyAbbreviation();
         System.out.println("Note editing regression passed");
+    }
+
+    private static void verifyVoidDifficultyAbbreviation() {
+        require("VD".equals(ChartStorage.difficultyFromFile(Path.of("void.rmcc"))), "void chart files import using the official VD abbreviation");
+        require("WD".equals(ChartStorage.difficultyFromFile(Path.of("vo.rmcc"))), "legacy VO filenames are not specially adapted");
     }
 
     private static void verifyProvidedChart(Path file) {
@@ -90,15 +96,24 @@ public final class NoteEditingRegression {
         endpoint.id = "endpoint"; endpoint.type = 2; endpoint.holdGroup = 7; endpoint.trackId = 0; endpoint.beat = 1.0;
         ChartManifest.Note visual = new ChartManifest.Note();
         visual.id = "visual"; visual.type = 2; visual.trackId = 0; visual.visualOnly = true;
-        chart.notes.add(endpoint); chart.notes.add(visual);
+        ChartManifest.Note relative = new ChartManifest.Note();
+        relative.id = "relative"; relative.type = 0; relative.trackId = 0; relative.beat = 2.0;
+        relative.sourceX = 0.5; relative.sourceY = 0.25; relative.sourceZ = 1.25;
+        relative.x = 200.5; relative.y = 66.25;
+        chart.notes.add(endpoint); chart.notes.add(visual); chart.notes.add(relative);
         com.google.gson.JsonObject exported = Rhythmc3Exporter.trackJson(chart, track, 8.0);
         com.google.gson.JsonArray notes = exported.getAsJsonArray("notes");
-        require(notes.size() == 1, "export excludes Maker-only visual fill notes");
+        require(notes.size() == 2, "export excludes Maker-only visual fill notes");
         com.google.gson.JsonObject note = notes.get(0).getAsJsonObject();
         require(note.get("holdGroup").getAsInt() == 7 && !note.has("holdRole") && !note.has("visualOnly"),
                 "export preserves official Hold group ID but excludes Maker-only fields");
         require(note.has("noteType") && note.has("beat") && note.has("pos") && note.has("scale") && note.has("rotation"),
                 "export retains official playback note fields");
+        com.google.gson.JsonArray relativePosition = notes.get(1).getAsJsonObject().getAsJsonArray("pos");
+        require(relativePosition.get(0).getAsDouble() == 0.5
+                        && relativePosition.get(1).getAsDouble() == 0.25
+                        && relativePosition.get(2).getAsDouble() == 1.25,
+                "export must persist stage-relative note coordinates instead of Maker world coordinates");
     }
 
     private static void verifyLayoutHeightAndBounds() {
@@ -317,7 +332,7 @@ public final class NoteEditingRegression {
         return chart;
     }
 
-    private static void verifyLegacyTimeEffectDefaults() {
+    private static void verifyLegacyTimeEffectWithoutGradientSettings() {
         JsonObject legacy = JsonParser.parseString("""
                 {"effects":[{"effect-type":"TIME","start-tick":0,"time":1000}]}
                 """).getAsJsonObject();
@@ -325,9 +340,10 @@ public final class NoteEditingRegression {
         JsonObject effect = cn.frkovo.rhythmcmaker.common.chart.Rhythmc3EffectCodec.importEffect(
                 converted.getAsJsonArray("effects").get(0).getAsJsonObject());
         require(cn.frkovo.rhythmcmaker.common.effect.parameter.EffectParameterCodec.getInstance().validateEvent(effect).isEmpty(),
-                "legacy TIME effect with omitted optional-era direction passes validation after migration");
-        require("CLOCKWISE".equals(effect.getAsJsonObject("properties").get("direction").getAsString()),
-                "legacy TIME effect receives the schema direction default");
+                "legacy TIME effect remains valid without gradient settings");
+        require(!effect.getAsJsonObject("properties").has("durationBeats")
+                        && !effect.getAsJsonObject("properties").has("direction"),
+                "legacy TIME import omits the removed gradient settings");
     }
 
     private static void require(boolean condition, String message) {

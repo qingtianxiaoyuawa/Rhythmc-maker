@@ -41,6 +41,7 @@ public final class Rhythmc3Exporter {
 
     public static Path export(MinecraftServer server, ChartManifest chart) throws IOException {
         if (chart == null || chart.id == null || chart.id.isBlank()) throw new IOException("谱面不存在");
+        chart = ChartStorage.copy(chart);
         if (chart.effects != null) {
             for (JsonObject effect : chart.effects) {
                 if (effect == null) continue;
@@ -57,8 +58,10 @@ public final class Rhythmc3Exporter {
         Path exportRoot = ChartStorage.chartDirectoryPath(server, chart.id).resolve("exports").toAbsolutePath().normalize();
         String songFolderName = safeExportName(chart.title);
         java.util.List<SceneEditStorage.Scene> scenes = SceneEditStorage.list(server, chart.id);
-        SceneEditStorage.Scene initialScene = scenes.stream().filter(scene -> scene.initial).findFirst().orElseThrow(() -> new IOException("初始场景不存在"));
-        String initialDirectory = sceneDirectoryName(initialScene, scenes);
+        String initialSceneId = chart.initialArena == null ? "" : chart.initialArena.trim();
+        if (!initialSceneId.isBlank() && scenes.stream().noneMatch(scene -> initialSceneId.equals(scene.sceneId))) {
+            throw new IOException("谱面初始场景引用不存在");
+        }
         Files.createDirectories(exportRoot);
         String timestamp = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
         Path folder = uniqueExportFolder(exportRoot, songFolderName + " - " + timestamp);
@@ -67,14 +70,14 @@ public final class Rhythmc3Exporter {
         Files.createDirectories(temporary);
 
         try {
-            Path chartFolder = temporary.resolve("charts").normalize();
-            Files.createDirectories(chartFolder);
-            writeManifest(chartFolder, chart);
-            writeEditorTrackLayout(chartFolder, chart);
-            writeChart(chartFolder, chart, initialScene.name);
-            exportScenes(server, world, chart, temporary.resolve("Arenas"), scenes);
+            Path makerFolder = temporary.resolve("maker").normalize();
+            Files.createDirectories(makerFolder);
+            writeManifest(temporary, chart);
+            writeEditorTrackLayout(makerFolder, chart);
+            writeChart(temporary, chart, initialSceneId);
+            exportScenes(server, world, chart, temporary.resolve("arenas"), scenes);
             copyAudio(server, temporary, chart);
-            writeExportManifest(temporary, chart, chartFolder, initialDirectory);
+            writeExportManifest(temporary, chart, initialSceneId);
             Files.move(temporary, folder, StandardCopyOption.ATOMIC_MOVE);
             return folder;
         } catch (IOException | RuntimeException exception) {
@@ -94,20 +97,17 @@ public final class Rhythmc3Exporter {
     private static void exportScenes(MinecraftServer server, ServerWorld world, ChartManifest chart, Path arenas, java.util.List<SceneEditStorage.Scene> scenes) throws IOException {
         Files.createDirectories(arenas);
         for (SceneEditStorage.Scene scene : scenes) {
-            String directoryName = sceneDirectoryName(scene, scenes);
-            Path target = arenas.resolve(directoryName).normalize();
+            if (!scene.saved) continue;
+            String sceneId = scene.sceneId;
+            if (sceneId == null || !sceneId.matches("arena_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}")) throw new IOException("场景缺少合法稳定 ID：" + scene.displayName);
+            Path target = arenas.resolve(sceneId + ".rma").normalize();
             if (!target.startsWith(arenas.toAbsolutePath().normalize())) throw new IOException("场景导出目录无效");
-            Files.createDirectories(target);
-            Path source = SceneEditStorage.schematicPath(server, chart.id, scene.index);
-            if (Files.isRegularFile(source)) {
-                Files.copy(source, target.resolve("arena.schem"), StandardCopyOption.REPLACE_EXISTING);
-                writeExportSceneMetadata(target, chart, scene);
-            } else if (scene.initial) {
-                writeScene(target, world, chart, scene.name);
-                writeExportSceneMetadata(target, chart, scene);
-            } else {
-                throw new IOException("场景缺少 arena.schem：" + scene.name);
-            }
+            Files.createDirectories(target.getParent());
+            Path source = SceneEditStorage.packagePath(server, chart.id, sceneId);
+            if (!Files.isRegularFile(source)) throw new IOException("场景缺少 RMA 包：" + sceneId);
+            var packageSnapshot = cn.frkovo.rhythmcmaker.common.scene.ScenePackageStorage.read(source);
+            if (!packageSnapshot.manifest().id().equals(sceneId)) throw new IOException("场景 RMA ID 不匹配：" + sceneId);
+            Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
         }
     }
 
@@ -131,33 +131,33 @@ public final class Rhythmc3Exporter {
         return duplicateCount > 1 ? displayName + "_" + safeExportName(scene.name) : displayName;
     }
 
-    private static void writeExportManifest(Path folder, ChartManifest chart, Path chartFolder, String initialDirectory) throws IOException {
+    private static void writeExportManifest(Path folder, ChartManifest chart, String initialSceneId) throws IOException {
         JsonObject root = new JsonObject();
         root.addProperty("chartId", chart.id); root.addProperty("title", chart.title);
         root.addProperty("exportedAt", java.time.Instant.now().toString());
         root.addProperty("audio", "audio." + extension(chart.audioFile));
-        root.addProperty("chart", folder.relativize(chartFolder.resolve(difficultyFile(chart.difficulty) + ".rmcc")).toString().replace('\\', '/'));
-        root.addProperty("initialArena", "Arenas/" + initialDirectory);
+        root.addProperty("chart", difficultyFile(chart.difficulty) + ".rmcc");
+        root.addProperty("initialArena", initialSceneId.isBlank() ? "" : "arenas/" + initialSceneId + ".rma");
         JsonArray arenas = new JsonArray();
-        Path arenaRoot = folder.resolve("Arenas");
+        Path arenaRoot = folder.resolve("arenas");
         if (Files.isDirectory(arenaRoot)) {
             try (var stream = Files.list(arenaRoot)) {
-                for (Path arena : stream.filter(Files::isDirectory).sorted().toList()) {
+                for (Path arena : stream.filter(Files::isRegularFile).sorted().toList()) {
                     arenas.add(folder.relativize(arena).toString().replace('\\', '/'));
                 }
             }
         }
         root.add("arenas", arenas);
-        root.addProperty("manifest", "charts/manifest.yml");
-        root.addProperty("layout", "charts/" + EditorTrackLayoutFile.FILE_NAME);
+        root.addProperty("manifest", "manifest.yml");
+        root.addProperty("layout", "maker/" + EditorTrackLayoutFile.FILE_NAME);
         JsonArray sceneFiles = new JsonArray();
         if (Files.isDirectory(arenaRoot)) {
             try (var stream = Files.list(arenaRoot)) {
-                for (Path arena : stream.filter(Files::isDirectory).sorted().toList()) {
+                for (Path arena : stream.filter(Files::isRegularFile).sorted().toList()) {
                     JsonObject scene = new JsonObject();
-                    scene.addProperty("directory", folder.relativize(arena).toString().replace('\\', '/'));
-                    scene.addProperty("schematic", folder.relativize(arena.resolve("arena.schem")).toString().replace('\\', '/'));
-                    scene.addProperty("metadata", folder.relativize(arena.resolve("metadata.yml")).toString().replace('\\', '/'));
+                    String fileName = arena.getFileName().toString();
+                    scene.addProperty("id", fileName.endsWith(".rma") ? fileName.substring(0, fileName.length() - 4) : fileName);
+                    scene.addProperty("path", folder.relativize(arena).toString().replace('\\', '/'));
                     sceneFiles.add(scene);
                 }
             }
@@ -167,26 +167,22 @@ public final class Rhythmc3Exporter {
     }
 
     private static String extension(String file) { int index = file == null ? -1 : file.lastIndexOf('.'); return index < 0 ? "mp3" : file.substring(index + 1); }
+    private static String yamlList(java.util.List<String> values) { if (values == null || values.isEmpty()) return "[]"; return "[" + values.stream().map(Rhythmc3Exporter::yaml).collect(java.util.stream.Collectors.joining(", ")) + "]"; }
 
     private static void writeManifest(Path folder, ChartManifest chart) throws IOException {
         String icon = bukkitMaterial(chart.coverItemId);
         String yaml = "name: " + yaml(chart.title) + "\n"
             + "composer: " + yaml(chart.artist) + "\n"
             + "icon: " + icon + "\n"
-            + "alias: \"\"\n"
+            + "alias: " + yaml(chart.alias) + "\n"
             + "length: " + Math.max(0, Math.round(chart.durationSeconds * 1000.0)) + "\n"
-            + "base_bpm: " + number(chart.bpm) + "\n"
-            + "respack_sha1: \"\"\n"
-            + "description: \"\"\n"
+            + "description: " + yaml(chart.description) + "\n"
             + "song_id: " + positiveId(chart.id) + "\n"
-            + "version: \"2.0\"\n"
-            + "comments: []\n"
+            + "version: " + yaml(chart.version) + "\n"
+            + "comments: " + yamlList(chart.comments) + "\n"
             + "player-alias: []\n"
-            + "tags: []\n"
-            + "unlockSong: []\n"
-            + "unlockWorld: []\n"
-            + "unlockNether: []\n"
-            + "unlockVoid: []\n";
+            + "albums: []\n"
+            + "default_locale: zh_cn\n";
         Files.writeString(folder.resolve("manifest.yml"), yaml, StandardCharsets.UTF_8);
     }
 
@@ -206,7 +202,7 @@ public final class Rhythmc3Exporter {
         meta.add("charters", charters);
         meta.addProperty("level", chart.level);
         meta.addProperty("offset", chart.offsetMillis);
-        meta.addProperty("uid", positiveId(chart.id) * 10 + difficultyIndex(chart.difficulty));
+        meta.addProperty("uid", 0);
         meta.addProperty("initialArena", initialArenaId);
         meta.add("comments", new JsonArray());
         JsonArray bpms = new JsonArray();
@@ -255,11 +251,18 @@ public final class Rhythmc3Exporter {
         }
         JsonArray notes = new JsonArray(); if (chart.notes != null) for (ChartManifest.Note note : chart.notes) if (note != null && !note.visualOnly && note.trackId == track.id) {
             JsonObject value = new JsonObject(); value.addProperty("noteType", Math.max(0, Math.min(3, note.type))); value.addProperty("beat", exportBeat(note));
-            JsonArray position = new JsonArray(); position.add(note.x); position.add(note.y - noteHeightBase(note.type)); position.add(note.sourceZ == null ? 0.0 : note.sourceZ); value.add("pos", position);
+            value.add("pos", relativeNotePosition(note));
             JsonArray scale = new JsonArray(); scale.add(note.scaleX); scale.add(note.scaleY); scale.add(note.scaleZ); value.add("scale", scale);
             JsonArray rotation = new JsonArray(); rotation.add(note.rotationX); rotation.add(note.rotationY); rotation.add(note.rotationZ); value.add("rotation", rotation); if (note.type == 2 && note.holdGroup >= 0) value.addProperty("holdGroup", note.holdGroup); notes.add(value);
         }
         result.add("notes", notes); return result;
+    }
+    static JsonArray relativeNotePosition(ChartManifest.Note note) {
+        JsonArray position = new JsonArray();
+        position.add(note.sourceX == null ? note.x : note.sourceX);
+        position.add(note.sourceY == null ? note.y - noteHeightBase(note.type) : note.sourceY);
+        position.add(note.sourceZ == null ? 0.0 : note.sourceZ);
+        return position;
     }
     private static JsonArray numEventList(java.util.List<ChartManifest.NumEvent> events, JsonArray fallback) {
         if (events == null || events.isEmpty()) return fallback;
@@ -365,8 +368,8 @@ public final class Rhythmc3Exporter {
         } catch (ExportDeleteException exception) { throw exception.cause; }
     }
 
-    private static String difficultyFile(String difficulty) { return switch (difficulty == null ? "" : difficulty) { case "NR" -> "nether"; case "ED" -> "end"; case "VO" -> "void"; default -> "world"; }; }
-    private static int difficultyIndex(String difficulty) { return switch (difficulty == null ? "" : difficulty) { case "NR" -> 2; case "ED" -> 3; case "VO" -> 4; default -> 1; }; }
+    private static String difficultyFile(String difficulty) { return switch (difficulty == null ? "" : difficulty) { case "NR" -> "nether"; case "ED" -> "end"; case "VD" -> "void"; default -> "world"; }; }
+    private static int difficultyIndex(String difficulty) { return switch (difficulty == null ? "" : difficulty) { case "NR" -> 2; case "ED" -> 3; case "VD" -> 4; default -> 1; }; }
     private static int positiveId(String value) { return Math.floorMod(value.hashCode(), (Integer.MAX_VALUE - 4) / 10) + 1; }
     private static String safeExportName(String name) {
         String value = blank(name, "untitled").replaceAll("[\\/:*?\"<>|\\p{Cntrl}]", "_").trim();

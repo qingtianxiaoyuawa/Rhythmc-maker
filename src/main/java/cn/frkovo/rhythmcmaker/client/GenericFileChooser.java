@@ -1,34 +1,88 @@
 package cn.frkovo.rhythmcmaker.client;
 
 import net.minecraft.client.MinecraftClient;
-import org.lwjgl.glfw.GLFW;
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
+import org.lwjgl.PointerBuffer;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.util.tinyfd.TinyFileDialogs;
+
 import java.nio.file.Path;
-import java.util.Base64;
+import java.util.Arrays;
+import java.util.Locale;
 import java.util.function.Consumer;
 
 final class GenericFileChooser {
     private GenericFileChooser() {}
+
     static void choose(String filter, Consumer<Path> selected) {
         MinecraftClient client = MinecraftClient.getInstance();
-        if (client.getWindow().isFullscreen()) GLFW.glfwIconifyWindow(client.getWindow().getHandle());
-        Thread.ofVirtual().start(() -> {
+        Thread.ofPlatform().daemon().name("rhythmc-maker-file-chooser").start(() -> {
             try {
-                String command = "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $owner = New-Object System.Windows.Forms.Form; $owner.TopMost = $true; $owner.ShowInTaskbar = $false; $owner.FormBorderStyle = 'None'; $owner.Opacity = 0; $owner.Size = New-Object System.Drawing.Size(1,1); $owner.Show(); $dialog = New-Object System.Windows.Forms.OpenFileDialog; $dialog.Filter = '" + filter.replace("'", "''") + "|所有文件|*.*'; $dialog.Multiselect = $false; if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write([Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($dialog.FileName))) }; $owner.Close(); $owner.Dispose()";
-                Process process = new ProcessBuilder("powershell.exe", "-NoProfile", "-STA", "-Command", command).redirectErrorStream(true).start();
-                StringBuilder output = new StringBuilder();
-                try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) { String line; while ((line = reader.readLine()) != null) output.append(line); }
-                process.waitFor();
-                if (process.exitValue() != 0 || output.isEmpty()) return;
-                Path path = Path.of(new String(Base64.getDecoder().decode(output.toString().trim()), StandardCharsets.UTF_8));
-                client.execute(() -> selected.accept(path));
-            } catch (IOException | InterruptedException exception) {
-                if (exception instanceof InterruptedException) Thread.currentThread().interrupt();
+                Path path = openFileDialog(filter);
+                if (path != null) client.execute(() -> selected.accept(path));
+            } catch (RuntimeException | LinkageError exception) {
                 client.execute(() -> ClientChartAccess.status("无法打开文件选择窗口：" + exception.getMessage()));
             }
         });
+    }
+
+    static void chooseDirectory(Consumer<Path> selected) {
+        MinecraftClient client = MinecraftClient.getInstance();
+        Thread.ofPlatform().daemon().name("rhythmc-maker-file-chooser").start(() -> {
+            try {
+                Path path = openDirectoryDialog();
+                if (path != null) client.execute(() -> selected.accept(path));
+            } catch (RuntimeException | LinkageError exception) {
+                client.execute(() -> ClientChartAccess.status("无法打开目录选择窗口：" + exception.getMessage()));
+            }
+        });
+    }
+
+    static void chooseSave(String filter, Consumer<Path> selected) {
+        chooseSave(filter, "scene.rma", selected);
+    }
+
+    static void chooseSave(String filter, String suggestedName, Consumer<Path> selected) {
+        MinecraftClient client = MinecraftClient.getInstance();
+        Thread.ofPlatform().daemon().name("rhythmc-maker-save-file-chooser").start(() -> {
+            try {
+                String path = TinyFileDialogs.tinyfd_saveFileDialog("导出文件",
+                        suggestedName == null || suggestedName.isBlank() ? "scene.rma" : suggestedName, null, filter);
+                if (path != null && !path.isBlank()) client.execute(() -> selected.accept(Path.of(path)));
+            } catch (RuntimeException | LinkageError exception) {
+                client.execute(() -> ClientChartAccess.status("无法打开文件保存窗口：" + exception.getMessage()));
+            }
+        });
+    }
+
+    private static Path openFileDialog(String filter) {
+        String[] supportedExtensions = extensions(filter);
+        String title = filter.contains("|") ? filter.substring(0, filter.indexOf('|')) : "选择文件";
+        String path;
+        if (supportedExtensions.length == 0) {
+            path = TinyFileDialogs.tinyfd_openFileDialog(title, "", null, title, false);
+        } else {
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                PointerBuffer filters = stack.mallocPointer(supportedExtensions.length);
+                for (String extension : supportedExtensions) filters.put(stack.UTF8("*." + extension));
+                filters.flip();
+                path = TinyFileDialogs.tinyfd_openFileDialog(title, "", filters, title, false);
+            }
+        }
+        return path == null || path.isBlank() ? null : Path.of(path);
+    }
+
+    private static Path openDirectoryDialog() {
+        String path = TinyFileDialogs.tinyfd_selectFolderDialog("选择谱面根目录", "");
+        return path == null || path.isBlank() ? null : Path.of(path);
+    }
+
+    private static String[] extensions(String filter) {
+        int separator = filter.indexOf('|');
+        if (separator < 0) return new String[0];
+        return Arrays.stream(filter.substring(separator + 1).split(";"))
+                .map(pattern -> pattern.trim().substring(pattern.trim().lastIndexOf('.') + 1).toLowerCase(Locale.ROOT))
+                .filter(extension -> !extension.isBlank() && !extension.equals("*"))
+                .distinct()
+                .toArray(String[]::new);
     }
 }

@@ -57,7 +57,7 @@ final class ChartListScreen extends RhythmcScreen {
             }
         }
         panel.child(UIContainers.verticalScroll(Sizing.fill(), Sizing.expand(), entries));
-        panel.child(UIComponents.button(Text.literal("创建新谱面"), button -> MinecraftClient.getInstance().setScreen(new CreateChartScreen()))
+        panel.child(UIComponents.button(Text.literal("创建新谱面"), button -> MinecraftClient.getInstance().setScreen(new StartChartWorkspaceScreen(true)))
                 .horizontalSizing(Sizing.fill()).verticalSizing(Sizing.fixed(32)));
         return panel;
     }

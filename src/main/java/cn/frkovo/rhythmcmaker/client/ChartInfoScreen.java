@@ -75,25 +75,23 @@ final class ChartInfoScreen extends RhythmcScreen {
         if (!syncChart()) return;
         MinecraftClient.getInstance().setScreen(new ItemPickerScreen(this, stack -> {
             chart.coverItemId = Registries.ITEM.getId(stack.getItem()).toString();
-            try {
-                ClientChartAccess.update(chart);
-                ClientChartAccess.setActiveChart(chart);
-                ClientChartAccess.status("曲绘已保存");
-            } catch (IOException exception) {
-                ClientChartAccess.status("保存曲绘失败：" + exception.getMessage());
-            }
-            MinecraftClient.getInstance().setScreen(new ChartInfoScreen(chart));
+            MinecraftClient client = MinecraftClient.getInstance();
+            ClientChartAccess.updateAsync(chart).whenComplete((ignored, failure) -> client.execute(() -> {
+                if (failure == null) { ClientChartAccess.setActiveChart(chart); ClientChartAccess.status("曲绘已保存"); client.setScreen(new ChartInfoScreen(chart)); }
+                else ClientChartAccess.status("保存曲绘失败：" + failure.getMessage());
+            }));
         }));
     }
 
     private void save() {
         try {
             if (!syncChart()) return;
-            ClientChartAccess.update(chart);
-            ClientChartAccess.setActiveChart(chart);
-            ClientChartAccess.status("谱面信息已保存");
-            MinecraftClient.getInstance().setScreen(new ChartInfoScreen(chart));
-        } catch (IOException exception) {
+            MinecraftClient client = MinecraftClient.getInstance();
+            ClientChartAccess.updateAsync(chart).whenComplete((ignored, failure) -> client.execute(() -> {
+                if (failure == null) { ClientChartAccess.setActiveChart(chart); ClientChartAccess.status("谱面信息已保存"); client.setScreen(new ChartInfoScreen(chart)); }
+                else ClientChartAccess.status("保存失败：" + failure.getMessage());
+            }));
+        } catch (NumberFormatException exception) {
             ClientChartAccess.status("保存失败：" + exception.getMessage());
         }
     }

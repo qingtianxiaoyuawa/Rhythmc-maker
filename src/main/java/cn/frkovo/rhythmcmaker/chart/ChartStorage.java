@@ -41,6 +41,11 @@ public final class ChartStorage {
     private ChartStorage() {
     }
 
+    public static ChartManifest copy(ChartManifest chart) {
+        if (chart == null) throw new IllegalArgumentException("谱面不能为空");
+        return GSON.fromJson(GSON.toJson(chart), CHART_TYPE);
+    }
+
     public static List<ChartManifest> list(MinecraftServer server) throws IOException {
         List<ChartManifest> charts = new ArrayList<>();
         Path root = root(server);
@@ -83,9 +88,24 @@ public final class ChartStorage {
         return destination;
     }
 
-    public record ImportedScene(Path schem, Path info, boolean initial) {}
+    public record ImportedScene(Path rma) {
+        public boolean isAvailable() {
+            return rma != null && rma.getFileName() != null && Files.isRegularFile(rma)
+                    && rma.getFileName().toString().toLowerCase(java.util.Locale.ROOT).endsWith(".rma");
+        }
+    }
 
     public static ChartManifest importRhythmc2(MinecraftServer server, Path difficultyFile, Path stagedAudio, double bpm, String difficulty, double level) throws IOException {
+        return importRhythmc2(server, difficultyFile, stagedAudio, bpm, difficulty, level, readAudioDuration(stagedAudio));
+    }
+
+    public static ChartManifest importRhythmc2(MinecraftServer server, Path difficultyFile, Path stagedAudio, double bpm, String difficulty, double level, double audioDuration) throws IOException {
+        ChartManifest chart = importRhythmc2Core(server, difficultyFile, stagedAudio, bpm, difficulty, level, audioDuration);
+        RhythmcMaker.ensureReferencedScenes(server, chart, referencedSceneNames(chart));
+        return chart;
+    }
+
+    public static ChartManifest importRhythmc2Core(MinecraftServer server, Path difficultyFile, Path stagedAudio, double bpm, String difficulty, double level, double audioDuration) throws IOException {
         JsonObject legacyRoot = JsonParser.parseString(readChartText(difficultyFile)).getAsJsonObject();
         JsonObject meta = legacyRoot.has("meta") && legacyRoot.get("meta").isJsonObject() ? legacyRoot.getAsJsonObject("meta") : new JsonObject();
         ChartManifest chart = new ChartManifest();
@@ -100,12 +120,14 @@ public final class ChartStorage {
         chart.bpms.add(new ChartManifest.BpmEvent(0, bpm));
         chart.offsetMillis = Math.round(jsonNumber(meta, "offset", 0).doubleValue() * 50.0);
         chart.level = level;
-        if (meta.has("initial-arena") && meta.get("initial-arena").isJsonPrimitive()) chart.initialArena = meta.get("initial-arena").getAsString();
+        if (meta.has("initial-arena")) {
+            if (!meta.get("initial-arena").isJsonPrimitive() || !meta.getAsJsonPrimitive("initial-arena").isString()) throw new IOException("场景引用无效：initial-arena 必须是字符串");
+            chart.initialArena = meta.get("initial-arena").getAsString().trim();
+        }
         JsonObject root = convertRhythmc2ToRhythmc3(legacyRoot, chart.charter, chart.level, chart.offsetMillis, chart.initialArena, chart.divisionsPerBeat, bpm);
         importRhythmc3Document(chart, root);
         chart.trackLength = calculateImportedTrackLength(chart);
-        create(server, chart, stagedAudio);
-        RhythmcMaker.installDefaultArenaScenes(server, chart, arenaNames(chart));
+        create(server, chart, stagedAudio, audioDuration, null, false);
         return chart;
     }
 
@@ -114,41 +136,37 @@ public final class ChartStorage {
     }
 
     public static ChartManifest importRhythmc3(MinecraftServer server, Path difficultyFile, Path manifestFile, Path layoutFile, Path stagedAudio, List<ImportedScene> scenes) throws IOException {
-        ChartManifest chart = importRhythmc3(server, difficultyFile, manifestFile, layoutFile, stagedAudio);
-        installImportedScenes(server, chart, scenes);
+        return importRhythmc3(server, difficultyFile, manifestFile, layoutFile, stagedAudio, scenes, readAudioDuration(stagedAudio));
+    }
+
+    public static ChartManifest importRhythmc3(MinecraftServer server, Path difficultyFile, Path manifestFile, Path layoutFile, Path stagedAudio, List<ImportedScene> scenes, double audioDuration) throws IOException {
+        List<ImportedScene> completeScenes = scenes == null ? List.of() : scenes.stream()
+                .filter(ChartStorage::isCompleteImportedScene)
+                .toList();
+        ChartManifest chart = importRhythmc3Parsed(server, difficultyFile, manifestFile, layoutFile, stagedAudio, audioDuration, false);
+        try {
+            installImportedScenes(server, chart, completeScenes);
+        } catch (IOException | RuntimeException exception) {
+            rollbackImportedChart(server, chart, exception);
+            throw exception;
+        }
         return chart;
     }
 
-    public static void installImportedScenes(MinecraftServer server, ChartManifest chart, List<ImportedScene> scenes) throws IOException {
+    private static void rollbackImportedChart(MinecraftServer server, ChartManifest chart, Throwable failure) {
+        try { delete(server, chart); }
+        catch (IOException cleanupFailure) { failure.addSuppressed(cleanupFailure); }
+    }
+
+    public static String installImportedScenes(MinecraftServer server, ChartManifest chart, List<ImportedScene> scenes) throws IOException {
         List<ImportedScene> importedScenes = scenes == null ? List.of() : scenes.stream()
-                .filter(scene -> scene != null && scene.schem() != null && scene.info() != null
-                        && Files.isRegularFile(scene.schem()) && Files.isRegularFile(scene.info()))
+                .filter(ChartStorage::isCompleteImportedScene)
                 .toList();
-        if (importedScenes.stream().filter(ImportedScene::initial).count() > 1) throw new IOException("只能导入一个初始场景");
-        List<SceneEditStorage.Scene> editorScenes = SceneEditStorage.list(server, chart.id);
-        int initialSceneIndex = editorScenes.stream().filter(scene -> scene.initial).mapToInt(scene -> scene.index).findFirst().orElseThrow();
-        int sceneIndex = editorScenes.stream().mapToInt(scene -> scene.index).max().orElse(0) + 1;
-        if (chart.initialArena != null && !chart.initialArena.isBlank()) {
-            chart.arenaBindings.put(chart.initialArena, "scene-editor:" + initialSceneIndex);
-        }
-        for (ImportedScene importedScene : importedScenes) {
-            String sceneName = sceneKey(importedScene.info(), importedScene.initial() ? "initial" : "scene_" + sceneIndex);
-            if (importedScene.initial()) {
-                chart.arenaBindings.put(sceneName, "scene-editor:" + initialSceneIndex);
-            } else {
-                chart.arenaBindings.put(sceneName, "scene-editor:" + sceneIndex);
-                sceneIndex++;
-            }
-        }
-        if (chart.effects != null) for (JsonObject effect : chart.effects) {
-            if (effect == null) continue;
-            JsonObject properties = effect.has("properties") && effect.get("properties").isJsonObject() ? effect.getAsJsonObject("properties") : effect;
-            if (!properties.has("arena")) continue;
-            String arena = properties.get("arena").getAsString();
-            String binding = chart.arenaBindings.get(arena);
-            if (binding != null) properties.addProperty("arenaPath", binding);
-        }
-        RhythmcMaker.installImportedScenes(server, chart, importedScenes);
+        return RhythmcMaker.installImportedScenes(server, chart, importedScenes);
+    }
+
+    private static boolean isCompleteImportedScene(ImportedScene scene) {
+        return scene != null && scene.isAvailable();
     }
 
     public static ChartManifest importRhythmc3(MinecraftServer server, Path difficultyFile, Path manifestFile, Path stagedAudio) throws IOException {
@@ -156,12 +174,22 @@ public final class ChartStorage {
     }
 
     public static ChartManifest importRhythmc3(MinecraftServer server, Path difficultyFile, Path manifestFile, Path layoutFile, Path stagedAudio) throws IOException {
+        return importRhythmc3(server, difficultyFile, manifestFile, layoutFile, stagedAudio, readAudioDuration(stagedAudio));
+    }
+
+    public static ChartManifest importRhythmc3(MinecraftServer server, Path difficultyFile, Path manifestFile, Path layoutFile, Path stagedAudio, double audioDuration) throws IOException {
+        return importRhythmc3Parsed(server, difficultyFile, manifestFile, layoutFile, stagedAudio, audioDuration, true);
+    }
+
+    private static ChartManifest importRhythmc3Parsed(MinecraftServer server, Path difficultyFile, Path manifestFile,
+                                                       Path layoutFile, Path stagedAudio, double audioDuration,
+                                                       boolean ensureReferencedScenes) throws IOException {
         JsonObject root = JsonParser.parseString(readChartText(difficultyFile)).getAsJsonObject();
         JsonObject meta = root.getAsJsonObject("meta");
         if (meta == null) throw new IOException("3.0 难度文件缺少 meta");
         ChartManifest chart = new ChartManifest();
         Map<String, Object> manifest = readYaml(manifestFile);
-        chart.id = UUID.randomUUID().toString(); chart.title = yamlString(manifest, "name", "未命名谱面"); chart.artist = yamlString(manifest, "composer", "Unknown"); chart.charter = yamlString(manifest, "charter", yamlString(manifest, "author", "Unknown")); chart.coverItemId = coverItemId(yamlString(manifest, "icon", yamlString(manifest, "cover", "minecraft:note_block"))); chart.difficulty = difficultyFromFile(difficultyFile);
+        chart.id = UUID.randomUUID().toString(); chart.title = yamlString(manifest, "name", "未命名谱面"); chart.artist = yamlString(manifest, "composer", "Unknown"); chart.charter = yamlString(manifest, "charter", yamlString(manifest, "author", "Unknown")); chart.alias = yamlString(manifest, "alias", ""); chart.description = yamlString(manifest, "description", ""); chart.comments = yamlStringList(manifest, "comments"); chart.coverItemId = coverItemId(yamlString(manifest, "icon", yamlString(manifest, "cover", "minecraft:note_block"))); chart.version = yamlString(manifest, "version", "1.0"); chart.difficulty = difficultyFromFile(difficultyFile);
         readEditorTrackLayout(meta, difficultyFile, layoutFile).applyTo(chart);
         chart.offsetMillis = jsonNumber(meta, "offset", jsonNumber(meta, "offsetMillis", 0)).longValue(); chart.level = jsonNumber(meta, "level", 1).doubleValue();
         if (meta.has("initial-arena") && meta.get("initial-arena").isJsonPrimitive()) chart.initialArena = meta.get("initial-arena").getAsString();
@@ -185,8 +213,8 @@ public final class ChartStorage {
         ChartManifest.Track primary = chart.tracks.stream().filter(track -> track.id == 0).findFirst().orElse(chart.tracks.get(0));
         chart.speedEvents = primary.speedEvents.stream().map(event -> new ChartManifest.SpeedEvent(event.startBeat, event.endBeat, event.startValue, event.endValue, event.easingType)).collect(java.util.stream.Collectors.toCollection(ArrayList::new));
         if (root.has("effects") && root.get("effects").isJsonArray()) for (JsonElement effect : root.getAsJsonArray("effects")) if (effect.isJsonObject()) chart.effects.add(Rhythmc3EffectCodec.importEffect(effect.getAsJsonObject()));
-        importRhythmc3Document(chart, root);
-        create(server, chart, stagedAudio);
+        chart.effects = deduplicateEffects(chart.effects);
+        create(server, chart, stagedAudio, audioDuration, null, ensureReferencedScenes);
         return chart;
     }
     private static void importRhythmc3Document(ChartManifest chart, JsonObject root) throws IOException {
@@ -213,6 +241,7 @@ public final class ChartStorage {
         ChartManifest.Track primary = chart.tracks.stream().filter(track -> track.id == 0).findFirst().orElse(chart.tracks.get(0));
         chart.speedEvents = primary.speedEvents.stream().map(event -> new ChartManifest.SpeedEvent(event.startBeat, event.endBeat, event.startValue, event.endValue, event.easingType)).collect(java.util.stream.Collectors.toCollection(ArrayList::new));
         if (root.has("effects") && root.get("effects").isJsonArray()) for (JsonElement effect : root.getAsJsonArray("effects")) if (effect.isJsonObject()) chart.effects.add(Rhythmc3EffectCodec.importEffect(effect.getAsJsonObject()));
+        chart.effects = deduplicateEffects(chart.effects);
 
     }
     private static EditorTrackLayout readEditorTrackLayout(JsonObject meta, Path difficultyFile, Path selectedLayoutFile) throws IOException {
@@ -241,7 +270,13 @@ public final class ChartStorage {
             ChartManifest.Note note = new ChartManifest.Note();
             note.id = UUID.randomUUID().toString(); note.trackId = track.id; note.type = jsonNumber(noteSource, "noteType", 0).intValue();
             note.beat = beat; note.time = timing.beatToSeconds(beat); note.holdGroup = jsonNumber(noteSource, "holdGroup", -1).intValue();
-            readVector(noteSource, "pos", values -> { note.sourceX = values[0]; note.sourceY = values[1]; note.sourceZ = values[2]; note.x = values[0]; note.y = values[1] + noteHeightBase(note.type); });
+            readVector(noteSource, "pos", values -> {
+                note.sourceX = values[0];
+                note.sourceY = values[1];
+                note.sourceZ = values[2];
+                note.x = values[0];
+                note.y = values[1] + noteHeightBase(note.type);
+            });
             readVector(noteSource, "scale", values -> { note.scaleX = values[0]; note.scaleY = values[1]; note.scaleZ = values[2]; });
             readVector(noteSource, "rotation", values -> { note.rotationX = values[0]; note.rotationY = values[1]; note.rotationZ = values[2]; });
             note.z = PlaybackCoordinates.editorWorldZAtBeat(chart, note.beat) - 0.5; chart.notes.add(note); chart.totalBeats = Math.max(chart.totalBeats, note.beat);
@@ -249,6 +284,14 @@ public final class ChartStorage {
         cn.frkovo.rhythmcmaker.common.note.HoldGroupModel.getInstance().initializeRoles(chart);
     }
     private static double noteHeightBase(int type) { return type == 2 ? 65.0 : 66.0; }
+
+    private static List<JsonObject> deduplicateEffects(List<JsonObject> effects) {
+        if (effects == null || effects.isEmpty()) return new ArrayList<>();
+        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+        List<JsonObject> result = new ArrayList<>();
+        for (JsonObject effect : effects) if (effect != null && seen.add(effect.toString())) result.add(effect);
+        return result;
+    }
     private interface VectorConsumer { void accept(double[] values); }
     private static void readVector(JsonObject object, String name, VectorConsumer consumer) {
         double[] values = {0, 0, 0}; if ("scale".equals(name)) java.util.Arrays.fill(values, 1.0);
@@ -310,7 +353,6 @@ public final class ChartStorage {
         for (var entry : old.entrySet()) if (!entry.getKey().equals("properties")) properties.add(entry.getKey(), entry.getValue().deepCopy());
         properties.remove("effect-type"); properties.remove("start-tick"); properties.remove("beat");
         properties.remove("eventType"); properties.remove("effectType");
-        if (type.equals("TIME") && !properties.has("direction")) properties.addProperty("direction", "CLOCKWISE");
         if (type.equals("HOLOGRAM")) convertRhythmc2Hologram(properties, old);
         if (type.equals("TEXT_DISPLAY")) convertRhythmc2TextDisplay(properties, old);
         if (type.equals("TEXT_DISPLAY_EFFECT")) {
@@ -488,8 +530,11 @@ public final class ChartStorage {
     private static String normalizeWeather(String value) {
         String normalized = value == null ? "CLEAR" : value.trim().toUpperCase(java.util.Locale.ROOT).replace('-', '_').replace(' ', '_');
         return switch (normalized) {
+            case "", "不设置", "UNSET" -> "UNSET";
+            case "CLEAR", "SUNNY" -> "CLEAR";
             case "RAIN", "DOWNFALL" -> "RAIN";
             case "THUNDER", "THUNDERSTORM", "STORM" -> "THUNDER";
+            case "SNOW", "SNOWY" -> "SNOW";
             default -> "CLEAR";
         };
     }
@@ -527,11 +572,12 @@ public final class ChartStorage {
         } catch (RuntimeException exception) { throw new IOException("无法解析 YAML：" + file.getFileName(), exception); }
     }
     private static String yamlString(Map<String, Object> values, String key, String fallback) { Object value = values.get(key); return value == null || value.toString().isBlank() ? fallback : value.toString(); }
+    private static List<String> yamlStringList(Map<String, Object> values, String key) { Object value = values.get(key); if (!(value instanceof List<?> list)) return new ArrayList<>(); return list.stream().filter(java.util.Objects::nonNull).map(Object::toString).map(String::trim).filter(item -> !item.isBlank()).collect(java.util.stream.Collectors.toCollection(ArrayList::new)); }
     private static String sceneKey(Path file, String fallback) {
         try { return yamlString(readYaml(file), "name", fallback); } catch (IOException ignored) { return fallback; }
     }
     private static Number jsonNumber(JsonObject object, String key, Number fallback) { try { return object.has(key) ? object.get(key).getAsDouble() : fallback; } catch (RuntimeException ignored) { return fallback; } }
-    private static String difficultyFromFile(Path file) { String name = file.getFileName().toString().toLowerCase(); return name.startsWith("nether") ? "NR" : name.startsWith("end") ? "ED" : name.startsWith("void") ? "VO" : "WD"; }
+    static String difficultyFromFile(Path file) { String name = file.getFileName().toString().toLowerCase(); return name.startsWith("nether") ? "NR" : name.startsWith("end") ? "ED" : name.startsWith("void") ? "VD" : "WD"; }
     private static double snapImportedBeat(double beat) {
         if (!Double.isFinite(beat)) return 0.0;
         double target = Math.max(0.0, beat);
@@ -610,8 +656,23 @@ public final class ChartStorage {
     }
 
     public static void create(MinecraftServer server, ChartManifest chart, Path stagedAudio) throws IOException {
+        create(server, chart, stagedAudio, readAudioDuration(stagedAudio));
+    }
+
+    public static void create(MinecraftServer server, ChartManifest chart, Path stagedAudio, double audioDuration) throws IOException {
+        create(server, chart, stagedAudio, audioDuration, null);
+    }
+
+    public static void create(MinecraftServer server, ChartManifest chart, Path stagedAudio, double audioDuration,
+                              UUID operationPlayerId) throws IOException {
+        create(server, chart, stagedAudio, audioDuration, operationPlayerId, true);
+    }
+
+    private static void create(MinecraftServer server, ChartManifest chart, Path stagedAudio, double audioDuration,
+                               UUID operationPlayerId, boolean ensureReferencedScenes) throws IOException {
         if (chart.id == null || chart.id.isBlank()) chart.id = UUID.randomUUID().toString();
         if (chart.title == null || chart.title.isBlank()) throw new IOException("歌曲名称不能为空");
+        if (chart.version == null || chart.version.isBlank()) chart.version = "1.0";
         if (chart.coverItemId == null || chart.coverItemId.isBlank()) throw new IOException("必须选择曲绘物品");
         if (chart.difficulty == null || chart.difficulty.isBlank()) throw new IOException("必须选择难度");
         if (chart.bpm <= 0) throw new IOException("BPM 必须大于 0");
@@ -621,15 +682,28 @@ public final class ChartStorage {
         if (stagedAudio == null || !Files.exists(stagedAudio)) throw new IOException("必须上传歌曲文件");
 
         String extension = extensionOf(stagedAudio.getFileName().toString());
-        chart.durationSeconds = readAudioDuration(stagedAudio);
+        if (!Double.isFinite(audioDuration) || audioDuration < 0) throw new IOException("歌曲时长无效");
+        chart.durationSeconds = audioDuration;
         calculateImportedTrackLength(chart);
         ensureDefaultTrackSpeed(chart);
         chart.audioFile = "audio." + extension;
         chart.lastEdited = "";
         Path localDirectory = chartDirectory(server, chart.id);
-        Files.createDirectories(localDirectory);
-        Files.move(stagedAudio, localDirectory.resolve(chart.audioFile), StandardCopyOption.REPLACE_EXISTING);
-        writeLocalChart(server, chart);
+        if (Files.exists(localDirectory)) throw new IOException("谱面编号已存在，拒绝覆盖已有谱面");
+        Files.createDirectories(localDirectory.getParent());
+        Files.createDirectory(localDirectory);
+        try {
+            Files.move(stagedAudio, localDirectory.resolve(chart.audioFile));
+            writeLocalChart(server, chart);
+            EditorTrackLayoutFile.write(localDirectory.resolve(EditorTrackLayoutFile.FILE_NAME), EditorTrackLayout.of(chart));
+            if (ensureReferencedScenes) {
+                RhythmcMaker.queueOpeningStage(server, chart);
+            }
+        } catch (IOException | RuntimeException exception) {
+            try { deleteTree(localDirectory); }
+            catch (IOException cleanupFailure) { exception.addSuppressed(cleanupFailure); }
+            throw exception;
+        }
     }
 
     public static Path effectScenesDirectory(MinecraftServer server, String chartId) throws IOException {
@@ -665,6 +739,10 @@ public final class ChartStorage {
         } catch (NumberFormatException exception) {
             throw new IOException("无法读取音频时间长度");
         }
+    }
+
+    public static double audioDuration(Path audio) throws IOException {
+        return readAudioDuration(audio);
     }
 
 
@@ -787,6 +865,41 @@ public final class ChartStorage {
         }
     }
 
+    public static ChartManifest duplicate(MinecraftServer server, ChartManifest source) throws IOException {
+        if (source == null || source.id == null || source.id.isBlank()) throw new IOException("原谱面无效");
+        ChartManifest original = find(server, source.id);
+        if (original == null) throw new IOException("原谱面不存在");
+        ChartManifest copy = GSON.fromJson(GSON.toJson(original), CHART_TYPE);
+        copy.id = UUID.randomUUID().toString();
+        copy.title = (original.title == null ? "未命名谱面" : original.title) + "-副本";
+        copy.playbackStageInitialized = false;
+        copy.editorTrackBuiltLength = 0;
+        copy.editorTrackBuiltLaneCount = 0;
+        copy.editorTrackBuiltDivisionsPerBeat = 0;
+        copy.editorTrackBuiltHeight = 0;
+        Path sourceDirectory = chartDirectory(server, original.id);
+        Path targetDirectory = chartDirectory(server, copy.id);
+        if (!Files.isDirectory(sourceDirectory)) throw new IOException("原谱面文件不完整");
+        try (var paths = Files.walk(sourceDirectory)) {
+            for (Path path : paths.toList()) {
+                Path target = targetDirectory.resolve(sourceDirectory.relativize(path)).normalize();
+                if (!target.startsWith(targetDirectory.normalize())) throw new IOException("复制路径无效");
+                if (Files.isDirectory(path)) Files.createDirectories(target);
+                else Files.copy(path, target, StandardCopyOption.COPY_ATTRIBUTES);
+            }
+        } catch (IOException | RuntimeException exception) {
+            deleteTree(targetDirectory);
+            throw exception;
+        }
+        try {
+            writeLocalChart(server, copy);
+            return copy;
+        } catch (IOException | RuntimeException exception) {
+            deleteTree(targetDirectory);
+            throw exception;
+        }
+    }
+
     public static Path root(MinecraftServer server) throws IOException {
         Path root = server.getSavePath(WorldSavePath.ROOT).resolve(ROOT_FOLDER);
         Files.createDirectories(root);
@@ -877,6 +990,7 @@ public static Path temporaryDirectory(MinecraftServer server) throws IOException
     }
 
     private static void writeLocalChart(MinecraftServer server, ChartManifest chart) throws IOException {
+        chart = copy(chart);
         Files.createDirectories(chartDirectory(server, chart.id));
         writeChartDocument(localChartPath(server, chart.id), chart);
         writeLocalMetadata(server, chart);
@@ -886,16 +1000,19 @@ public static Path temporaryDirectory(MinecraftServer server) throws IOException
         writeJsonAtomically(localManifestPath(server, chart.id), GSON.toJson(metadataOnly(chart)));
     }
 
-    private static ChartManifest metadataOnly(ChartManifest source) {
+    static ChartManifest metadataOnly(ChartManifest source) {
         ChartManifest metadata = new ChartManifest();
         metadata.id = source.id;
         metadata.title = source.title;
         metadata.artist = source.artist;
         metadata.charter = source.charter;
+        metadata.alias = source.alias;
+        metadata.description = source.description;
+        metadata.comments = source.comments == null ? new ArrayList<>() : new ArrayList<>(source.comments);
         metadata.bpm = source.bpm;
         metadata.bpms = source.bpms == null ? new ArrayList<>() : new ArrayList<>(source.bpms);
         metadata.offsetMillis = source.offsetMillis;
-        metadata.sceneInitialized = source.sceneInitialized;
+        metadata.playbackStageInitialized = source.playbackStageInitialized;
         metadata.sceneImportIncomplete = source.sceneImportIncomplete;
         metadata.difficulty = source.difficulty;
         metadata.level = source.level;
@@ -904,6 +1021,10 @@ public static Path temporaryDirectory(MinecraftServer server) throws IOException
         metadata.trackHeight = source.trackHeight;
         metadata.beatsPerMeasure = source.beatsPerMeasure;
         metadata.coverItemId = source.coverItemId;
+        metadata.version = source.version;
+        metadata.initialTime = source.initialTime;
+        metadata.initialWeather = source.initialWeather;
+        metadata.initialGlowColor = source.initialGlowColor;
         metadata.audioFile = source.audioFile;
         metadata.lastEdited = source.lastEdited;
         metadata.durationSeconds = source.durationSeconds;
@@ -929,7 +1050,20 @@ public static Path temporaryDirectory(MinecraftServer server) throws IOException
         return metadata;
     }
 
-    public static List<String> arenaNames(ChartManifest chart) {
+    public static ChartManifest noteEditingSnapshot(ChartManifest source, ChartManifest.Note selected) {
+        ChartManifest snapshot = metadataOnly(source);
+        java.util.List<ChartManifest.Note> notes = selected.holdGroup < 0
+                ? java.util.List.of(selected)
+                : HoldGroupRules.members(source, selected.trackId, selected.holdGroup);
+        snapshot.notes = notes.stream().map(ChartStorage::copyNote).collect(java.util.stream.Collectors.toCollection(ArrayList::new));
+        return snapshot;
+    }
+
+    static ChartManifest.Note copyNote(ChartManifest.Note source) {
+        return GSON.fromJson(GSON.toJson(source), ChartManifest.Note.class);
+    }
+
+    public static List<String> referencedSceneNames(ChartManifest chart) throws IOException {
         List<String> names = new ArrayList<>();
         if (chart == null) return names;
         if (chart.initialArena != null && !chart.initialArena.isBlank()) names.add(chart.initialArena);
@@ -938,12 +1072,21 @@ public static Path temporaryDirectory(MinecraftServer server) throws IOException
             if (effect == null) continue;
             JsonObject properties = effect.has("properties") && effect.get("properties").isJsonObject() ? effect.getAsJsonObject("properties") : effect;
             String eventType = firstJsonString(effect, "effectType", "eventType", "");
-            if ((eventType.equalsIgnoreCase("ARENA") || eventType.equalsIgnoreCase("CHANGE_ARENA")) && properties.has("arena")) {
-                String name = properties.get("arena").getAsString();
-                if (!name.isBlank() && !names.contains(name)) names.add(name);
+            if (!eventType.equalsIgnoreCase("ARENA") && !eventType.equalsIgnoreCase("CHANGE_ARENA")) continue;
+            if (!properties.has("arena") || !properties.get("arena").isJsonPrimitive() || !properties.getAsJsonPrimitive("arena").isString()) {
+                throw new IOException("场景引用无效：ARENA 特效缺少非空字符串 arena");
             }
+            String name = properties.get("arena").getAsString().trim();
+            if (name.isBlank()) throw new IOException("场景引用无效：ARENA 特效的 arena 不能为空");
+            if (!names.contains(name)) names.add(name);
         }
         return names;
+    }
+
+    public static List<String> referencedDisplayNames(ChartManifest chart) throws IOException {
+        return referencedSceneNames(chart).stream()
+                .filter(name -> !name.matches("arena_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}"))
+                .toList();
     }
 
     private static ChartManifest parseLocalChart(MinecraftServer server, String chartId) throws IOException {

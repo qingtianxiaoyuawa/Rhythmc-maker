@@ -20,7 +20,7 @@ import java.util.List;
 final class ImportChartScreen extends RhythmcScreen {
     private final Draft draft;
     private final int sceneIndex;
-    private boolean importing;
+    private volatile boolean importing;
 
     ImportChartScreen() { this(new Draft(), -1); }
     ImportChartScreen(Draft draft, int sceneIndex) { this.draft = draft; this.sceneIndex = sceneIndex; }
@@ -70,7 +70,7 @@ private void importLegacyMenu(FlowLayout page) {
         numericOnly(level);
         page.child(UIComponents.label(Text.literal("BPM（必填，可输入小数）")));
         page.child(bpm);
-        page.child(UIComponents.label(Text.literal("难度（必填：WD / NR / ED / VO）")));
+        page.child(UIComponents.label(Text.literal("难度（必填：WD / NR / ED / VD）")));
         page.child(difficulty);
         page.child(UIComponents.label(Text.literal("定数（必填，可输入小数）")));
         page.child(level);
@@ -98,8 +98,8 @@ private void importLegacyMenu(FlowLayout page) {
             ClientChartAccess.status("BPM 和定数必须是有效数字");
             return;
         }
-        if (!Double.isFinite(bpm) || !Double.isFinite(level) || !(bpm > 0) || level < 0 || !java.util.Set.of("WD", "NR", "ED", "VO").contains(draft.importDifficulty)) {
-            ClientChartAccess.status("请输入有效的 BPM、定数和难度（WD/NR/ED/VO）");
+        if (!Double.isFinite(bpm) || !Double.isFinite(level) || !(bpm > 0) || level < 0 || !java.util.Set.of("WD", "NR", "ED", "VD").contains(draft.importDifficulty)) {
+            ClientChartAccess.status("请输入有效的 BPM、定数和难度（WD/NR/ED/VD）");
             return;
         }
         MinecraftClient client = MinecraftClient.getInstance();
@@ -108,19 +108,21 @@ private void importLegacyMenu(FlowLayout page) {
         importing = true;
         Path difficulty = draft.difficulty;
         Path song = draft.song;
+        String difficultyCode = draft.importDifficulty;
         ImportProgressScreen.State state = new ImportProgressScreen.State();
-        client.setScreen(new ImportProgressScreen(state));
+        client.setScreen(new ImportProgressScreen(state, "2.0"));
         server.execute(() -> {
             try {
                 state.update(8, "准备音频文件...");
                 Path stagedAudio = ClientChartAccess.stageAudio(server, song);
                 state.update(20, "读取并转换 2.0 谱面...");
-                ChartManifest chart = ClientChartAccess.importRhythmc2(server, difficulty, stagedAudio, bpm, draft.importDifficulty, level);
-                state.update(90, "创建谱面维度和场景绑定...");
-                state.success(chart);
+                ClientChartAccess.importRhythmc2Async(difficulty, stagedAudio, bpm, difficultyCode, level).whenComplete((chart, failure) -> {
+                    if (failure != null) state.fail(failure);
+                    else { state.update(90, "创建谱面维度和场景绑定..."); state.success(chart); }
+                    importing = false;
+                });
             } catch (Throwable exception) {
                 state.fail(exception);
-            } finally {
                 importing = false;
             }
         });
@@ -142,10 +144,9 @@ private void importLegacyMenu(FlowLayout page) {
 
     private void sceneFiles(FlowLayout page) {
         Scene scene = draft.scenes.get(sceneIndex);
-        String name = sceneIndex == 0 ? "初始场景" : "场景" + sceneIndex;
+        String name = "场景" + (sceneIndex + 1);
         page.child(UIComponents.label(Text.literal(name)).shadow(true));
-        upload(page, "上传" + name, scene.schem, path -> scene.schem = path, "场景文件|*.schem");
-        upload(page, "上传" + name + "信息", scene.info, path -> scene.info = path, "场景信息|metadata.yml;*.yml;*.yaml");
+        upload(page, "上传" + name + "（RMA）", scene.rma, path -> scene.rma = path, "场景包|*.rma");
         page.child(UIComponents.label(Text.literal("提交状态：" + (scene.complete() ? "已完整提交" : "未完整提交"))));
         if (sceneIndex > 0) {
             page.child(UIComponents.button(Text.literal("删除" + name), button -> {
@@ -178,24 +179,32 @@ private void importLegacyMenu(FlowLayout page) {
         List<ClientChartAccess.ImportedScene> importedScenes = new ArrayList<>();
         for (int sceneIndex = 0; sceneIndex < draft.scenes.size(); sceneIndex++) {
             Scene scene = draft.scenes.get(sceneIndex);
-            if (scene.complete()) importedScenes.add(new ClientChartAccess.ImportedScene(scene.schem, scene.info, sceneIndex == 0));
+            if (scene.complete()) importedScenes.add(new ClientChartAccess.ImportedScene(scene.rma));
         }
         ImportProgressScreen.State state = new ImportProgressScreen.State();
-        client.setScreen(new ImportProgressScreen(state));
+        client.setScreen(new ImportProgressScreen(state, "3.0"));
         server.execute(() -> {
             try {
                 state.update(8, "准备音频文件...");
                 Path stagedAudio = ClientChartAccess.stageAudio(server, song);
                 state.update(20, "读取并导入 3.0 谱面...");
-                ChartManifest chart = ClientChartAccess.importRhythmc3(server, difficulty, manifest, layout, stagedAudio);
-                state.update(72, "安装场景并建立绑定...");
-                ClientChartAccess.installImportedScenes(server, chart, importedScenes);
-                state.update(92, "准备谱面维度...");
-                ChartDimensionManager.getOrCreate(server, chart);
-                state.awaitSceneImport(chart);
+                ClientChartAccess.importRhythmc3Async(difficulty, manifest, layout, stagedAudio, importedScenes).whenComplete((chart, failure) -> {
+                    if (failure != null) {
+                        state.fail(failure);
+                        importing = false;
+                        return;
+                    }
+                    server.execute(() -> {
+                        try {
+                            state.update(92, "准备谱面维度...");
+                            ChartDimensionManager.getOrCreate(server, chart);
+                            state.awaitSceneImport(chart);
+                        } catch (Throwable exception) { state.fail(exception); }
+                        finally { importing = false; }
+                    });
+                });
             } catch (Throwable exception) {
                 state.fail(exception);
-            } finally {
                 importing = false;
             }
         });
@@ -205,8 +214,8 @@ private void importLegacyMenu(FlowLayout page) {
 
     static final class Draft { boolean version2, version3; Path difficulty, manifest, layout, song; String importBpm = "120"; String importDifficulty = "WD"; String importLevel = "1"; final List<Scene> scenes = new ArrayList<>(); }
     static final class Scene {
-        Path schem, info;
-        boolean complete() { return schem != null && info != null && Files.isRegularFile(schem) && Files.isRegularFile(info); }
+        Path rma;
+        boolean complete() { return new cn.frkovo.rhythmcmaker.chart.ChartStorage.ImportedScene(rma).isAvailable(); }
     }
 }
 

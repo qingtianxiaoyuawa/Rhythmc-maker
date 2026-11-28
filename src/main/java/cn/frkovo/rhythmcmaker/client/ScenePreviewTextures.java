@@ -1,0 +1,87 @@
+package cn.frkovo.rhythmcmaker.client;
+
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.texture.NativeImage;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL13;
+
+import java.nio.ByteBuffer;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+final class ScenePreviewTextures {
+    private static final int MAX_TEXTURES = 64;
+    private static final Map<String, Integer> TEXTURES = new ConcurrentHashMap<>();
+    private static final Set<String> LOADING = ConcurrentHashMap.newKeySet();
+    private static final Set<String> FAILED = ConcurrentHashMap.newKeySet();
+    private ScenePreviewTextures() {}
+
+    static int texture(String sceneId) {
+        Integer texture = TEXTURES.get(sceneId);
+        if (texture != null) return texture;
+        if (!FAILED.contains(sceneId) && LOADING.add(sceneId)) ClientSceneAccess.loadPreviewAsync(sceneId, bytes -> {
+            if (bytes == null) { LOADING.remove(sceneId); FAILED.add(sceneId); return; }
+            Thread.ofPlatform().daemon().name("rhythmc-scene-preview-decode").start(() -> decode(sceneId, bytes));
+        });
+        return 0;
+    }
+
+    static void invalidate(String sceneId) {
+        Integer texture = TEXTURES.remove(sceneId);
+        if (texture != null) GL11.glDeleteTextures(texture);
+        LOADING.remove(sceneId);
+        FAILED.remove(sceneId);
+    }
+
+    private static void decode(String sceneId, byte[] bytes) {
+        try (NativeImage image = NativeImage.read(bytes)) {
+            PixelData data = new PixelData(image.getWidth(), image.getHeight(), image.copyPixelsArgb());
+            MinecraftClient.getInstance().execute(() -> upload(sceneId, data));
+        } catch (Exception ignored) {
+            LOADING.remove(sceneId);
+            FAILED.add(sceneId);
+        }
+    }
+
+    private static void upload(String sceneId, PixelData data) {
+        int width = data.width(), height = data.height();
+        int[] pixels = data.pixels();
+        ByteBuffer rgba = ByteBuffer.allocateDirect(pixels.length * 4);
+        for (int pixel : pixels) rgba.put((byte) (pixel >> 16)).put((byte) (pixel >> 8)).put((byte) pixel).put((byte) (pixel >> 24));
+        rgba.flip();
+        int previousActive = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
+        GL13.glActiveTexture(GL13.GL_TEXTURE0);
+        int previousTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int texture = GL11.glGenTextures();
+        try {
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
+            GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, width, height, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, rgba);
+            TEXTURES.put(sceneId, texture);
+            FAILED.remove(sceneId);
+            evictIfNeeded(sceneId);
+        } catch (RuntimeException exception) {
+            GL11.glDeleteTextures(texture);
+            FAILED.add(sceneId);
+        } finally {
+            LOADING.remove(sceneId);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, previousTexture);
+            GL13.glActiveTexture(previousActive);
+        }
+    }
+
+    private static void evictIfNeeded(String keepSceneId) {
+        if (TEXTURES.size() <= MAX_TEXTURES) return;
+        for (var entry : TEXTURES.entrySet()) {
+            if (entry.getKey().equals(keepSceneId)) continue;
+            if (TEXTURES.remove(entry.getKey(), entry.getValue())) { GL11.glDeleteTextures(entry.getValue()); break; }
+        }
+    }
+
+    private record PixelData(int width, int height, int[] pixels) {}
+}

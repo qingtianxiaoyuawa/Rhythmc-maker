@@ -18,6 +18,25 @@ public final class HoldPlaybackRegression {
         require(cn.frkovo.rhythmcmaker.client.playback.PersistentEffectStateFold.latestEventIndexes(
                 List.of("JUDGE_FRAME_COLOR"), List.of(1.0), 1.0).equals(List.of(0)),
                 "judge frame color persists through seek rebuild");
+        require(cn.frkovo.rhythmcmaker.client.playback.PersistentEffectStateFold.isPotionStateType("EFFECT")
+                        && cn.frkovo.rhythmcmaker.client.playback.PersistentEffectStateFold.isPotionStateType("CLEAR_EFFECT"),
+                "potion events must be classified as folded seek state");
+        require(cn.frkovo.rhythmcmaker.client.playback.PersistentEffectStateFold.seekDisposition("EFFECT")
+                        == cn.frkovo.rhythmcmaker.client.playback.PersistentEffectStateFold.SeekDisposition.FOLD_ONLY,
+                "potion events must never execute a second catch-up pass");
+        require(cn.frkovo.rhythmcmaker.client.playback.PotionDurationAtSeek.remainingTicks(200, 2.0, 1.0) == 160,
+                "potion duration after seek must contain only the remaining song duration");
+        require(cn.frkovo.rhythmcmaker.client.playback.PotionDurationAtSeek.remainingTicks(200, 2.0, 2.0) == 80,
+                "remaining potion duration must account for playback rate");
+        require(!cn.frkovo.rhythmcmaker.client.playback.PlaybackSceneSwitchPolicy.shouldQueue(
+                        "arena-a", "arena-a", false),
+                "requesting the currently active scene must not import it again");
+        require(!cn.frkovo.rhythmcmaker.client.playback.PlaybackSceneSwitchPolicy.shouldQueue(
+                        "arena-b", "arena-a", true),
+                "a pending scene switch must not queue duplicate imports");
+        require(cn.frkovo.rhythmcmaker.client.playback.PlaybackSceneSwitchPolicy.shouldQueue(
+                        "arena-b", "arena-a", false),
+                "a real scene change must still queue an import");
         ChartManifest.Note editableNote = note("editable", 1.0, -1);
         ChartManifest.Note longHold = note("long-hold-head", 1.0, 2);
         ChartManifest.Note longHoldTail = note("long-hold-tail", 4.0, 2);

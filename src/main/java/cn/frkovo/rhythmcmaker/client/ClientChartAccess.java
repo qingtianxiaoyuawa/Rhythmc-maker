@@ -1,10 +1,15 @@
 package cn.frkovo.rhythmcmaker.client;
 
+import cn.frkovo.rhythmcmaker.RhythmcMaker;
+
 import cn.frkovo.rhythmcmaker.chart.ChartManifest;
 import cn.frkovo.rhythmcmaker.chart.ChartStorage;
 import cn.frkovo.rhythmcmaker.chart.EditorTrackLayout;
+import cn.frkovo.rhythmcmaker.chart.NoteEditingSnapshot;
 import cn.frkovo.rhythmcmaker.chart.Rhythmc3Exporter;
 import cn.frkovo.rhythmcmaker.common.chart.Rhythmc3EffectCodec;
+import cn.frkovo.rhythmcmaker.common.importing.ChartCreationProgress;
+import cn.frkovo.rhythmcmaker.common.importing.ChartImportProgress;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
@@ -13,6 +18,7 @@ import net.minecraft.registry.RegistryKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
+import net.minecraft.util.Formatting;
 import net.minecraft.world.World;
 
 import java.io.IOException;
@@ -20,13 +26,17 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 public final class ClientChartAccess {
     private static ChartManifest activeChart;
@@ -40,6 +50,17 @@ public final class ClientChartAccess {
         thread.setDaemon(true);
         return thread;
     });
+    private static final ExecutorService IMPORT_EXECUTOR = Executors.newFixedThreadPool(2, runnable -> {
+        Thread thread = new Thread(runnable, "rhythmc-maker-chart-io");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private static final ScheduledExecutorService IMPORT_TIMEOUT_EXECUTOR = Executors.newSingleThreadScheduledExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "rhythmc-maker-import-timeout");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private static final long IMPORT_TIMEOUT_SECONDS = 15L;
     private static Future<?> refreshTask;
     private static volatile RefreshResult completedRefresh;
     private static volatile long refreshGeneration;
@@ -75,6 +96,10 @@ public final class ClientChartAccess {
         ChartStorage.create(server(), chart, stagedAudio);
     }
 
+    static ChartManifest duplicate(ChartManifest chart) throws IOException {
+        return ChartStorage.duplicate(server(), chart);
+    }
+
     static ChartManifest importRhythmc3(Path difficultyFile, Path manifestFile, Path stagedAudio) throws IOException { return ChartStorage.importRhythmc3(server(), difficultyFile, manifestFile, stagedAudio); }
     static ChartManifest importRhythmc3(Path difficultyFile, Path manifestFile, Path layoutFile, Path stagedAudio) throws IOException {
         return ChartStorage.importRhythmc3(server(), difficultyFile, manifestFile, layoutFile, stagedAudio);
@@ -83,22 +108,22 @@ public final class ClientChartAccess {
         return ChartStorage.importRhythmc3(server, difficultyFile, manifestFile, layoutFile, stagedAudio);
     }
     static void installImportedScenes(ChartManifest chart, List<ImportedScene> scenes) throws IOException {
-        ChartStorage.installImportedScenes(server(), chart, scenes.stream().map(scene -> new ChartStorage.ImportedScene(scene.schem(), scene.info(), scene.initial())).toList());
+        ChartStorage.installImportedScenes(server(), chart, scenes.stream().map(scene -> new ChartStorage.ImportedScene(scene.rma())).toList());
     }
     static void installImportedScenes(MinecraftServer server, ChartManifest chart, List<ImportedScene> scenes) throws IOException {
-        ChartStorage.installImportedScenes(server, chart, scenes.stream().map(scene -> new ChartStorage.ImportedScene(scene.schem(), scene.info(), scene.initial())).toList());
+        ChartStorage.installImportedScenes(server, chart, scenes.stream().map(scene -> new ChartStorage.ImportedScene(scene.rma())).toList());
     }
     static ChartManifest importRhythmc2(Path difficultyFile, Path stagedAudio, double bpm, String difficulty, double level) throws IOException { return ChartStorage.importRhythmc2(server(), difficultyFile, stagedAudio, bpm, difficulty, level); }
     static ChartManifest importRhythmc2(MinecraftServer server, Path difficultyFile, Path stagedAudio, double bpm, String difficulty, double level) throws IOException { return ChartStorage.importRhythmc2(server, difficultyFile, stagedAudio, bpm, difficulty, level); }
-    static void installDefaultArenaScenes(MinecraftServer server, ChartManifest chart) throws IOException { cn.frkovo.rhythmcmaker.RhythmcMaker.installDefaultArenaScenes(server, chart, ChartStorage.arenaNames(chart)); }
+    static void ensureReferencedScenes(MinecraftServer server, ChartManifest chart) throws IOException { cn.frkovo.rhythmcmaker.RhythmcMaker.ensureReferencedScenes(server, chart, ChartStorage.referencedSceneNames(chart)); }
     static boolean isChartImporting(String chartId) { return cn.frkovo.rhythmcmaker.RhythmcMaker.isChartImporting(chartId); }
     static ChartManifest importRhythmc3(Path difficultyFile, Path manifestFile, Path stagedAudio, List<ImportedScene> scenes) throws IOException {
         return importRhythmc3(difficultyFile, manifestFile, null, stagedAudio, scenes);
     }
     static ChartManifest importRhythmc3(Path difficultyFile, Path manifestFile, Path layoutFile, Path stagedAudio, List<ImportedScene> scenes) throws IOException {
-        return ChartStorage.importRhythmc3(server(), difficultyFile, manifestFile, layoutFile, stagedAudio, scenes.stream().map(scene -> new ChartStorage.ImportedScene(scene.schem(), scene.info(), scene.initial())).toList());
+        return ChartStorage.importRhythmc3(server(), difficultyFile, manifestFile, layoutFile, stagedAudio, scenes.stream().map(scene -> new ChartStorage.ImportedScene(scene.rma())).toList());
     }
-    record ImportedScene(Path schem, Path info, boolean initial) {}
+    record ImportedScene(Path rma) {}
 
     static void setActiveChart(ChartManifest chart) {
         refreshGeneration++;
@@ -306,9 +331,205 @@ public final class ClientChartAccess {
 
     public static void saveConfig(cn.frkovo.rhythmcmaker.config.RhythmcMakerConfig config) throws IOException { cn.frkovo.rhythmcmaker.RhythmcMaker.updateConfig(server(), config); }
 
-    static void update(ChartManifest chart) throws IOException {
-        MinecraftServer server = server();
-        runOnServer(server, () -> cn.frkovo.rhythmcmaker.RhythmcMaker.updateChart(server, chart));
+    static CompletableFuture<Void> updateAsync(ChartManifest chart) {
+        MinecraftServer server;
+        try { server = server(); } catch (IOException exception) { return CompletableFuture.failedFuture(exception); }
+        ChartManifest snapshot = ChartStorage.copy(chart);
+        return runOnServerAsync(server, () -> {
+            ChartManifest complete = ChartStorage.find(server, snapshot.id);
+            if (complete == null) throw new IOException("谱面不存在：" + snapshot.id);
+            complete.title = snapshot.title; complete.artist = snapshot.artist; complete.charter = snapshot.charter;
+            complete.alias = snapshot.alias; complete.description = snapshot.description; complete.comments = snapshot.comments;
+            complete.initialTime = snapshot.initialTime; complete.initialWeather = snapshot.initialWeather; complete.initialGlowColor = snapshot.initialGlowColor;
+            complete.bpm = snapshot.bpm; complete.bpms = snapshot.bpms; complete.offsetMillis = snapshot.offsetMillis;
+            complete.difficulty = snapshot.difficulty; complete.level = snapshot.level; complete.coverItemId = snapshot.coverItemId; complete.version = snapshot.version;
+            complete.selectedStartBeat = snapshot.selectedStartBeat;
+            return cn.frkovo.rhythmcmaker.RhythmcMaker.updateChartAndWaitForPersistence(server, complete);
+        }).thenCompose(completion -> completion);
+    }
+
+    static CompletableFuture<NoteEditingSnapshot.Target> noteEditingSnapshotAsync(String chartId, String noteId,
+                                                                                    int x, int y, int z) {
+        MinecraftServer server;
+        try { server = server(); } catch (IOException exception) { return CompletableFuture.failedFuture(exception); }
+        return runOnServerAsync(server,
+                () -> RhythmcMaker.activeChartNoteEditingSnapshot(server, chartId, noteId, x, y, z));
+    }
+
+    static CompletableFuture<Void> createAsync(ChartManifest chart, Path stagedAudio) {
+        return createAsync(chart, stagedAudio, progress -> { }).thenApply(ignored -> null);
+    }
+
+    static CompletableFuture<ChartManifest> createAsync(ChartManifest chart, Path stagedAudio,
+                                                         Consumer<ChartCreationProgress> progress) {
+        MinecraftServer server;
+        try { server = server(); } catch (IOException exception) { return CompletableFuture.failedFuture(exception); }
+        ChartManifest snapshot = ChartStorage.copy(chart);
+        UUID playerId = MinecraftClient.getInstance().player == null ? null : MinecraftClient.getInstance().player.getUuid();
+        notifyCreationProgress(progress, null, ChartCreationProgress.Stage.PREPARING, 2);
+        return measureAudioDuration(stagedAudio)
+                .thenCompose(duration -> {
+                    notifyCreationProgress(progress, snapshot.id, ChartCreationProgress.Stage.WRITING_CHART, 45);
+                    return runOnServerAsync(server, () -> {
+                        ChartStorage.create(server, snapshot, stagedAudio, duration, playerId);
+                        return snapshot;
+                    });
+                })
+                .thenApply(created -> {
+                    notifyCreationProgress(progress, created.id, ChartCreationProgress.Stage.INITIALIZING_SCENES, 70);
+                    return created;
+                });
+    }
+
+    static CompletableFuture<ChartManifest> createFromSourceAsync(ChartManifest chart, Path sourceAudio,
+                                                                   Consumer<ChartCreationProgress> progress) {
+        MinecraftServer server;
+        try { server = server(); } catch (IOException exception) { return CompletableFuture.failedFuture(exception); }
+        notifyCreationProgress(progress, null, ChartCreationProgress.Stage.PREPARING, 2);
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                notifyCreationProgress(progress, null, ChartCreationProgress.Stage.STAGING_AUDIO, 10);
+                Path staged = ChartStorage.stageAudio(server, sourceAudio);
+                notifyCreationProgress(progress, null, ChartCreationProgress.Stage.READING_AUDIO, 25);
+                return staged;
+            } catch (IOException exception) {
+                throw new java.util.concurrent.CompletionException(exception);
+            }
+        }, IMPORT_EXECUTOR).thenCompose(staged -> createAsync(chart, staged, progress));
+    }
+    static CompletableFuture<ChartManifest> duplicateAsync(ChartManifest chart) {
+        MinecraftServer server;
+        try { server = server(); } catch (IOException exception) { return CompletableFuture.failedFuture(exception); }
+        ChartManifest snapshot = ChartStorage.copy(chart);
+        return runOnServerAsync(server, () -> ChartStorage.duplicate(server, snapshot));
+    }
+    static CompletableFuture<Void> deleteAsync(ChartManifest chart) {
+        MinecraftServer server;
+        try { server = server(); } catch (IOException exception) { return CompletableFuture.failedFuture(exception); }
+        ChartManifest snapshot = ChartStorage.copy(chart);
+        return runOnServerAsync(server, () -> {
+            ChartStorage.delete(server, snapshot);
+            cn.frkovo.rhythmcmaker.RhythmcMaker.invalidateChart(snapshot.id);
+            return null;
+        });
+    }
+    static CompletableFuture<ChartManifest> importRhythmc2Async(Path difficultyFile, Path stagedAudio, double bpm, String difficulty, double level) {
+        return importRhythmc2Async(difficultyFile, stagedAudio, bpm, difficulty, level, progress -> { });
+    }
+
+    static CompletableFuture<ChartManifest> importRhythmc2Async(Path difficultyFile, Path stagedAudio, double bpm,
+                                                                 String difficulty, double level,
+                                                                 Consumer<ChartImportProgress> progress) {
+        MinecraftServer server;
+        try { server = server(); } catch (IOException exception) { return CompletableFuture.failedFuture(exception); }
+        AtomicReference<ChartManifest> createdChart = new AtomicReference<>();
+        notifyImportProgress(progress, null, ChartImportProgress.Stage.READING_AUDIO, 8);
+        CompletableFuture<ChartManifest> operation = measureAudioDuration(stagedAudio)
+                .thenCompose(duration -> {
+                    notifyImportProgress(progress, null, ChartImportProgress.Stage.READING_CHART, 25);
+                    return runOnServerAsync(server,
+                            () -> ChartStorage.importRhythmc2Core(server, difficultyFile, stagedAudio, bpm, difficulty, level, duration));
+                })
+                .thenCompose(chart -> {
+                    createdChart.set(chart);
+                    notifyImportProgress(progress, chart.id, ChartImportProgress.Stage.INITIALIZING_SCENES, 55);
+                    return RhythmcMaker.beginRhythmc2SceneImport(server, chart);
+                });
+        return withImportTimeout(operation, server, "2.0", createdChart);
+    }
+    static CompletableFuture<ChartManifest> importRhythmc3Async(Path difficultyFile, Path manifestFile, Path layoutFile, Path stagedAudio, List<ImportedScene> scenes) {
+        return importRhythmc3Async(difficultyFile, manifestFile, layoutFile, stagedAudio, scenes, progress -> { });
+    }
+
+    static CompletableFuture<ChartManifest> importRhythmc3Async(Path difficultyFile, Path manifestFile, Path layoutFile,
+                                                                 Path stagedAudio, List<ImportedScene> scenes,
+                                                                 Consumer<ChartImportProgress> progress) {
+        MinecraftServer server;
+        try { server = server(); } catch (IOException exception) { return CompletableFuture.failedFuture(exception); }
+        List<ImportedScene> sceneSnapshot = List.copyOf(scenes);
+        AtomicReference<ChartManifest> createdChart = new AtomicReference<>();
+        notifyImportProgress(progress, null, ChartImportProgress.Stage.READING_AUDIO, 8);
+        CompletableFuture<ChartManifest> operation = measureAudioDuration(stagedAudio)
+                .thenCompose(duration -> {
+                    notifyImportProgress(progress, null, ChartImportProgress.Stage.READING_CHART, 25);
+                    return runOnServerAsync(server, () -> {
+                        ChartManifest chart = ChartStorage.importRhythmc3(server, difficultyFile, manifestFile, layoutFile,
+                                stagedAudio, sceneSnapshot.stream().map(scene -> new ChartStorage.ImportedScene(scene.rma())).toList(), duration);
+                        createdChart.set(chart);
+                        notifyImportProgress(progress, chart.id, ChartImportProgress.Stage.IMPORTING_SCENES, 70);
+                        return chart;
+                    });
+                });
+        return withImportTimeout(operation, server, "3.0", createdChart);
+    }
+
+    static ChartImportProgress sceneImportProgress(String chartId) {
+        return RhythmcMaker.chartSceneImportProgress(chartId);
+    }
+
+    static String sceneImportFailure(String chartId) {
+        return RhythmcMaker.chartSceneImportFailure(chartId);
+    }
+
+    static String consumeSceneImportWarning(String chartId) {
+        return RhythmcMaker.consumeChartImportWarning(chartId);
+    }
+
+    static void rollbackFailedImportAsync(String chartId) {
+        if (chartId == null || chartId.isBlank()) return;
+        MinecraftServer server;
+        try { server = server(); } catch (IOException exception) { return; }
+        runOnServerAsync(server, () -> {
+            ChartManifest chart = ChartStorage.find(server, chartId);
+            if (chart != null) {
+                ChartStorage.delete(server, chart);
+                RhythmcMaker.invalidateChart(chartId);
+            }
+            RhythmcMaker.clearChartSceneImportFailure(chartId);
+            return null;
+        });
+    }
+
+    private static void notifyImportProgress(Consumer<ChartImportProgress> progress, String chartId,
+                                             ChartImportProgress.Stage stage, int percent) {
+        ChartImportProgress snapshot = ChartImportProgress.percent(chartId, stage, percent);
+        MinecraftClient.getInstance().execute(() -> progress.accept(snapshot));
+    }
+
+    private static void notifyCreationProgress(Consumer<ChartCreationProgress> progress, String chartId,
+                                               ChartCreationProgress.Stage stage, int percent) {
+        ChartCreationProgress snapshot = ChartCreationProgress.percent(chartId, stage, percent);
+        MinecraftClient.getInstance().execute(() -> progress.accept(snapshot));
+    }
+
+    private static CompletableFuture<ChartManifest> withImportTimeout(CompletableFuture<ChartManifest> operation, MinecraftServer server, String version, AtomicReference<ChartManifest> createdChart) {
+        CompletableFuture<ChartManifest> result = new CompletableFuture<>();
+        AtomicBoolean timedOut = new AtomicBoolean();
+        ScheduledFuture<?> timeout = IMPORT_TIMEOUT_EXECUTOR.schedule(() -> {
+            if (result.completeExceptionally(new IOException(version + " 谱面导入超过 15 秒，已强制终止并回退"))) {
+                timedOut.set(true);
+                operation.cancel(true);
+                ChartManifest chart = createdChart.get();
+                if (chart != null) runOnServerAsync(server, () -> { RhythmcMaker.cancelChartImport(server, chart.id); ChartStorage.delete(server, chart); RhythmcMaker.invalidateChart(chart.id); return null; });
+            }
+        }, IMPORT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        operation.whenComplete((chart, failure) -> {
+            timeout.cancel(false);
+            if (timedOut.get()) {
+                if (chart != null) runOnServerAsync(server, () -> { RhythmcMaker.cancelChartImport(server, chart.id); ChartStorage.delete(server, chart); RhythmcMaker.invalidateChart(chart.id); return null; });
+                return;
+            }
+            if (failure != null) result.completeExceptionally(failure);
+            else result.complete(chart);
+        });
+        return result;
+    }
+
+    private static CompletableFuture<Double> measureAudioDuration(Path audio) {
+        return CompletableFuture.supplyAsync(() -> {
+            try { return ChartStorage.audioDuration(audio); }
+            catch (IOException exception) { throw new java.util.concurrent.CompletionException(exception); }
+        }, IMPORT_EXECUTOR);
     }
     static Path exportRhythmc3(ChartManifest chart) throws IOException {
         return Rhythmc3Exporter.export(server(), chart);
@@ -320,44 +541,18 @@ public final class ClientChartAccess {
         return false;
     }
 
-    static void delete(ChartManifest chart) throws IOException {
-        MinecraftServer server = server();
-        runOnServer(server, () -> {
-            ChartStorage.delete(server, chart);
-            cn.frkovo.rhythmcmaker.RhythmcMaker.invalidateChart(chart.id);
-        });
+    private static <T> CompletableFuture<T> runOnServerAsync(MinecraftServer server, ServerSupplier<T> action) {
+        CompletableFuture<T> completion = new CompletableFuture<>();
+        Runnable task = () -> {
+            try { completion.complete(action.get()); }
+            catch (Throwable exception) { completion.completeExceptionally(exception); }
+        };
+        if (server.isOnThread()) task.run(); else server.execute(task);
+        return completion;
     }
 
     @FunctionalInterface
-    private interface ServerAction { void run() throws IOException; }
-
-    private static void runOnServer(MinecraftServer server, ServerAction action) throws IOException {
-        if (server.isOnThread()) {
-            action.run();
-            return;
-        }
-        CompletableFuture<Void> completion = new CompletableFuture<>();
-        server.execute(() -> {
-            try {
-                action.run();
-                completion.complete(null);
-            } catch (Throwable exception) {
-                completion.completeExceptionally(exception);
-            }
-        });
-        try {
-            completion.get(10, TimeUnit.SECONDS);
-        } catch (InterruptedException exception) {
-            Thread.currentThread().interrupt();
-            throw new IOException("等待服务端操作被中断", exception);
-        } catch (TimeoutException exception) {
-            throw new IOException("服务端操作超时", exception);
-        } catch (ExecutionException exception) {
-            Throwable cause = exception.getCause();
-            if (cause instanceof IOException io) throw io;
-            throw new IOException("服务端操作失败", cause);
-        }
-    }
+    private interface ServerSupplier<T> { T get() throws IOException; }
 
     static int defaultDivisionsPerBeat() {
         return cn.frkovo.rhythmcmaker.RhythmcMaker.defaultDivisionsPerBeat();
@@ -385,7 +580,7 @@ public final class ClientChartAccess {
             case "WD" -> 0x63D98A;
             case "NR" -> 0xF05B64;
             case "ED" -> 0xB77BFF;
-            case "VO" -> 0xA7ADB7;
+            case "VD" -> 0xA7ADB7;
             default -> 0xFFFFFF;
         };
     }
@@ -394,6 +589,22 @@ public final class ClientChartAccess {
         if (containsPathInformation(message)) return;
         MinecraftClient client = MinecraftClient.getInstance();
         if (client.player != null) client.player.sendMessage(Text.literal(message), true);
+    }
+
+    static void reportImportFailure(String message) { reportImportFailure("2.0", message); }
+
+    static void reportImportFailure(String version, String message) {
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client.player == null) return;
+        String value = message == null || message.isBlank() ? "未知错误" : message;
+        String[] parts = value.split("｜", -1);
+        String stage = parts.length > 1 ? parts[1] : "阶段：未知";
+        String reason = parts.length > 2 ? parts[2] : "原因：" + value;
+        client.player.sendMessage(Text.literal("━━━━━━━━ " + version + " 谱面导入失败 ━━━━━━━━").formatted(Formatting.DARK_RED), false);
+        client.player.sendMessage(Text.literal(stage).formatted(Formatting.YELLOW), false);
+        client.player.sendMessage(Text.literal(reason).formatted(Formatting.RED), false);
+        client.player.sendMessage(Text.literal("状态：已取消导入并完成回滚").formatted(Formatting.GRAY), false);
+        client.player.sendMessage(Text.literal("━━━━━━━━━━━━━━━━━━━━━━━━").formatted(Formatting.DARK_RED), false);
     }
 
     static void statusWarning(String message) {

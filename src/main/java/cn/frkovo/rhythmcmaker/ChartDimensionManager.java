@@ -2,6 +2,7 @@ package cn.frkovo.rhythmcmaker;
 
 import cn.frkovo.rhythmcmaker.chart.ChartManifest;
 import cn.frkovo.rhythmcmaker.chart.ChartStorage;
+import cn.frkovo.rhythmcmaker.chart.ChartTimePolicy;
 import net.casual.arcade.dimensions.ArcadeDimensions;
 import net.casual.arcade.dimensions.level.CustomLevel;
 import net.casual.arcade.dimensions.level.LevelPersistence;
@@ -13,6 +14,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.Identifier;
 import net.minecraft.world.World;
+import net.minecraft.world.rule.GameRules;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -49,10 +51,16 @@ public final class ChartDimensionManager {
     public static ServerWorld getOrCreate(MinecraftServer server, ChartManifest chart) throws IOException {
         RegistryKey<World> dimensionKey = key(chart);
         ServerWorld existing = server.getWorld(dimensionKey);
-        if (existing != null) return existing;
+        if (existing != null) {
+            configureTime(existing, server);
+            return existing;
+        }
 
         CustomLevel loaded = ArcadeDimensions.load(server, dimensionKey);
-        if (loaded != null) return loaded;
+        if (loaded != null) {
+            configureTime(loaded, server);
+            return loaded;
+        }
 
         CustomLevel created = ArcadeDimensions.add(server, new CustomLevelBuilder()
                 .dimensionKey(dimensionKey)
@@ -60,11 +68,19 @@ public final class ChartDimensionManager {
                 .dimensionType(server.getOverworld().getDimensionEntry())
                 .chunkGenerator(new VoidChunkGenerator(server))
                 .seed(0L)
-                .tickTime(true)
+                .tickTime(ChartTimePolicy.advancesNaturally(true))
                 .generateStructures(false)
                 .persistence(LevelPersistence.Persistent));
         if (created == null) throw new IOException("无法创建谱面动态维度：" + dimensionKey.getValue());
+        configureTime(created, server);
         return created;
+    }
+
+    private static void configureTime(ServerWorld world, MinecraftServer server) {
+        boolean advance = ChartTimePolicy.advancesNaturally(true);
+        if (world.getGameRules().getValue(GameRules.ADVANCE_TIME) != advance) {
+            world.getGameRules().setValue(GameRules.ADVANCE_TIME, advance, server);
+        }
     }
 
     public static void preloadCharts(MinecraftServer server) {

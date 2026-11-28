@@ -22,6 +22,8 @@ import imgui.type.ImInt;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.render.entity.state.DisplayEntityRenderState;
+import net.minecraft.entity.decoration.DisplayEntity;
 import net.minecraft.text.Text;
 
 import java.util.Locale;
@@ -31,11 +33,13 @@ public final class NoteEditScreen extends Screen {
     private ChartManifest.Note note;
     private final boolean showOnRight;
     private boolean fieldsNeedRefresh;
+    private boolean refreshInFlight;
     private String operationStatus = "";
     private int operationStatusColor;
     private long operationStatusUntilNanos;
     private String pendingEditCommand;
-    private long lastEditCommandNanos;
+    private NoteEditAnimation dragAnimation;
+    private boolean sliderActive;
     private final ImInt beatWhole = new ImInt();
     private final ImInt beatNumerator = new ImInt();
     private final ImInt beatDenominator = new ImInt(1);
@@ -80,7 +84,7 @@ public final class NoteEditScreen extends Screen {
             ImGui.setNextWindowSizeConstraints(Math.min(260.0f, size.width()), Math.min(220.0f, size.height()),
                     Math.max(1.0f, displayWidth - 16.0f), Math.max(1.0f, displayHeight - 16.0f));
             if (ImGui.begin("修改音符##rhythmc-note", ImGuiWindowFlags.NoCollapse)) {
-                if (fieldsNeedRefresh && !ImGui.isAnyItemActive()) {
+                if (fieldsNeedRefresh && dragAnimation == null && !ImGui.isAnyItemActive()) {
                     refreshSelectedNote();
                     syncFields();
                 }
@@ -88,9 +92,11 @@ public final class NoteEditScreen extends Screen {
                 float footerHeight = ImGui.getFrameHeightWithSpacing() + ImGui.getStyle().getItemSpacingY() + 4.0f;
                 boolean contentVisible = ImGui.beginChild("note-edit-content", -1.0f,
                         Math.max(1.0f, ImGui.getContentRegionAvailY() - footerHeight), true);
+                sliderActive = false;
                 if (contentVisible) renderEditableFields(client);
                 ImGui.endChild();
-                if (pendingEditCommand != null && !ImGui.isAnyItemActive()) flushEditCommand(client);
+                flushEditCommand(client);
+                if (!sliderActive && dragAnimation != null && dragAnimation.settled(System.nanoTime())) finishDrag(client);
                 ImGui.separator();
                 float buttonWidth = Math.max(1.0f, (ImGui.getContentRegionAvailX() - ImGui.getStyle().getItemSpacingX()) * 0.5f);
                 if (ImGui.button("删除音符##note-delete", buttonWidth, 0.0f)) {
@@ -143,8 +149,10 @@ public final class NoteEditScreen extends Screen {
             double previous = value.get();
             ImGui.text(transformLabel(field));
             ImGui.setNextItemWidth(-1.0f);
-            if (ImGui.sliderScalar("##transform-" + field.name(), ImGuiDataType.Double, value,
-                    field.minimum(), field.maximum(), field.ordinal() < 3 ? "%.1f" : "%.1f°", ImGuiSliderFlags.AlwaysClamp)) {
+            boolean changed = ImGui.sliderScalar("##transform-" + field.name(), ImGuiDataType.Double, value,
+                    field.minimum(), field.maximum(), field.ordinal() < 3 ? "%.1f" : "%.1f°", ImGuiSliderFlags.AlwaysClamp);
+            sliderActive |= ImGui.isItemActive();
+            if (changed) {
                 double snapped = Double.isFinite(value.get())
                         ? NoteGeometry.stepped(value.get(), field.minimum(), field.maximum(), field.step()) : previous;
                 value.set(snapped);
@@ -162,8 +170,10 @@ public final class NoteEditScreen extends Screen {
         double previous = value.get();
         ImGui.beginDisabled(disabled || maximum <= minimum);
         ImGui.setNextItemWidth(-1.0f);
-        if (ImGui.sliderScalar("##coordinate-" + axis, ImGuiDataType.Double, value, minimum, maximum,
-                "%.2f", ImGuiSliderFlags.AlwaysClamp)) {
+        boolean changed = ImGui.sliderScalar("##coordinate-" + axis, ImGuiDataType.Double, value, minimum, maximum,
+                "%.2f", ImGuiSliderFlags.AlwaysClamp);
+        sliderActive |= ImGui.isItemActive();
+        if (changed) {
             double snapped = Double.isFinite(value.get()) ? NoteGeometry.stepped(value.get(), minimum, maximum, 0.05) : previous;
             value.set(snapped);
             if (Math.abs(snapped - previous) > 1.0e-9) queueEditCommand(client, "rhythmc_note_coordinate " + note.id + " "
@@ -227,16 +237,41 @@ public final class NoteEditScreen extends Screen {
     }
 
     private void queueEditCommand(MinecraftClient client, String command) {
+        if (dragAnimation == null) {
+            dragAnimation = new NoteEditAnimation(NoteEditAnimation.Pose.from(note));
+            send(client, "rhythmc_note_drag_begin " + note.id);
+        }
+        double height = note.type == 2 ? note.y : NoteEditRules.editorAbsoluteY(relativeY.get(), note.type);
+        dragAnimation.retarget(new NoteEditAnimation.Pose(relativeX.get(), height, note.z,
+                transforms[0].get(), transforms[1].get(), transforms[2].get(),
+                transforms[3].get(), transforms[4].get(), transforms[5].get()), System.nanoTime());
         pendingEditCommand = command;
-        long now = System.nanoTime();
-        if (now - lastEditCommandNanos >= 50_000_000L) flushEditCommand(client);
     }
 
     private void flushEditCommand(MinecraftClient client) {
         if (pendingEditCommand == null) return;
         send(client, pendingEditCommand);
         pendingEditCommand = null;
-        lastEditCommandNanos = System.nanoTime();
+    }
+
+    private void finishDrag(MinecraftClient client) {
+        if (dragAnimation == null) return;
+        dragAnimation = null;
+        send(client, "rhythmc_note_drag_end");
+        fieldsNeedRefresh = true;
+    }
+
+    public void applyDragPreview(DisplayEntity entity, DisplayEntityRenderState state) {
+        if (dragAnimation == null || !(entity instanceof DisplayEntity.BlockDisplayEntity)
+                || state.displayRenderState == null || !note.id.equals(NoteTargetResolver.resolveNoteId(entity, chart.id))) return;
+        var pose = dragAnimation.at(System.nanoTime());
+        var base = state.displayRenderState;
+        state.x = pose.x() + 0.5;
+        state.y = pose.y() + 0.5;
+        state.z = pose.z() + 0.5;
+        state.displayRenderState = new DisplayEntity.RenderState(
+                DisplayEntity.AbstractInterpolator.constant(pose.transform()), base.billboardConstraints(),
+                base.brightnessOverride(), base.shadowRadius(), base.shadowStrength(), base.glowColorOverride());
     }
 
     public void showServerStatus(String message, boolean success) {
@@ -248,14 +283,20 @@ public final class NoteEditScreen extends Screen {
     }
 
     private void refreshSelectedNote() {
-        ChartManifest refreshed = ClientChartAccess.refreshActiveChartNow();
-        if (refreshed == null || refreshed.notes == null) return;
-        ChartManifest.Note updated = refreshed.notes.stream().filter(candidate -> candidate != null && note.id.equals(candidate.id))
-                .findFirst().orElse(null);
-        if (updated != null) {
-            chart = refreshed;
-            note = updated;
-        }
+        if (refreshInFlight) return;
+        refreshInFlight = true;
+        String chartId = chart.id;
+        String noteId = note.id;
+        MinecraftClient client = MinecraftClient.getInstance();
+        ClientChartAccess.noteEditingSnapshotAsync(chartId, noteId, 0, 0, 0).whenComplete((target, failure) ->
+                client.execute(() -> {
+                    refreshInFlight = false;
+                    fieldsNeedRefresh = false;
+                    if (client.currentScreen != this || dragAnimation != null || failure != null || target == null) return;
+                    chart = target.chart();
+                    note = target.note();
+                    syncFields();
+                }));
     }
 
     private static String transformLabel(NoteTransformField field) {
@@ -269,7 +310,12 @@ public final class NoteEditScreen extends Screen {
         };
     }
 
-    @Override public void removed() { ImGuiRuntime.saveWindowSettings(); }
+    @Override public void removed() {
+        var client = MinecraftClient.getInstance();
+        flushEditCommand(client);
+        finishDrag(client);
+        ImGuiRuntime.saveWindowSettings();
+    }
     @Override public boolean shouldPause() { return false; }
     @Override public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {}
     @Override public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) { return true; }

@@ -62,7 +62,7 @@ final class CreateChartScreen extends RhythmcScreen {
         copy.artist = source.artist;
         copy.charter = source.charter;
         copy.bpm = source.bpm;
-        copy.sceneInitialized = source.sceneInitialized;
+        copy.playbackStageInitialized = source.playbackStageInitialized;
         copy.difficulty = source.difficulty;
         copy.level = source.level;
         copy.divisionsPerBeat = source.divisionsPerBeat;
@@ -145,7 +145,7 @@ final class CreateChartScreen extends RhythmcScreen {
     private void openDifficultyDropdown(io.wispforest.owo.ui.component.ButtonComponent button) {
         DropdownComponent.openContextMenu(this, this.uiAdapter.rootComponent, (parent, dropdown) -> parent.child(dropdown),
                 button.x(), button.y() + button.height(), dropdown -> {
-                    for (String difficulty : new String[]{"WD", "NR", "ED", "VO"}) {
+                    for (String difficulty : new String[]{"WD", "NR", "ED", "VD"}) {
                         dropdown.button(Text.literal(difficulty).styled(style -> style.withColor(ClientChartAccess.difficultyColor(difficulty))), menu -> {
                             this.uiAdapter.rootComponent.removeChild(menu);
                             setDifficulty(difficulty);
@@ -158,7 +158,6 @@ final class CreateChartScreen extends RhythmcScreen {
         if (!syncDraft()) return;
         MinecraftClient.getInstance().setScreen(new ItemPickerScreen(this, stack -> {
             draft.coverItemId = Registries.ITEM.getId(stack.getItem()).toString();
-            MinecraftClient.getInstance().setScreen(new CreateChartScreen(draft, stagedAudio));
         }));
     }
 
@@ -189,10 +188,13 @@ final class CreateChartScreen extends RhythmcScreen {
     private void createChart() {
         try {
             if (!syncDraft()) return;
-            ClientChartAccess.create(draft, stagedAudio);
-            ClientChartAccess.status("已创建谱面：" + draft.title);
-            MinecraftClient.getInstance().setScreen(null);
-        } catch (IOException | NumberFormatException exception) {
+            String chartTitle = draft.title;
+            MinecraftClient client = MinecraftClient.getInstance();
+            ClientChartAccess.createAsync(draft, stagedAudio).whenComplete((ignored, failure) -> client.execute(() -> {
+                if (failure == null) { ClientChartAccess.status("已创建谱面：" + chartTitle); client.setScreen(null); }
+                else showCreateError(failure.getMessage());
+            }));
+        } catch (NumberFormatException exception) {
             showCreateError(exception.getMessage());
         }
     }
