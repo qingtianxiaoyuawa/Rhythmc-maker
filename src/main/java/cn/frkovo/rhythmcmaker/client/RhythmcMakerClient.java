@@ -639,7 +639,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     private static void renderEditorSidebar(DrawContext drawContext) {
         MinecraftClient client = MinecraftClient.getInstance();
         if (client.player == null || client.currentScreen != null || sidebarSnapshot == null) return;
-        drawSidebar(drawContext, client, sidebarSnapshot.title(), sidebarSnapshot.lines());
+        drawSidebar(drawContext, client, sidebarSnapshot);
     }
 
     private static void updateEditorSidebarSnapshot(MinecraftClient client) {
@@ -689,11 +689,11 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         int totalBeatCount = Math.max(1, chart.beatCount);
         int currentBeat = Math.max(1, Math.min(totalBeatCount, (int) Math.floor(songBeats) + 1));
         int currentDivision = Math.max(1, Math.min(divisions, (int) Math.floor((songBeats - Math.floor(songBeats)) * divisions) + 1));
-        return new SidebarSnapshot(playbackPaused ? "暂停" : "播放", new String[] {
-            "歌曲时间 " + formatHudTime(currentSeconds) + "/" + formatHudTime(totalSeconds),
-            "beat数 " + currentBeat + "/" + totalBeatCount,
-            "节拍数 " + currentDivision + "/" + divisions
-        });
+        return new SidebarSnapshot(playbackPaused ? "暂停" : "播放中", formatHudTime(currentSeconds),
+                formatHudTime(totalSeconds), currentSeconds / totalSeconds, new String[] {
+                    "BEAT  " + currentBeat + " / " + totalBeatCount,
+                    "STEP  " + currentDivision + " / " + divisions
+                }, false);
     }
 
     private static SidebarSnapshot editorSidebar(MinecraftClient client, ChartManifest chart) {
@@ -705,17 +705,17 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         if (!Double.isFinite(totalSeconds) || totalSeconds <= 0.0) totalSeconds = totalBeatCount * 60.0 / chart.bpm;
         double currentSeconds = Math.max(0.0, Math.min(totalSeconds,
                 PlaybackCoordinates.songTimeAtBeat(chart, ChartTiming.prepare(chart), progress)));
-        return new SidebarSnapshot("制谱器", new String[] {
-            "歌曲时间 " + formatHudTime(currentSeconds) + "/" + formatHudTime(totalSeconds),
-            "beat数 " + currentBeat + "/" + totalBeatCount,
-            "当前每beat分数 " + divisions,
-            "当前轨道宽度 " + Math.max(1, Math.min(9, chart.laneCount)),
-            "当前轨道高度 " + chart.trackHeight
-        });
+        return new SidebarSnapshot("制谱器", formatHudTime(currentSeconds), formatHudTime(totalSeconds),
+                currentSeconds / totalSeconds, new String[] {
+                    "BEAT  " + currentBeat + " / " + totalBeatCount,
+                    "每 Beat " + divisions + " 分",
+                    "轨道 " + Math.max(1, Math.min(9, chart.laneCount)) + " × 高度 " + chart.trackHeight
+                }, false);
     }
 
     private static SidebarSnapshot hubSidebar() {
-        return new SidebarSnapshot("制谱器大厅", ClientChartAccess.config().lobbySidebarContent.split("\\R", -1));
+        return new SidebarSnapshot("大厅", "", "", 0.0,
+                ClientChartAccess.config().lobbySidebarContent.split("\\R", -1), true);
     }
 
     private static double sidebarRefreshIntervalSeconds() {
@@ -743,29 +743,116 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         sidebarRefreshRequested = true;
     }
 
-    private record SidebarSnapshot(String title, String[] lines) {}
-    private static void drawSidebar(DrawContext drawContext, MinecraftClient client, String title, String[] lines) {
-        String footer = "Rhythmc Maker";
-        int contentWidth = Math.max(client.textRenderer.getWidth(title), client.textRenderer.getWidth(footer));
-        for (String line : lines) contentWidth = Math.max(contentWidth, client.textRenderer.getWidth(line));
-        int equalsWidth = Math.max(1, client.textRenderer.getWidth("="));
-        int separatorCount = Math.max(22, (int) Math.ceil(contentWidth / (double) equalsWidth));
-        String separator = "=".repeat(separatorCount);
-        int sidebarWidth = client.textRenderer.getWidth(separator);
-        int x = drawContext.getScaledWindowWidth() - sidebarWidth - 8;
-        int y = 8;
-        int lineHeight = 12;
-        int titleColor = 0xFFF3F8FF;
-        int separatorColor = 0xFF72E8FF;
-        int bodyColor = 0xFFE6F2FF;
-        drawContext.drawTextWithShadow(client.textRenderer, Text.literal(title), x + (sidebarWidth - client.textRenderer.getWidth(title)) / 2, y, titleColor);
-        drawContext.drawTextWithShadow(client.textRenderer, Text.literal(separator), x, y + lineHeight, separatorColor);
-        for (int index = 0; index < lines.length; index++) {
-            drawContext.drawTextWithShadow(client.textRenderer, Text.literal(lines[index]), x, y + lineHeight * (index + 2), bodyColor);
+    private record SidebarSnapshot(String status, String currentTime, String totalTime, double progress,
+                                   String[] details, boolean hubContent) {}
+
+    private static final int HUD_CARD_PADDING = 12;
+    private static final int HUD_CARD_RADIUS = 9;
+    private static final int HUD_ACCENT = 0xFF58D5E6;
+
+    private static void drawSidebar(DrawContext drawContext, MinecraftClient client, SidebarSnapshot snapshot) {
+        int screenWidth = drawContext.getScaledWindowWidth();
+        int screenHeight = drawContext.getScaledWindowHeight();
+        if (screenWidth <= 16 || screenHeight <= 16) return;
+        int longestDetail = 0;
+        for (String detail : snapshot.details()) longestDetail = Math.max(longestDetail, client.textRenderer.getWidth(detail));
+        int preferredWidth = Math.max(216, longestDetail + HUD_CARD_PADDING * 2);
+        if (!snapshot.hubContent()) {
+            int timeWidth = client.textRenderer.getWidth(snapshot.currentTime()) + client.textRenderer.getWidth(" / " + snapshot.totalTime()) + 22;
+            preferredWidth = Math.max(preferredWidth, timeWidth + HUD_CARD_PADDING * 2);
         }
-        int bottom = y + lineHeight * (lines.length + 2);
-        drawContext.drawTextWithShadow(client.textRenderer, Text.literal(separator), x, bottom, separatorColor);
-        drawContext.drawTextWithShadow(client.textRenderer, Text.literal(footer), x + (sidebarWidth - client.textRenderer.getWidth(footer)) / 2, bottom + lineHeight, titleColor);
+        int cardWidth = Math.min(Math.min(280, screenWidth - 16), preferredWidth);
+        int x = screenWidth - cardWidth - 8;
+        int y = 8;
+        int innerWidth = cardWidth - HUD_CARD_PADDING * 2;
+        int detailLineHeight = 11;
+        int cardHeight;
+        if (snapshot.hubContent()) {
+            cardHeight = 34 + Math.max(1, snapshot.details().length) * detailLineHeight + 9;
+        } else {
+            cardHeight = 68 + snapshot.details().length * detailLineHeight + 9;
+        }
+        cardHeight = Math.min(cardHeight, screenHeight - y - 8);
+        if (cardHeight <= 20) return;
+
+        drawRoundedRect(drawContext, x + 1, y + 3, cardWidth, cardHeight, HUD_CARD_RADIUS, 0x50000000);
+        drawRoundedRect(drawContext, x, y, cardWidth, cardHeight, HUD_CARD_RADIUS, 0xB047A6B8);
+        drawRoundedRect(drawContext, x + 1, y + 1, cardWidth - 2, cardHeight - 2, HUD_CARD_RADIUS - 1, 0xE10F1922);
+        drawContext.fill(x + HUD_CARD_PADDING, y + 2, x + cardWidth - HUD_CARD_PADDING, y + 3, 0x665FDFEA);
+        drawContext.fill(x + 1, y + 17, x + 3, y + cardHeight - 17, HUD_ACCENT);
+
+        int headerY = y + 9;
+        String badge = snapshot.status();
+        int badgeWidth = client.textRenderer.getWidth(badge) + 12;
+        int badgeX = x + cardWidth - HUD_CARD_PADDING - badgeWidth;
+        String brand = client.textRenderer.trimToWidth("RHYTHMC MAKER",
+                Math.max(1, badgeX - x - HUD_CARD_PADDING - 6));
+        drawContext.drawTextWithShadow(client.textRenderer, Text.literal(brand),
+                x + HUD_CARD_PADDING, headerY, 0xFFDDEAF0);
+        int badgeY = y + 7;
+        drawRoundedRect(drawContext, badgeX, badgeY, badgeWidth, 14, 7,
+                snapshot.status().equals("暂停") ? 0xA06C5630 : 0xA02B7880);
+        drawContext.fill(badgeX + 5, badgeY + 5, badgeX + 7, badgeY + 7,
+                snapshot.status().equals("暂停") ? 0xFFFFC76A : HUD_ACCENT);
+        drawContext.drawTextWithShadow(client.textRenderer, Text.literal(badge), badgeX + 9, badgeY + 3, 0xFFF0FAFC);
+
+        int contentX = x + HUD_CARD_PADDING;
+        if (!snapshot.hubContent()) {
+            drawContext.drawTextWithShadow(client.textRenderer, Text.literal("歌曲时间"), contentX, y + 26, 0xFF9EB1BD);
+            float timeScale = 1.35f;
+            String total = " / " + snapshot.totalTime();
+            int totalWidth = Math.min(client.textRenderer.getWidth(total), Math.max(1, innerWidth / 3));
+            int currentMaxWidth = Math.max(1, (innerWidth - totalWidth - 4) / (int) Math.ceil(timeScale));
+            String current = client.textRenderer.trimToWidth(snapshot.currentTime(), currentMaxWidth);
+            drawScaledHudText(drawContext, client, current, contentX, y + 37, timeScale, 0xFFF5FBFF);
+            int currentWidth = Math.round(client.textRenderer.getWidth(current) * timeScale);
+            total = client.textRenderer.trimToWidth(total, Math.max(1, innerWidth - currentWidth - 4));
+            drawContext.drawTextWithShadow(client.textRenderer, Text.literal(total), contentX + currentWidth + 4, y + 42, 0xFFAFBEC8);
+
+            int barY = y + 58;
+            int barWidth = Math.max(1, innerWidth);
+            drawRoundedRect(drawContext, contentX, barY, barWidth, 4, 2, 0xFF293943);
+            double progress = Double.isFinite(snapshot.progress()) ? Math.max(0.0, Math.min(1.0, snapshot.progress())) : 0.0;
+            int filledWidth = (int) Math.round(barWidth * progress);
+            if (filledWidth > 0) drawRoundedRect(drawContext, contentX, barY, filledWidth, 4, 2, HUD_ACCENT);
+        }
+
+        int detailsY = y + (snapshot.hubContent() ? 31 : 68);
+        int availableLines = Math.max(0, (cardHeight - (detailsY - y) - 5) / detailLineHeight);
+        int shownLines = Math.min(snapshot.details().length, availableLines);
+        int maxDetailWidth = Math.max(1, innerWidth);
+        for (int index = 0; index < shownLines; index++) {
+            String detail = client.textRenderer.trimToWidth(snapshot.details()[index], maxDetailWidth);
+            int color = index == 0 && !snapshot.hubContent() ? 0xFFEAF4F8 : 0xFF9EB1BD;
+            drawContext.drawTextWithShadow(client.textRenderer, Text.literal(detail), contentX,
+                    detailsY + index * detailLineHeight, color);
+        }
+    }
+
+    private static void drawScaledHudText(DrawContext drawContext, MinecraftClient client, String text,
+                                          int x, int y, float scale, int color) {
+        var matrices = drawContext.getMatrices();
+        matrices.pushMatrix();
+        matrices.translate(x, y);
+        matrices.scale(scale, scale);
+        drawContext.drawTextWithShadow(client.textRenderer, Text.literal(text), 0, 0, color);
+        matrices.popMatrix();
+    }
+
+    private static void drawRoundedRect(DrawContext drawContext, int x, int y, int width, int height,
+                                        int radius, int color) {
+        if (width <= 0 || height <= 0) return;
+        int corner = Math.max(0, Math.min(radius, Math.min(width, height) / 2));
+        if (corner == 0) {
+            drawContext.fill(x, y, x + width, y + height, color);
+            return;
+        }
+        drawContext.fill(x, y + corner, x + width, y + height - corner, color);
+        for (int row = 0; row < corner; row++) {
+            int inset = corner - (int) Math.floor(Math.sqrt(corner * corner - (corner - row) * (corner - row)));
+            drawContext.fill(x + inset, y + row, x + width - inset, y + row + 1, color);
+            drawContext.fill(x + inset, y + height - row - 1, x + width - inset, y + height - row, color);
+        }
     }
 
     private static boolean isHubDimension(MinecraftClient client) {
