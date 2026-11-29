@@ -185,8 +185,6 @@ public final class AudioPlaybackSyncRegression {
 
     private static void verifyHudVisualResources() {
         String[] resources = {
-                "/assets/rhythmc_maker/font/hud.json",
-                "/assets/rhythmc_maker/font/hud_small.json",
                 "/assets/rhythmc_maker/textures/gui/hud_card.png",
                 "/assets/rhythmc_maker/textures/gui/hud_wave.png"
         };
@@ -197,6 +195,14 @@ public final class AudioPlaybackSyncRegression {
             } catch (java.io.IOException exception) {
                 throw new AssertionError("HUD visual resource cannot be read: " + resource, exception);
             }
+        }
+        try (var stream = AudioPlaybackSyncRegression.class.getResourceAsStream("/assets/rhythmc_maker/textures/gui/hud_card.png")) {
+            var card = javax.imageio.ImageIO.read(stream);
+            require(card.getRGB(0, 0) >>> 24 == 0, "HUD card corners must remain smoothly transparent");
+            require(((card.getRGB(card.getWidth() / 2, card.getHeight() / 2) >>> 24) & 0xFF) < 220,
+                    "HUD card center must remain translucent instead of becoming a solid panel");
+        } catch (java.io.IOException exception) {
+            throw new AssertionError("HUD card texture cannot be decoded", exception);
         }
     }
 
