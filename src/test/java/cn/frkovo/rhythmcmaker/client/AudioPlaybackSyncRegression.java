@@ -42,6 +42,7 @@ public final class AudioPlaybackSyncRegression {
         verifyHudTimeRemainsOnAudioAfterPauseSeek();
         verifyHudProgressAnimation();
         verifyEditorHudTimeIncludesChartOffset();
+        verifyHudVisualResources();
         verifyDenseChartEventBudgets();
         AudioPlaybackReconciliation reconciliation = new AudioPlaybackReconciliation();
         reconciliation.reset(start);
@@ -180,6 +181,23 @@ public final class AudioPlaybackSyncRegression {
         double songTime = PlaybackCoordinates.songTimeAtBeat(chart, ChartTiming.prepare(chart), 8.0);
         require(Math.abs(songTime - 4.375) < 1e-9,
                 "editor HUD song time must include the chart offset");
+    }
+
+    private static void verifyHudVisualResources() {
+        String[] resources = {
+                "/assets/rhythmc_maker/font/hud.json",
+                "/assets/rhythmc_maker/font/hud_small.json",
+                "/assets/rhythmc_maker/textures/gui/hud_card.png",
+                "/assets/rhythmc_maker/textures/gui/hud_wave.png"
+        };
+        for (String resource : resources) {
+            try (var stream = AudioPlaybackSyncRegression.class.getResourceAsStream(resource)) {
+                require(stream != null, "HUD visual resource is missing: " + resource);
+                require(stream.read() >= 0, "HUD visual resource is empty: " + resource);
+            } catch (java.io.IOException exception) {
+                throw new AssertionError("HUD visual resource cannot be read: " + resource, exception);
+            }
+        }
     }
 
     private static void verifyAudioAuthoritativePlaybackTime() {

@@ -1,0 +1,12 @@
+{
+  "providers": [
+    {
+      "type": "ttf",
+      "file": "rhythmc_maker:font/editor.ttf",
+      "shift": [0, 0],
+      "size": 10,
+      "oversample": 4,
+      "skip": ""
+    }
+  ]
+}
