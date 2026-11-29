@@ -792,44 +792,44 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     }
 
     private static void drawGlassCard(DrawContext drawContext, int x, int y, int width, int height, int alpha) {
-        // Layered translucent fills approximate a frosted-glass surface without an expensive
-        // full-screen blur pass. The background remains visible and the two edge layers give
-        // the card the same light, web-component feel at every GUI scale.
-        int shadowAlpha = alpha * 62 / 255;
-        int surfaceAlpha = alpha * 176 / 255;
-        int innerAlpha = alpha * 42 / 255;
-        int highlightAlpha = alpha * 52 / 255;
+        // DrawContext uses GUI-scaled logical coordinates. The caller scales this whole
+        // component before drawing, so these values describe the design grid rather than
+        // the physical pixel size of the screenshot.
+        int shadowAlpha = alpha * 30 / 255;
+        int surfaceAlpha = alpha * 104 / 255;
+        int innerAlpha = alpha * 24 / 255;
+        int highlightAlpha = alpha * 78 / 255;
         drawRoundedRect(drawContext, x + 1, y + 2, width, height, HUD_CARD_RADIUS,
                 withAlpha(0xFF000000, shadowAlpha));
         drawRoundedRect(drawContext, x, y, width, height, HUD_CARD_RADIUS,
-                withAlpha(0xFF12161D, surfaceAlpha));
+                withAlpha(0xFF151B24, surfaceAlpha));
         if (width > 2 && height > 2) {
             drawRoundedRect(drawContext, x + 1, y + 1, width - 2, height - 2, HUD_CARD_RADIUS - 1,
-                    withAlpha(0xFF2A3039, innerAlpha));
+                    withAlpha(0xFFEAF0F8, innerAlpha));
             drawRoundedRect(drawContext, x + 2, y + 1, width - 4, 1, 2,
                     withAlpha(0xFFFFFFFF, highlightAlpha));
             drawRoundedRect(drawContext, x + 2, y + height - 2, width - 4, 1, 1,
-                    withAlpha(0xFF000000, alpha * 48 / 255));
+                    withAlpha(0xFF000000, alpha * 28 / 255));
         }
-        // A restrained accent rail replaces the old heavy image border.
-        drawRoundedRect(drawContext, x + 1, y + 12, 2, Math.max(1, height - 24), 1,
-                withAlpha(HUD_ACCENT, alpha * 170 / 255));
+        // One restrained accent pixel line is enough; the old heavy bitmap border is gone.
+        drawRoundedRect(drawContext, x + 1, y + 10, 1, Math.max(1, height - 20), 1,
+                withAlpha(HUD_ACCENT, alpha * 135 / 255));
     }
 
     private static void drawHudWaveIcon(DrawContext drawContext, int x, int y, int size, int alpha) {
-        int radius = Math.max(5, size / 4);
+        int radius = Math.max(5, size / 2);
         drawRoundedRect(drawContext, x, y, size, size, radius,
-                withAlpha(0xFFFFFFFF, alpha * 22 / 255));
+                withAlpha(0xFFFFFFFF, alpha * 18 / 255));
         drawRoundedRect(drawContext, x + 1, y + 1, size - 2, size - 2, Math.max(4, radius - 1),
-                withAlpha(0xFFFFFFFF, alpha * 30 / 255));
-        int[] heights = {8, 14, 20, 13, 8};
+                withAlpha(0xFFFFFFFF, alpha * 32 / 255));
+        int[] heights = {7, 13, 19, 12, 7};
         int barWidth = 3;
-        int gap = Math.max(2, (size - 10 - barWidth * heights.length) / Math.max(1, heights.length - 1));
+        int gap = Math.max(2, (size - 8 - barWidth * heights.length) / Math.max(1, heights.length - 1));
         int totalWidth = barWidth * heights.length + gap * (heights.length - 1);
         int startX = x + (size - totalWidth) / 2;
         int centerY = y + size / 2;
         for (int index = 0; index < heights.length; index++) {
-            int barHeight = Math.min(size - 8, heights[index]);
+            int barHeight = Math.min(size - 6, heights[index]);
             int barX = startX + index * (barWidth + gap);
             drawRoundedRect(drawContext, barX, centerY - barHeight / 2, barWidth, barHeight, 1,
                     withAlpha(HUD_ACCENT, alpha));
@@ -853,77 +853,96 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         double enter = Math.max(0.0, Math.min(1.0, (now - sidebarAnimationStartedNanos) / 180_000_000.0));
         double easedEnter = 1.0 - Math.pow(1.0 - enter, 3.0);
         int alpha = (int) Math.round(255.0 * easedEnter);
-        int cardWidth = Math.min(192, screenWidth - 24);
-        int cardHeight = snapshot.hubContent()
+
+        // Keep the physical card roughly the same size across Minecraft GUI scales.
+        // At GUI scale 4, the old 192 logical units became a 768 px card.
+        int designWidth = 192;
+        int designHeight = snapshot.hubContent()
                 ? Math.min(96, 38 + Math.max(1, Math.min(5, snapshot.details().length)) * 11) : 52;
-        cardHeight = Math.min(cardHeight, screenHeight - 24);
-        if (cardWidth < 168 || cardHeight < 46) return;
-        int x = screenWidth - cardWidth - 12 + (int) Math.round((1.0 - easedEnter) * 8.0);
-        int y = 12;
+        double guiScale = client.getWindow() == null ? 1.0 : client.getWindow().getScaleFactor();
+        float visualScale = (float) Math.max(0.55, Math.min(1.0, 2.2 / Math.max(1.0, guiScale)));
+        visualScale = Math.min(visualScale, Math.max(0.45f, (screenWidth - 24.0f) / designWidth));
+        int visibleWidth = Math.max(1, Math.round(designWidth * visualScale));
+        int visibleHeight = Math.max(1, Math.round(designHeight * visualScale));
+        if (visibleWidth <= 32 || visibleHeight <= 24) return;
 
-        drawGlassCard(drawContext, x, y, cardWidth, cardHeight, alpha);
+        int anchorX = screenWidth - visibleWidth - Math.max(6, Math.round(12 * visualScale));
+        int anchorY = Math.max(6, Math.round(12 * visualScale));
+        drawContext.getMatrices().pushMatrix();
+        drawContext.getMatrices().translate(
+                anchorX + Math.round((1.0 - easedEnter) * 8.0 * visualScale), anchorY);
+        drawContext.getMatrices().scale(visualScale, visualScale);
+        try {
+            int x = 0;
+            int y = 0;
+            int cardWidth = designWidth;
+            int cardHeight = designHeight;
+            drawGlassCard(drawContext, x, y, cardWidth, cardHeight, alpha);
 
-        int contentX = x + HUD_CARD_PADDING;
-        if (!snapshot.hubContent()) {
-            int iconSize = 24;
-            int iconX = x + 10;
-            int iconY = y + (cardHeight - iconSize) / 2;
-            drawHudWaveIcon(drawContext, iconX, iconY, iconSize, alpha);
-            contentX = iconX + iconSize + 10;
-            int contentWidth = x + cardWidth - HUD_CARD_PADDING - contentX;
+            int contentX = x + HUD_CARD_PADDING;
+            if (!snapshot.hubContent()) {
+                int iconSize = 24;
+                int iconX = x + 10;
+                int iconY = y + (cardHeight - iconSize) / 2;
+                drawHudWaveIcon(drawContext, iconX, iconY, iconSize, alpha);
+                contentX = iconX + iconSize + 10;
+                int contentWidth = x + cardWidth - HUD_CARD_PADDING - contentX;
 
-            int statusDotColor = "暂停".equals(snapshot.status()) ? 0xFF9CA8B8 : HUD_ACCENT;
-            drawRoundedRect(drawContext, contentX, y + 8, 5, 5, 3,
-                    withAlpha(statusDotColor, alpha));
-            drawHudText(drawContext, client, snapshot.status(), contentX + 9, y + 5,
-                    withAlpha(0xFFE8ECF2, alpha), true);
-            String current = snapshot.currentTime();
-            String total = " / " + snapshot.totalTime();
-            int currentWidth = hudTextWidth(client, current, false);
-            int totalWidth = hudTextWidth(client, total, true);
-            if (currentWidth + totalWidth > contentWidth) {
-                current = client.textRenderer.trimToWidth(hudText(current, false), Math.max(1, contentWidth - totalWidth)).getString();
-                currentWidth = hudTextWidth(client, current, false);
-            }
-            drawHudText(drawContext, client, current, contentX, y + 17,
-                    withAlpha(0xFFF7F9FC, alpha), false);
-            drawHudText(drawContext, client, total,
-                    Math.min(contentX + currentWidth + 2, x + cardWidth - HUD_CARD_PADDING), y + 20,
-                    withAlpha(0xFF9DA8B6, alpha), true);
-
-            int barY = y + 33;
-            int barWidth = Math.max(1, contentWidth);
-            drawRoundedRect(drawContext, contentX, barY, barWidth, 3, 2,
-                    withAlpha(0xFF7D8794, alpha * 92 / 255));
-            int filledWidth = (int) Math.round(barWidth * sidebarAnimatedProgress);
-            if (filledWidth > 0) {
-                drawRoundedRect(drawContext, contentX, barY, filledWidth, 3, 2,
-                        withAlpha(HUD_ACCENT, alpha));
-            }
-
-            if (snapshot.details().length > 0) {
-                String detail = snapshot.details()[0];
-                int maxDetailWidth = Math.max(1, contentWidth);
-                if (hudTextWidth(client, detail, true) > maxDetailWidth) {
-                    detail = client.textRenderer.trimToWidth(hudText(detail, true), maxDetailWidth).getString();
+                int statusDotColor = "暂停".equals(snapshot.status()) ? 0xFF9CA8B8 : HUD_ACCENT;
+                drawRoundedRect(drawContext, contentX, y + 8, 5, 5, 3,
+                        withAlpha(statusDotColor, alpha));
+                drawHudText(drawContext, client, snapshot.status(), contentX + 9, y + 5,
+                        withAlpha(0xFFE8ECF2, alpha), true);
+                String current = snapshot.currentTime();
+                String total = " / " + snapshot.totalTime();
+                int currentWidth = hudTextWidth(client, current, false);
+                int totalWidth = hudTextWidth(client, total, true);
+                if (currentWidth + totalWidth > contentWidth) {
+                    current = client.textRenderer.trimToWidth(hudText(current, false), Math.max(1, contentWidth - totalWidth)).getString();
+                    currentWidth = hudTextWidth(client, current, false);
                 }
-                drawHudText(drawContext, client, detail, contentX, y + 41,
-                        withAlpha(0xFFAAB4C0, alpha), true);
-            }
-            return;
-        }
+                drawHudText(drawContext, client, current, contentX, y + 17,
+                        withAlpha(0xFFF7F9FC, alpha), false);
+                drawHudText(drawContext, client, total,
+                        Math.min(contentX + currentWidth + 2, x + cardWidth - HUD_CARD_PADDING), y + 20,
+                        withAlpha(0xFF9DA8B6, alpha), true);
 
-        drawHudText(drawContext, client, "大厅", contentX, y + 8,
-                withAlpha(0xFFE7E7E0, alpha), true);
-        int lines = Math.min(6, snapshot.details().length);
-        for (int index = 0; index < lines; index++) {
-            String detail = snapshot.details()[index];
-            int maxWidth = Math.max(1, cardWidth - HUD_CARD_PADDING * 2);
-            if (hudTextWidth(client, detail, true) > maxWidth) {
-                detail = client.textRenderer.trimToWidth(hudText(detail, true), maxWidth).getString();
+                int barY = y + 33;
+                int barWidth = Math.max(1, contentWidth);
+                drawRoundedRect(drawContext, contentX, barY, barWidth, 3, 2,
+                        withAlpha(0xFF7D8794, alpha * 76 / 255));
+                int filledWidth = (int) Math.round(barWidth * sidebarAnimatedProgress);
+                if (filledWidth > 0) {
+                    drawRoundedRect(drawContext, contentX, barY, filledWidth, 3, 2,
+                            withAlpha(HUD_ACCENT, alpha));
+                }
+
+                if (snapshot.details().length > 0) {
+                    String detail = snapshot.details()[0];
+                    int maxDetailWidth = Math.max(1, contentWidth);
+                    if (hudTextWidth(client, detail, true) > maxDetailWidth) {
+                        detail = client.textRenderer.trimToWidth(hudText(detail, true), maxDetailWidth).getString();
+                    }
+                    drawHudText(drawContext, client, detail, contentX, y + 41,
+                            withAlpha(0xFFAAB4C0, alpha), true);
+                }
+                return;
             }
-            drawHudText(drawContext, client, detail, contentX, y + 20 + index * 11,
-                    withAlpha(0xFFD2D2CA, alpha), true);
+
+            drawHudText(drawContext, client, "大厅", contentX, y + 8,
+                    withAlpha(0xFFE7E7E0, alpha), true);
+            int lines = Math.min(6, snapshot.details().length);
+            for (int index = 0; index < lines; index++) {
+                String detail = snapshot.details()[index];
+                int maxWidth = Math.max(1, cardWidth - HUD_CARD_PADDING * 2);
+                if (hudTextWidth(client, detail, true) > maxWidth) {
+                    detail = client.textRenderer.trimToWidth(hudText(detail, true), maxWidth).getString();
+                }
+                drawHudText(drawContext, client, detail, contentX, y + 20 + index * 11,
+                        withAlpha(0xFFD2D2CA, alpha), true);
+            }
+        } finally {
+            drawContext.getMatrices().popMatrix();
         }
     }
 
