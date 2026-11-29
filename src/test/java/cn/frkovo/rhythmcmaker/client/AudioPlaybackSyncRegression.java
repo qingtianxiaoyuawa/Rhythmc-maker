@@ -43,6 +43,7 @@ public final class AudioPlaybackSyncRegression {
         verifyHudProgressAnimation();
         verifyEditorHudTimeIncludesChartOffset();
         verifyHudVisualResources();
+        verifyHudScaleLeavesEnoughRoomForText();
         verifyDenseChartEventBudgets();
         AudioPlaybackReconciliation reconciliation = new AudioPlaybackReconciliation();
         reconciliation.reset(start);
@@ -214,6 +215,20 @@ public final class AudioPlaybackSyncRegression {
         } catch (java.io.IOException exception) {
             throw new AssertionError("HUD card filtering metadata cannot be read", exception);
         }
+    }
+
+    private static void verifyHudScaleLeavesEnoughRoomForText() {
+        float scale = RhythmcMakerClient.hudVisualScale(4.0, 480);
+        require(Math.abs(scale - 0.625f) < 0.001f,
+                "HUD must remain legible at GUI scale 4 instead of shrinking below its readable size");
+        int contentWidth = Math.round((240 - 10 - 24 - 10 - 12) * scale);
+        require(contentWidth >= 110,
+                "HUD text column must fit the current/total song time without clipping");
+        require(Math.round(240 * scale) <= 152,
+                "HUD must stay compact on a 480-unit GUI viewport");
+        int cardHeight = RhythmcMakerClient.hudPlaybackCardHeight(scale, 2);
+        require(Math.round(cardHeight * scale) >= Math.round(52 * scale) + 2 * 10 + 6,
+                "HUD card height must contain all wrapped chart detail lines without overflow");
     }
 
     private static void verifyAudioAuthoritativePlaybackTime() {

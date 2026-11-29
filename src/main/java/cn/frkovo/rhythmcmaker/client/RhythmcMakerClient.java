@@ -792,6 +792,36 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         return client.textRenderer.getWidth(hudText(value, small));
     }
 
+    static float hudVisualScale(double guiScale, int scaledScreenWidth) {
+        float scale = (float) Math.min(1.0, 2.5 / Math.max(1.0, guiScale));
+        return Math.min(scale, Math.max(0.1f, (scaledScreenWidth - 24.0f) / 240.0f));
+    }
+
+    static int hudPlaybackCardHeight(float scale, int detailLineCount) {
+        int detailY = Math.round(52 * scale);
+        int requiredHeight = Math.max(Math.round(46 * scale), detailY + Math.max(0, detailLineCount) * 10 + 6);
+        return (int) Math.ceil(requiredHeight / scale);
+    }
+
+    private static java.util.List<String> wrapHudText(MinecraftClient client, String value, int width, int maxLines) {
+        java.util.List<String> lines = new java.util.ArrayList<>(maxLines);
+        String remaining = value;
+        while (!remaining.isEmpty() && lines.size() < maxLines) {
+            String line = client.textRenderer.trimToWidth(Text.literal(remaining), Math.max(1, width)).getString();
+            if (line.isEmpty()) break;
+            lines.add(line.stripTrailing());
+            remaining = remaining.substring(line.length()).stripLeading();
+        }
+        if (!remaining.isEmpty() && !lines.isEmpty()) {
+            String ellipsis = "…";
+            int lastIndex = lines.size() - 1;
+            int lastWidth = Math.max(1, width - client.textRenderer.getWidth(ellipsis));
+            String lastLine = client.textRenderer.trimToWidth(Text.literal(lines.get(lastIndex)), lastWidth).getString();
+            lines.set(lastIndex, lastLine + ellipsis);
+        }
+        return lines;
+    }
+
     private static final int HUD_CARD_TEXTURE_WIDTH = 768;
     private static final int HUD_CARD_TEXTURE_HEIGHT = 320;
     private static final int HUD_ICON_TEXTURE_SIZE = 256;
@@ -823,12 +853,18 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         double easedEnter = 1.0 - Math.pow(1.0 - enter, 3.0);
         int alpha = (int) Math.round(255.0 * easedEnter);
 
-        int designWidth = 192;
-        int designHeight = snapshot.hubContent()
-                ? Math.min(96, 38 + Math.max(1, Math.min(5, snapshot.details().length)) * 11) : 80;
+        int designWidth = 240;
         double guiScale = client.getWindow() == null ? 1.0 : client.getWindow().getScaleFactor();
-        float visualScale = (float) Math.max(0.55, Math.min(1.0, 2.2 / Math.max(1.0, guiScale)));
-        visualScale = Math.min(visualScale, Math.max(0.45f, (screenWidth - 24.0f) / designWidth));
+        float visualScale = hudVisualScale(guiScale, screenWidth);
+        int hubLines = Math.min(6, snapshot.details().length);
+        int playbackTextWidth = Math.max(1, Math.round((designWidth - 10 - 24 - 10 - HUD_CARD_PADDING) * visualScale));
+        java.util.List<String> playbackDetailLines = !snapshot.hubContent() && snapshot.details().length > 0
+                ? wrapHudText(client, snapshot.details()[0], playbackTextWidth, 4) : java.util.List.of();
+        int hubTextBottom = Math.max(Math.round(8 * visualScale) + 9,
+                Math.max(16, Math.round(22 * visualScale)) + hubLines * 10);
+        int designHeight = snapshot.hubContent()
+                ? (int) Math.ceil((hubTextBottom + 6) / visualScale)
+                : hudPlaybackCardHeight(visualScale, playbackDetailLines.size());
         int visibleWidth = Math.max(1, Math.round(designWidth * visualScale));
         int visibleHeight = Math.max(1, Math.round(designHeight * visualScale));
         if (visibleWidth <= 32 || visibleHeight <= 24) return;
@@ -895,26 +931,26 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             }
 
             if (snapshot.details().length > 0) {
-                String detail = snapshot.details()[0];
-                if (hudTextWidth(client, detail, true) > textWidth) {
-                    detail = client.textRenderer.trimToWidth(hudText(detail, true), textWidth).getString();
+                int detailY = anchorY + Math.round(52 * visualScale);
+                for (int index = 0; index < playbackDetailLines.size(); index++) {
+                    drawHudText(drawContext, client, playbackDetailLines.get(index), contentX, detailY + index * 10,
+                            withAlpha(0xFFAAB4C0, alpha), true);
                 }
-                drawHudText(drawContext, client, detail, contentX, anchorY + Math.round(52 * visualScale),
-                        withAlpha(0xFFAAB4C0, alpha), true);
             }
             return;
         }
 
-        drawHudText(drawContext, client, "大厅", anchorX + Math.round(HUD_CARD_PADDING * visualScale),
+        int hubTextX = anchorX + Math.round(HUD_CARD_PADDING * visualScale);
+        drawHudText(drawContext, client, "大厅", hubTextX,
                 anchorY + Math.round(8 * visualScale), withAlpha(0xFFE7E7E0, alpha), true);
-        int lines = Math.min(6, snapshot.details().length);
-        for (int index = 0; index < lines; index++) {
+        for (int index = 0; index < hubLines; index++) {
             String detail = snapshot.details()[index];
             if (hudTextWidth(client, detail, true) > textWidth) {
                 detail = client.textRenderer.trimToWidth(hudText(detail, true), textWidth).getString();
             }
-            drawHudText(drawContext, client, detail, anchorX + Math.round(HUD_CARD_PADDING * visualScale),
-                    anchorY + Math.round((20 + index * 11) * visualScale), withAlpha(0xFFD2D2CA, alpha), true);
+            drawHudText(drawContext, client, detail, hubTextX,
+                    anchorY + Math.max(16, Math.round(22 * visualScale)) + index * 10,
+                    withAlpha(0xFFD2D2CA, alpha), true);
         }
     }
 
