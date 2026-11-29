@@ -198,11 +198,21 @@ public final class AudioPlaybackSyncRegression {
         }
         try (var stream = AudioPlaybackSyncRegression.class.getResourceAsStream("/assets/rhythmc_maker/textures/gui/hud_card.png")) {
             var card = javax.imageio.ImageIO.read(stream);
+            require(card.getWidth() >= 768 && card.getHeight() >= 320,
+                    "HUD card must use a high-resolution antialiased source");
             require(card.getRGB(0, 0) >>> 24 == 0, "HUD card corners must remain smoothly transparent");
             require(((card.getRGB(card.getWidth() / 2, card.getHeight() / 2) >>> 24) & 0xFF) < 220,
                     "HUD card center must remain translucent instead of becoming a solid panel");
         } catch (java.io.IOException exception) {
             throw new AssertionError("HUD card texture cannot be decoded", exception);
+        }
+        try (var stream = AudioPlaybackSyncRegression.class.getResourceAsStream(
+                "/assets/rhythmc_maker/textures/gui/hud_card.png.mcmeta")) {
+            require(stream != null, "HUD card must enable linear filtering for smooth minification");
+            String metadata = new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            require(metadata.contains("\"blur\":true"), "HUD card texture must use linear filtering");
+        } catch (java.io.IOException exception) {
+            throw new AssertionError("HUD card filtering metadata cannot be read", exception);
         }
     }
 
