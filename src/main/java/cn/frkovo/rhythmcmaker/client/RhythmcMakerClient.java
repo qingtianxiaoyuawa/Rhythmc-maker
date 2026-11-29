@@ -23,7 +23,6 @@ import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.option.Perspective;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gl.RenderPipelines;
 import net.minecraft.client.render.RenderLayers;
 import net.minecraft.client.render.VertexRendering;
 import net.minecraft.text.Text;
@@ -758,11 +757,11 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     private record SidebarSnapshot(String status, String currentTime, String totalTime, double progress,
                                    String[] details, boolean hubContent) {}
 
-    private static final int HUD_CARD_PADDING = 14;
-    private static final int HUD_CARD_RADIUS = 12;
+    // The HUD is drawn from primitives instead of Minecraft-style bitmap panels.
+    // This keeps it crisp at every GUI scale and removes the pixel-art texture language.
+    private static final int HUD_CARD_PADDING = 12;
+    private static final int HUD_CARD_RADIUS = 13;
     private static final int HUD_ACCENT = 0xFFFFB553;
-    private static final Identifier HUD_CARD_TEXTURE = Identifier.of(RhythmcMaker.MOD_ID, "textures/gui/hud_card.png");
-    private static final Identifier HUD_ICON_TEXTURE = Identifier.of(RhythmcMaker.MOD_ID, "textures/gui/hud_wave.png");
     private static double sidebarAnimatedProgress = Double.NaN;
     private static long sidebarAnimationStartedNanos;
     private static long sidebarLastRenderNanos;
@@ -792,11 +791,49 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         return client.textRenderer.getWidth(hudText(value, small));
     }
 
-    private static void drawHudTexture(DrawContext drawContext, Identifier texture, int x, int y,
-                                       int width, int height, int textureWidth, int textureHeight, int alpha) {
-        drawContext.drawTexture(RenderPipelines.GUI_TEXTURED, texture, x, y, 0.0f, 0.0f,
-                width, height, textureWidth, textureHeight, textureWidth, textureHeight,
-                withAlpha(0xFFFFFFFF, alpha));
+    private static void drawGlassCard(DrawContext drawContext, int x, int y, int width, int height, int alpha) {
+        // Layered translucent fills approximate a frosted-glass surface without an expensive
+        // full-screen blur pass. The background remains visible and the two edge layers give
+        // the card the same light, web-component feel at every GUI scale.
+        int shadowAlpha = alpha * 62 / 255;
+        int surfaceAlpha = alpha * 176 / 255;
+        int innerAlpha = alpha * 42 / 255;
+        int highlightAlpha = alpha * 52 / 255;
+        drawRoundedRect(drawContext, x + 1, y + 2, width, height, HUD_CARD_RADIUS,
+                withAlpha(0xFF000000, shadowAlpha));
+        drawRoundedRect(drawContext, x, y, width, height, HUD_CARD_RADIUS,
+                withAlpha(0xFF12161D, surfaceAlpha));
+        if (width > 2 && height > 2) {
+            drawRoundedRect(drawContext, x + 1, y + 1, width - 2, height - 2, HUD_CARD_RADIUS - 1,
+                    withAlpha(0xFF2A3039, innerAlpha));
+            drawRoundedRect(drawContext, x + 2, y + 1, width - 4, 1, 2,
+                    withAlpha(0xFFFFFFFF, highlightAlpha));
+            drawRoundedRect(drawContext, x + 2, y + height - 2, width - 4, 1, 1,
+                    withAlpha(0xFF000000, alpha * 48 / 255));
+        }
+        // A restrained accent rail replaces the old heavy image border.
+        drawRoundedRect(drawContext, x + 1, y + 12, 2, Math.max(1, height - 24), 1,
+                withAlpha(HUD_ACCENT, alpha * 170 / 255));
+    }
+
+    private static void drawHudWaveIcon(DrawContext drawContext, int x, int y, int size, int alpha) {
+        int radius = Math.max(5, size / 4);
+        drawRoundedRect(drawContext, x, y, size, size, radius,
+                withAlpha(0xFFFFFFFF, alpha * 22 / 255));
+        drawRoundedRect(drawContext, x + 1, y + 1, size - 2, size - 2, Math.max(4, radius - 1),
+                withAlpha(0xFFFFFFFF, alpha * 30 / 255));
+        int[] heights = {8, 14, 20, 13, 8};
+        int barWidth = 3;
+        int gap = Math.max(2, (size - 10 - barWidth * heights.length) / Math.max(1, heights.length - 1));
+        int totalWidth = barWidth * heights.length + gap * (heights.length - 1);
+        int startX = x + (size - totalWidth) / 2;
+        int centerY = y + size / 2;
+        for (int index = 0; index < heights.length; index++) {
+            int barHeight = Math.min(size - 8, heights[index]);
+            int barX = startX + index * (barWidth + gap);
+            drawRoundedRect(drawContext, barX, centerY - barHeight / 2, barWidth, barHeight, 1,
+                    withAlpha(HUD_ACCENT, alpha));
+        }
     }
 
     private static void drawSidebar(DrawContext drawContext, MinecraftClient client, SidebarSnapshot snapshot) {
@@ -818,25 +855,28 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         int alpha = (int) Math.round(255.0 * easedEnter);
         int cardWidth = Math.min(192, screenWidth - 24);
         int cardHeight = snapshot.hubContent()
-                ? Math.min(96, 38 + Math.max(1, Math.min(5, snapshot.details().length)) * 11) : 50;
+                ? Math.min(96, 38 + Math.max(1, Math.min(5, snapshot.details().length)) * 11) : 52;
         cardHeight = Math.min(cardHeight, screenHeight - 24);
         if (cardWidth < 168 || cardHeight < 46) return;
         int x = screenWidth - cardWidth - 12 + (int) Math.round((1.0 - easedEnter) * 8.0);
         int y = 12;
 
-        drawHudTexture(drawContext, HUD_CARD_TEXTURE, x, y, cardWidth, cardHeight, 512, 160, alpha);
+        drawGlassCard(drawContext, x, y, cardWidth, cardHeight, alpha);
 
         int contentX = x + HUD_CARD_PADDING;
         if (!snapshot.hubContent()) {
-            int iconSize = 28;
-            int iconX = x + 11;
+            int iconSize = 24;
+            int iconX = x + 10;
             int iconY = y + (cardHeight - iconSize) / 2;
-            drawHudTexture(drawContext, HUD_ICON_TEXTURE, iconX, iconY, iconSize, iconSize, 128, 128, alpha);
-            contentX = iconX + iconSize + 9;
+            drawHudWaveIcon(drawContext, iconX, iconY, iconSize, alpha);
+            contentX = iconX + iconSize + 10;
             int contentWidth = x + cardWidth - HUD_CARD_PADDING - contentX;
 
-            drawHudText(drawContext, client, snapshot.status(), contentX, y + 7,
-                    withAlpha(0xFFE1E1DB, alpha), true);
+            int statusDotColor = "暂停".equals(snapshot.status()) ? 0xFF9CA8B8 : HUD_ACCENT;
+            drawRoundedRect(drawContext, contentX, y + 8, 5, 5, 3,
+                    withAlpha(statusDotColor, alpha));
+            drawHudText(drawContext, client, snapshot.status(), contentX + 9, y + 5,
+                    withAlpha(0xFFE8ECF2, alpha), true);
             String current = snapshot.currentTime();
             String total = " / " + snapshot.totalTime();
             int currentWidth = hudTextWidth(client, current, false);
@@ -845,18 +885,19 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                 current = client.textRenderer.trimToWidth(hudText(current, false), Math.max(1, contentWidth - totalWidth)).getString();
                 currentWidth = hudTextWidth(client, current, false);
             }
-            drawHudText(drawContext, client, current, contentX, y + 18,
-                    withAlpha(0xFFF8F8F3, alpha), false);
-            drawHudText(drawContext, client, total, Math.min(contentX + currentWidth + 2, x + cardWidth - HUD_CARD_PADDING), y + 21,
-                    withAlpha(0xFFB8B8B0, alpha), true);
+            drawHudText(drawContext, client, current, contentX, y + 17,
+                    withAlpha(0xFFF7F9FC, alpha), false);
+            drawHudText(drawContext, client, total,
+                    Math.min(contentX + currentWidth + 2, x + cardWidth - HUD_CARD_PADDING), y + 20,
+                    withAlpha(0xFF9DA8B6, alpha), true);
 
-            int barY = y + 32;
+            int barY = y + 33;
             int barWidth = Math.max(1, contentWidth);
-            drawRoundedRect(drawContext, contentX, barY, barWidth, 4, 2,
-                    withAlpha(0xFF64645D, alpha * 150 / 255));
+            drawRoundedRect(drawContext, contentX, barY, barWidth, 3, 2,
+                    withAlpha(0xFF7D8794, alpha * 92 / 255));
             int filledWidth = (int) Math.round(barWidth * sidebarAnimatedProgress);
             if (filledWidth > 0) {
-                drawRoundedRect(drawContext, contentX, barY, filledWidth, 4, 2,
+                drawRoundedRect(drawContext, contentX, barY, filledWidth, 3, 2,
                         withAlpha(HUD_ACCENT, alpha));
             }
 
@@ -867,7 +908,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                     detail = client.textRenderer.trimToWidth(hudText(detail, true), maxDetailWidth).getString();
                 }
                 drawHudText(drawContext, client, detail, contentX, y + 41,
-                        withAlpha(0xFFB7B7AF, alpha), true);
+                        withAlpha(0xFFAAB4C0, alpha), true);
             }
             return;
         }
