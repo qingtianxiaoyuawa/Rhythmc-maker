@@ -2,6 +2,10 @@
 
 ## Launch the test client
 
+Use JDK 25 to run Gradle. The mod targets Java 21 for Minecraft 1.21.11.
+
+To preview the WebGUI sidebar in a regular browser, open `src/main/resources/assets/rhythmc_maker/textures/gui/sidebar.html?preview=editor`. Other preview modes: `playback`, `paused`, and `hub`.
+
 Run the following command after cloning the project:
 
 ```powershell

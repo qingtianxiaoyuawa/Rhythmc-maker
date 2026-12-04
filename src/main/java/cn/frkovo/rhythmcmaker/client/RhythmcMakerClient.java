@@ -1,6 +1,7 @@
 package cn.frkovo.rhythmcmaker.client;
 
 import cn.frkovo.rhythmcmaker.RhythmcMaker;
+import cn.frkovo.rhythmcmaker.client.render.WebSidebarHud;
 import cn.frkovo.rhythmcmaker.chart.ChartManifest;
 import cn.frkovo.rhythmcmaker.chart.ChartTiming;
 import cn.frkovo.rhythmcmaker.chart.PlaybackCoordinates;
@@ -23,7 +24,6 @@ import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.option.Perspective;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gl.RenderPipelines;
 import net.minecraft.client.render.RenderLayers;
 import net.minecraft.client.render.VertexRendering;
 import net.minecraft.text.Text;
@@ -80,6 +80,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     private static final long AUDIO_SYNC_INTERVAL_NANOS = 250_000_000L;
     private static Perspective effectEditorPreviousPerspective;
     private static SidebarSnapshot sidebarSnapshot;
+    private static final WebSidebarHud WEB_SIDEBAR = new WebSidebarHud();
     private static long sidebarSnapshotNanos;
     private static String sidebarSnapshotContext = "";
     private static double sidebarSnapshotIntervalSeconds = -1.0;
@@ -109,6 +110,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     @Override public void onInitializeClient() {
         Runtime.getRuntime().addShutdownHook(new Thread(audioEngine::close, "rhythmc-maker-audio-shutdown"));
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> cn.frkovo.rhythmcmaker.client.render.ImGuiRuntime.dispose());
+        WEB_SIDEBAR.register();
         WorldRenderEvents.AFTER_ENTITIES.register(RhythmcMakerClient::renderScrollPlaybackBox);
         WorldRenderEvents.AFTER_ENTITIES.register(SceneEditorGuides::render);
         var category = KeyBinding.Category.create(net.minecraft.util.Identifier.of("rhythmc_maker", "main"));
@@ -646,7 +648,10 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     private static void renderEditorSidebar(DrawContext drawContext) {
         MinecraftClient client = MinecraftClient.getInstance();
         if (client.player == null || client.currentScreen != null || sidebarSnapshot == null) return;
-        drawSidebar(drawContext, client, sidebarSnapshot);
+        SidebarSnapshot snapshot = sidebarSnapshot;
+        WEB_SIDEBAR.render(drawContext, sidebarSnapshotContext,
+                new WebSidebarHud.Content(snapshot.status(), snapshot.currentTime(), snapshot.totalTime(),
+                        snapshot.progress(), snapshot.details(), snapshot.hubContent()));
     }
 
     private static void updateEditorSidebarSnapshot(MinecraftClient client) {
@@ -669,10 +674,6 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         String context = sidebarContext(client, chart, mode);
         long now = System.nanoTime();
         boolean contextChanged = !context.equals(sidebarSnapshotContext);
-        if (contextChanged) {
-            sidebarAnimationStartedNanos = now;
-            sidebarAnimatedProgress = Double.NaN;
-        }
         boolean intervalChanged = Double.compare(intervalSeconds, sidebarSnapshotIntervalSeconds) != 0;
         boolean due = sidebarSnapshot == null || sidebarRefreshRequested || contextChanged || intervalChanged
                 || now - sidebarSnapshotNanos >= secondsToNanos(intervalSeconds);
@@ -749,47 +750,17 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         sidebarSnapshotNanos = 0L;
         sidebarSnapshotContext = "";
         sidebarSnapshotIntervalSeconds = -1.0;
-        sidebarAnimatedProgress = Double.NaN;
-        sidebarAnimationStartedNanos = 0L;
-        sidebarLastRenderNanos = 0L;
         sidebarRefreshRequested = true;
     }
 
     private record SidebarSnapshot(String status, String currentTime, String totalTime, double progress,
                                    String[] details, boolean hubContent) {}
 
-    // The HUD uses high-resolution antialiased web-style assets rather than pixel-art panels.
-    private static final int HUD_CARD_PADDING = 12;
-    private static final int HUD_ACCENT = 0xFFFFB553;
-    private static final Identifier HUD_CARD_TEXTURE = Identifier.of(RhythmcMaker.MOD_ID, "textures/gui/hud_card.png");
-    private static final Identifier HUD_ICON_TEXTURE = Identifier.of(RhythmcMaker.MOD_ID, "textures/gui/hud_wave.png");
-    private static double sidebarAnimatedProgress = Double.NaN;
-    private static long sidebarAnimationStartedNanos;
-    private static long sidebarLastRenderNanos;
-
     static double easeHudProgress(double current, double target, double deltaSeconds) {
         if (!Double.isFinite(current)) return target;
         double delta = Double.isFinite(deltaSeconds) ? Math.max(0.0, Math.min(0.1, deltaSeconds)) : 0.0;
         double amount = 1.0 - Math.exp(-delta * 18.0);
         return current + (target - current) * amount;
-    }
-
-    private static int withAlpha(int color, int alpha) {
-        return (Math.max(0, Math.min(255, alpha)) << 24) | (color & 0x00FFFFFF);
-    }
-
-    private static Text hudText(String value, boolean small) {
-        // Use the project default MiSans/fallback chain; a separate HUD font storage can turn CJK into tofu boxes.
-        return Text.literal(value);
-    }
-
-    private static void drawHudText(DrawContext drawContext, MinecraftClient client, String value,
-                                    int x, int y, int color, boolean small) {
-        drawContext.drawText(client.textRenderer, hudText(value, small), x, y, color, false);
-    }
-
-    private static int hudTextWidth(MinecraftClient client, String value, boolean small) {
-        return client.textRenderer.getWidth(hudText(value, small));
     }
 
     static float hudVisualScale(double guiScale, int scaledScreenWidth) {
@@ -801,173 +772,6 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         int detailY = Math.round(52 * scale);
         int requiredHeight = Math.max(Math.round(46 * scale), detailY + Math.max(0, detailLineCount) * 10 + 6);
         return (int) Math.ceil(requiredHeight / scale);
-    }
-
-    private static java.util.List<String> wrapHudText(MinecraftClient client, String value, int width, int maxLines) {
-        java.util.List<String> lines = new java.util.ArrayList<>(maxLines);
-        String remaining = value;
-        while (!remaining.isEmpty() && lines.size() < maxLines) {
-            String line = client.textRenderer.trimToWidth(Text.literal(remaining), Math.max(1, width)).getString();
-            if (line.isEmpty()) break;
-            lines.add(line.stripTrailing());
-            remaining = remaining.substring(line.length()).stripLeading();
-        }
-        if (!remaining.isEmpty() && !lines.isEmpty()) {
-            String ellipsis = "…";
-            int lastIndex = lines.size() - 1;
-            int lastWidth = Math.max(1, width - client.textRenderer.getWidth(ellipsis));
-            String lastLine = client.textRenderer.trimToWidth(Text.literal(lines.get(lastIndex)), lastWidth).getString();
-            lines.set(lastIndex, lastLine + ellipsis);
-        }
-        return lines;
-    }
-
-    private static final int HUD_CARD_TEXTURE_WIDTH = 768;
-    private static final int HUD_CARD_TEXTURE_HEIGHT = 320;
-    private static final int HUD_ICON_TEXTURE_SIZE = 256;
-
-    private static void drawHudTexture(DrawContext drawContext, Identifier texture, int x, int y,
-                                       int width, int height, int textureWidth, int textureHeight, int alpha) {
-        // Use high-resolution antialiased web-style assets. Procedural integer fills create
-        // staircase edges at Minecraft GUI scales, while these textures preserve smooth curves.
-        drawContext.drawTexture(RenderPipelines.GUI_TEXTURED, texture, x, y, 0.0f, 0.0f,
-                width, height, textureWidth, textureHeight, textureWidth, textureHeight,
-                withAlpha(0xFFFFFFFF, alpha));
-    }
-
-    private static void drawSidebar(DrawContext drawContext, MinecraftClient client, SidebarSnapshot snapshot) {
-        int screenWidth = drawContext.getScaledWindowWidth();
-        int screenHeight = drawContext.getScaledWindowHeight();
-        if (screenWidth <= 32 || screenHeight <= 32) return;
-
-        long now = System.nanoTime();
-        if (sidebarAnimationStartedNanos == 0L) sidebarAnimationStartedNanos = now;
-        double delta = sidebarLastRenderNanos == 0L ? 1.0 / 60.0
-                : Math.max(0.0, Math.min(0.1, (now - sidebarLastRenderNanos) / 1_000_000_000.0));
-        sidebarLastRenderNanos = now;
-        double targetProgress = Double.isFinite(snapshot.progress())
-                ? Math.max(0.0, Math.min(1.0, snapshot.progress())) : 0.0;
-        sidebarAnimatedProgress = easeHudProgress(sidebarAnimatedProgress, targetProgress, delta);
-
-        double enter = Math.max(0.0, Math.min(1.0, (now - sidebarAnimationStartedNanos) / 180_000_000.0));
-        double easedEnter = 1.0 - Math.pow(1.0 - enter, 3.0);
-        int alpha = (int) Math.round(255.0 * easedEnter);
-
-        int designWidth = 240;
-        double guiScale = client.getWindow() == null ? 1.0 : client.getWindow().getScaleFactor();
-        float visualScale = hudVisualScale(guiScale, screenWidth);
-        int hubLines = Math.min(6, snapshot.details().length);
-        int playbackTextWidth = Math.max(1, Math.round((designWidth - 10 - 24 - 10 - HUD_CARD_PADDING) * visualScale));
-        java.util.List<String> playbackDetailLines = !snapshot.hubContent() && snapshot.details().length > 0
-                ? wrapHudText(client, snapshot.details()[0], playbackTextWidth, 4) : java.util.List.of();
-        int hubTextBottom = Math.max(Math.round(8 * visualScale) + 9,
-                Math.max(16, Math.round(22 * visualScale)) + hubLines * 10);
-        int designHeight = snapshot.hubContent()
-                ? (int) Math.ceil((hubTextBottom + 6) / visualScale)
-                : hudPlaybackCardHeight(visualScale, playbackDetailLines.size());
-        int visibleWidth = Math.max(1, Math.round(designWidth * visualScale));
-        int visibleHeight = Math.max(1, Math.round(designHeight * visualScale));
-        if (visibleWidth <= 32 || visibleHeight <= 24) return;
-
-        int anchorX = screenWidth - visibleWidth - Math.max(6, Math.round(12 * visualScale));
-        int anchorY = Math.max(6, Math.round(12 * visualScale));
-        int slideX = (int) Math.round((1.0 - easedEnter) * 8.0 * visualScale);
-        int cardWidth = designWidth;
-        int cardHeight = designHeight;
-
-        // Scale shapes and artwork only. Scaling Minecraft's glyph atlas with this matrix
-        // is what made the otherwise smooth MiSans text look like pixel art.
-        drawContext.getMatrices().pushMatrix();
-        drawContext.getMatrices().translate(anchorX + slideX, anchorY);
-        drawContext.getMatrices().scale(visualScale, visualScale);
-        try {
-            drawHudTexture(drawContext, HUD_CARD_TEXTURE, 0, 0, cardWidth, cardHeight,
-                    HUD_CARD_TEXTURE_WIDTH, HUD_CARD_TEXTURE_HEIGHT, alpha);
-            if (!snapshot.hubContent()) {
-                int iconSize = 24;
-                int iconX = 10;
-                int iconY = (cardHeight - iconSize) / 2;
-                drawHudTexture(drawContext, HUD_ICON_TEXTURE, iconX, iconY, iconSize, iconSize,
-                        HUD_ICON_TEXTURE_SIZE, HUD_ICON_TEXTURE_SIZE, alpha);
-
-                int contentX = iconX + iconSize + 10;
-                int contentWidth = cardWidth - HUD_CARD_PADDING - contentX;
-                drawRoundedRect(drawContext, contentX, 2, 5, 5, 3,
-                        withAlpha("暂停".equals(snapshot.status()) ? 0xFF9CA8B8 : HUD_ACCENT, alpha));
-                int barY = 40;
-                drawRoundedRect(drawContext, contentX, barY, Math.max(1, contentWidth), 3, 2,
-                        withAlpha(0xFF7D8794, alpha * 76 / 255));
-                int filledWidth = (int) Math.round(contentWidth * sidebarAnimatedProgress);
-                if (filledWidth > 0) {
-                    drawRoundedRect(drawContext, contentX, barY, filledWidth, 3, 2,
-                            withAlpha(HUD_ACCENT, alpha));
-                }
-            }
-        } finally {
-            drawContext.getMatrices().popMatrix();
-        }
-
-        int contentX = Math.round(anchorX + slideX + (10 + 24 + 10) * visualScale);
-        int rightEdge = anchorX + slideX + visibleWidth - Math.max(4, Math.round(HUD_CARD_PADDING * visualScale));
-        int textWidth = Math.max(1, rightEdge - contentX);
-        if (!snapshot.hubContent()) {
-            drawHudText(drawContext, client, snapshot.status(), contentX + Math.round(9 * visualScale),
-                    anchorY + Math.round(2 * visualScale), withAlpha(0xFFE8ECF2, alpha), true);
-
-            String current = snapshot.currentTime();
-            String total = " / " + snapshot.totalTime();
-            int totalWidth = hudTextWidth(client, total, true);
-            int availableCurrentWidth = Math.max(1, textWidth - totalWidth - 2);
-            if (hudTextWidth(client, current, false) > availableCurrentWidth) {
-                current = client.textRenderer.trimToWidth(hudText(current, false), availableCurrentWidth).getString();
-            }
-            int currentWidth = hudTextWidth(client, current, false);
-            int timeY = anchorY + Math.round(18 * visualScale);
-            drawHudText(drawContext, client, current, contentX, timeY,
-                    withAlpha(0xFFF7F9FC, alpha), false);
-            if (currentWidth + totalWidth + 2 <= textWidth) {
-                drawHudText(drawContext, client, total, contentX + currentWidth + 2, timeY,
-                        withAlpha(0xFF9DA8B6, alpha), true);
-            }
-
-            if (snapshot.details().length > 0) {
-                int detailY = anchorY + Math.round(52 * visualScale);
-                for (int index = 0; index < playbackDetailLines.size(); index++) {
-                    drawHudText(drawContext, client, playbackDetailLines.get(index), contentX, detailY + index * 10,
-                            withAlpha(0xFFAAB4C0, alpha), true);
-                }
-            }
-            return;
-        }
-
-        int hubTextX = anchorX + Math.round(HUD_CARD_PADDING * visualScale);
-        drawHudText(drawContext, client, "大厅", hubTextX,
-                anchorY + Math.round(8 * visualScale), withAlpha(0xFFE7E7E0, alpha), true);
-        for (int index = 0; index < hubLines; index++) {
-            String detail = snapshot.details()[index];
-            if (hudTextWidth(client, detail, true) > textWidth) {
-                detail = client.textRenderer.trimToWidth(hudText(detail, true), textWidth).getString();
-            }
-            drawHudText(drawContext, client, detail, hubTextX,
-                    anchorY + Math.max(16, Math.round(22 * visualScale)) + index * 10,
-                    withAlpha(0xFFD2D2CA, alpha), true);
-        }
-    }
-
-    private static void drawRoundedRect(DrawContext drawContext, int x, int y, int width, int height,
-                                        int radius, int color) {
-        if (width <= 0 || height <= 0) return;
-        int corner = Math.max(0, Math.min(radius, Math.min(width, height) / 2));
-        if (corner == 0) {
-            drawContext.fill(x, y, x + width, y + height, color);
-            return;
-        }
-        drawContext.fill(x, y + corner, x + width, y + height - corner, color);
-        for (int row = 0; row < corner; row++) {
-            int inset = corner - (int) Math.floor(Math.sqrt(corner * corner - (corner - row) * (corner - row)));
-            drawContext.fill(x + inset, y + row, x + width - inset, y + row + 1, color);
-            drawContext.fill(x + inset, y + height - row - 1, x + width - inset, y + height - row, color);
-        }
     }
 
     private static boolean isHubDimension(MinecraftClient client) {

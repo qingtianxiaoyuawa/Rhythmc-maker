@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>RhythMC Sidebar</title>
+<style>
+  :root { color-scheme: dark; font: 14px/1.35 system-ui, 'Microsoft YaHei UI', sans-serif }
+  * { box-sizing: border-box }
+  body { margin: 0; padding: 4px; background: transparent; overflow: hidden }
+  [hidden] { display: none !important }
+  .card {
+    --accent: #8edcff;
+    width: min(100%, 352px); margin-left: auto; padding: 11px 13px;
+    max-height: calc(100dvh - 8px); overflow: hidden;
+    color: #eef4fa; background: #171d26f2; border: 1px solid #48596d;
+    border-radius: 9px; box-shadow: 0 2px 4px #0005;
+  }
+  .enter { animation: enter 160ms ease-out both }
+  @keyframes enter { from { opacity: 0; transform: translateY(-3px) } }
+  .header { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap }
+  .status { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); font-weight: 650 }
+  .status::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none }
+  .paused { --accent: #ffd093 }
+  .hub { --accent: #d5e2ef }
+  .times { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 5px; font-variant-numeric: tabular-nums }
+  .current { font-size: clamp(16px, 6vw, 22px); line-height: 1.15; font-weight: 650 }
+  .total { color: #b5bfcc; font-size: 12px }
+  .track { height: 4px; margin-top: 8px; background: #36475b; overflow: hidden; border-radius: 99px }
+  .fill { height: 100%; width: 0; border-radius: inherit; background: var(--accent); transition: width 100ms linear }
+  .details { list-style: none; margin: 8px 0 0; padding: 0; color: #d5e2ef; font-size: 13px; overflow-wrap: anywhere }
+  .details:empty { display: none }
+  .details li { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
+  .hub .details { padding-top: 6px; border-top: 1px solid #36475b }
+  .hub .details li { -webkit-line-clamp: 1; text-overflow: ellipsis }
+  .hub .details li + li { margin-top: 3px }
+  @media (max-width: 245px), (max-height: 150px) {
+    .card { padding: 7px 8px } .header { column-gap: 6px } .details { font-size: 12px }
+    .track, .details { margin-top: 5px } .hub .details li + li { margin-top: 0 }
+  }
+  @media (prefers-reduced-motion: reduce) { .enter { animation: none } .fill { transition: none } }
+</style>
+<main id="card" class="card" hidden>
+  <header class="header">
+    <span id="status" class="status"></span>
+    <div id="times" class="times"><span id="current" class="current"></span><span id="total" class="total"></span></div>
+  </header>
+  <div class="track" id="track" role="progressbar" aria-label="播放进度"><div class="fill" id="fill"></div></div>
+  <ul id="details" class="details"></ul>
+</main>
+<script>
+  const $ = id => document.getElementById(id);
+  let previousIdentity;
+  let previousDetails;
+  window.rhythmcHud = (state, identity) => {
+    const card = $('card');
+    card.hidden = false;
+    card.classList.toggle('hub', state.hubContent);
+    card.classList.toggle('paused', state.status === '暂停');
+    $('status').textContent = state.status;
+    $('times').hidden = $('track').hidden = state.hubContent;
+    $('current').textContent = state.currentTime;
+    $('total').textContent = '/ ' + state.totalTime;
+    const reset = identity !== previousIdentity;
+    if (reset) {
+      previousIdentity = identity;
+      card.classList.remove('enter');
+      $('fill').style.transition = 'none';
+    }
+    const percent = Math.max(0, Math.min(1, state.progress)) * 100;
+    $('fill').style.width = percent + '%';
+    $('track').setAttribute('aria-valuenow', Math.round(percent));
+    if (reset) {
+      void card.offsetWidth;
+      card.classList.add('enter');
+      $('fill').style.transition = '';
+    }
+    const lines = state.details.slice(0, state.hubContent ? 6 : 1);
+    const key = JSON.stringify(lines);
+    if (key !== previousDetails) {
+      previousDetails = key;
+      $('details').replaceChildren(...lines.map(line => {
+        const item = document.createElement('li');
+        item.textContent = line || '\u00a0';
+        return item;
+      }));
+    }
+  };
+  const preview = new URLSearchParams(location.search).get('preview');
+  if (preview !== null) {
+    const hub = preview === 'hub';
+    const status = hub ? '大厅' : ({editor:'制谱器', paused:'暂停'})[preview] || '播放中';
+    const details = hub ? ['欢迎来到 RhythMC', '选择谱面进入制谱空间', '或继续上一次编辑', '谱面管理', '播放设置', '操作指引']
+      : [preview === 'editor' ? 'Beat 126 / 288  ·  16 分/Beat  ·  轨道 9×12' : 'Beat 126 / 288  ·  Step 2/4'];
+    window.rhythmcHud({status, currentTime:'01:23.45', totalTime:'03:12.00',
+      progress:0.43, details, hubContent:hub}, 'preview');
+  }
+</script>
+</html>
