@@ -18,6 +18,7 @@ public final class HudEventOverlay {
     private static final String RESOURCE = "/assets/rhythmc_maker/textures/gui/events.html";
     private static final String DATA_PREFIX = "data:text/html;base64,";
     private static final String EDITOR_OPERATION = "editor-operation";
+    private static final String CHART_ENTRY = "chart-entry";
     private final HudEventQueue events = new HudEventQueue();
     private WebBrowser browser;
     private boolean loaded;
@@ -72,6 +73,20 @@ public final class HudEventOverlay {
 
     public void finishProgress() {
         events.completeProgress(EDITOR_OPERATION);
+    }
+
+    public void updateChartEntry(String title, String detail, int percent) {
+        events.progress(CHART_ENTRY, title, detail, percent);
+    }
+
+    public void finishChartEntry(String title, String detail) {
+        events.progress(CHART_ENTRY, title, detail, 99);
+        events.completeProgress(CHART_ENTRY);
+    }
+
+    public void cancelChartEntry(String detail) {
+        events.cancelProgress(CHART_ENTRY);
+        events.toast("进入谱面失败", detail);
     }
 
     public void render(DrawContext context) {

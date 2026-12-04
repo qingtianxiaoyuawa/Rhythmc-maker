@@ -31,6 +31,9 @@ public final class HudEventQueueRegression {
         now.addAndGet(5_000_000_000L);
         queue.progress("scene", "保存场景", "正在写入", 75);
         require(queue.snapshot().getFirst().id() == active.id(), "progress updates must preserve the card identity");
+        queue.progress("failed", "song-load", "decode failed", 70);
+        queue.cancelProgress("failed");
+        require(queue.snapshot().stream().noneMatch(event -> event.title().equals("song-load")), "failed progress must be removed without success completion");
         queue.completeProgress("scene");
         require(queue.snapshot().getFirst().progress() == 100, "completed progress must reach 100 percent");
         now.addAndGet(600_000_000L);

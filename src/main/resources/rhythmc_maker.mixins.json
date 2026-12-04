@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "cn.frkovo.rhythmcmaker.mixin.client",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": ["CommandManagerMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

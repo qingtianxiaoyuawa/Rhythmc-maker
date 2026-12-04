@@ -3,6 +3,7 @@ package cn.frkovo.rhythmcmaker.client;
 import cn.frkovo.rhythmcmaker.RhythmcMaker;
 import cn.frkovo.rhythmcmaker.client.render.HudEventOverlay;
 import cn.frkovo.rhythmcmaker.client.render.WebSidebarHud;
+import cn.frkovo.rhythmcmaker.common.chart.ChartEntryPayload;
 import cn.frkovo.rhythmcmaker.chart.ChartManifest;
 import cn.frkovo.rhythmcmaker.chart.ChartTiming;
 import cn.frkovo.rhythmcmaker.chart.PlaybackCoordinates;
@@ -13,6 +14,9 @@ import cn.frkovo.rhythmcmaker.client.playback.AudioPlaybackTiming;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
+import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderContext;
@@ -63,6 +67,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     private static boolean playbackPaused;
     private static String pendingPlaybackCommand;
     private static String preloadedAudioChartId;
+    private static final ChartEntryTransfer CHART_ENTRY_TRANSFER = new ChartEntryTransfer();
     private static long audioLoadRequest;
     private static String playbackMode = "formal";
     private static boolean effectEditorPreviewPrepared;
@@ -113,6 +118,10 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> cn.frkovo.rhythmcmaker.client.render.ImGuiRuntime.dispose());
         WEB_SIDEBAR.register();
         HudEventOverlay.getInstance().register();
+        ClientPlayNetworking.registerGlobalReceiver(ChartEntryPayload.ID, (packet, context) -> context.client().execute(() ->
+                CHART_ENTRY_TRANSFER.receive(context.client(), packet, audioEngine, playbackPitchRate(), ClientChartAccess.config().musicVolumeMultiplier)));
+        ClientSendMessageEvents.ALLOW_COMMAND.register(command -> !CHART_ENTRY_TRANSFER.isLoading());
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> CHART_ENTRY_TRANSFER.disconnect());
         WorldRenderEvents.AFTER_ENTITIES.register(RhythmcMakerClient::renderScrollPlaybackBox);
         WorldRenderEvents.AFTER_ENTITIES.register(SceneEditorGuides::render);
         var category = KeyBinding.Category.create(net.minecraft.util.Identifier.of("rhythmc_maker", "main"));
@@ -219,6 +228,8 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             return ActionResult.FAIL;
         });
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            if (CHART_ENTRY_TRANSFER.isLoading()) return;
+            CHART_ENTRY_TRANSFER.clearOutsideEditor(client);
             ScenePreviewCapture.tick(client);
             if ((effectEditorPreviewPrepared || playbackAudioRequested) && !isEditorDimension(client)) {
                 stopEffectEditorPreview();
@@ -295,6 +306,8 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             if (!controlSpeedHandled) { setFlightSpeed(speedKey); controlSpeedHandled = true; }
         });
     }
+
+    static Path transferredAudio(ChartManifest chart) { return CHART_ENTRY_TRANSFER.audioFor(chart); }
 
     static void startConfiguredPlayback() {
         MinecraftClient client = MinecraftClient.getInstance();
@@ -794,7 +807,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         return String.format(Locale.ROOT, "%02d:%05.2f", minutes, (totalCentiseconds % 6000) / 100.0);
     }
 
-    private static boolean isEditorDimension(MinecraftClient client) {
+    static boolean isEditorDimension(MinecraftClient client) {
         if (client.player == null) return false;
         var dimension = client.player.getEntityWorld().getRegistryKey().getValue();
         return cn.frkovo.rhythmcmaker.ChartDimensionManager.isChartWorld(client.player.getEntityWorld().getRegistryKey())
@@ -808,7 +821,9 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             Path audio = ClientChartAccess.activeAudioPath();
             if (!Files.isRegularFile(audio)) return;
             preloadedAudioChartId = chart.id;
-            audioEngine.open(audio, 0.0, playbackPitchRate(), ClientChartAccess.config().musicVolumeMultiplier, false);
+            if (!audio.equals(CHART_ENTRY_TRANSFER.audioFor(chart))) {
+                audioEngine.open(audio, 0.0, playbackPitchRate(), ClientChartAccess.config().musicVolumeMultiplier, false);
+            }
         } catch (IOException | RuntimeException ignored) {
             // Playback reports the actionable error if the chart audio is missing or unreadable.
         }
@@ -974,7 +989,8 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     private static void renderOperationProgress(DrawContext drawContext) {
         MinecraftClient client = MinecraftClient.getInstance();
         HudEventOverlay events = HudEventOverlay.getInstance();
-        if (client.player == null || client.getServer() == null) { events.finishProgress(); return; }
+        if (client.player == null) { events.finishProgress(); return; }
+        if (client.getServer() == null) return;
         if (client.currentScreen instanceof SceneEditScreen sceneScreen && sceneScreen.hasSceneCreationProgress()) {
             events.finishProgress();
             return;

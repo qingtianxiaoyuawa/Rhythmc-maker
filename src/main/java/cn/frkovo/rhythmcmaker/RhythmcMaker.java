@@ -37,6 +37,12 @@ import cn.frkovo.rhythmcmaker.client.playback.PlaybackHotbarLayout;
 import cn.frkovo.rhythmcmaker.common.effect.EffectPayload;
 import cn.frkovo.rhythmcmaker.common.effect.WeatherOptions;
 import cn.frkovo.rhythmcmaker.common.importing.ChartImportProgress;
+import cn.frkovo.rhythmcmaker.common.chart.ChartEntryAck;
+import cn.frkovo.rhythmcmaker.common.chart.ChartEntryHandshake;
+import cn.frkovo.rhythmcmaker.common.chart.ChartEntryPayload;
+import cn.frkovo.rhythmcmaker.common.chart.ChartEntryPayload.Stage;
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import cn.frkovo.rhythmcmaker.config.RhythmcMakerConfig;
 import cn.frkovo.rhythmcmaker.scene.SceneEditStorage;
 import cn.frkovo.rhythmcmaker.common.scene.SceneManifest;
@@ -159,7 +165,9 @@ public final class RhythmcMaker implements ModInitializer {
     private static final Map<UUID, Integer> ACTIVE_CHART_LANES = new ConcurrentHashMap<>();
     private static final Map<UUID, Integer> PENDING_PLAYER_SETUP = new ConcurrentHashMap<>();
     private static final Map<UUID, PendingHoldGroup> PENDING_HOLD_GROUPS = new ConcurrentHashMap<>();
-    private static final Map<UUID, String> PENDING_EDITOR_ENTRIES = new ConcurrentHashMap<>();
+    private static final Map<UUID, PendingEditorEntry> PENDING_EDITOR_ENTRIES = new ConcurrentHashMap<>();
+    private static final ChunkTicketType EDITOR_ENTRY_TICKET = new ChunkTicketType(0, ChunkTicketType.FOR_LOADING);
+    private static final long EDITOR_ENTRY_TIMEOUT_NANOS = java.util.concurrent.TimeUnit.MINUTES.toNanos(3);
     private static final Set<UUID> DIMENSION_TRAVEL_READY = ConcurrentHashMap.newKeySet();
     private static final Map<UUID, Integer> SELECTED_START_BEATS = new ConcurrentHashMap<>();
     private static final Map<UUID, TrackSnapUndo> TRACK_SNAP_UNDOS = new ConcurrentHashMap<>();
@@ -266,6 +274,10 @@ public final class RhythmcMaker implements ModInitializer {
     }
 
     @Override public void onInitialize() {
+        PayloadTypeRegistry.playS2C().register(ChartEntryPayload.ID, ChartEntryPayload.CODEC);
+        PayloadTypeRegistry.playC2S().register(ChartEntryAck.ID, ChartEntryAck.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(ChartEntryAck.ID, (ack, context) -> context.server().execute(() -> acknowledgeEditorEntry(context.player(), ack)));
+        Registry.register(Registries.TICKET_TYPE, Identifier.of(MOD_ID, "editor_entry"), EDITOR_ENTRY_TICKET);
         ServerLifecycleEvents.SERVER_STARTING.register(server -> {
             activeServer = server;
             chartCacheServer = server;
@@ -281,6 +293,8 @@ public final class RhythmcMaker implements ModInitializer {
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             for (UUID id : List.copyOf(NOTE_SLIDER_DRAGS.keySet())) finishNoteSliderDrag(id);
+            PENDING_EDITOR_ENTRIES.values().forEach(RhythmcMaker::releaseEntryChunks);
+            PENDING_EDITOR_ENTRIES.clear();
             flushChartPersistence(server);
             for (UUID playerId : Set.copyOf(PLAYBACK_CHUNK_TICKETS_BY_PLAYER.keySet())) releasePlaybackChunkTickets(server, playerId);
         });
@@ -335,7 +349,6 @@ public final class RhythmcMaker implements ModInitializer {
                 }
             }
             processSceneImportTasks(server);
-            processPendingEditorEntries(server);
             processEditorAreaTasks(server);
             processEditorTrackRebuildTasks(server);
             processSceneEditorAreaTasks(server);
@@ -344,6 +357,7 @@ public final class RhythmcMaker implements ModInitializer {
             processEditorNoteRefreshTasks(server);
             processNoteDisplayChunkCleanupTasks(server);
             processEditorNoteDisplaySweepTasks(server);
+            processPendingEditorEntries(server);
             processTrackSnapTasks(server);
             processTrackSnapUndoTasks(server);
             maintainPlaybackChunkTickets(server);
@@ -445,7 +459,8 @@ return true;
             cancelPendingHoldGroup(player.getUuid());
             boolean returningFromChart = player.getEntityWorld() instanceof ServerWorld world && isEditorWorld(world);
             PENDING_PLAYER_SETUP.remove(player.getUuid());
-            PENDING_EDITOR_ENTRIES.remove(player.getUuid());
+            PendingEditorEntry pending = PENDING_EDITOR_ENTRIES.remove(player.getUuid());
+            if (pending != null) releaseEntryChunks(pending);
             restoreSceneHotbar(player);
             queueSceneCaptureOnDisconnect(server, player);
             ACTIVE_SCENE_EDITORS.remove(player.getUuid());
@@ -733,14 +748,11 @@ return true;
     }
     private static void prepareEditorPlayer(MinecraftServer server, ServerPlayerEntity player, ServerWorld editor) {
         configureEditorWorld(server, editor);
-        setEditorPlayerSpawn(player, editor);
-        player.getInventory().clear();
-        player.changeGameMode(GameMode.CREATIVE);
-        if (player.getEntityWorld() == editor) {
-            player.requestTeleport(EDITOR_SPAWN.getX(), EDITOR_SPAWN.getY(), EDITOR_SPAWN.getZ());
-        } else {
-            player.teleport(editor, EDITOR_SPAWN.getX(), EDITOR_SPAWN.getY(), EDITOR_SPAWN.getZ(), Set.of(), 0.0f, 0.0f, false);
+        if (!player.teleport(editor, EDITOR_SPAWN.getX(), EDITOR_SPAWN.getY(), EDITOR_SPAWN.getZ(), Set.of(), 0.0f, 0.0f, false)) {
+            throw new IllegalStateException("谱面维度传送未成功");
         }
+        setEditorPlayerSpawn(player, editor);
+        player.changeGameMode(GameMode.CREATIVE);
         giveEditorItems(player);
     }
     private static void setPlayerSpawn(ServerPlayerEntity player, ServerWorld world, BlockPos position) {
@@ -795,69 +807,37 @@ return true;
         player.currentScreenHandler.sendContentUpdates();
         return 1;
     }
+    public static boolean isEnteringChart(UUID playerId) {
+        return PENDING_EDITOR_ENTRIES.containsKey(playerId);
+    }
+
     private static int enterChartDimension(net.minecraft.server.command.ServerCommandSource source, String chartId) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayerEntity player = source.getPlayerOrThrow();
-        stopPlayback(source.getServer(), player, false);
+        if (isEnteringChart(player.getUuid())) return 0;
         if (!DIMENSION_TRAVEL_READY.contains(player.getUuid())) {
             player.sendMessage(Text.literal("制谱器正在完成玩家初始化，请稍后重试"), false);
             return 0;
         }
-        ChartManifest chart;
-        try {
-            chart = cachedChart(source.getServer(), chartId);
-            if (chart == null) { player.sendMessage(Text.literal("找不到谱面：" + chartId), false); return 0; }
-            cacheChart(source.getServer(), chart);
-            if (IMPORTING_CHARTS.contains(chart.id)) { sendEditorFeedback(player, Text.literal("该谱面的场景仍在导入，请稍后重试")); return 0; }
-            chart.trackLength = calculateTrackLength(chart);
-            saveChart(source.getServer(), chart);
-            String previousDimensionId = chart.dimensionId;
-            ChartDimensionManager.key(chart);
-            if (!chart.dimensionId.equals(previousDimensionId)) saveChart(source.getServer(), chart);
-            ServerWorld editor = ChartDimensionManager.getOrCreate(source.getServer(), chart);
-            if (EDITOR_TRACK_REBUILD_TASKS.containsKey(editor.getRegistryKey())) {
-                sendEditorFeedback(player, Text.literal("该谱面的制谱器轨道仍在生成，请稍后进入"));
-                return 0;
-            }
-            String validationError = validateEditorEntry(source.getServer(), player, chart, editor);
-            if (validationError != null) {
-                player.sendMessage(Text.literal("进入谱面制谱维度已取消：" + validationError), false);
-                return 0;
-            }
-            if (isChartImporting(chart.id)) {
-                sendEditorFeedback(player, Text.literal("播放区域或场景仍在同步，请稍候进入谱面"));
-                return 0;
-            }
-            String previousChartId = ACTIVE_CHARTS.get(player.getUuid());
-            if (previousChartId != null && !previousChartId.equals(chartId)) {
-                ChartManifest previousChart = cachedChart(source.getServer(), previousChartId);
-                if (previousChart != null) clearChartNoteBlocks(editor, previousChart);
-            }
-            EDITOR_NOTE_REFRESH_TASKS.remove(editor.getRegistryKey());
-            clearAllChartNoteDisplays(editor);
-            ACTIVE_CHARTS.put(player.getUuid(), chartId);
-            CHART_CACHE_BY_WORLD.put(editor.getRegistryKey(), chart);
-            ACTIVE_CHART_LANES.put(player.getUuid(), laneCount(chart));
-            SELECTED_START_BEATS.put(player.getUuid(), Math.max(1, Math.min(Math.max(1, chart.beatCount), chart.selectedStartBeat)));
-            if (!hasEditorTrack(chart)) {
-                restoreEditorTrackFoundation(editor, 0, chart.trackLength, laneCount(chart));
-                extendEditorArea(editor, 0, chart.trackLength, chartBeats(source.getServer(), chartId), laneCount(chart), player.getUuid());
-            }
-            if (!chart.playbackStageInitialized && !isChartImporting(chart.id)) queueOpeningStage(source.getServer(), chart);
-            markSelectedStartBeat(editor, chart, selectedStartBeat(player, chart));
-            // Queue note updates so the dimension-change packet is not delayed by a full-chart refresh.
-            refreshNoteDisplays(editor, chart);
-            PENDING_EDITOR_ENTRIES.put(player.getUuid(), chartId);
-        } catch (IOException | RuntimeException exception) {
-            ACTIVE_CHARTS.remove(player.getUuid());
-            ACTIVE_CHART_LANES.remove(player.getUuid());
-            SELECTED_START_BEATS.remove(player.getUuid());
-            LOGGER.error("Failed to enter Rhythmc maker chart dimension {}", chartId, exception);
-            player.sendMessage(Text.literal("进入谱面制谱维度失败，请查看 latest.log"), false);
+        if (!ServerPlayNetworking.canSend(player, ChartEntryPayload.ID)) {
+            player.sendMessage(Text.literal("请更新 RhythMC Maker 客户端以进入谱面"), false);
             return 0;
         }
-        sendEditorFeedback(player, Text.literal("正在进入谱面制谱维度：" + chart.title));
+        PendingEditorEntry entry = new PendingEditorEntry(player, chartId);
+        PENDING_EDITOR_ENTRIES.put(player.getUuid(), entry);
+        stopPlayback(source.getServer(), player, false);
+        sendEntryProgress(entry, 0, "正在读取谱面");
         return 1;
     }
+
+    private static void acknowledgeEditorEntry(ServerPlayerEntity player, ChartEntryAck ack) {
+        PendingEditorEntry entry = PENDING_EDITOR_ENTRIES.get(player.getUuid());
+        if (entry == null || entry.player != player || !entry.handshake.accepts(ack)) return;
+        if (ack.ready()) entry.handshake.acknowledge();
+        else entry.failure = ack.stage() == Stage.SONG
+                ? "\u5ba2\u6237\u7aef\u65e0\u6cd5\u89e3\u7801\u6b4c\u66f2"
+                : "\u5ba2\u6237\u7aef\u65e0\u6cd5\u8bfb\u53d6\u8c31\u9762";
+    }
+
     private static void cancelPlaybackSceneImports(PlaybackSession session) {
         SCENE_IMPORT_TASKS.removeIf(task -> session.sessionId.equals(task.playbackSessionId) && task.writeCursor == 0 && task.clearCursor == 0);
         finishChartSceneWork(session.chart.id);
@@ -893,36 +873,249 @@ return true;
         }
     }
     private static void processPendingEditorEntries(MinecraftServer server) {
-        for (var iterator = PENDING_EDITOR_ENTRIES.entrySet().iterator(); iterator.hasNext();) {
-            var entry = iterator.next();
-            iterator.remove();
-            ServerPlayerEntity player = server.getPlayerManager().getPlayer(entry.getKey());
-            if (player == null || !entry.getValue().equals(ACTIVE_CHARTS.get(player.getUuid()))) continue;
-            if (!DIMENSION_TRAVEL_READY.contains(player.getUuid())) continue;
+        for (PendingEditorEntry entry : List.copyOf(PENDING_EDITOR_ENTRIES.values())) {
+            if (server.getPlayerManager().getPlayer(entry.player.getUuid()) != entry.player) {
+                finishEditorEntry(entry);
+                continue;
+            }
             try {
-                ChartManifest chart = cachedChart(server, entry.getValue());
-                if (chart == null) continue;
-                ServerWorld editor = ChartDimensionManager.getOrCreate(server, chart);
-                String validationError = validateEditorEntry(server, player, chart, editor);
-                if (validationError != null) {
-                    ACTIVE_CHARTS.remove(player.getUuid());
-                    SELECTED_START_BEATS.remove(player.getUuid());
-                    player.sendMessage(Text.literal("进入谱面制谱维度已取消：" + validationError), false);
-                    continue;
+                if (entry.origin != entry.player.getEntityWorld() || !entry.player.isAlive()) throw new IOException("玩家已离开原位置");
+                if (entry.failure != null) throw new IOException(entry.failure);
+                if (System.nanoTime() - entry.lastProgressAt >= EDITOR_ENTRY_TIMEOUT_NANOS) throw new IOException("预加载超时");
+                switch (entry.handshake.stage()) {
+                    case CHART -> loadEntryChart(server, entry);
+                    case TRACK -> loadEntryTrack(server, entry);
+                    case SONG -> loadEntrySong(server, entry);
+                    case CHUNKS -> loadEntryChunks(server, entry);
+                    default -> throw new IllegalStateException("Unexpected editor entry stage");
                 }
-                prepareEditorPlayer(server, player, editor);
-                sendEditorFeedback(player, Text.literal("进入谱面：“" + chart.title + "”"));
             } catch (IOException | RuntimeException exception) {
-                ACTIVE_CHARTS.remove(player.getUuid());
-                SELECTED_START_BEATS.remove(player.getUuid());
-                LOGGER.error("Failed to complete Rhythmc maker chart entry {}", entry.getValue(), exception);
-                player.sendMessage(Text.literal("进入谱面制谱维度失败，请查看 latest.log"), false);
+                finishEditorEntry(entry);
+                LOGGER.warn("Failed to enter RhythMC chart {}", entry.chartId, exception);
+                String detail = exception instanceof IOException ? exception.getMessage() : "请查看服务端日志";
+                if (detail == null || detail.length() > 256) detail = "请查看服务端日志";
+                ServerPlayNetworking.send(entry.player, new ChartEntryPayload(entry.handshake.token(), Stage.FAILED, 0, detail, new byte[0], false));
+                entry.player.sendMessage(Text.literal("进入谱面失败：" + detail), false);
             }
         }
     }
-    private static void verifyStaticEditorPool(MinecraftServer server) {
-        ChartDimensionManager.preloadCharts(server);
+
+    private static void loadEntryChart(MinecraftServer server, PendingEditorEntry entry) throws IOException {
+        if (entry.handshake.awaitingAck()) return;
+        if (entry.chart == null) {
+            entry.chart = cachedChart(server, entry.chartId);
+            if (entry.chart == null) throw new IOException("找不到谱面");
+            entry.chart.trackLength = calculateTrackLength(entry.chart);
+            saveChart(server, entry.chart);
+            String previousDimensionId = entry.chart.dimensionId;
+            ChartDimensionManager.key(entry.chart);
+            if (!entry.chart.dimensionId.equals(previousDimensionId)) saveChart(server, entry.chart);
+            entry.transfer = CHART_SNAPSHOT_GSON.toJson(entry.chart).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            if (entry.transfer.length > ChartEntryPayload.MAX_TRANSFER_BYTES) throw new IOException("谱面超过 64 MiB 的传输上限");
+        }
+        if (entry.handshake.advance()) sendEntryProgress(entry, 0, "正在准备轨道");
+        else if (entry.transfer != null) sendEntryBlock(entry);
     }
+
+    private static void loadEntryTrack(MinecraftServer server, PendingEditorEntry entry) throws IOException {
+        ChartManifest chart = entry.chart;
+        if (CHART_IMPORT_FAILURES.containsKey(chart.id)) throw new IOException("谱面场景初始化失败，请查看服务端日志");
+        if (isChartImporting(chart.id)) return;
+        if (entry.editor == null) {
+            entry.editor = ChartDimensionManager.getOrCreate(server, chart);
+            var worldKey = entry.editor.getRegistryKey();
+            CHART_CACHE_BY_WORLD.put(worldKey, chart);
+            if (!EDITOR_TRACK_REBUILD_TASKS.containsKey(worldKey) && !EDITOR_AREA_TASKS.containsKey(worldKey)) {
+                if (!hasEditorTrack(chart)) {
+                    restoreEditorTrackFoundation(entry.editor, 0, chart.trackLength, laneCount(chart));
+                    extendEditorArea(entry.editor, 0, chart.trackLength, divisionsPerBeat(chart), laneCount(chart));
+                } else if (entry.editor.getPlayers().isEmpty()) {
+                    EDITOR_NOTE_REFRESH_TASKS.remove(worldKey);
+                    clearAllChartNoteDisplays(entry.editor);
+                    refreshNoteDisplays(entry.editor, chart);
+                }
+            }
+            if (!chart.playbackStageInitialized) queueOpeningStage(server, chart);
+        }
+        var key = entry.editor.getRegistryKey();
+        EditorAreaTask area = EDITOR_AREA_TASKS.get(key);
+        if (area != null) {
+            sendEntryProgress(entry, area.cursor * 80 / Math.max(1, area.totalBeats), "正在生成轨道");
+            return;
+        }
+        EditorTrackRebuildTask rebuild = EDITOR_TRACK_REBUILD_TASKS.get(key);
+        if (rebuild != null) {
+            int completed = Math.min(rebuild.newLength, rebuild.cursor)
+                    + Math.max(0, Math.min(rebuild.oldLength - rebuild.newLength, rebuild.clearCursor - rebuild.newLength));
+            sendEntryProgress(entry, completed * 80 / Math.max(1, rebuild.totalWork), "正在重建制谱器轨道");
+            return;
+        }
+        EditorNoteRefreshTask refresh = EDITOR_NOTE_REFRESH_TASKS.get(key);
+        if (refresh != null) {
+            sendEntryProgress(entry, 80 + refresh.cursor * 10 / Math.max(1, refresh.notes.size()), "正在载入音符");
+            return;
+        }
+        EditorNoteDisplaySweepTask sweep = EDITOR_NOTE_DISPLAY_SWEEP_TASKS.get(key);
+        if (sweep != null) {
+            int total = Math.max(1, (sweep.maximumChunkX - sweep.minimumChunkX + 1)
+                    * (sweep.maximumChunkZ - sweep.minimumChunkZ + 1));
+            int completed = (sweep.chunkX - sweep.minimumChunkX) * (sweep.maximumChunkZ - sweep.minimumChunkZ + 1)
+                    + sweep.chunkZ - sweep.minimumChunkZ;
+            sendEntryProgress(entry, 80 + completed * 19 / total, "正在整理音符区块");
+            return;
+        }
+        if (hasPendingEditorTrackDisplayWork(key)) {
+            sendEntryProgress(entry, hasEditorTrack(chart) ? 98 : 0, "正在整理音符区块");
+            return;
+        }
+        if (!hasEditorTrack(chart)) throw new IOException("制谱器轨道未能完整生成");
+        entry.handshake.advance();
+        sendEntryProgress(entry, 0, "正在准备歌曲");
+    }
+
+    private static void loadEntrySong(MinecraftServer server, PendingEditorEntry entry) throws IOException {
+        if (entry.handshake.awaitingAck()) return;
+        if (entry.handshake.advance()) {
+            sendEntryProgress(entry, 0, "正在加载出生点与播放区");
+            return;
+        }
+        if (entry.chart.audioFile == null || entry.chart.audioFile.isBlank()) throw new IOException("谱面未配置歌曲");
+        if (entry.audioRead == null) {
+            Path path = ChartStorage.audioPath(server, entry.chart);
+            Path root = ChartStorage.root(server);
+            entry.audioRead = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                try {
+                    Path audio = path.toRealPath();
+                    if (!audio.startsWith(root.toRealPath()) || !Files.isRegularFile(audio)) throw new IOException("歌曲文件无效");
+                    try (InputStream stream = Files.newInputStream(audio)) {
+                        byte[] data = stream.readNBytes(ChartEntryPayload.MAX_TRANSFER_BYTES + 1);
+                        if (data.length == 0 || data.length > ChartEntryPayload.MAX_TRANSFER_BYTES) throw new IOException("歌曲为空或超过 64 MiB 的传输上限");
+                        return data;
+                    }
+                } catch (IOException exception) {
+                    throw new java.util.concurrent.CompletionException(exception);
+                }
+            });
+        }
+        if (!entry.audioRead.isDone()) return;
+        if (entry.transfer == null) {
+            try { entry.transfer = entry.audioRead.join(); }
+            catch (java.util.concurrent.CompletionException failure) {
+                throw new IOException("歌曲读取失败或文件不存在", failure.getCause());
+            }
+        }
+        sendEntryBlock(entry);
+    }
+
+    private static void sendEntryBlock(PendingEditorEntry entry) {
+        int end = Math.min(entry.transfer.length, entry.offset + ChartEntryPayload.BLOCK_BYTES);
+        boolean last = end == entry.transfer.length;
+        Stage stage = entry.handshake.stage();
+        int percent = (int) ((long) end * 90 / entry.transfer.length);
+        ServerPlayNetworking.send(entry.player, new ChartEntryPayload(entry.handshake.token(), stage, stage.progress(percent),
+                last ? (stage == Stage.SONG ? "正在解码歌曲" : "正在解析谱面") : "正在同步数据",
+                java.util.Arrays.copyOfRange(entry.transfer, entry.offset, end), last));
+        entry.lastProgressAt = System.nanoTime();
+        entry.offset = last ? 0 : end;
+        if (last) {
+            entry.transfer = null;
+            if (stage == Stage.CHART || stage == Stage.SONG) {
+                entry.handshake.awaitAck();
+                if (stage == Stage.SONG) entry.audioRead = null;
+            }
+        }
+    }
+
+    private static void loadEntryChunks(MinecraftServer server, PendingEditorEntry entry) throws IOException {
+        ServerWorld editor = entry.editor;
+        int beat = Math.clamp(entry.chart.selectedStartBeat, 1, Math.max(1, entry.chart.beatCount));
+        if (entry.chunks.isEmpty()) {
+            Set<ChunkPos> chunks = new java.util.LinkedHashSet<>();
+            addEntryChunkArea(chunks, new ChunkPos(EDITOR_SPAWN), 1);
+            addEntryChunkArea(chunks, new ChunkPos(Math.floorDiv(PLAYBACK_PLATFORM_X, 16), Math.floorDiv(PLAYBACK_PLATFORM_Z, 16)), PLAYBACK_CHUNK_LOAD_RADIUS);
+            int z = (int) Math.floor(PlaybackCoordinates.editorWorldZAtBeat(entry.chart, beat - 1.0));
+            addEntryChunkArea(chunks, new ChunkPos(0, Math.floorDiv(z, 16)), 1);
+            for (ChunkPos pos : chunks) {
+                editor.getChunkManager().addTicket(EDITOR_ENTRY_TICKET, pos, 0);
+                entry.chunks.add(pos);
+            }
+            return;
+        }
+        int ready = 0;
+        for (ChunkPos pos : entry.chunks) if (editor.getChunkManager().getWorldChunk(pos.x, pos.z) != null) ready++;
+        sendEntryProgress(entry, ready * 100 / entry.chunks.size(), "区块 " + ready + "/" + entry.chunks.size());
+        if (ready != entry.chunks.size()) return;
+        if (isChartImporting(entry.chartId)) return;
+        if (CHART_IMPORT_FAILURES.containsKey(entry.chartId)) throw new IOException("播放区初始化失败，请查看服务端日志");
+        String validationError = validateEditorEntry(server, entry.player, entry.chart, editor);
+        if (validationError != null) throw new IOException("进入谱面制谱维度已取消：" + validationError);
+        markSelectedStartBeat(editor, entry.chart, beat);
+        prepareEditorPlayer(server, entry.player, editor);
+        ACTIVE_CHARTS.put(entry.player.getUuid(), entry.chartId);
+        ACTIVE_CHART_LANES.put(entry.player.getUuid(), laneCount(entry.chart));
+        SELECTED_START_BEATS.put(entry.player.getUuid(), beat);
+        entry.handshake.advance();
+        ServerPlayNetworking.send(entry.player, new ChartEntryPayload(entry.handshake.token(), Stage.COMPLETE, 100, "谱面已就绪", new byte[0], false));
+        finishEditorEntry(entry);
+    }
+
+    private static void addEntryChunkArea(Set<ChunkPos> chunks, ChunkPos center, int radius) {
+        for (int x = center.x - radius; x <= center.x + radius; x++) {
+            for (int z = center.z - radius; z <= center.z + radius; z++) chunks.add(new ChunkPos(x, z));
+        }
+    }
+
+    private static void sendEntryProgress(PendingEditorEntry entry, int stepPercent, String detail) {
+        Stage stage = entry.handshake.stage();
+        int percent = stage.progress(stepPercent);
+        if (entry.reportedStage == stage && entry.reportedPercent == percent && detail.equals(entry.reportedDetail)) return;
+        if (entry.reportedStage != stage || percent > entry.reportedPercent || !detail.equals(entry.reportedDetail)) {
+            entry.lastProgressAt = System.nanoTime();
+        }
+        entry.reportedStage = stage;
+        entry.reportedPercent = percent;
+        entry.reportedDetail = detail;
+        ServerPlayNetworking.send(entry.player, new ChartEntryPayload(entry.handshake.token(), stage, percent, detail, new byte[0], false));
+    }
+
+    private static void finishEditorEntry(PendingEditorEntry entry) {
+        PENDING_EDITOR_ENTRIES.remove(entry.player.getUuid(), entry);
+        releaseEntryChunks(entry);
+    }
+
+    private static void releaseEntryChunks(PendingEditorEntry entry) {
+        for (ChunkPos pos : entry.chunks) {
+            if (PENDING_EDITOR_ENTRIES.values().stream().noneMatch(other -> other != entry && other.editor == entry.editor && other.chunks.contains(pos))) {
+                entry.editor.getChunkManager().removeTicket(EDITOR_ENTRY_TICKET, pos, 0);
+            }
+        }
+        entry.chunks.clear();
+    }
+
+    private static final class PendingEditorEntry {
+        private final ChartEntryHandshake handshake = new ChartEntryHandshake();
+        private final ServerPlayerEntity player;
+        private final World origin;
+        private final String chartId;
+        private final Set<ChunkPos> chunks = new java.util.HashSet<>();
+        private ChartManifest chart;
+        private ServerWorld editor;
+        private byte[] transfer;
+        private int offset;
+        private java.util.concurrent.CompletableFuture<byte[]> audioRead;
+        private long lastProgressAt = System.nanoTime();
+        private Stage reportedStage;
+        private int reportedPercent;
+        private String reportedDetail;
+        private String failure;
+
+        private PendingEditorEntry(ServerPlayerEntity player, String chartId) {
+            this.player = player;
+            this.origin = player.getEntityWorld();
+            this.chartId = chartId;
+        }
+    }
+
     private static String validateEditorEntry(MinecraftServer server, ServerPlayerEntity player, ChartManifest chart, ServerWorld editor) {
         if (!DIMENSION_TRAVEL_READY.contains(player.getUuid())) return "玩家区块追踪尚未就绪";
         if (editor == null || !ChartDimensionManager.isChartWorld(editor.getRegistryKey())) return "目标不是已注册的谱面动态维度";
@@ -938,6 +1131,10 @@ return true;
             LOGGER.error("Rhythmc maker chart dimension {} failed beat preflight", chart.dimensionId, exception);
             return "目标槽位出生区块无法加载";
         }
+    }
+
+    private static void verifyStaticEditorPool(MinecraftServer server) {
+        ChartDimensionManager.preloadCharts(server);
     }
     private static int returnHub(net.minecraft.server.command.ServerCommandSource source) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayerEntity player = source.getPlayerOrThrow();
@@ -6855,6 +7052,7 @@ private static void showSceneBoundary(MinecraftServer server) {
     private static final class EditorNoteDisplaySweepTask {
         private final RegistryKey<World> worldKey;
         private final String chartId;
+        private final int minimumChunkX;
         private final int maximumChunkX;
         private final int minimumChunkZ;
         private final int maximumChunkZ;
@@ -6864,6 +7062,7 @@ private static void showSceneBoundary(MinecraftServer server) {
                                            int minimumChunkZ, int maximumChunkZ) {
             this.worldKey = worldKey;
             this.chartId = chartId;
+            this.minimumChunkX = minimumChunkX;
             this.chunkX = minimumChunkX;
             this.maximumChunkX = maximumChunkX;
             this.minimumChunkZ = minimumChunkZ;

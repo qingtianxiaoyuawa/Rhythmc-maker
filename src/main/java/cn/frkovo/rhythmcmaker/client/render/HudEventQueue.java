@@ -51,6 +51,10 @@ final class HudEventQueue {
         }
     }
 
+    synchronized void cancelProgress(String key) {
+        entries.removeIf(entry -> key.equals(entry.key));
+    }
+
     synchronized List<Event> snapshot() {
         return snapshot(true);
     }

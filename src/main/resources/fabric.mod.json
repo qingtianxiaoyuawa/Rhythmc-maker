@@ -20,6 +20,7 @@
     ]
   },
   "mixins": [
+    "rhythmc_maker.mixins.json",
     "rhythmc_maker.client.mixins.json"
   ],
   "depends": {

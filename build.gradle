@@ -250,8 +250,17 @@ tasks.register("scenePackageRegression", JavaExec) {
     dependsOn tasks.named("testClasses")
 }
 
+tasks.register("chartEntryHandshakeRegression", JavaExec) {
+    group = "verification"
+    description = "Verifies remote chart-entry stage gating and acknowledgements."
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.frkovo.rhythmcmaker.chart.ChartEntryHandshakeRegression"
+    dependsOn tasks.named("testClasses")
+}
+
 tasks.named("check") {
     dependsOn tasks.named("hudEventQueueRegression")
+    dependsOn tasks.named("chartEntryHandshakeRegression")
     dependsOn tasks.named("scenePackageRegression")
     dependsOn tasks.named("audioPlaybackSyncRegression")
     dependsOn tasks.named("playbackWeatherTimeRegression")

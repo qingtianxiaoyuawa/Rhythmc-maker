@@ -318,7 +318,11 @@ public final class ClientChartAccess {
         return changed;
     }
 
-    static Path activeAudioPath() throws IOException { return ChartStorage.audioPath(server(), resolveActiveChart()); }
+    static Path activeAudioPath() throws IOException {
+        ChartManifest chart = resolveActiveChart();
+        Path transferred = RhythmcMakerClient.transferredAudio(chart);
+        return transferred != null ? transferred : ChartStorage.audioPath(server(), chart);
+    }
 
     private static void synchronizeServer(MinecraftServer server) {
         if (activeChartServer == server) return;
