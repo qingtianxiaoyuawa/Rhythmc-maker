@@ -10,7 +10,7 @@ final class HudEventQueue {
     private static final long TOAST_LIFETIME_NANOS = 2_600_000_000L;
     private static final long PROGRESS_LINGER_NANOS = 500_000_000L;
     private static final long EXIT_DURATION_NANOS = 260_000_000L;
-    private static final int MAX_EVENTS = 4;
+    private static final int MAX_EVENTS = 8;
     private final LongSupplier nanoTime;
     private final ArrayDeque<Entry> entries = new ArrayDeque<>();
     private long nextId;
@@ -42,10 +42,16 @@ final class HudEventQueue {
     }
 
     synchronized void completeProgress(String key) {
+        completeProgress(key, null, null);
+    }
+
+    synchronized void completeProgress(String key, String successTitle, String successDetail) {
         for (Entry entry : entries) {
             if (key.equals(entry.key) && !entry.exiting && !entry.completed) {
                 entry.progress = 100;
                 entry.completed = true;
+                entry.successTitle = successTitle;
+                entry.successDetail = successDetail;
                 return;
             }
         }
@@ -62,6 +68,7 @@ final class HudEventQueue {
     synchronized List<Event> snapshot(boolean active) {
         long now = nanoTime.getAsLong();
         Iterator<Entry> iterator = entries.iterator();
+        List<Entry> successToasts = new java.util.ArrayList<>();
         while (iterator.hasNext()) {
             Entry entry = iterator.next();
             if (active && entry.key == null && entry.createdAt < 0L) entry.createdAt = now;
@@ -71,9 +78,14 @@ final class HudEventQueue {
                 entry.exiting = true;
                 entry.exitAt = now;
             } else if (entry.exiting && now - entry.exitAt >= EXIT_DURATION_NANOS) {
+                String successTitle = entry.successTitle;
+                String successDetail = entry.successDetail;
                 iterator.remove();
+                if (successTitle != null) successToasts.add(new Entry(++nextId, null, successTitle, successDetail, -1));
             }
         }
+        for (int index = successToasts.size() - 1; index >= 0; index--) entries.addFirst(successToasts.get(index));
+        trim();
         return entries.stream().limit(MAX_EVENTS)
                 .map(entry -> new Event(entry.id, entry.title, entry.detail, entry.progress, entry.exiting))
                 .toList();
@@ -84,7 +96,18 @@ final class HudEventQueue {
     }
 
     private void trim() {
-        while (entries.size() > MAX_EVENTS) entries.removeLast();
+        while (entries.size() > MAX_EVENTS) {
+            Entry removable = null;
+            for (Iterator<Entry> iterator = entries.descendingIterator(); iterator.hasNext();) {
+                Entry candidate = iterator.next();
+                if (candidate.key == null || candidate.completed || candidate.exiting) {
+                    removable = candidate;
+                    iterator.remove();
+                    break;
+                }
+            }
+            if (removable == null) entries.removeLast();
+        }
     }
 
     record Event(long id, String title, String detail, int progress, boolean exiting) { }
@@ -100,6 +123,8 @@ final class HudEventQueue {
         private long exitAt;
         private boolean completed;
         private boolean exiting;
+        private String successTitle;
+        private String successDetail;
 
         private Entry(long id, String key, String title, String detail, int progress) {
             this.id = id;

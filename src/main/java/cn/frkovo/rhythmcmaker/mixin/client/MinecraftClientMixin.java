@@ -31,7 +31,7 @@ abstract class MinecraftClientMixin {
     @Inject(method = "doItemUse", at = @At("HEAD"), cancellable = true)
     private void rhythmcMaker$openNoteEditor(CallbackInfo callback) {
         MinecraftClient client = MinecraftClient.getInstance();
-        if (RhythmcMakerClient.tryOpenNoteEditor(client)) callback.cancel();
+        if (RhythmcMakerClient.consumeUseClick() && RhythmcMakerClient.tryOpenNoteEditor(client)) callback.cancel();
     }
 
     @Inject(method = "handleBlockBreaking", at = @At("HEAD"), cancellable = true)

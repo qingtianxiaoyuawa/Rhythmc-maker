@@ -43,8 +43,29 @@ public final class HudEventQueueRegression {
 
         now.addAndGet(3_000_000_000L);
         require(queue.snapshot().isEmpty(), "expired toasts must be removed");
-        for (int i = 0; i < 6; i++) queue.toast("事件" + i, "详情");
-        require(queue.snapshot().size() == 4 && queue.snapshot().getFirst().title().equals("事件5"),
+        queue.progress("chart-entry", "谱面", "正在加载", 1);
+        long entryId = queue.snapshot().getFirst().id();
+        queue.progress("chart-entry", "谱面", "正在加载", 68);
+        require(queue.snapshot().size() == 1 && queue.snapshot().getFirst().id() == entryId,
+                "chart-entry progress updates must keep one persistent card");
+        for (int i = 0; i < 10; i++) queue.toast("其它事件" + i, "详情");
+        require(queue.snapshot().stream().anyMatch(event -> event.id() == entryId),
+                "queue overflow must not evict the active progress card");
+        queue.completeProgress("chart-entry", "谱面已就绪", "可以开始编辑");
+        require(queue.snapshot().stream().anyMatch(event -> event.id() == entryId && event.progress() == 100),
+                "entry progress must reach 100 before success is shown");
+        now.addAndGet(600_000_000L);
+        require(queue.snapshot().stream().anyMatch(event -> event.id() == entryId && event.exiting()),
+                "entry progress must exit before the success toast appears");
+        now.addAndGet(300_000_000L);
+        require(queue.snapshot().getFirst().title().equals("谱面已就绪")
+                        && queue.snapshot().stream().noneMatch(event -> event.id() == entryId),
+                "success toast must enter only after the progress card exits");
+        now.addAndGet(3_000_000_000L);
+        queue.snapshot();
+        queue.clear();
+        for (int i = 0; i < 10; i++) queue.toast("事件" + i, "详情");
+        require(queue.snapshot().size() == 8 && queue.snapshot().getFirst().title().equals("事件9"),
                 "the newest four events must be retained in newest-first order");
         System.out.println("HUD event queue regression passed");
     }

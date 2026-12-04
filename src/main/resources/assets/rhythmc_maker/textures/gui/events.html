@@ -7,10 +7,10 @@
 <style>
   :root { color-scheme: dark; font: 13px/1.35 system-ui, 'Microsoft YaHei UI', sans-serif }
   * { box-sizing: border-box }
-  body { margin: 0; padding: 4px; overflow: hidden; background: transparent }
-  .stack { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; width: 100% }
+  body { margin: 0; padding: 3px; overflow: hidden; background: transparent }
+  .stack { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; width: 100% }
   .event {
-    width: min(100%, 316px); padding: 9px 11px 8px; overflow: hidden;
+    width: min(100%, 352px); padding: 6px 8px; overflow: hidden;
     color: #eef4fa; background: #171d26f2; border: 1px solid #48596d;
     border-radius: 8px; box-shadow: 0 2px 4px #0005;
     transform-origin: left center;
@@ -23,8 +23,8 @@
   @keyframes leave { to { opacity: 0; transform: translateX(-110%) } }
   .heading { display: flex; align-items: center; gap: 7px; color: #8edcff; font-weight: 650 }
   .dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: currentColor }
-  .detail { margin: 4px 0 0 13px; color: #b5bfcc; overflow-wrap: anywhere }
-  .bar { height: 4px; margin: 7px 0 0 13px; overflow: hidden; border-radius: 99px; background: #36475b }
+  .detail { margin: 2px 0 0 13px; color: #b5bfcc; overflow-wrap: anywhere }
+  .bar { height: 4px; margin: 4px 0 0 13px; overflow: hidden; border-radius: 99px; background: #36475b }
   .bar > i { display: block; height: 100%; width: 0; border-radius: inherit; background: #8edcff; transition: width 120ms linear }
   .percent { float: right; margin-left: 8px; color: #8edcff; font-variant-numeric: tabular-nums }
   @media (max-width: 230px) { .event { padding: 7px 8px } .detail,.bar { margin-left: 0 } }

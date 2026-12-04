@@ -879,7 +879,10 @@ return true;
                 continue;
             }
             try {
-                if (entry.origin != entry.player.getEntityWorld() || !entry.player.isAlive()) throw new IOException("玩家已离开原位置");
+                if ((!entry.dimensionEntered && entry.origin != entry.player.getEntityWorld())
+                        || (entry.dimensionEntered && entry.editor != entry.player.getEntityWorld()) || !entry.player.isAlive()) {
+                    throw new IOException("玩家已离开预加载位置");
+                }
                 if (entry.failure != null) throw new IOException(entry.failure);
                 if (System.nanoTime() - entry.lastProgressAt >= EDITOR_ENTRY_TIMEOUT_NANOS) throw new IOException("预加载超时");
                 switch (entry.handshake.stage()) {
@@ -890,6 +893,9 @@ return true;
                     default -> throw new IllegalStateException("Unexpected editor entry stage");
                 }
             } catch (IOException | RuntimeException exception) {
+                if (entry.dimensionEntered && entry.origin instanceof ServerWorld origin) {
+                    entry.player.teleport(origin, entry.originX, entry.originY, entry.originZ, Set.of(), entry.originYaw, entry.originPitch, false);
+                }
                 finishEditorEntry(entry);
                 LOGGER.warn("Failed to enter RhythMC chart {}", entry.chartId, exception);
                 String detail = exception instanceof IOException ? exception.getMessage() : "请查看服务端日志";
@@ -910,6 +916,15 @@ return true;
             String previousDimensionId = entry.chart.dimensionId;
             ChartDimensionManager.key(entry.chart);
             if (!entry.chart.dimensionId.equals(previousDimensionId)) saveChart(server, entry.chart);
+            if (!entry.dimensionEntered) {
+                entry.editor = ChartDimensionManager.getOrCreate(server, entry.chart);
+                configureEditorWorld(server, entry.editor);
+                if (!entry.player.teleport(entry.editor, EDITOR_SPAWN.getX(), EDITOR_SPAWN.getY(), EDITOR_SPAWN.getZ(), Set.of(), 0.0f, 0.0f, false)) {
+                    throw new IOException("谱面维度传送未成功");
+                }
+                setEditorPlayerSpawn(entry.player, entry.editor);
+                entry.dimensionEntered = true;
+            }
             entry.transfer = CHART_SNAPSHOT_GSON.toJson(entry.chart).getBytes(java.nio.charset.StandardCharsets.UTF_8);
             if (entry.transfer.length > ChartEntryPayload.MAX_TRANSFER_BYTES) throw new IOException("谱面超过 64 MiB 的传输上限");
         }
@@ -921,8 +936,8 @@ return true;
         ChartManifest chart = entry.chart;
         if (CHART_IMPORT_FAILURES.containsKey(chart.id)) throw new IOException("谱面场景初始化失败，请查看服务端日志");
         if (isChartImporting(chart.id)) return;
-        if (entry.editor == null) {
-            entry.editor = ChartDimensionManager.getOrCreate(server, chart);
+        if (entry.editor == null || !entry.dimensionEntered) throw new IOException("玩家尚未进入谱面维度");
+        if (!entry.trackInitializationStarted) {
             var worldKey = entry.editor.getRegistryKey();
             CHART_CACHE_BY_WORLD.put(worldKey, chart);
             if (!EDITOR_TRACK_REBUILD_TASKS.containsKey(worldKey) && !EDITOR_AREA_TASKS.containsKey(worldKey)) {
@@ -936,6 +951,7 @@ return true;
                 }
             }
             if (!chart.playbackStageInitialized) queueOpeningStage(server, chart);
+            entry.trackInitializationStarted = true;
         }
         var key = entry.editor.getRegistryKey();
         EditorAreaTask area = EDITOR_AREA_TASKS.get(key);
@@ -1096,6 +1112,11 @@ return true;
         private final ChartEntryHandshake handshake = new ChartEntryHandshake();
         private final ServerPlayerEntity player;
         private final World origin;
+        private final double originX;
+        private final double originY;
+        private final double originZ;
+        private final float originYaw;
+        private final float originPitch;
         private final String chartId;
         private final Set<ChunkPos> chunks = new java.util.HashSet<>();
         private ChartManifest chart;
@@ -1108,10 +1129,17 @@ return true;
         private int reportedPercent;
         private String reportedDetail;
         private String failure;
+        private boolean dimensionEntered;
+        private boolean trackInitializationStarted;
 
         private PendingEditorEntry(ServerPlayerEntity player, String chartId) {
             this.player = player;
             this.origin = player.getEntityWorld();
+            this.originX = player.getX();
+            this.originY = player.getY();
+            this.originZ = player.getZ();
+            this.originYaw = player.getYaw();
+            this.originPitch = player.getPitch();
             this.chartId = chartId;
         }
     }

@@ -80,8 +80,7 @@ public final class HudEventOverlay {
     }
 
     public void finishChartEntry(String title, String detail) {
-        events.progress(CHART_ENTRY, title, detail, 99);
-        events.completeProgress(CHART_ENTRY);
+        events.completeProgress(CHART_ENTRY, title, detail);
     }
 
     public void cancelChartEntry(String detail) {
@@ -99,10 +98,11 @@ public final class HudEventOverlay {
         if (screenWidth < 90 || screenHeight < 54) return;
         int scale = Math.max(1, (int) MinecraftClient.getInstance().getWindow().getScaleFactor());
         int margin = Math.max(3, 10 / scale);
-        int visibleCount = Math.min(snapshot.size(), Math.max(1, (screenHeight - 2 * margin - 8) / 87));
+        int width = Math.min(screenWidth - 2 * margin, Math.min(360 / scale, Math.max(180 / scale, screenWidth * 2 / 5)));
+        int cardHeight = Math.max(1, 74 / scale);
+        int visibleCount = Math.min(snapshot.size(), Math.max(1, (screenHeight - 2 * margin) / cardHeight));
         if (visibleCount < snapshot.size()) snapshot = snapshot.subList(0, visibleCount);
-        int width = Math.min(screenWidth - 2 * margin, Math.min(340, Math.max(190, screenWidth / 3)));
-        int height = Math.min(screenHeight - 2 * margin, Math.max(1, snapshot.size() * 82 + 8));
+        int height = Math.min(screenHeight - 2 * margin, Math.max(1, snapshot.size() * cardHeight));
         if (browser == null) browser = WebBrowser.create(pageUrl(), true);
         if (pixelWidth != width * scale || pixelHeight != height * scale) {
             pixelWidth = width * scale;

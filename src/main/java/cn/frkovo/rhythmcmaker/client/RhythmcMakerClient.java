@@ -1,6 +1,7 @@
 package cn.frkovo.rhythmcmaker.client;
 
 import cn.frkovo.rhythmcmaker.RhythmcMaker;
+import cn.frkovo.rhythmcmaker.client.input.UseClickGate;
 import cn.frkovo.rhythmcmaker.client.render.HudEventOverlay;
 import cn.frkovo.rhythmcmaker.client.render.WebSidebarHud;
 import cn.frkovo.rhythmcmaker.common.chart.ChartEntryPayload;
@@ -67,6 +68,8 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     private static boolean playbackPaused;
     private static String pendingPlaybackCommand;
     private static String preloadedAudioChartId;
+    private static Boolean previousEditorDimension;
+    private static final UseClickGate USE_CLICK_GATE = new UseClickGate();
     private static final ChartEntryTransfer CHART_ENTRY_TRANSFER = new ChartEntryTransfer();
     private static long audioLoadRequest;
     private static String playbackMode = "formal";
@@ -179,6 +182,8 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                 double delta = item == RhythmcMaker.PLAYBACK_FORWARD_ITEM ? 1.0 : -1.0;
                 ChartManifest chart = ClientChartAccess.resolveActiveChart();
                 if (chart != null && playbackTimingProfile != null) {
+                    HudEventOverlay.getInstance().showToast(delta > 0 ? "快进 1 Beat" : "快退 1 Beat",
+                            delta > 0 ? "播放位置前进 1 Beat" : "播放位置后退 1 Beat");
                     double beat = PlaybackCoordinates.beatAtSongTime(chart, playbackTimingProfile, audioEngine.seconds());
                     double targetBeat = Math.max(0.0, Math.min(Math.max(0.0, chart.totalBeats), beat + delta));
                     double targetSeconds = PlaybackCoordinates.songTimeAtBeat(chart, playbackTimingProfile, targetBeat);
@@ -228,6 +233,12 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             return ActionResult.FAIL;
         });
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            boolean inEditorDimension = isEditorDimension(client);
+            if (client.player != null && previousEditorDimension != null && previousEditorDimension != inEditorDimension) {
+                HudEventOverlay.getInstance().showToast(inEditorDimension ? "进入谱面" : "返回大厅",
+                        inEditorDimension ? "已进入谱面维度，正在预加载" : "已返回制谱器大厅");
+            }
+            if (client.player != null) previousEditorDimension = inEditorDimension;
             if (CHART_ENTRY_TRANSFER.isLoading()) return;
             CHART_ENTRY_TRANSFER.clearOutsideEditor(client);
             ScenePreviewCapture.tick(client);
@@ -940,6 +951,8 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         );
         context.matrices().pop();
     }
+    public static void captureUseClick() { USE_CLICK_GATE.capture(); }
+    public static boolean consumeUseClick() { return USE_CLICK_GATE.consume(); }
     public static boolean isSceneOperationBusy() { return ClientSceneAccess.operationBusy(); }
     public static boolean tryOpenNoteEditor(MinecraftClient client) {
         if (client.player == null || client.currentScreen != null || !isEditorDimension(client)
@@ -947,12 +960,14 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         ChartManifest chart = ClientChartAccess.resolveActiveChart();
         NoteTargetResolver.Reference reference = NoteTargetResolver.resolve(client, chart);
         if (reference == null) {
+            HudEventOverlay.getInstance().showToast("未选中音符", "请右键点击要编辑的音符");
             sendClientFeedback(client.player, Text.literal("没有选中音符"));
             return true;
         }
         ClientChartAccess.noteEditingSnapshotAsync(reference.chartId(), reference.noteId(),
                 reference.x(), reference.y(), reference.z()).whenComplete((target, failure) -> client.execute(() -> {
             if (failure != null || target == null) {
+                HudEventOverlay.getInstance().showToast("未选中音符", "请右键点击要编辑的音符");
                 if (client.player != null) sendClientFeedback(client.player, Text.literal("没有选中音符"));
                 return;
             }

@@ -234,6 +234,14 @@ tasks.register("editorTrackBuildRegression", JavaExec) {
     dependsOn tasks.named("testClasses")
 }
 
+tasks.register("noteEditorInputRegression", JavaExec) {
+    group = "verification"
+    description = "Verifies that note editor right-click input is handled once per click."
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.frkovo.rhythmcmaker.client.NoteEditorInputRegression"
+    dependsOn tasks.named("testClasses")
+}
+
 tasks.register("hudEventQueueRegression", JavaExec) {
     group = "verification"
     description = "Validates HUD event stacking, progress completion, expiry, and queue limits."
@@ -260,6 +268,7 @@ tasks.register("chartEntryHandshakeRegression", JavaExec) {
 
 tasks.named("check") {
     dependsOn tasks.named("hudEventQueueRegression")
+    dependsOn tasks.named("noteEditorInputRegression")
     dependsOn tasks.named("chartEntryHandshakeRegression")
     dependsOn tasks.named("scenePackageRegression")
     dependsOn tasks.named("audioPlaybackSyncRegression")
