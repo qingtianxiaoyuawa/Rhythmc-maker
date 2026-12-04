@@ -1,6 +1,7 @@
 package cn.frkovo.rhythmcmaker.client;
 
 import cn.frkovo.rhythmcmaker.RhythmcMaker;
+import cn.frkovo.rhythmcmaker.client.render.HudEventOverlay;
 
 import cn.frkovo.rhythmcmaker.chart.ChartManifest;
 import cn.frkovo.rhythmcmaker.chart.ChartStorage;
@@ -617,9 +618,16 @@ public final class ClientChartAccess {
     }
 
     public static void status(String message) {
+        HudEventOverlay.getInstance().notifySaveStatus(message);
         if (containsPathInformation(message)) return;
         MinecraftClient client = MinecraftClient.getInstance();
-        if (client.player != null) client.player.sendMessage(Text.literal(message), true);
+        if (client.player != null && isFailureStatus(message)) client.player.sendMessage(Text.literal(message), false);
+    }
+
+    private static boolean isFailureStatus(String message) {
+        return message.contains("失败") || message.contains("错误") || message.contains("无效")
+                || message.contains("无法") || message.contains("不能") || message.contains("没有")
+                || message.contains("必须") || message.contains("取消") || message.contains("稍后");
     }
 
     static void reportImportFailure(String message) { reportImportFailure("2.0", message); }
@@ -641,7 +649,7 @@ public final class ClientChartAccess {
     static void statusWarning(String message) {
         if (containsPathInformation(message)) return;
         MinecraftClient client = MinecraftClient.getInstance();
-        if (client.player != null) client.player.sendMessage(Text.literal(message).formatted(net.minecraft.util.Formatting.RED), true);
+        if (client.player != null) client.player.sendMessage(Text.literal(message).formatted(net.minecraft.util.Formatting.RED), false);
     }
 
     private static boolean containsPathInformation(String message) {

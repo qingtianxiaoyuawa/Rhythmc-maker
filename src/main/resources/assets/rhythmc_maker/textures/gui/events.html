@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>RhythMC Events</title>
+<style>
+  :root { color-scheme: dark; font: 13px/1.35 system-ui, 'Microsoft YaHei UI', sans-serif }
+  * { box-sizing: border-box }
+  body { margin: 0; padding: 4px; overflow: hidden; background: transparent }
+  .stack { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; width: 100% }
+  .event {
+    width: min(100%, 316px); padding: 9px 11px 8px; overflow: hidden;
+    color: #eef4fa; background: #171d26f2; border: 1px solid #48596d;
+    border-radius: 8px; box-shadow: 0 2px 4px #0005;
+    transform-origin: left center;
+  }
+  .event.enter { animation: enter 240ms cubic-bezier(.18,.75,.25,1) both }
+  .event.shift { animation: shift 200ms ease-out both }
+  .event.leaving { animation: leave 240ms ease-in both; pointer-events: none }
+  @keyframes enter { from { opacity: 0; transform: translateX(-105%) } to { opacity: 1; transform: translateX(0) } }
+  @keyframes shift { from { opacity: .72; transform: translateY(-24px) } to { opacity: 1; transform: translateY(0) } }
+  @keyframes leave { to { opacity: 0; transform: translateX(-110%) } }
+  .heading { display: flex; align-items: center; gap: 7px; color: #8edcff; font-weight: 650 }
+  .dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: currentColor }
+  .detail { margin: 4px 0 0 13px; color: #b5bfcc; overflow-wrap: anywhere }
+  .bar { height: 4px; margin: 7px 0 0 13px; overflow: hidden; border-radius: 99px; background: #36475b }
+  .bar > i { display: block; height: 100%; width: 0; border-radius: inherit; background: #8edcff; transition: width 120ms linear }
+  .percent { float: right; margin-left: 8px; color: #8edcff; font-variant-numeric: tabular-nums }
+  @media (max-width: 230px) { .event { padding: 7px 8px } .detail,.bar { margin-left: 0 } }
+  @media (prefers-reduced-motion: reduce) { .event { animation-duration: 1ms !important } .bar > i { transition: none } }
+</style>
+<main class="stack" id="stack"></main>
+<script>
+  const stack = document.getElementById('stack');
+  let previousIds = new Set();
+  window.rhythmcEvents = events => {
+    const incoming = new Set(events.map(event => String(event.id)));
+    for (const node of [...stack.children]) {
+      if (!incoming.has(node.dataset.id)) node.remove();
+    }
+    const added = events.some(event => !previousIds.has(String(event.id)));
+    const ordered = [];
+    for (const event of events) {
+      const id = String(event.id);
+      let card = stack.querySelector(`[data-id="${id}"]`);
+      const isNew = !card;
+      if (isNew) {
+        card = document.createElement('article');
+        card.className = 'event';
+        card.dataset.id = id;
+        const heading = document.createElement('div');
+        heading.className = 'heading';
+        const dot = document.createElement('i');
+        dot.className = 'dot';
+        const title = document.createElement('span');
+        title.className = 'title';
+        heading.append(dot, title);
+        const detail = document.createElement('p');
+        detail.className = 'detail';
+        const percent = document.createElement('span');
+        percent.className = 'percent';
+        const bar = document.createElement('div');
+        bar.className = 'bar';
+        const fill = document.createElement('i');
+        bar.append(fill);
+        card.append(heading, detail, percent, bar);
+      }
+      card.classList.toggle('leaving', event.exiting);
+      card.querySelector('.title').textContent = event.title;
+      card.querySelector('.detail').textContent = event.detail;
+      const isProgress = event.progress >= 0;
+      card.querySelector('.bar').hidden = !isProgress;
+      card.querySelector('.percent').hidden = !isProgress;
+      card.querySelector('.percent').textContent = isProgress ? `${event.progress}%` : '';
+      card.querySelector('.bar > i').style.width = isProgress ? `${event.progress}%` : '0';
+      if (isNew) card.classList.add('enter');
+      else if (added && !event.exiting) {
+        card.classList.remove('shift');
+        void card.offsetWidth;
+        card.classList.add('shift');
+      }
+      ordered.push(card);
+    }
+    for (const card of ordered) stack.append(card);
+    previousIds = incoming;
+  };
+  const mode = new URLSearchParams(location.search).get('preview');
+  if (mode) {
+    const samples = mode === 'progress' ? [
+      {id:1,title:'保存场景',detail:'正在保存当前场景',progress:64,exiting:false},
+      {id:2,title:'播放',detail:'曲目开始播放',progress:-1,exiting:false},
+      {id:3,title:'保存完成',detail:'谱面信息已保存',progress:-1,exiting:false}
+    ] : [
+      {id:1,title:'播放',detail:'开始播放',progress:-1,exiting:false},
+      {id:2,title:'暂停',detail:'已暂停',progress:-1,exiting:false},
+      {id:3,title:'保存完成',detail:'谱面已保存',progress:-1,exiting:false}
+    ];
+    window.rhythmcEvents(samples);
+  }
+</script>
+</html>

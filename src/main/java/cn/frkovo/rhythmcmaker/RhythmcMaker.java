@@ -256,6 +256,15 @@ public final class RhythmcMaker implements ModInitializer {
     private static volatile MinecraftServer chartCacheServer;
     private static long lastAutosaveTick;
 
+    private static void sendEditorFeedback(ServerPlayerEntity player, Text message) {
+        String value = message.getString();
+        if (value.contains("失败") || value.contains("无法") || value.contains("不能") || value.contains("没有")
+                || value.contains("找不到") || value.contains("必须") || value.contains("取消")
+                || value.contains("仍在") || value.contains("稍后") || value.contains("请先")) {
+            player.sendMessage(message, false);
+        }
+    }
+
     @Override public void onInitialize() {
         ServerLifecycleEvents.SERVER_STARTING.register(server -> {
             activeServer = server;
@@ -798,7 +807,7 @@ return true;
             chart = cachedChart(source.getServer(), chartId);
             if (chart == null) { player.sendMessage(Text.literal("找不到谱面：" + chartId), false); return 0; }
             cacheChart(source.getServer(), chart);
-            if (IMPORTING_CHARTS.contains(chart.id)) { player.sendMessage(Text.literal("该谱面的场景仍在导入，请稍后重试"), true); return 0; }
+            if (IMPORTING_CHARTS.contains(chart.id)) { sendEditorFeedback(player, Text.literal("该谱面的场景仍在导入，请稍后重试")); return 0; }
             chart.trackLength = calculateTrackLength(chart);
             saveChart(source.getServer(), chart);
             String previousDimensionId = chart.dimensionId;
@@ -806,7 +815,7 @@ return true;
             if (!chart.dimensionId.equals(previousDimensionId)) saveChart(source.getServer(), chart);
             ServerWorld editor = ChartDimensionManager.getOrCreate(source.getServer(), chart);
             if (EDITOR_TRACK_REBUILD_TASKS.containsKey(editor.getRegistryKey())) {
-                player.sendMessage(Text.literal("该谱面的制谱器轨道仍在生成，请稍后进入"), true);
+                sendEditorFeedback(player, Text.literal("该谱面的制谱器轨道仍在生成，请稍后进入"));
                 return 0;
             }
             String validationError = validateEditorEntry(source.getServer(), player, chart, editor);
@@ -815,7 +824,7 @@ return true;
                 return 0;
             }
             if (isChartImporting(chart.id)) {
-                player.sendMessage(Text.literal("播放区域或场景仍在同步，请稍候进入谱面"), true);
+                sendEditorFeedback(player, Text.literal("播放区域或场景仍在同步，请稍候进入谱面"));
                 return 0;
             }
             String previousChartId = ACTIVE_CHARTS.get(player.getUuid());
@@ -846,7 +855,7 @@ return true;
             player.sendMessage(Text.literal("进入谱面制谱维度失败，请查看 latest.log"), false);
             return 0;
         }
-        player.sendMessage(Text.literal("正在进入谱面制谱维度：" + chart.title), true);
+        sendEditorFeedback(player, Text.literal("正在进入谱面制谱维度：" + chart.title));
         return 1;
     }
     private static void cancelPlaybackSceneImports(PlaybackSession session) {
@@ -902,7 +911,7 @@ return true;
                     continue;
                 }
                 prepareEditorPlayer(server, player, editor);
-                player.sendMessage(Text.literal("进入谱面：“" + chart.title + "”"), true);
+                sendEditorFeedback(player, Text.literal("进入谱面：“" + chart.title + "”"));
             } catch (IOException | RuntimeException exception) {
                 ACTIVE_CHARTS.remove(player.getUuid());
                 SELECTED_START_BEATS.remove(player.getUuid());
@@ -966,7 +975,7 @@ return true;
         } catch (IOException ignored) {
             return 0;
         }
-        player.sendMessage(Text.literal("谱面偏移值：" + chart.offsetMillis + " ms"), true);
+        sendEditorFeedback(player, Text.literal("谱面偏移值：" + chart.offsetMillis + " ms"));
         return 1;
     }
     private static int adjustBeats(net.minecraft.server.command.ServerCommandSource source, int delta) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
@@ -1006,7 +1015,7 @@ return true;
         if (rejectEditorTrackAdjustment(player)) return 0;
         targetDivisions = EditorTrackLayout.boundedDivisionsPerBeat(targetDivisions);
         if (!EditorTrackLayout.isSupportedLaneCount(targetLaneCount)) {
-            player.sendMessage(Text.literal("轨道宽度必须是 1 至 " + EditorTrackLayout.MAX_LANE_COUNT + " 的奇数"), true);
+            sendEditorFeedback(player, Text.literal("轨道宽度必须是 1 至 " + EditorTrackLayout.MAX_LANE_COUNT + " 的奇数"));
             return 0;
         }
 
@@ -1014,18 +1023,18 @@ return true;
         EditorTrackLayout previousLayout = EditorTrackLayout.of(chart);
         EditorTrackLayout targetLayout = EditorTrackLayout.of(targetLaneCount, targetDivisions, targetHeight);
         if (targetHeight < previousLayout.trackHeight() && targetLayout.hasNotesAbove(chart)) {
-            player.sendMessage(Text.literal("无法降低轨道：请先移动或删除超高音符"), true);
+            sendEditorFeedback(player, Text.literal("无法降低轨道：请先移动或删除超高音符"));
             return 0;
         }
         int previousDivisions = divisionsPerBeat(chart);
         int previousLaneCount = laneCount(chart);
         int previousTrackLength = Math.max(chart.trackLength, calculateTrackLength(chart));
         if (targetDivisions == previousDivisions && targetLaneCount == previousLaneCount && targetHeight == previousLayout.trackHeight()) {
-            player.sendMessage(Text.literal("制谱器轨道已是 " + targetLaneCount + " × " + targetDivisions), true);
+            sendEditorFeedback(player, Text.literal("制谱器轨道已是 " + targetLaneCount + " × " + targetDivisions));
             return 1;
         }
         if (targetLaneCount < previousLaneCount && hasNotesOutsideLaneRange(chart, targetLaneCount)) {
-            player.sendMessage(Text.literal("无法缩窄轨道：请先移动或删除外侧轨道上的音符"), true);
+            sendEditorFeedback(player, Text.literal("无法缩窄轨道：请先移动或删除外侧轨道上的音符"));
             return 0;
         }
 
@@ -1037,7 +1046,7 @@ return true;
         try {
             if (editor != null) {
                 if (EDITOR_TRACK_REBUILD_TASKS.containsKey(editor.getRegistryKey())) {
-                    player.sendMessage(Text.literal("制谱器轨道正在生成，请等待当前任务完成"), true);
+                    sendEditorFeedback(player, Text.literal("制谱器轨道正在生成，请等待当前任务完成"));
                     return 0;
                 }
                 EDITOR_TRACK_ADJUSTMENTS.add(player.getUuid());
@@ -1059,7 +1068,7 @@ return true;
                 EDITOR_TRACK_REBUILD_TASKS.put(editor.getRegistryKey(), rebuildTask);
             }
             if (editor == null) {
-                player.sendMessage(Text.literal("制谱器轨道已更新为 " + laneCount(chart) + " × " + divisionsPerBeat(chart)), true);
+                sendEditorFeedback(player, Text.literal("制谱器轨道已更新为 " + laneCount(chart) + " × " + divisionsPerBeat(chart)));
             }
             return 1;
         } catch (IOException exception) {
@@ -1075,7 +1084,7 @@ return true;
                 extendEditorArea(editor, 0, chart.trackLength, previousDivisions, previousLaneCount);
                 refreshNoteDisplays(editor, chart);
             }
-            player.sendMessage(Text.literal("制谱器轨道更新失败，已恢复原布局"), true);
+            sendEditorFeedback(player, Text.literal("制谱器轨道更新失败，已恢复原布局"));
             return 0;
         }
     }
@@ -1087,7 +1096,7 @@ return true;
         if (hasPlaybackSession(player.getUuid()) || isSceneOperationBusy(player.getUuid()) || rejectEditorTrackAdjustment(player)) return 0;
         java.util.List<ChartManifest.Note> original = copyNotes(chart.notes);
         if (original.isEmpty()) {
-            player.sendMessage(Text.literal("没有需要吸附的音符"), true);
+            sendEditorFeedback(player, Text.literal("没有需要吸附的音符"));
             return 1;
         }
         TrackSnapTask task = new TrackSnapTask(player, chart, world, original);
@@ -1167,7 +1176,7 @@ return true;
         TrackSnapUndo undo = TRACK_SNAP_UNDOS.get(player.getUuid());
         ChartManifest chart = loadActiveChart(player, source.getServer());
         if (undo == null || chart == null || !undo.chartId.equals(chart.id) || !(player.getEntityWorld() instanceof ServerWorld world)) {
-            player.sendMessage(Text.literal("没有可撤销的轨道吸附"), true);
+            sendEditorFeedback(player, Text.literal("没有可撤销的轨道吸附"));
             return 0;
         }
         if (isSceneOperationBusy(player.getUuid())) return 0;
@@ -1401,7 +1410,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         long tick = activeServer == null ? Long.MAX_VALUE : activeServer.getTicks();
         long previousNotice = EDITOR_TRACK_ADJUSTMENT_NOTICES.getOrDefault(player.getUuid(), Long.MIN_VALUE);
         if (tick - previousNotice >= 20L) {
-            player.sendMessage(Text.literal("正在调整制谱器轨道中，请等待调整完成"), true);
+            sendEditorFeedback(player, Text.literal("正在调整制谱器轨道中，请等待调整完成"));
             EDITOR_TRACK_ADJUSTMENT_NOTICES.put(player.getUuid(), tick);
         }
         return true;
@@ -1486,7 +1495,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         CachedChartState state = cacheChart(world.getServer(), chart);
         synchronized (state) { state.revision++; state.dirty = true; }
         queueChartSave(world.getServer(), state);
-        player.sendMessage(Text.literal("音符已更新"), true);
+        sendEditorFeedback(player, Text.literal("音符已更新"));
         return 1;
     }
 
@@ -1509,7 +1518,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         CachedChartState state = cacheChart(source.getServer(), chart);
         synchronized (state) { state.revision++; state.dirty = true; }
         queueChartSave(source.getServer(), state);
-        player.sendMessage(Text.literal("音符类型已改为 " + noteTypeName(type)), true);
+        sendEditorFeedback(player, Text.literal("音符类型已改为 " + noteTypeName(type)));
         return 1;
     }
 
@@ -1609,7 +1618,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                 return ActionResult.FAIL;
             }
             if (!HoldGroupRules.canAppend(pending.head(), trackId, beat)) {
-                player.sendMessage(Text.literal("\u5c3e\u97f3\u7b26\u5fc5\u987b\u4f4d\u4e8e\u540c\u8f68\u9053\u4e14 Beat \u665a\u4e8e\u5934\u97f3\u7b26"), true);
+                sendEditorFeedback(player, Text.literal("\u5c3e\u97f3\u7b26\u5fc5\u987b\u4f4d\u4e8e\u540c\u8f68\u9053\u4e14 Beat \u665a\u4e8e\u5934\u97f3\u7b26"));
                 return ActionResult.FAIL;
             }
         }
@@ -1629,7 +1638,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         if (pending == null) {
             PENDING_HOLD_GROUPS.put(player.getUuid(), new PendingHoldGroup(chart, world, note,
                     player.getInventory().getSelectedSlot(), previousState));
-            player.sendMessage(Text.literal("\u8bf7\u653e\u7f6e\u5c3e\u97f3\u7b26"), true);
+            sendEditorFeedback(player, Text.literal("\u8bf7\u653e\u7f6e\u5c3e\u97f3\u7b26"));
         } else {
             int groupId = HoldGroupRules.nextGroupId(chart);
             pending.head().holdGroup = groupId;
@@ -1641,7 +1650,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             PENDING_HOLD_GROUPS.remove(player.getUuid(), pending);
             player.getInventory().setStack(pending.selectedSlot(), new ItemStack(HOLD_NOTE_ITEM));
             player.currentScreenHandler.sendContentUpdates();
-            player.sendMessage(Text.literal("Hold \u97f3\u7b26\u7ec4\u5df2\u521b\u5efa"), true);
+            sendEditorFeedback(player, Text.literal("Hold \u97f3\u7b26\u7ec4\u5df2\u521b\u5efa"));
             rebuildEditorHoldDisplays(world, chart, trackId, groupId);
         }
         invalidateTrackSnapUndo(player.getUuid());
@@ -2055,7 +2064,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         try { saveChart(server, chart); } catch (IOException ignored) { return 0; }
         restoreSelectedStartBeat(world, chart, previous);
         markSelectedStartBeat(world, chart, selected);
-        player.sendMessage(Text.literal("播放起始 Beat：" + selected), true);
+        sendEditorFeedback(player, Text.literal("播放起始 Beat：" + selected));
         return 1;
     }
     private static int setStartBeat(net.minecraft.server.command.ServerCommandSource source, int requestedBeat) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
@@ -2065,7 +2074,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         if (chart == null || !(player.getEntityWorld() instanceof ServerWorld world) || !isEditorWorld(world)) return 0;
         int maximum = Math.max(1, chart.beatCount);
         if (requestedBeat > maximum) {
-            player.sendMessage(Text.literal("谱面没有这么长awa~"), true);
+            sendEditorFeedback(player, Text.literal("谱面没有这么长awa~"));
             return 0;
         }
         int previous = selectedStartBeat(player, chart);
@@ -2076,7 +2085,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         try { saveChart(source.getServer(), chart); } catch (IOException ignored) { return 0; }
         restoreSelectedStartBeat(world, chart, previous);
         markSelectedStartBeat(world, chart, selectedBeat);
-        player.sendMessage(Text.literal("播放起始 Beat：" + selectedBeat), true);
+        sendEditorFeedback(player, Text.literal("播放起始 Beat：" + selectedBeat));
         return 1;
     }
     private static int teleportToBeat(net.minecraft.server.command.ServerCommandSource source, int requestedBeat) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
@@ -2084,12 +2093,12 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         ChartManifest chart = loadActiveChart(player, source.getServer());
         if (chart == null || !(player.getEntityWorld() instanceof ServerWorld world) || !isEditorWorld(world)) return 0;
         if (requestedBeat > Math.max(1, chart.beatCount)) {
-            player.sendMessage(Text.literal("谱面没有这么长awa~"), true);
+            sendEditorFeedback(player, Text.literal("谱面没有这么长awa~"));
             return 0;
         }
         double targetZ = PlaybackCoordinates.editorWorldZAtBeat(chart, requestedBeat - 1.0);
         player.teleport(world, player.getX(), player.getY(), targetZ, Set.of(), player.getYaw(), player.getPitch(), false);
-        player.sendMessage(Text.literal("已传送至 Beat " + requestedBeat), true);
+        sendEditorFeedback(player, Text.literal("已传送至 Beat " + requestedBeat));
         return 1;
     }
     private static int teleportToSongTime(net.minecraft.server.command.ServerCommandSource source, double requestedSeconds) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
@@ -2098,54 +2107,54 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         if (chart == null || !(player.getEntityWorld() instanceof ServerWorld world) || !isEditorWorld(world)) return 0;
         double totalSeconds = totalChartSeconds(chart);
         if (!Double.isFinite(requestedSeconds) || requestedSeconds > totalSeconds) {
-            player.sendMessage(Text.literal("谱面没有这么长awa~"), true);
+            sendEditorFeedback(player, Text.literal("谱面没有这么长awa~"));
             return 0;
         }
         double targetZ = PlaybackCoordinates.editorWorldZAtBeat(chart, ChartTiming.secondsToBeat(chart, requestedSeconds));
         player.teleport(world, player.getX(), player.getY(), targetZ, Set.of(), player.getYaw(), player.getPitch(), false);
-        player.sendMessage(Text.literal("已传送至 " + String.format(Locale.ROOT, "%.2f", requestedSeconds) + " 秒"), true);
+        sendEditorFeedback(player, Text.literal("已传送至 " + String.format(Locale.ROOT, "%.2f", requestedSeconds) + " 秒"));
         return 1;
     }
     private static int teleportToPlaybackScene(net.minecraft.server.command.ServerCommandSource source) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayerEntity player = source.getPlayerOrThrow();
         if (hasPlaybackSession(player.getUuid())) {
-            player.sendMessage(Text.literal("播放中不能使用快捷传送"), true);
+            sendEditorFeedback(player, Text.literal("播放中不能使用快捷传送"));
             return 0;
         }
         if (!(player.getEntityWorld() instanceof ServerWorld world) || !isEditorWorld(world) || loadActiveChart(player, source.getServer()) == null) {
-            player.sendMessage(Text.literal("当前不在制谱器谱面世界"), true);
+            sendEditorFeedback(player, Text.literal("当前不在制谱器谱面世界"));
             return 0;
         }
         player.teleport(world, PLAYBACK_PLATFORM_X + 0.5, PLAYBACK_PLATFORM_Y + 1.0, PLAYBACK_PLATFORM_Z + 0.5, Set.of(), 180.0f, 0.0f, false);
-        player.sendMessage(Text.literal("已传送到播放场景"), true);
+        sendEditorFeedback(player, Text.literal("已传送到播放场景"));
         return 1;
     }
     private static int teleportToEditorPlatform(net.minecraft.server.command.ServerCommandSource source) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayerEntity player = source.getPlayerOrThrow();
         if (hasPlaybackSession(player.getUuid())) {
-            player.sendMessage(Text.literal("播放中不能使用快捷传送"), true);
+            sendEditorFeedback(player, Text.literal("播放中不能使用快捷传送"));
             return 0;
         }
         if (!(player.getEntityWorld() instanceof ServerWorld world) || !isEditorWorld(world) || loadActiveChart(player, source.getServer()) == null) {
-            player.sendMessage(Text.literal("当前不在制谱器谱面世界"), true);
+            sendEditorFeedback(player, Text.literal("当前不在制谱器谱面世界"));
             return 0;
         }
         player.teleport(world, 0.5, 66.0, 0.5, Set.of(), 0.0f, 0.0f, false);
-        player.sendMessage(Text.literal("已传送到制谱器平台"), true);
+        sendEditorFeedback(player, Text.literal("已传送到制谱器平台"));
         return 1;
     }
     private static int teleportToSceneEditor(net.minecraft.server.command.ServerCommandSource source, int index) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayerEntity player = source.getPlayerOrThrow();
         if (!(player.getEntityWorld() instanceof ServerWorld world) || !isEditorWorld(world)) return 0;
         ChartManifest chart = loadActiveChart(player, source.getServer());
-        if (chart == null) { player.sendMessage(Text.literal("当前没有活动谱面"), true); return 0; }
+        if (chart == null) { sendEditorFeedback(player, Text.literal("当前没有活动谱面")); return 0; }
         try {
             SceneEditStorage.Scene scene = SceneEditStorage.list(source.getServer(), chart.id).stream().filter(value -> value.index == index).findFirst().orElse(null);
-            if (scene == null) { player.sendMessage(Text.literal("场景不存在"), true); return 0; }
+            if (scene == null) { sendEditorFeedback(player, Text.literal("场景不存在")); return 0; }
             SceneEditorAreaTask pendingTask = SCENE_EDITOR_AREA_TASKS.get(new SceneEditorAreaKey(world.getRegistryKey(), scene.x));
             if (pendingTask != null) {
                 PENDING_SCENE_TELEPORTS.put(player.getUuid(), scene.index);
-                player.sendMessage(Text.literal("场景平台正在生成，请稍候…"), true);
+                sendEditorFeedback(player, Text.literal("场景平台正在生成，请稍候…"));
                 return 1;
             }
             saveSceneHotbar(player);
@@ -2154,10 +2163,10 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             teleportToSceneSpawn(player, world, scene);
             player.getInventory().setStack(0, menuStack(SAVE_SCENE_ITEM));
             player.currentScreenHandler.sendContentUpdates();
-            player.sendMessage(Text.literal("已进入 " + scene.displayName + " 搭建场地，右键保存场景后返回"), true);
+            sendEditorFeedback(player, Text.literal("已进入 " + scene.displayName + " 搭建场地，右键保存场景后返回"));
             return 1;
         } catch (IOException exception) {
-            player.sendMessage(Text.literal("读取场景失败：" + exception.getMessage()), true);
+            sendEditorFeedback(player, Text.literal("读取场景失败：" + exception.getMessage()));
             return 0;
         }
     }
@@ -2696,7 +2705,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
     private static int resetSceneEditorCommand(net.minecraft.server.command.ServerCommandSource source, int index) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayerEntity player = source.getPlayerOrThrow();
         ChartManifest chart = loadActiveChart(player, source.getServer());
-        if (chart == null) { player.sendMessage(Text.literal("当前没有活动谱面"), true); return 0; }
+        if (chart == null) { sendEditorFeedback(player, Text.literal("当前没有活动谱面")); return 0; }
         resetSceneEditor(source.getServer(), chart, index, player.getUuid());
         source.sendFeedback(() -> Text.literal("场景重置任务已开始，完成后才能继续编辑"), false);
         return 1;
@@ -2704,17 +2713,17 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
     private static int deleteSceneEditorCommand(net.minecraft.server.command.ServerCommandSource source, int index) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayerEntity player = source.getPlayerOrThrow();
         ChartManifest chart = loadActiveChart(player, source.getServer());
-        if (chart == null) { player.sendMessage(Text.literal("当前没有活动谱面"), true); return 0; }
+        if (chart == null) { sendEditorFeedback(player, Text.literal("当前没有活动谱面")); return 0; }
         try { deleteSceneEditorFromClient(source.getServer(), chart.id, index); }
-        catch (IOException exception) { player.sendMessage(Text.literal(exception.getMessage()), true); return 0; }
+        catch (IOException exception) { sendEditorFeedback(player, Text.literal(exception.getMessage())); return 0; }
         source.sendFeedback(() -> Text.literal("场景已删除，后续场景已前移补位"), false);
         return 1;
     }
     private static int saveSceneEditorCommand(net.minecraft.server.command.ServerCommandSource source) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayerEntity player = source.getPlayerOrThrow();
         Integer index = ACTIVE_SCENE_EDITORS.get(player.getUuid());
-        if (index == null) { player.sendMessage(Text.literal("当前不在场景搭建模式"), true); return 0; }
-        if (SCENE_CAPTURE_PENDING.contains(player.getUuid())) { player.sendMessage(Text.literal("场景正在保存，请稍候"), true); return 0; }
+        if (index == null) { sendEditorFeedback(player, Text.literal("当前不在场景搭建模式")); return 0; }
+        if (SCENE_CAPTURE_PENDING.contains(player.getUuid())) { sendEditorFeedback(player, Text.literal("场景正在保存，请稍候")); return 0; }
         String chartId = ACTIVE_SCENE_CHARTS.get(player.getUuid());
         ChartManifest chart;
         try { chart = chartId == null ? null : cachedChart(source.getServer(), chartId); }
@@ -2723,7 +2732,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             ACTIVE_SCENE_EDITORS.remove(player.getUuid());
             ACTIVE_SCENE_CHARTS.remove(player.getUuid());
             restoreSceneHotbar(player);
-            player.sendMessage(Text.literal("当前没有活动谱面"), true);
+            sendEditorFeedback(player, Text.literal("当前没有活动谱面"));
             return 0;
         }
         try {
@@ -2733,7 +2742,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                 ACTIVE_SCENE_EDITORS.remove(player.getUuid());
                 ACTIVE_SCENE_CHARTS.remove(player.getUuid());
                 restoreSceneHotbar(player);
-                player.sendMessage(Text.literal("场景不存在"), true);
+                sendEditorFeedback(player, Text.literal("场景不存在"));
                 return 0;
             }
             if (!(player.getEntityWorld() instanceof ServerWorld world)) return 0;
@@ -2742,7 +2751,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         } catch (IOException exception) {
             ACTIVE_SCENE_EDITORS.remove(player.getUuid());
             ACTIVE_SCENE_CHARTS.remove(player.getUuid());
-            player.sendMessage(Text.literal("保存场景失败：" + exception.getMessage()), true);
+            sendEditorFeedback(player, Text.literal("保存场景失败：" + exception.getMessage()));
             return 0;
         }
     }
@@ -3208,10 +3217,10 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                         teleportToSceneSpawn(player, world, scene);
                         player.getInventory().setStack(0, menuStack(SAVE_SCENE_ITEM));
                         player.currentScreenHandler.sendContentUpdates();
-                        player.sendMessage(Text.literal("已进入 " + scene.displayName + " 搭建场地，右键保存场景后返回"), true);
+                        sendEditorFeedback(player, Text.literal("已进入 " + scene.displayName + " 搭建场地，右键保存场景后返回"));
                     }
                 } catch (IOException exception) {
-                    player.sendMessage(Text.literal("进入场景失败：" + exception.getMessage()), true);
+                    sendEditorFeedback(player, Text.literal("进入场景失败：" + exception.getMessage()));
                 }
                 PENDING_SCENE_TELEPORTS.remove(pending.getKey(), pending.getValue());
             }
@@ -3266,9 +3275,9 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             if (task.returnToEditor) {
                 player.teleport(task.world, EDITOR_SPAWN.getX(), EDITOR_SPAWN.getY(), EDITOR_SPAWN.getZ(), Set.of(), 0.0f, 0.0f, false);
             }
-            player.sendMessage(Text.literal(task.returnToEditor ? "场景结构已保存，已返回制谱器轨道" : "场景结构已保存"), true);
+            sendEditorFeedback(player, Text.literal(task.returnToEditor ? "场景结构已保存，已返回制谱器轨道" : "场景结构已保存"));
         } else {
-            player.sendMessage(Text.literal("场景结构保存失败：" + failure.getMessage()), true);
+            sendEditorFeedback(player, Text.literal("场景结构保存失败：" + failure.getMessage()));
         }
     }
     private static void queueSceneCaptureOnDisconnect(MinecraftServer server, ServerPlayerEntity player) {
@@ -3614,7 +3623,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         if (!Double.isFinite(rate) || rate <= 0 || (!Double.isNaN(audibleSongSeconds) && (!Double.isFinite(audibleSongSeconds) || audibleSongSeconds < 0))) return 0;
         ServerPlayerEntity player = source.getPlayerOrThrow();
         if (ACTIVE_SCENE_EDITORS.containsKey(player.getUuid())) {
-            player.sendMessage(Text.literal("场景搭建期间不能播放谱面"), true);
+            sendEditorFeedback(player, Text.literal("场景搭建期间不能播放谱面"));
             return 0;
         }
         if (hasPlaybackSession(player.getUuid())) {
@@ -3624,7 +3633,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         ChartManifest chart = loadActiveChart(player, source.getServer());
         if (chart == null || !(player.getEntityWorld() instanceof ServerWorld world) || !isEditorWorld(world) || chart.bpm <= 0) return 0;
         if (isChartImporting(chart.id)) {
-            player.sendMessage(Text.literal("播放区正在同步，请稍后播放"), true);
+            sendEditorFeedback(player, Text.literal("播放区正在同步，请稍后播放"));
             return 0;
         }
         double returnX = player.getX(), returnY = player.getY(), returnZ = player.getZ();
@@ -3658,7 +3667,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         }
         installPlaybackHotbar(player);
         sendPlaybackHud(player, false);
-        player.sendMessage(Text.literal("开始" + ("scroll".equals(mode) ? "滚动" : "正式") + "播放：Beat " + startBeatIndex + "，" + rate + "x"), true);
+        sendEditorFeedback(player, Text.literal("开始" + ("scroll".equals(mode) ? "滚动" : "正式") + "播放：Beat " + startBeatIndex + "，" + rate + "x"));
         return 1;
         } catch (RuntimeException failure) {
             if (hasPlaybackSession(player.getUuid())) {
@@ -4355,7 +4364,7 @@ private static void showSceneBoundary(MinecraftServer server) {
     }
 
     private static void sendPlaybackHud(ServerPlayerEntity player, boolean paused) {
-        player.sendMessage(Text.literal(paused ? "播放：暂停" : "播放：回播放"), true);
+        sendEditorFeedback(player, Text.literal(paused ? "播放：暂停" : "播放：回播放"));
     }
 
     private static int togglePlaybackPause(net.minecraft.server.command.ServerCommandSource source)
@@ -4441,7 +4450,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             if (returnPlayer && session.formal) {
                 try {
                     player.teleport(session.world, session.returnX, session.returnY, session.returnZ, Set.of(), session.returnYaw, session.returnPitch, false);
-                    player.sendMessage(Text.literal("播放结束"), true);
+                    sendEditorFeedback(player, Text.literal("播放结束"));
                 } catch (RuntimeException exception) {
                     LOGGER.error("Failed to return player {} after playback", player.getUuid(), exception);
                 }
@@ -6498,11 +6507,11 @@ private static void showSceneBoundary(MinecraftServer server) {
                 EDITOR_AREA_TASKS.remove(entry.getKey(), task);
                 if (task.operationPlayerId != null) {
                     ServerPlayerEntity player = server.getPlayerManager().getPlayer(task.operationPlayerId);
-                    if (player != null) player.sendMessage(Text.literal("制谱器轨道生成完成"), true);
+                    if (player != null) sendEditorFeedback(player, Text.literal("制谱器轨道生成完成"));
                 } else {
                     ChartManifest chartForMessage = CHART_CACHE_BY_WORLD.get(world.getRegistryKey());
                     if (chartForMessage != null) for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
-                        if (chartForMessage.id.equals(ACTIVE_CHARTS.get(player.getUuid()))) player.sendMessage(Text.literal("制谱器轨道生成完成"), true);
+                        if (chartForMessage.id.equals(ACTIVE_CHARTS.get(player.getUuid()))) sendEditorFeedback(player, Text.literal("制谱器轨道生成完成"));
                     }
                 }
             }
@@ -6564,7 +6573,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             if (completedPlayer != null) {
                 EDITOR_TRACK_ADJUSTMENTS.remove(completedPlayer.getUuid());
                 EDITOR_TRACK_ADJUSTMENT_NOTICES.remove(completedPlayer.getUuid());
-                completedPlayer.sendMessage(Text.literal("制谱器轨道调整完成：" + task.laneCount + " × " + task.divisions), true);
+                sendEditorFeedback(completedPlayer, Text.literal("制谱器轨道调整完成：" + task.laneCount + " × " + task.divisions));
             }
             iterator.remove();
         }

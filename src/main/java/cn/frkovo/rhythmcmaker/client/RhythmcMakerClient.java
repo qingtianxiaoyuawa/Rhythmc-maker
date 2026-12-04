@@ -1,6 +1,7 @@
 package cn.frkovo.rhythmcmaker.client;
 
 import cn.frkovo.rhythmcmaker.RhythmcMaker;
+import cn.frkovo.rhythmcmaker.client.render.HudEventOverlay;
 import cn.frkovo.rhythmcmaker.client.render.WebSidebarHud;
 import cn.frkovo.rhythmcmaker.chart.ChartManifest;
 import cn.frkovo.rhythmcmaker.chart.ChartTiming;
@@ -111,6 +112,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         Runtime.getRuntime().addShutdownHook(new Thread(audioEngine::close, "rhythmc-maker-audio-shutdown"));
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> cn.frkovo.rhythmcmaker.client.render.ImGuiRuntime.dispose());
         WEB_SIDEBAR.register();
+        HudEventOverlay.getInstance().register();
         WorldRenderEvents.AFTER_ENTITIES.register(RhythmcMakerClient::renderScrollPlaybackBox);
         WorldRenderEvents.AFTER_ENTITIES.register(SceneEditorGuides::render);
         var category = KeyBinding.Category.create(net.minecraft.util.Identifier.of("rhythmc_maker", "main"));
@@ -120,6 +122,8 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                 (drawContext, tickCounter) -> renderEditorSidebar(drawContext));
         HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, Identifier.of(RhythmcMaker.MOD_ID, "operation_progress"),
                 (drawContext, tickCounter) -> renderOperationProgress(drawContext));
+        HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, Identifier.of(RhythmcMaker.MOD_ID, "event_overlay"),
+                (drawContext, tickCounter) -> HudEventOverlay.getInstance().render(drawContext));
         UseItemCallback.EVENT.register((player, world, hand) -> {
             if (!world.isClient()) return ActionResult.PASS;
             var stack = player.getStackInHand(hand);
@@ -143,6 +147,8 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             else if (item == RhythmcMaker.PLAYBACK_PAUSE_ITEM) {
                 if (!playbackSessionActive) return ActionResult.SUCCESS;
                 playbackPaused = !playbackPaused;
+                HudEventOverlay.getInstance().showToast(playbackPaused ? "暂停" : "继续播放",
+                        playbackPaused ? "已暂停" : "继续播放");
                 if (playbackPaused) {
                     audioEngine.pause();
                     playbackAudioRequested = false;
@@ -183,7 +189,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             }
             else if (item == RhythmcMaker.PLAY_ITEM) {
                 if (client.player != null && client.player.getInventory().getStack(0).isOf(RhythmcMaker.SAVE_SCENE_ITEM)) {
-                    client.player.sendMessage(Text.literal("场景搭建期间不能播放谱面"), true);
+                    sendClientFeedback(client.player, Text.literal("场景搭建期间不能播放谱面"));
                     return ActionResult.SUCCESS;
                 }
                 if (isShiftPressed(client)) {
@@ -308,6 +314,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         playbackAudioRequested = true;
         playbackSessionActive = true;
         playbackPaused = false;
+        HudEventOverlay.getInstance().showToast("播放", "开始播放");
         playbackStopRequested = false;
         audioAttempted = false;
         playbackAudioDelayTicks = 2;
@@ -371,8 +378,11 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         if (client.player == null || chart == null || chart.bpm <= 0
                 || effectEditorPlaybackRequested && playbackAudioRequested) return;
         if (!effectEditorPreviewPrepared) prepareEffectEditorPreview();
+        boolean resuming = effectEditorPlaybackPaused;
         flushEffectEditorPreviewSeek();
         startEffectEditorPlayback(effectEditorPlayheadBeat);
+        HudEventOverlay.getInstance().showToast(resuming ? "继续预览" : "播放预览",
+                resuming ? "继续播放" : "特效预览已开始");
     }
 
     static void replayEffectEditorPlayback() {
@@ -410,6 +420,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         ChartManifest chart = ClientChartAccess.resolveActiveChart();
         if (chart != null) effectEditorPlayheadBeat = PlaybackCoordinates.beatAtSongTime(chart, playbackTimingProfile, playbackStartSeconds);
         effectEditorPlaybackPaused = true;
+        HudEventOverlay.getInstance().showToast("暂停预览", "特效预览已暂停");
         playbackAudioRequested = false;
         effectEditorPlaybackRequested = false;
         pendingPlaybackCommand = null;
@@ -611,7 +622,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         if (client.player == null) return;
         float value = switch (multiplier) { case 1 -> 0.05f; case 2 -> 0.075f; case 3 -> 0.1f; default -> 0.2f; };
         client.player.getAbilities().setFlySpeed(value);
-        client.player.sendMessage(net.minecraft.text.Text.literal("飞行速度已设置为 " + (multiplier == 1 ? "1" : multiplier == 2 ? "1.5" : multiplier == 3 ? "2" : "4") + " 倍"), true);
+        sendClientFeedback(client.player, net.minecraft.text.Text.literal("飞行速度已设置为 " + (multiplier == 1 ? "1" : multiplier == 2 ? "1.5" : multiplier == 3 ? "2" : "4") + " 倍"));
     }
 
     private static boolean isAltPressed(MinecraftClient client) {
@@ -867,12 +878,14 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             effectEditorPlayheadBeat = effectEditorCurrentBeat();
             effectEditorPlaybackRequested = false;
         }
+        boolean wasPlaying = playbackSessionActive || playbackAudioRequested || effectEditorPlaybackRequested;
         stopAudio();
         playbackAudioRequested = false;
         playbackSessionActive = false;
         playbackPaused = false;
         sidebarRefreshRequested = true;
         pendingPlaybackCommand = null;
+        if (wasPlaying) HudEventOverlay.getInstance().showToast("播放", "已停止");
         if (stopServer && effectEditorPreviewPrepared) {
             sendCommand(client, "rhythmc_effect_preview_seek " + String.format(Locale.ROOT, "%.6f", effectEditorPlayheadBeat));
         } else if (stopServer && !playbackStopRequested) {
@@ -919,13 +932,13 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         ChartManifest chart = ClientChartAccess.resolveActiveChart();
         NoteTargetResolver.Reference reference = NoteTargetResolver.resolve(client, chart);
         if (reference == null) {
-            client.player.sendMessage(Text.literal("没有选中音符"), true);
+            sendClientFeedback(client.player, Text.literal("没有选中音符"));
             return true;
         }
         ClientChartAccess.noteEditingSnapshotAsync(reference.chartId(), reference.noteId(),
                 reference.x(), reference.y(), reference.z()).whenComplete((target, failure) -> client.execute(() -> {
             if (failure != null || target == null) {
-                if (client.player != null) client.player.sendMessage(Text.literal("没有选中音符"), true);
+                if (client.player != null) sendClientFeedback(client.player, Text.literal("没有选中音符"));
                 return;
             }
             client.setScreen(new NoteEditScreen(target.chart(), target.note()));
@@ -952,21 +965,28 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                 || item == RhythmcMaker.EFFECT_TRACK_ITEM || item == RhythmcMaker.SAVE_SCENE_ITEM
                 || item == RhythmcMaker.PLAY_ITEM;
     }
+    private static void sendClientFeedback(net.minecraft.client.network.ClientPlayerEntity player, Text message) {
+        String value = message.getString();
+        if (value.contains("失败") || value.contains("无法") || value.contains("不能")
+                || value.contains("没有") || value.contains("请先")) player.sendMessage(message, false);
+    }
+
     private static void renderOperationProgress(DrawContext drawContext) {
         MinecraftClient client = MinecraftClient.getInstance();
-        if (client.player == null || client.getServer() == null) return;
-        if (client.currentScreen instanceof SceneEditScreen sceneScreen && sceneScreen.hasSceneCreationProgress()) return;
+        HudEventOverlay events = HudEventOverlay.getInstance();
+        if (client.player == null || client.getServer() == null) { events.finishProgress(); return; }
+        if (client.currentScreen instanceof SceneEditScreen sceneScreen && sceneScreen.hasSceneCreationProgress()) {
+            events.finishProgress();
+            return;
+        }
         RhythmcMaker.EditorOperationProgress progress = RhythmcMaker.editorOperationProgress(client.player.getUuid());
-        if (progress == null) return;
-        int width = drawContext.getScaledWindowWidth();
-        int barWidth = Math.min(360, Math.max(180, width / 3));
-        int left = (width - barWidth) / 2;
-        int top = drawContext.getScaledWindowHeight() - 38;
-        int filled = barWidth * progress.percent() / 100;
-        drawContext.fill(left, top, left + barWidth, top + 8, 0xB0000000);
-        drawContext.fill(left, top, left + filled, top + 8, 0xFF55CCFF);
-        Text label = Text.literal(progress.label() + " " + progress.percent() + "%");
-        drawContext.drawTextWithShadow(client.textRenderer, label, left, top - 12, 0xFFFFFFFF);
+        if (progress == null || !isHudProgressLabel(progress.label())) { events.finishProgress(); return; }
+        events.updateProgress(progress.label(), "请稍候", progress.percent());
+    }
+
+    private static boolean isHudProgressLabel(String label) {
+        return label.equals("正在保存场景") || label.equals("正在生成场景")
+                || label.equals("正在生成制谱器轨道") || label.equals("正在调整制谱器轨道");
     }
     public static void sendChartCommand(String command) { sendCommand(MinecraftClient.getInstance(), command); }
     private static void sendCommand(MinecraftClient client, String command) { if (client.player != null) client.player.networkHandler.sendChatCommand(command); }
