@@ -20,18 +20,25 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 final class ItemPickerScreen extends Screen {
     private final Screen parent;
     private final Consumer<ItemStack> onSelected;
+    private final Predicate<Item> filter;
     private final ImString search = new ImString(128);
     private final ItemSearchIndex searchIndex = new ItemSearchIndex();
     private final List<ItemEntry> items;
 
     ItemPickerScreen(Screen parent, Consumer<ItemStack> onSelected) {
+        this(parent, onSelected, item -> true);
+    }
+
+    ItemPickerScreen(Screen parent, Consumer<ItemStack> onSelected, Predicate<Item> filter) {
         super(Text.literal("选择物品"));
         this.parent = parent;
         this.onSelected = onSelected;
+        this.filter = filter;
         this.items = loadItems();
     }
 
@@ -109,7 +116,7 @@ final class ItemPickerScreen extends Screen {
     private List<ItemEntry> loadItems() {
         List<ItemEntry> items = new ArrayList<>();
         Registries.ITEM.forEach(item -> {
-            if (!item.getDefaultStack().isEmpty() && !isMakerMenuItem(item)) {
+            if (!item.getDefaultStack().isEmpty() && !isMakerMenuItem(item) && filter.test(item)) {
                 String id = Registries.ITEM.getId(item).toString();
                 String name = item.getName().getString();
                 items.add(new ItemEntry(item, id, name, searchIndex.pinyin(name)));

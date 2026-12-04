@@ -46,6 +46,8 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import cn.frkovo.rhythmcmaker.config.RhythmcMakerConfig;
 import cn.frkovo.rhythmcmaker.scene.SceneEditStorage;
 import cn.frkovo.rhythmcmaker.common.scene.SceneManifest;
+import cn.frkovo.rhythmcmaker.common.scene.SceneSettings;
+import cn.frkovo.rhythmcmaker.common.scene.SceneSettingSelection;
 import cn.frkovo.rhythmcmaker.common.scene.ScenePackageStorage;
 import cn.frkovo.rhythmcmaker.worldedit.WorldEditIntegration;
 import cn.frkovo.rhythmcmaker.chart.ChartStorage.ImportedScene;
@@ -146,7 +148,10 @@ public final class RhythmcMaker implements ModInitializer {
     public static final Item MORE_SETTINGS_ITEM = registerMenuItem("more_settings", "更多选项");
     public static final Item SCENE_EDITOR_ITEM = registerMenuItem("scene_editor", "场景编辑器");
     public static final Item EFFECT_TRACK_ITEM = registerMenuItem("effect_track", "特效编辑器");
+    // Keep the old item ID readable in existing saves; it is no longer issued.
     public static final Item SAVE_SCENE_ITEM = registerMenuItem("save_scene", "保存场景");
+    public static final Item SCENE_SETTINGS_ITEM = registerMenuItem("scene_settings", "场景设置");
+    public static final int SCENE_SETTINGS_SLOT = 8;
     public static final Item CHART_MENU_ITEM = registerMenuItem("chart_menu", "谱面菜单");
     public static final Item MORE_OPTIONS_RETURN_ITEM = registerMenuItem("more_options_return", "返回");
     public static final Item PLAY_ITEM = registerMenuItem("play", "播放");
@@ -274,6 +279,14 @@ public final class RhythmcMaker implements ModInitializer {
     }
 
     @Override public void onInitialize() {
+        PayloadTypeRegistry.playS2C().register(SceneSettings.Open.ID, SceneSettings.Open.CODEC);
+        PayloadTypeRegistry.playS2C().register(SceneSettings.Result.ID, SceneSettings.Result.CODEC);
+        PayloadTypeRegistry.playC2S().register(SceneSettings.Fetch.ID, SceneSettings.Fetch.CODEC);
+        PayloadTypeRegistry.playC2S().register(SceneSettings.Update.ID, SceneSettings.Update.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(SceneSettings.Fetch.ID, (packet, context) ->
+                context.server().execute(() -> openSceneSettings(context.player(), context.server())));
+        ServerPlayNetworking.registerGlobalReceiver(SceneSettings.Update.ID, (packet, context) ->
+                context.server().execute(() -> updateSceneSettings(context.player(), context.server(), packet)));
         PayloadTypeRegistry.playS2C().register(ChartEntryPayload.ID, ChartEntryPayload.CODEC);
         PayloadTypeRegistry.playC2S().register(ChartEntryAck.ID, ChartEntryAck.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(ChartEntryAck.ID, (ack, context) -> context.server().execute(() -> acknowledgeEditorEntry(context.player(), ack)));
@@ -2382,19 +2395,24 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                 sendEditorFeedback(player, Text.literal("场景平台正在生成，请稍候…"));
                 return 1;
             }
-            saveSceneHotbar(player);
-            ACTIVE_SCENE_EDITORS.put(player.getUuid(), scene.index);
-            ACTIVE_SCENE_CHARTS.put(player.getUuid(), chart.id);
-            teleportToSceneSpawn(player, world, scene);
-            player.getInventory().setStack(0, menuStack(SAVE_SCENE_ITEM));
-            player.currentScreenHandler.sendContentUpdates();
-            sendEditorFeedback(player, Text.literal("已进入 " + scene.displayName + " 搭建场地，右键保存场景后返回"));
+            enterSceneEditor(player, world, chart.id, scene);
             return 1;
         } catch (IOException exception) {
             sendEditorFeedback(player, Text.literal("读取场景失败：" + exception.getMessage()));
             return 0;
         }
     }
+    private static void enterSceneEditor(ServerPlayerEntity player, ServerWorld world, String chartId,
+                                         SceneEditStorage.Scene scene) {
+        saveSceneHotbar(player);
+        ACTIVE_SCENE_EDITORS.put(player.getUuid(), scene.index);
+        ACTIVE_SCENE_CHARTS.put(player.getUuid(), chartId);
+        teleportToSceneSpawn(player, world, scene);
+        player.getInventory().setStack(SCENE_SETTINGS_SLOT, menuStack(SCENE_SETTINGS_ITEM));
+        player.currentScreenHandler.sendContentUpdates();
+        sendEditorFeedback(player, Text.literal("已进入 " + scene.displayName + " 搭建场地，请使用快捷栏第 9 格的场景设置"));
+    }
+
     private static void teleportToSceneSpawn(ServerPlayerEntity player, ServerWorld world, SceneEditStorage.Scene scene) {
         SceneManifest.Stage stage = scene.stage == null
                 ? cn.frkovo.rhythmcmaker.common.scene.SceneStageCoordinates.makerDefaults() : scene.stage;
@@ -2439,6 +2457,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             scene.sizeLength = Math.max(1, Math.min(SCENE_SIZE, template.sizeLength));
             scene.stage = template.stage == null
                     ? cn.frkovo.rhythmcmaker.common.scene.SceneStageCoordinates.makerDefaults() : template.stage;
+            scene.colors = template.colors == null ? SceneManifest.Colors.defaults() : template.colors;
             scene.author = template.author == null ? "" : template.author.trim();
             scene.description = template.description == null ? "" : template.description;
             scene.contributors = new java.util.ArrayList<>(template.contributors == null
@@ -2945,13 +2964,17 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         return 1;
     }
     private static int saveSceneEditorCommand(net.minecraft.server.command.ServerCommandSource source) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
-        ServerPlayerEntity player = source.getPlayerOrThrow();
+        return saveActiveScene(source.getPlayerOrThrow(), source.getServer());
+    }
+
+    private static int saveActiveScene(ServerPlayerEntity player, MinecraftServer server) {
+        if (isEnteringChart(player.getUuid())) return 0;
         Integer index = ACTIVE_SCENE_EDITORS.get(player.getUuid());
         if (index == null) { sendEditorFeedback(player, Text.literal("当前不在场景搭建模式")); return 0; }
         if (SCENE_CAPTURE_PENDING.contains(player.getUuid())) { sendEditorFeedback(player, Text.literal("场景正在保存，请稍候")); return 0; }
         String chartId = ACTIVE_SCENE_CHARTS.get(player.getUuid());
         ChartManifest chart;
-        try { chart = chartId == null ? null : cachedChart(source.getServer(), chartId); }
+        try { chart = chartId == null ? null : cachedChart(server, chartId); }
         catch (IOException exception) { chart = null; }
         if (chart == null) {
             ACTIVE_SCENE_EDITORS.remove(player.getUuid());
@@ -2961,7 +2984,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             return 0;
         }
         try {
-            java.util.List<SceneEditStorage.Scene> scenes = SceneEditStorage.list(source.getServer(), chart.id);
+            java.util.List<SceneEditStorage.Scene> scenes = SceneEditStorage.list(server, chart.id);
             SceneEditStorage.Scene scene = scenes.stream().filter(value -> value.index == index).findFirst().orElse(null);
             if (scene == null) {
                 ACTIVE_SCENE_EDITORS.remove(player.getUuid());
@@ -2970,16 +2993,81 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                 sendEditorFeedback(player, Text.literal("场景不存在"));
                 return 0;
             }
-            if (!(player.getEntityWorld() instanceof ServerWorld world)) return 0;
+            if (!(player.getEntityWorld() instanceof ServerWorld world)
+                    || !world.getRegistryKey().equals(ChartDimensionManager.key(chart))) return 0;
             queueSceneCapture(world, chart.id, scene, player.getUuid(), true);
             return 1;
         } catch (IOException exception) {
-            ACTIVE_SCENE_EDITORS.remove(player.getUuid());
-            ACTIVE_SCENE_CHARTS.remove(player.getUuid());
             sendEditorFeedback(player, Text.literal("保存场景失败：" + exception.getMessage()));
             return 0;
         }
     }
+
+    private static void openSceneSettings(ServerPlayerEntity player, MinecraftServer server) {
+        Integer index = ACTIVE_SCENE_EDITORS.get(player.getUuid());
+        String chartId = ACTIVE_SCENE_CHARTS.get(player.getUuid());
+        if (index == null || chartId == null || !(player.getEntityWorld() instanceof ServerWorld world)) return;
+        try {
+            ChartManifest chart = cachedChart(server, chartId);
+            if (chart == null || !world.getRegistryKey().equals(ChartDimensionManager.key(chart))) return;
+            SceneEditStorage.Scene scene = SceneEditStorage.list(server, chart.id).stream()
+                    .filter(value -> value.index == index).findFirst().orElse(null);
+            if (scene != null && ServerPlayNetworking.canSend(player, SceneSettings.Open.ID)) {
+                ServerPlayNetworking.send(player, new SceneSettings.Open(scene.sceneId, scene.x,
+                        new SceneSettings(scene.stage, scene.colors)));
+            }
+        } catch (IOException exception) {
+            sendEditorFeedback(player, Text.literal("读取场景设置失败：" + exception.getMessage()));
+        }
+    }
+
+    private static void updateSceneSettings(ServerPlayerEntity player, MinecraftServer server,
+                                            SceneSettings.Update request) {
+        boolean accepted = false;
+        String message = "设置已保存";
+        SceneSettings result = request.settings();
+        try {
+            Integer index = ACTIVE_SCENE_EDITORS.get(player.getUuid());
+            String chartId = ACTIVE_SCENE_CHARTS.get(player.getUuid());
+            ChartManifest chart = chartId == null ? null : cachedChart(server, chartId);
+            if (index == null || chart == null || !(player.getEntityWorld() instanceof ServerWorld world)
+                    || !world.getRegistryKey().equals(ChartDimensionManager.key(chart))) {
+                throw new IOException("当前不在该场景的搭建维度");
+            }
+            if (isEnteringChart(player.getUuid()) || isEditorOperationBusy(player.getUuid())) {
+                throw new IOException("场景正在处理其他操作，请稍候");
+            }
+            List<SceneEditStorage.Scene> scenes = SceneEditStorage.list(server, chart.id);
+            SceneEditStorage.Scene scene = scenes.stream().filter(value -> value.index == index
+                    && value.sceneId.equals(request.sceneId())).findFirst()
+                    .orElseThrow(() -> new IOException("场景设置已失效"));
+            SceneSettings settings = request.settings();
+            if (!SceneSettingSelection.isValidStage(settings.stage())) {
+                throw new IOException("开局站位或判定面超出允许范围");
+            }
+            if (!validSceneFrameBlock(settings.colors().border())
+                    || !settings.colors().frames().keySet().containsAll(SceneManifest.COLOR_NAMES)
+                    || !settings.colors().frames().values().stream().allMatch(RhythmcMaker::validSceneFrameBlock)) {
+                throw new IOException("判定框用了不存在的方块");
+            }
+            scene.stage = settings.stage();
+            scene.colors = settings.colors();
+            SceneEditStorage.save(server, chart.id, scenes);
+            accepted = true;
+        } catch (IOException | RuntimeException exception) {
+            message = exception.getMessage() == null ? "场景设置保存失败" : exception.getMessage();
+        }
+        if (ServerPlayNetworking.canSend(player, SceneSettings.Result.ID)) {
+            ServerPlayNetworking.send(player, new SceneSettings.Result(request.sceneId(), accepted, message, result));
+        }
+    }
+
+    private static boolean validSceneFrameBlock(String id) {
+        Identifier key = Identifier.tryParse(id);
+        return key != null && Registries.BLOCK.getOptionalValue(key)
+                .filter(block -> !block.getDefaultState().isAir()).isPresent();
+    }
+
     private static void saveSceneHotbar(ServerPlayerEntity player) {
         SAVED_SCENE_INVENTORIES.computeIfAbsent(player.getUuid(), ignored -> {
             java.util.List<ItemStack> hotbar = new java.util.ArrayList<>(9);
@@ -3000,7 +3088,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         if (playerId != null && !SCENE_CAPTURE_PENDING.add(playerId)) return;
         double[] anchor = SceneEditStorage.anchorWorld(scene);
         double[] spawn = SceneEditStorage.stageSpawnWorld(scene);
-        SCENE_CAPTURE_TASKS.offer(new SceneCaptureTask(world, chartId, scene.index, scene.x,
+        SCENE_CAPTURE_TASKS.offer(new SceneCaptureTask(world, chartId, scene,
                 SCENE_SIZE, SCENE_SIZE, SCENE_SIZE,
                 anchor[0], anchor[1], anchor[2], spawn[0], spawn[1], spawn[2],
                 playerId, returnToEditor));
@@ -3419,7 +3507,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                     if (scene != null) {
                         double[] anchor = SceneEditStorage.anchorWorld(scene);
                         double[] spawn = SceneEditStorage.stageSpawnWorld(scene);
-                        SCENE_CAPTURE_TASKS.offer(new SceneCaptureTask(world, task.chartId, task.sceneIndex, task.centerX,
+                        SCENE_CAPTURE_TASKS.offer(new SceneCaptureTask(world, task.chartId, scene,
                                 task.width, task.height, task.length,
                                 anchor[0], anchor[1], anchor[2], spawn[0], spawn[1], spawn[2], null, false));
                     }
@@ -3436,13 +3524,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                     ChartManifest chart = cachedChart(server, task.chartId);
                     SceneEditStorage.Scene scene = chart == null ? null : SceneEditStorage.list(server, chart.id).stream().filter(value -> value.index == task.sceneIndex).findFirst().orElse(null);
                     if (chart != null && scene != null) {
-                        saveSceneHotbar(player);
-                        ACTIVE_SCENE_EDITORS.put(player.getUuid(), scene.index);
-                        ACTIVE_SCENE_CHARTS.put(player.getUuid(), chart.id);
-                        teleportToSceneSpawn(player, world, scene);
-                        player.getInventory().setStack(0, menuStack(SAVE_SCENE_ITEM));
-                        player.currentScreenHandler.sendContentUpdates();
-                        sendEditorFeedback(player, Text.literal("已进入 " + scene.displayName + " 搭建场地，右键保存场景后返回"));
+                        enterSceneEditor(player, world, chart.id, scene);
                     }
                 } catch (IOException exception) {
                     sendEditorFeedback(player, Text.literal("进入场景失败：" + exception.getMessage()));
@@ -3470,7 +3552,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                     continue;
                 }
                 java.util.List<SceneEditStorage.Scene> scenes = SceneEditStorage.list(server, task.chartId);
-                SceneEditStorage.Scene scene = scenes.stream().filter(value -> value.index == task.sceneIndex).findFirst().orElse(null);
+                SceneEditStorage.Scene scene = scenes.stream().filter(value -> value.sceneId.equals(task.sceneId)).findFirst().orElse(null);
                 if (scene == null) throw new IOException("场景已不存在");
                 scene.saved = true;
                 SceneEditStorage.save(server, task.chartId, scenes);
@@ -3491,12 +3573,12 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
     private static void finishSceneCapture(MinecraftServer server, SceneCaptureTask task, Exception failure) {
         if (task.playerId == null) return;
         SCENE_CAPTURE_PENDING.remove(task.playerId);
-        ACTIVE_SCENE_EDITORS.remove(task.playerId);
-        ACTIVE_SCENE_CHARTS.remove(task.playerId);
         ServerPlayerEntity player = server.getPlayerManager().getPlayer(task.playerId);
         if (player == null) return;
-        restoreSceneHotbar(player);
         if (failure == null) {
+            ACTIVE_SCENE_EDITORS.remove(task.playerId);
+            ACTIVE_SCENE_CHARTS.remove(task.playerId);
+            restoreSceneHotbar(player);
             if (task.returnToEditor) {
                 player.teleport(task.world, EDITOR_SPAWN.getX(), EDITOR_SPAWN.getY(), EDITOR_SPAWN.getZ(), Set.of(), 0.0f, 0.0f, false);
             }
@@ -6897,6 +6979,8 @@ private static void showSceneBoundary(MinecraftServer server) {
         private final int width;
         private final int height;
         private final int length;
+        private final String sceneId;
+        private final SceneSettings settings;
         private final double anchorWorldX;
         private final double anchorWorldY;
         private final double anchorWorldZ;
@@ -6924,15 +7008,17 @@ private static void showSceneBoundary(MinecraftServer server) {
         private int captureHeight;
         private int captureLength;
 
-        private SceneCaptureTask(ServerWorld world, String chartId, int sceneIndex, int centerX,
+        private SceneCaptureTask(ServerWorld world, String chartId, SceneEditStorage.Scene scene,
                                  int width, int height, int length,
                                  double anchorWorldX, double anchorWorldY, double anchorWorldZ,
                                  double spawnWorldX, double spawnWorldY, double spawnWorldZ,
                                  UUID playerId, boolean returnToEditor) {
             this.world = world;
             this.chartId = chartId;
-            this.sceneIndex = sceneIndex;
-            this.centerX = centerX;
+            this.sceneIndex = scene.index;
+            this.sceneId = scene.sceneId;
+            this.centerX = scene.x;
+            this.settings = new SceneSettings(scene.stage, scene.colors);
             this.width = Math.max(1, Math.min(SCENE_SIZE, width));
             this.height = Math.max(1, Math.min(SCENE_SIZE, height));
             this.length = Math.max(1, Math.min(SCENE_SIZE, length));
@@ -7017,7 +7103,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             int anchorX = centerX - (centerX - width / 2 + minX);
             int anchorY = SCENE_WORK_CENTER_Y - (SCENE_WORK_CENTER_Y - height / 2 + minY);
             int anchorZ = -( -length / 2 + minZ);
-            SceneEditStorage.writeSchematic(world.getServer(), chartId, sceneIndex,
+            SceneEditStorage.writeSchematic(world.getServer(), chartId, sceneId, settings,
                     captureWidth, captureHeight, captureLength, anchorX, anchorY, anchorZ,
                     palette, blockData.toByteArray());
             return true;

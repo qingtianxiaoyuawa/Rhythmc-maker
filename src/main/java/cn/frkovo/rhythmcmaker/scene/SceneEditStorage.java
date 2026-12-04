@@ -1,6 +1,7 @@
 package cn.frkovo.rhythmcmaker.scene;
 
 import cn.frkovo.rhythmcmaker.common.scene.SceneManifest;
+import cn.frkovo.rhythmcmaker.common.scene.SceneSettings;
 import cn.frkovo.rhythmcmaker.common.scene.ScenePackageStorage;
 import cn.frkovo.rhythmcmaker.common.scene.SceneStructure;
 import cn.frkovo.rhythmcmaker.common.scene.SceneStageCoordinates;
@@ -77,7 +78,7 @@ public final class SceneEditStorage {
             ScenePackageStorage.PackageSnapshot restored = restoredDrafts == null ? null : restoredDrafts.get(scene.sceneId);
             if (restored != null) {
                 var base = restored.manifest();
-                var requested = new SceneManifest("rma", 2, base.id(), base.revision(), scene.displayName, scene.icon, false, base.size(), base.anchor(), SceneStageCoordinates.toOfficial(scene.stage), base.colors(), base.structureHash(), base.createdAt(), java.time.Instant.now().toString(), scene.author, scene.description, scene.contributors, base.derivedFromName(), scene.playerVisible);
+                var requested = new SceneManifest("rma", 2, base.id(), base.revision(), scene.displayName, scene.icon, false, base.size(), base.anchor(), SceneStageCoordinates.toOfficial(scene.stage), updatePalette(base.colors(), scene.colors, restored.structure()), base.structureHash(), base.createdAt(), java.time.Instant.now().toString(), scene.author, scene.description, scene.contributors, base.derivedFromName(), scene.playerVisible);
                 var saved = ScenePackageStorage.saveAtomic(file, requested, restored.structure(), restored.preview(), restored.license());
                 deleteTree(root.resolve("scene-drafts").resolve(scene.sceneId));
                 restoredDrafts.remove(scene.sceneId);
@@ -88,8 +89,9 @@ public final class SceneEditStorage {
             if (!old.name().equals(scene.displayName) || !java.util.Objects.equals(old.icon(), scene.icon)
                     || !java.util.Objects.equals(old.author(), scene.author) || !java.util.Objects.equals(old.description(), scene.description)
                     || !old.contributors().equals(scene.contributors) || old.playerVisible() != scene.playerVisible
-                    || !java.util.Objects.equals(old.stage(), SceneStageCoordinates.toOfficial(scene.stage))) {
-                var requested = new SceneManifest("rma", 2, old.id(), old.revision(), scene.displayName, scene.icon, false, old.size(), old.anchor(), SceneStageCoordinates.toOfficial(scene.stage), old.colors(), old.structureHash(), old.createdAt(), java.time.Instant.now().toString(), scene.author, scene.description, scene.contributors, old.derivedFromName(), scene.playerVisible);
+                    || !java.util.Objects.equals(old.stage(), SceneStageCoordinates.toOfficial(scene.stage))
+                    || !sameFramePalette(old.colors(), scene.colors)) {
+                var requested = new SceneManifest("rma", 2, old.id(), old.revision(), scene.displayName, scene.icon, false, old.size(), old.anchor(), SceneStageCoordinates.toOfficial(scene.stage), updatePalette(old.colors(), scene.colors, previous.structure()), old.structureHash(), old.createdAt(), java.time.Instant.now().toString(), scene.author, scene.description, scene.contributors, old.derivedFromName(), scene.playerVisible);
                 var saved = ScenePackageStorage.saveAtomic(file, requested, previous.structure(), previous.preview(), previous.license());
                 scene.manifest = saved.manifest();
                 scene.saved = true;
@@ -249,14 +251,14 @@ public final class SceneEditStorage {
         Scene scene = list(server, chartId).stream().filter(value -> value.index == index).findFirst().orElseThrow(() -> new IOException("场景不存在"));
         SceneStructure structure = SceneStructure.read(Files.readAllBytes(source));
         var anchor = new SceneManifest.Anchor(structure.size().width() / 2, structure.size().height() / 2, structure.size().length() / 2);
-        saveStructure(server, chartId, scene, structure.crop(anchor, SceneStageCoordinates.makerDefaults(), SceneManifest.Colors.defaults()));
+        saveStructure(server, chartId, scene, structure.crop(anchor, scene.stage, scene.colors));
     }
 
     public static void saveGeneratedScene(MinecraftServer server, String chartId, Scene scene,
                                           SceneStructure.Cropped defaults) throws IOException {
         if (hasPackage(server, chartId, scene.sceneId)) throw new IOException("场景已存在，不能覆盖");
         saveStructure(server, chartId, scene, new SceneStructure.Cropped(
-                defaults.structure(), defaults.anchor(), scene.stage, defaults.colors()));
+                defaults.structure(), defaults.anchor(), scene.stage, defaults.structure().captureFrameBlocks(scene.colors)));
     }
 
     public static void writeDefaultPlaceholder(MinecraftServer server, String chartId, int index) throws IOException {
@@ -275,31 +277,29 @@ public final class SceneEditStorage {
                                       int width, int height, int length,
                                       int anchorX, int anchorY, int anchorZ,
                                       Map<String, Integer> palette, byte[] blockData) throws IOException {
-        Scene scene = list(server, chartId).stream().filter(value -> value.index == index).findFirst().orElseThrow(() -> new IOException("场景不存在"));
+        Scene scene = list(server, chartId).stream().filter(value -> value.index == index).findFirst()
+                .orElseThrow(() -> new IOException("场景不存在"));
+        writeSchematic(server, chartId, scene.sceneId, new SceneSettings(scene.stage, scene.colors),
+                width, height, length, anchorX, anchorY, anchorZ, palette, blockData);
+    }
+
+    public static void writeSchematic(MinecraftServer server, String chartId, String sceneId,
+                                      SceneSettings settings, int width, int height, int length,
+                                      int anchorX, int anchorY, int anchorZ,
+                                      Map<String, Integer> palette, byte[] blockData) throws IOException {
+        Scene scene = list(server, chartId).stream().filter(value -> sceneId.equals(value.sceneId)).findFirst().orElseThrow(() -> new IOException("场景不存在"));
         SceneManifest.Size size = new SceneManifest.Size(
                 Math.max(1, Math.min(SceneManifest.MAX_SIZE, width)),
                 Math.max(1, Math.min(SceneManifest.MAX_SIZE, height)),
                 Math.max(1, Math.min(SceneManifest.MAX_SIZE, length)));
         SceneStructure capture = SceneStructure.captured(size, Map.copyOf(palette), blockData.clone());
-        SceneManifest.Colors defaults = SceneManifest.Colors.defaults();
-        List<SceneManifest.FrameBlock> frames = new ArrayList<>();
-        int[] blocks = capture.blocks();
-        for (int y = 0; y < size.height(); y++) {
-            for (int z = 0; z < size.length(); z++) {
-                for (int x = 0; x < size.width(); x++) {
-                    int value = blocks[y * size.width() * size.length() + z * size.width() + x];
-                    String block = capture.palette().get(value).split("\\[", 2)[0];
-                    if (block.equals(defaults.border())) frames.add(new SceneManifest.FrameBlock(x, y, z));
-                }
-            }
-        }
-        SceneManifest.Colors colors = new SceneManifest.Colors(defaults.border(), defaults.frames(), frames);
+        SceneManifest.Colors colors = capture.captureFrameBlocks(settings.colors());
         SceneManifest.Anchor anchor = new SceneManifest.Anchor(
                 Math.max(0, Math.min(size.width() - 1, anchorX)),
                 Math.max(0, Math.min(size.height() - 1, anchorY)),
                 Math.max(0, Math.min(size.length() - 1, anchorZ)));
         saveStructure(server, chartId, scene, new SceneStructure.Cropped(capture, anchor,
-                scene.stage == null ? SceneStageCoordinates.makerDefaults() : scene.stage, colors));
+                settings.stage(), colors));
     }
 
     public static void writeDraft(MinecraftServer server, String chartId, String id) throws IOException {
@@ -347,6 +347,7 @@ public final class SceneEditStorage {
         var saved = ScenePackageStorage.saveAtomic(target, requested, bytes, null,
                 previousPackage == null ? null : previousPackage.license());
         scene.manifest = saved.manifest(); scene.stage = SceneStageCoordinates.toMaker(saved.manifest().stage()); scene.saved = true;
+        scene.colors = saved.manifest().colors();
         Map<String, ScenePackageStorage.PackageSnapshot> restored = RESTORED_DRAFTS.get(root);
         if (restored != null) restored.remove(scene.sceneId);
         deleteTree(root.resolve("scene-drafts").resolve(scene.sceneId));
@@ -360,9 +361,23 @@ public final class SceneEditStorage {
         scene.author = manifest.author(); scene.description = manifest.description(); scene.contributors = new ArrayList<>(manifest.contributors());
         scene.derivedFromName = manifest.derivedFromName(); scene.playerVisible = manifest.playerVisible();
         scene.stage = SceneStageCoordinates.toMaker(manifest.stage());
+        scene.colors = manifest.colors();
         scene.sizeWidth = manifest.size().width(); scene.sizeHeight = manifest.size().height(); scene.sizeLength = manifest.size().length();
         scene.manifest = manifest; scene.saved = true;
         return scene;
+    }
+
+    private static SceneManifest.Colors updatePalette(SceneManifest.Colors previous, SceneManifest.Colors selected,
+                                                       byte[] savedStructure) throws IOException {
+        if (!previous.border().equals(selected.border())) {
+            return SceneStructure.read(savedStructure).captureFrameBlocks(selected);
+        }
+        return new SceneManifest.Colors(selected.border(), selected.frames(), previous.frameBlocks());
+    }
+
+    private static boolean sameFramePalette(SceneManifest.Colors first, SceneManifest.Colors second) {
+        return first != null && second != null && first.border().equals(second.border())
+                && first.frames().equals(second.frames());
     }
 
     private static void normalize(List<Scene> scenes) {
@@ -392,6 +407,8 @@ public final class SceneEditStorage {
         scene.author = source.author; scene.description = source.description; scene.contributors = new ArrayList<>(source.contributors);
         scene.derivedFromName = source.derivedFromName; scene.playerVisible = source.playerVisible; scene.previewPresent = source.previewPresent;
         scene.stage = source.stage;
+        scene.colors = source.colors;
+        scene.settingsRevision = source.settingsRevision;
         scene.sizeWidth = source.sizeWidth; scene.sizeHeight = source.sizeHeight; scene.sizeLength = source.sizeLength; return scene;
     }
 
@@ -472,6 +489,8 @@ public final class SceneEditStorage {
         public boolean playerVisible;
         public boolean previewPresent;
         public SceneManifest.Stage stage = SceneStageCoordinates.makerDefaults();
+        public SceneManifest.Colors colors = SceneManifest.Colors.defaults();
+        public int settingsRevision;
 
         public Scene() {}
         public Scene(int index) {

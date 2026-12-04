@@ -14,6 +14,8 @@ public final class ScenePackageRegression {
         verifyTypeId();
         verifyMaximumSceneSize();
         verifyDefaultStage();
+        verifySceneSettingSelection();
+        verifyCapturedFramePalette();
         verifyEditorStageSurvivesStructureCrop();
         verifyOfficialPalette();
         verifyCropAndRoundTrip();
@@ -29,6 +31,37 @@ public final class ScenePackageRegression {
     private static void verifyTypeId() {
         String id = SceneManifest.newId();
         require(id.matches("arena_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}"), "generated scene ID is not TypeID");
+    }
+
+    private static void verifySceneSettingSelection() {
+        SceneManifest.Stage current = SceneStageCoordinates.makerDefaults();
+        SceneManifest.Stage spawn = SceneSettingSelection.spawnOnBlock(current, 612, 66, -7, 600, 65, 0);
+        require(spawn.spawn().equals(new SceneManifest.Spawn(12, 2, -7, 180)),
+                "spawn selection must use block center and top face relative to the scene anchor");
+        require(spawn.judgeDistance() == current.judgeDistance(),
+                "changing spawn must preserve the existing judge distance");
+        SceneManifest.Stage judge = SceneSettingSelection.judgeAtZ(spawn, -9.5, 0);
+        require(judge.judge().z() == -10.0 && judge.judgeDistance() == 3.0,
+                "judge selection must snap only relative Z to the half-block grid");
+        require(SceneSettingSelection.isValidStage(judge), "valid picked stage was rejected");
+        require(!SceneSettingSelection.isValidStage(SceneSettingSelection.judgeAtZ(spawn, 5.5, 0)),
+                "judge plane behind the spawn must be rejected");
+    }
+
+    private static void verifyCapturedFramePalette() {
+        SceneManifest.Size size = new SceneManifest.Size(2, 1, 2);
+        SceneStructure structure = new SceneStructure(size,
+                List.of("minecraft:cyan_concrete", "minecraft:stone[waterlogged=false]", "minecraft:cyan_concrete[waterlogged=false]"),
+                new int[]{0, 1, 2, 1});
+        SceneManifest.Colors defaults = SceneManifest.Colors.defaults();
+        var frames = new java.util.LinkedHashMap<>(defaults.frames());
+        frames.put("red", "minecraft:cyan_concrete");
+        SceneManifest.Colors selected = new SceneManifest.Colors("minecraft:stone", frames, List.of());
+        SceneManifest.Colors captured = structure.captureFrameBlocks(selected);
+        require(captured.frameBlocks().equals(List.of(new SceneManifest.FrameBlock(1, 0, 0),
+                        new SceneManifest.FrameBlock(1, 0, 1))),
+                "captured border positions must match the selected block ID and ignore state properties");
+        require(captured.frames().equals(frames), "capturing border positions must preserve the 16-color palette");
     }
 
     private static void verifyMaximumSceneSize() throws Exception {

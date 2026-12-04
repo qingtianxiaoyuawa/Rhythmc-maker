@@ -103,6 +103,23 @@ public record SceneStructure(SceneManifest.Size size, List<String> palette, int[
         return new Cropped(new SceneStructure(croppedSize, palette, cropped), new SceneManifest.Anchor(anchorX, anchorY, anchorZ), adjusted, new SceneManifest.Colors(colors.border(), colors.frames(), frames));
     }
 
+    public SceneManifest.Colors captureFrameBlocks(SceneManifest.Colors colors) {
+        boolean[] framePalette = new boolean[palette.size()];
+        for (int index = 0; index < palette.size(); index++) {
+            String state = palette.get(index);
+            int properties = state.indexOf('[');
+            framePalette[index] = colors.border().equals(properties < 0 ? state : state.substring(0, properties));
+        }
+        List<SceneManifest.FrameBlock> frames = new ArrayList<>();
+        for (int index = 0; index < blocks.length; index++) {
+            if (framePalette[blocks[index]]) {
+                frames.add(new SceneManifest.FrameBlock(index % size.width(), index / (size.width() * size.length()),
+                        index / size.width() % size.length()));
+            }
+        }
+        return new SceneManifest.Colors(colors.border(), colors.frames(), frames);
+    }
+
     public byte[] write() throws IOException {
         NbtCompound nbt = new NbtCompound();
         nbt.putInt("Version", 2); nbt.putInt("DataVersion", 0);

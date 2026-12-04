@@ -5,6 +5,9 @@ import cn.frkovo.rhythmcmaker.client.input.UseClickGate;
 import cn.frkovo.rhythmcmaker.client.render.HudEventOverlay;
 import cn.frkovo.rhythmcmaker.client.render.WebSidebarHud;
 import cn.frkovo.rhythmcmaker.common.chart.ChartEntryPayload;
+import cn.frkovo.rhythmcmaker.common.scene.SceneManifest;
+import cn.frkovo.rhythmcmaker.common.scene.SceneSettings;
+import cn.frkovo.rhythmcmaker.common.scene.SceneSettingSelection;
 import cn.frkovo.rhythmcmaker.chart.ChartManifest;
 import cn.frkovo.rhythmcmaker.chart.ChartTiming;
 import cn.frkovo.rhythmcmaker.chart.PlaybackCoordinates;
@@ -36,6 +39,9 @@ import net.minecraft.text.Text;
 import net.minecraft.item.Item;
 import net.minecraft.util.ActionResult;
 import net.minecraft.util.Identifier;
+import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.util.hit.HitResult;
+import cn.frkovo.rhythmcmaker.scene.SceneEditStorage;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.util.shape.VoxelShapes;
 import org.lwjgl.glfw.GLFW;
@@ -49,6 +55,8 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     private static KeyBinding settingsKey;
     private static KeyBinding selectPlaybackStartKey;
     private static boolean controlSpeedHandled;
+    private static SceneSettingSelectionState sceneSettingSelection;
+    private static boolean sceneSettingsOpenRequested;
     private static int selectedPlaybackBeat = 1;
     private static String selectedPlaybackChartId;
     private static final InternalAudioEngine audioEngine = new InternalAudioEngine();
@@ -121,10 +129,41 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> cn.frkovo.rhythmcmaker.client.render.ImGuiRuntime.dispose());
         WEB_SIDEBAR.register();
         HudEventOverlay.getInstance().register();
+        ClientPlayNetworking.registerGlobalReceiver(SceneSettings.Open.ID, (packet, context) ->
+                context.client().execute(() -> {
+                    sceneSettingSelection = new SceneSettingSelectionState(packet.sceneId(), packet.centerX(), packet.settings());
+                    SceneEditorGuides.activateSceneSettings(packet.centerX(), packet.settings());
+                    if (sceneSettingsOpenRequested) {
+                        sceneSettingsOpenRequested = false;
+                        openSceneSettingsScreen();
+                    }
+                }));
+        ClientPlayNetworking.registerGlobalReceiver(SceneSettings.Result.ID, (packet, context) ->
+                context.client().execute(() -> {
+                    SceneSettingSelectionState state = sceneSettingSelection;
+                    if (state == null || !state.sceneId.equals(packet.sceneId())) return;
+                    state.pending = false;
+                    if (packet.accepted()) {
+                        state.settings = packet.settings();
+                        SceneEditorGuides.activateSceneSettings(state.centerX, state.settings);
+                        HudEventOverlay.getInstance().showToast("场景设置已同步", packet.message());
+                    } else {
+                        HudEventOverlay.getInstance().showToast("场景设置失败", packet.message());
+                    }
+                    if (state.reopenOnUpdate) {
+                        state.reopenOnUpdate = false;
+                        openSceneSettingsScreen();
+                    }
+                }));
         ClientPlayNetworking.registerGlobalReceiver(ChartEntryPayload.ID, (packet, context) -> context.client().execute(() ->
                 CHART_ENTRY_TRANSFER.receive(context.client(), packet, audioEngine, playbackPitchRate(), ClientChartAccess.config().musicVolumeMultiplier)));
         ClientSendMessageEvents.ALLOW_COMMAND.register(command -> !CHART_ENTRY_TRANSFER.isLoading());
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> CHART_ENTRY_TRANSFER.disconnect());
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            CHART_ENTRY_TRANSFER.disconnect();
+            sceneSettingSelection = null;
+            sceneSettingsOpenRequested = false;
+            SceneEditorGuides.clear();
+        });
         WorldRenderEvents.AFTER_ENTITIES.register(RhythmcMakerClient::renderScrollPlaybackBox);
         WorldRenderEvents.AFTER_ENTITIES.register(SceneEditorGuides::render);
         var category = KeyBinding.Category.create(net.minecraft.util.Identifier.of("rhythmc_maker", "main"));
@@ -155,7 +194,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             else if (item == RhythmcMaker.EXPORT_ITEM) client.setScreen(new ExportChartScreen());
             else if (item == RhythmcMaker.SCENE_EDITOR_ITEM) client.setScreen(new SceneEditScreen());
             else if (item == RhythmcMaker.EFFECT_TRACK_ITEM) client.setScreen(new EffectTrackScreen());
-            else if (item == RhythmcMaker.SAVE_SCENE_ITEM) sendCommand(client, "rhythmc_scene_save");
+            else if (item == RhythmcMaker.SAVE_SCENE_ITEM) return ActionResult.SUCCESS;
             else if (item == RhythmcMaker.PLAYBACK_PAUSE_ITEM) {
                 if (!playbackSessionActive) return ActionResult.SUCCESS;
                 playbackPaused = !playbackPaused;
@@ -202,7 +241,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                 return ActionResult.SUCCESS;
             }
             else if (item == RhythmcMaker.PLAY_ITEM) {
-                if (client.player != null && client.player.getInventory().getStack(0).isOf(RhythmcMaker.SAVE_SCENE_ITEM)) {
+                if (inSceneEditor(client)) {
                     sendClientFeedback(client.player, Text.literal("场景搭建期间不能播放谱面"));
                     return ActionResult.SUCCESS;
                 }
@@ -239,6 +278,9 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                         inEditorDimension ? "已进入谱面维度，正在预加载" : "已返回制谱器大厅");
             }
             if (client.player != null) previousEditorDimension = inEditorDimension;
+            if (!inSceneEditor(client) && (sceneSettingSelection != null || sceneSettingsOpenRequested)) {
+                finishSceneSettings();
+            }
             if (CHART_ENTRY_TRANSFER.isLoading()) return;
             CHART_ENTRY_TRANSFER.clearOutsideEditor(client);
             ScenePreviewCapture.tick(client);
@@ -954,6 +996,122 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     public static void captureUseClick() { USE_CLICK_GATE.capture(); }
     public static boolean consumeUseClick() { return USE_CLICK_GATE.consume(); }
     public static boolean isSceneOperationBusy() { return ClientSceneAccess.operationBusy(); }
+
+    private static boolean inSceneEditor(MinecraftClient client) {
+        return client.player != null && isEditorDimension(client)
+                && client.player.getInventory().getStack(RhythmcMaker.SCENE_SETTINGS_SLOT).isOf(RhythmcMaker.SCENE_SETTINGS_ITEM);
+    }
+
+    public static boolean handleSceneSettingsUse(MinecraftClient client, boolean freshClick) {
+        if (client.currentScreen != null || !inSceneEditor(client)) return false;
+        var state = sceneSettingSelection;
+        boolean compass = client.player.getMainHandStack().isOf(RhythmcMaker.SCENE_SETTINGS_ITEM);
+        boolean selecting = state != null && state.armed != SceneSettingSelectionState.NONE;
+        if (!compass && !selecting) return false;
+        if (!freshClick || CHART_ENTRY_TRANSFER.isLoading() || ClientSceneAccess.operationBusy()
+                || state != null && state.pending) return true;
+        if (selecting && client.crosshairTarget instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) {
+            var block = hit.getBlockPos();
+            int y = SceneEditStorage.SCENE_CENTER_Y, z = SceneEditStorage.SCENE_CENTER_Z;
+            boolean spawn = state.armed == SceneSettingSelectionState.SPAWN;
+            var stage = spawn ? SceneSettingSelection.spawnOnBlock(state.settings.stage(), block.getX(), block.getY(),
+                    block.getZ(), state.centerX, y, z) : SceneSettingSelection.judgeAtZ(state.settings.stage(), hit.getPos().z, z);
+            if (!SceneSettingSelection.insideWorkArea(block.getX() - state.centerX, block.getY() - y, block.getZ() - z)
+                    || !SceneSettingSelection.isValidStage(stage)) {
+                HudEventOverlay.getInstance().showToast("未选中有效方块", "请选择工作区内有效位置；手持指南针对空气右键可取消");
+                return true;
+            }
+            state.armed = SceneSettingSelectionState.NONE;
+            state.reopenOnUpdate = true;
+            sendSceneSettingsUpdate(state, state.settings.withStage(stage));
+        } else if (compass && !sceneSettingsOpenRequested && ClientPlayNetworking.canSend(SceneSettings.Fetch.ID)) {
+            cancelSceneSelection();
+            sceneSettingsOpenRequested = true;
+            ClientPlayNetworking.send(new SceneSettings.Fetch());
+        }
+        return true;
+    }
+
+    static void openSceneSettingsScreen() {
+        MinecraftClient.getInstance().setScreen(new SceneSettingsScreen());
+    }
+
+    static void finishSceneSettings() {
+        sceneSettingsOpenRequested = false;
+        sceneSettingSelection = null;
+        SceneEditorGuides.clear();
+    }
+
+    static void cancelSceneSelection() {
+        SceneSettingSelectionState state = sceneSettingSelection;
+        if (state != null && state.armed != SceneSettingSelectionState.NONE) {
+            state.armed = SceneSettingSelectionState.NONE;
+        }
+    }
+
+    static SceneSettingSelectionState sceneSettingSelection() { return sceneSettingSelection; }
+
+    static void armSceneSpawnSelection() {
+        if (sceneSettingSelection != null && !sceneSettingSelection.pending) {
+            sceneSettingSelection.armed = SceneSettingSelectionState.SPAWN;
+            MinecraftClient.getInstance().setScreen(null);
+        }
+    }
+
+    static void armSceneJudgeSelection() {
+        if (sceneSettingSelection != null && !sceneSettingSelection.pending) {
+            sceneSettingSelection.armed = SceneSettingSelectionState.JUDGE;
+            MinecraftClient.getInstance().setScreen(null);
+        }
+    }
+
+    static void changeSceneJudgeDistance(double delta) {
+        SceneSettingSelectionState state = sceneSettingSelection;
+        if (state == null || state.pending) return;
+        sendSceneSettingsUpdate(state, state.settings.withStage(state.settings.stage().withJudgeDistance(
+                state.settings.stage().judgeDistance() + delta)));
+    }
+
+    static void resetSceneColors() {
+        SceneSettingSelectionState state = sceneSettingSelection;
+        if (state == null || state.pending) return;
+        sendSceneSettingsUpdate(state, state.settings.withColors(new SceneManifest.Colors(
+                state.settings.colors().border(), SceneManifest.Colors.defaults().frames(), java.util.List.of())));
+    }
+
+    static void setSceneBorder(String id) {
+        SceneSettingSelectionState state = sceneSettingSelection;
+        if (state == null || state.pending) return;
+        sendSceneSettingsUpdate(state, state.settings.withColors(new SceneManifest.Colors(id,
+                state.settings.colors().frames(), java.util.List.of())));
+    }
+
+    static void setSceneFrameColor(String name, String id) {
+        SceneSettingSelectionState state = sceneSettingSelection;
+        if (state == null || state.pending) return;
+        var frames = new java.util.LinkedHashMap<>(state.settings.colors().frames());
+        frames.put(name, id);
+        sendSceneSettingsUpdate(state, state.settings.withColors(new SceneManifest.Colors(
+                state.settings.colors().border(), frames, java.util.List.of())));
+    }
+
+    private static void sendSceneSettingsUpdate(SceneSettingSelectionState state, SceneSettings settings) {
+        state.pending = true;
+        ClientPlayNetworking.send(new SceneSettings.Update(state.sceneId, settings));
+    }
+
+    static final class SceneSettingSelectionState {
+        static final int NONE = 0, SPAWN = 1, JUDGE = 2;
+        final String sceneId;
+        final int centerX;
+        SceneSettings settings;
+        int armed;
+        boolean pending;
+        boolean reopenOnUpdate;
+        SceneSettingSelectionState(String sceneId, int centerX, SceneSettings settings) {
+            this.sceneId = sceneId; this.centerX = centerX; this.settings = settings;
+        }
+    }
     public static boolean tryOpenNoteEditor(MinecraftClient client) {
         if (client.player == null || client.currentScreen != null || !isEditorDimension(client)
                 || !RhythmcMaker.isNoteEditTool(client.player.getMainHandStack())) return false;
@@ -977,6 +1135,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     }
     private static boolean isRhythmcScreen(net.minecraft.client.gui.screen.Screen screen) {
         return screen instanceof RhythmcScreen || screen instanceof EffectTrackScreen || screen instanceof NoteEditScreen
+                || screen instanceof SceneSettingsScreen
                 || screen instanceof ChartMenuScreen || screen instanceof PlaybackMenuScreen
                 || screen instanceof StartChartWorkspaceScreen
                 || screen instanceof ExportChartScreen || screen instanceof SnapConfirmScreen;
@@ -993,7 +1152,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                 || item == RhythmcMaker.MORE_OPTIONS_RETURN_ITEM || item == RhythmcMaker.EXPORT_ITEM
                 || item == RhythmcMaker.SCENE_EDITOR_ITEM
                 || item == RhythmcMaker.EFFECT_TRACK_ITEM || item == RhythmcMaker.SAVE_SCENE_ITEM
-                || item == RhythmcMaker.PLAY_ITEM;
+                || item == RhythmcMaker.SCENE_SETTINGS_ITEM || item == RhythmcMaker.PLAY_ITEM;
     }
     private static void sendClientFeedback(net.minecraft.client.network.ClientPlayerEntity player, Text message) {
         String value = message.getString();
