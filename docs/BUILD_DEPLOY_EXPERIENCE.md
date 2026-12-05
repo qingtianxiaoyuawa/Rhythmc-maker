@@ -81,3 +81,10 @@
 - JDK 25，`gradlew.bat trackWorkspaceRegression --offline --build-cache --console=plain`：`BUILD SUCCESSFUL`（26 秒），覆盖时间轴全览、鼠标锚定缩放、拖动边界与播放头追踪。
 - `gradlew.bat deploy --offline --build-cache --console=plain`：`BUILD SUCCESSFUL`（1 分 3 秒），完整 `check` 通过；107 项受管理目录不变。无头 Chromium 对 HUD 做 180/245/360 物理像素测试，长中英文轨道名保持单行省略，并检查了卡片竖向裁切和横向溢出。
 - Rhythmc 3.0 旧 JAR 2.4.125 已备份校验、移除；已部署 2.4.126，文件名、包内版本及源版本一致，28,747,397 字节，SHA-256 `D0A0CE5962724F236893831928F5A7A8DEAFD119188E6F32750AA67F1B2AF7FE`。轨道分拍状态扩展了 Fabric 数据包，远程端应同步升级。未做游戏内宽窄窗口对照和多人远区块实测。
+
+## 2.4.127 · 轨道编辑与预览修正
+
+- 基线 `5e38e56` / 2.4.126，隔离工作树。JDK 25.0.1 执行 `gradlew.bat editorRefinementRegression trackWorkspaceRegression trackEditingRegression trackPresentationRegression effectEditorPresentationRegression hudEventQueueRegression --offline --build-cache --console=plain`：`BUILD SUCCESSFUL`（31 秒），定向编译、区间重叠、跨通道批量原子性、实际缓动采样、中心等比裁切和既有回归通过。
+- 发布构建 `gradlew.bat deploy --offline --build-cache --console=plain`：`BUILD SUCCESSFUL`；版本由 2.4.126 自动递增为 2.4.127，完整 `check` 通过，107 项受管理目录不变。
+- HUD 快照只标记待更新，不随百分比清空；预览在 ImGui 底层遮住整窗原始帧，依据当前停靠中心等比裁切，两个编辑器相机、白框和播放头共用帧拍点。尚未实机验收拖动停靠分隔线、播放白框、Shift 滑条交互或多人切轨。
+- 发布 JAR 28,757,019 字节，SHA-256 `459C90CD26422E6E20838386F5772D4F1C90C26D10D6DC9E8CBD9F605E728846`，包内元数据及源版本一致。Rhythmc 3.0 的 2.4.126 已备份校验，仍被游戏占用。首个替换进程缺少 `Get-FileHash`，改用 .NET SHA-256 后已验证替换助手 `replace-2.4.127-20261206-002013.ps1` 在运行；最多等待两小时，释放后验证新包再移除旧包。本次记录时为待替换。历史 2.4.23/2.4.25 挂起标记与本轮无关，未重启。

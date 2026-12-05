@@ -1,6 +1,6 @@
 package cn.qingtianxiaoyu.rhythmcmaker.client.render;
 
-import imgui.ImDrawList;
+import imgui.ImGui;
 import net.minecraft.client.MinecraftClient;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
@@ -31,21 +31,25 @@ public final class EffectPreviewViewport {
                 && mouseY >= top && mouseY < top + height;
     }
 
-    public void drawPreview(ImDrawList drawList) {
+    public void drawPreview() {
+        // Paint the editor matte beneath every dock, including splitter gutters. No part of the
+        // original full-window world can show through, and floating windows still draw on top.
+        var drawList = ImGui.getBackgroundDrawList();
+        var screen = ImGui.getMainViewport();
+        drawList.addRectFilled(screen.getPosX(), screen.getPosY(), screen.getPosX() + screen.getSizeX(),
+                screen.getPosY() + screen.getSizeY(), 0xFF171D26);
         if (width <= 0 || height <= 0) return;
-        // The dock host is passthrough: mask the original world, including the letterbox margins.
+        // The central node remains passthrough for camera input, not for the original world.
         drawList.addRectFilled(left, top, left + width, top + height, 0xFF171D26);
         if (colorTexture == 0 || sourceWidth <= 0 || sourceHeight <= 0) return;
 
-        float fit = Math.min(width / sourceWidth, height / sourceHeight);
-        float imageWidth = sourceWidth * fit;
-        float imageHeight = sourceHeight * fit;
-        float imageLeft = left + (width - imageWidth) / 2.0f;
-        float imageTop = top + (height - imageHeight) / 2.0f;
-        drawList.pushClipRect(left, top, left + width, top + height, true);
-        drawList.addImage(colorTexture, imageLeft, imageTop, imageLeft + imageWidth, imageTop + imageHeight,
-                0.0f, 1.0f, 1.0f, 0.0f);
-        drawList.popClipRect();
+        var io = ImGui.getIO();
+        float scaleX = io.getDisplayFramebufferScaleX(), scaleY = io.getDisplayFramebufferScaleY();
+        // present() will copy this frame, so base the crop on the current screen, not the old texture size.
+        var crop = PreviewCrop.cover(width * scaleX, height * scaleY,
+                Math.round(screen.getSizeX() * scaleX), Math.round(screen.getSizeY() * scaleY));
+        drawList.addImage(colorTexture, left, top, left + width, top + height,
+                crop.minU(), 1 - crop.minV(), 1 - crop.minU(), crop.minV());
     }
 
     public void present(MinecraftClient client) {

@@ -213,10 +213,10 @@ public final class TrackPlayback {
     }
 
     private static double interpolate(ChartManifest.NumEvent event, double progress) {
-        return event.startValue + (event.endValue - event.startValue) * ease(progress, event.easingType);
+        return event.startValue + (event.endValue - event.startValue) * easingProgress(progress, event.easingType);
     }
 
-    private static double ease(double progress, int easingType) {
+    public static double easingProgress(double progress, int easingType) {
         double value = Math.max(0.0, Math.min(1.0, progress));
         return switch (Math.max(0, Math.min(33, easingType))) {
             case 1 -> 1 - Math.cos(value * Math.PI / 2);
@@ -281,9 +281,9 @@ public final class TrackPlayback {
         double[][] result = new double[34][INTEGRAL_STEPS + 1];
         for (int easing = 0; easing < result.length; easing++) {
             double total = 0.0;
-            double previous = ease(0.0, easing);
+            double previous = easingProgress(0.0, easing);
             for (int index = 1; index <= INTEGRAL_STEPS; index++) {
-                double current = ease(index / (double) INTEGRAL_STEPS, easing);
+                double current = easingProgress(index / (double) INTEGRAL_STEPS, easing);
                 total += (previous + current) * 0.5 / INTEGRAL_STEPS;
                 result[easing][index] = total;
                 previous = current;

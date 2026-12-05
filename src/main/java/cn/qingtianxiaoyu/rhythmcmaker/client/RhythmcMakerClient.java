@@ -107,7 +107,8 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     private static boolean sidebarRefreshRequested = true;
 
     static void requestSidebarRefresh() {
-        clearSidebarSnapshot();
+        // Keep reserving space for the last card until its replacement is ready.
+        sidebarRefreshRequested = true;
     }
 
     public static void refreshEditorLayout() {
@@ -653,10 +654,19 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         return client.currentScreen instanceof TrackEditorScreen && isEditorDimension(client);
     }
 
+    private static double editorPreviewFrameBeat;
+
+    /** Called once by Camera.update, after ticking and before drawing the world or either timeline. */
     public static Vec3d editorCameraPosition() {
-        if (MinecraftClient.getInstance().currentScreen instanceof TrackEditorScreen editor) return editor.cameraPosition();
-        return effectEditorCameraPosition();
+        if (MinecraftClient.getInstance().currentScreen instanceof TrackEditorScreen editor) {
+            editorPreviewFrameBeat = effectEditorPreviewPrepared ? effectEditorCurrentBeat() : editor.idleCameraBeat();
+            return editor.cameraPosition(editorPreviewFrameBeat);
+        }
+        editorPreviewFrameBeat = effectEditorCurrentBeat();
+        return effectEditorCameraPosition(editorPreviewFrameBeat);
     }
+
+    public static double editorPreviewFrameBeat() { return editorPreviewFrameBeat; }
 
     public static float editorCameraFov(float fallback) {
         if (MinecraftClient.getInstance().currentScreen instanceof TrackEditorScreen editor) {
@@ -665,11 +675,10 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         return effectEditorCameraFov(fallback);
     }
 
-    public static Vec3d effectEditorCameraPosition() {
+    private static Vec3d effectEditorCameraPosition(double beat) {
         ChartManifest chart = ClientChartAccess.resolveActiveChart();
         if (chart == null) return new Vec3d(effectEditorCameraX, effectEditorCameraHeight,
                 PlaybackCoordinates.CHART_ORIGIN_Z + effectEditorCameraZOffset);
-        double beat = effectEditorCurrentBeat();
         double z = PlaybackCoordinates.editorWorldZAtBeat(chart, beat);
         return new Vec3d(effectEditorCameraX, effectEditorCameraHeight, z + effectEditorCameraZOffset);
     }
@@ -1074,7 +1083,9 @@ public final class RhythmcMakerClient implements ClientModInitializer {
 
         double centerZ;
         if (effectEditorPreviewPrepared) {
-            centerZ = PlaybackCoordinates.editorWorldZAtBeat(chart, effectEditorCurrentBeat());
+            boolean editorCamera = isEffectEditorCameraLocked() || isTrackEditorCameraLocked();
+            centerZ = PlaybackCoordinates.editorWorldZAtBeat(chart,
+                    editorCamera ? editorPreviewFrameBeat() : effectEditorCurrentBeat());
         } else {
             if (playbackTimingProfile == null) return;
             double songTime = currentPlaybackSongTime();

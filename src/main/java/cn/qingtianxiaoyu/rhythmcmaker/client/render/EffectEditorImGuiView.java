@@ -273,17 +273,19 @@ public final class EffectEditorImGuiView {
             initializeDefaultDockLayout(dockspaceId, ImGui.getContentRegionAvailX(),
                     ImGui.getContentRegionAvailY());
             ImGui.dockSpace(dockspaceId, 0.0f, 0.0f,
-                    ImGuiDockNodeFlags.PassthruCentralNode);
+                    ImGuiDockNodeFlags.PassthruCentralNode | ImGuiDockNodeFlags.NoDockingInCentralNode);
             if (dockNodeAccess.hasCentralDockspace(dockspaceId)) {
                 imgui.internal.ImGuiDockNode center = dockNodeAccess.centralNode(dockspaceId);
                 viewport.setBounds(center.getPosX(), center.getPosY(), center.getSizeX(), center.getSizeY());
-                viewport.drawPreview(ImGui.getWindowDrawList());
             } else {
                 viewport.setBounds(0.0f, 0.0f, 0.0f, 0.0f);
             }
+        } else {
+            viewport.setBounds(0, 0, 0, 0);
         }
         ImGui.end();
         ImGui.popStyleVar();
+        viewport.drawPreview();
     }
 
     private void initializeDefaultDockLayout(int dockspaceId, float width, float height) {
@@ -646,7 +648,7 @@ public final class EffectEditorImGuiView {
         drawTimelineControls();
         double maxBeat = timelineMaxBeat();
         if (RhythmcMakerClient.isEffectEditorPreviewPrepared()) {
-            playhead[0] = (float) Math.max(0.0, Math.min(maxBeat, RhythmcMakerClient.effectEditorCurrentBeat()));
+            playhead[0] = (float) Math.max(0.0, Math.min(maxBeat, RhythmcMakerClient.editorPreviewFrameBeat()));
         }
         String positionText = formatBeatPosition(playhead[0]);
         ImGui.text(positionText);

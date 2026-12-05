@@ -37,7 +37,10 @@ final class TrackEditorClient {
 
     static void receive(MinecraftClient client, TrackEditorPackets.State packet) {
         if (!matches(client, packet.chart())) return;
-        boolean switching = state != null && state.busy() && state.progress() >= 0;
+        var previous = state;
+        boolean switching = previous != null && previous.busy() && previous.progress() >= 0;
+        boolean sidebarChanged = previous == null || previous.active() != packet.active()
+                || previous.revision() != packet.revision() || previous.divisions() != packet.divisions();
         if (!packet.document().isEmpty()) {
             var decoded = JSON.fromJson(packet.document(), ChartManifest.Track[].class);
             tracks = decoded == null ? List.of() : Arrays.stream(decoded).filter(java.util.Objects::nonNull).toList();
@@ -50,7 +53,7 @@ final class TrackEditorClient {
             ClientChartAccess.applyLocalLayout(cn.qingtianxiaoyu.rhythmcmaker.chart.editing.EditorTrackLayout.of(
                     chart.laneCount, packet.divisions(), chart.trackHeight));
         }
-        RhythmcMakerClient.requestSidebarRefresh();
+        if (sidebarChanged) RhythmcMakerClient.requestSidebarRefresh();
         pendingUntil = 0;
         if (!tracks.isEmpty()) nextFetch = 0;
         var hud = HudEventOverlay.getInstance();

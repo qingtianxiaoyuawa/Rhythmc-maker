@@ -381,3 +381,13 @@ tasks.register("trackWorkspaceRegression", JavaExec) {
 }
 
 tasks.named("check") { dependsOn tasks.named("trackWorkspaceRegression") }
+
+tasks.register("editorRefinementRegression", JavaExec) {
+    group = "verification"
+    description = "Checks track event placement, atomic batch edits, easing and preview crop."
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.render.EditorRefinementRegression"
+}
+
+tasks.named("check") { dependsOn tasks.named("editorRefinementRegression") }

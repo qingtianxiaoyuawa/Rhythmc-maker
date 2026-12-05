@@ -71,24 +71,47 @@ public final class ChartTrackRules {
         if (entrance != null) cn.qingtianxiaoyu.rhythmcmaker.chart.NoteEntranceAnimation.validate(
                 cn.qingtianxiaoyu.rhythmcmaker.chart.NoteEntranceAnimation.definition(entrance));
         for (var channel : TrackEventChannel.values()) {
-            var events = channel.events(track);
-            if (events == null || events.size() > 2048) throw new IllegalArgumentException("轨道通道事件过多或无效");
-            var sorted = new ArrayList<>(events);
-            for (var event : sorted) {
-                if (event == null || !Double.isFinite(event.startBeat) || !Double.isFinite(event.endBeat)
-                        || event.startBeat < 0 || event.endBeat < event.startBeat || event.endBeat > 1_000_000
-                        || !Double.isFinite(event.startValue) || !Double.isFinite(event.endValue)
-                        || Math.abs(event.startValue) > 10_000 || Math.abs(event.endValue) > 10_000
-                        || event.easingType < 0 || event.easingType > 33) throw new IllegalArgumentException("轨道事件的拍点、数值或缓动无效");
-            }
-            sorted.sort(Comparator.comparingDouble(event -> event.startBeat));
-            double end = -1, lastStart = -1;
-            for (var event : sorted) {
-                if (event.startBeat < end || event.startBeat == lastStart) throw new IllegalArgumentException(channel.label() + "事件不能重叠");
-                end = event.endBeat; lastStart = event.startBeat;
-            }
-            channel.setEvents(track, sorted);
+            channel.setEvents(track, validatedEvents(channel, channel.events(track)));
         }
+    }
+
+    public static List<ChartManifest.NumEvent> validatedEvents(TrackEventChannel channel, List<ChartManifest.NumEvent> events) {
+        if (events == null || events.size() > 2048) throw new IllegalArgumentException("轨道通道事件过多或无效");
+        var sorted = new ArrayList<>(events);
+        for (var event : sorted) {
+            if (event == null || !validBeats(event.startBeat, event.endBeat)
+                    || !validValue(event.startValue) || !validValue(event.endValue)
+                    || event.easingType < 0 || event.easingType > 33) throw new IllegalArgumentException("轨道事件的拍点、数值或缓动无效");
+        }
+        sorted.sort(Comparator.comparingDouble(event -> event.startBeat));
+        for (int i = 1; i < sorted.size(); i++) {
+            var previous = sorted.get(i - 1);
+            var current = sorted.get(i);
+            if (overlaps(previous.startBeat, previous.endBeat, current.startBeat, current.endBeat)) {
+                throw new IllegalArgumentException(channel.label() + "事件不能重叠");
+            }
+        }
+        return sorted;
+    }
+
+    public static boolean validBeats(double start, double end) {
+        return Double.isFinite(start) && Double.isFinite(end) && start >= 0 && end >= start && end <= 1_000_000;
+    }
+
+    public static boolean validValue(double value) {
+        return Double.isFinite(value) && Math.abs(value) <= 10_000;
+    }
+
+    public static boolean fits(List<ChartManifest.NumEvent> events, ChartManifest.NumEvent edited, double start, double end) {
+        if (!validBeats(start, end) || edited == null && events.size() >= 2048) return false;
+        for (var event : events) {
+            if (event != edited && overlaps(start, end, event.startBeat, event.endBeat)) return false;
+        }
+        return true;
+    }
+
+    private static boolean overlaps(double start, double end, double otherStart, double otherEnd) {
+        return start == otherStart || (start < otherEnd && otherStart < end);
     }
 
     public static double entranceProgress(ChartManifest.TrackEntrance entrance, double noteBeat, double now) {
