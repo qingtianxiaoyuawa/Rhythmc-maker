@@ -399,3 +399,14 @@ tasks.register("editorNotePoseRegression", JavaExec) {
     mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.EditorNotePoseRegression"
 }
 tasks.named("check") { dependsOn tasks.named("editorNotePoseRegression") }
+
+tasks.register("stageEntranceRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.StageEntranceRegression"
+    workingDir layout.buildDirectory.dir("stage-entrance-regression").get().asFile
+    doFirst { workingDir.mkdirs() }
+    systemProperty "fabric.remapClasspathFile", file(".gradle/loom-cache/remapClasspath.txt").absolutePath
+}
+tasks.named("check") { dependsOn tasks.named("stageEntranceRegression") }

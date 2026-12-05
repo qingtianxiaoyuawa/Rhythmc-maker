@@ -95,3 +95,12 @@
 - 新增 editorNotePoseRegression（14 秒通过）：检验未保存轨道与已保存谱面隔离、速度积分、位移/旋转/缩放叠加入场采样、倒拖和单音符禁用。
 - 发布：deploy --offline --build-cache --console=plain，BUILD SUCCESSFUL in 1m 2s，完整 check 通过。
 - JAR：2.4.128，SHA-256 CEE5C4DEB19761713946E8D514999DFD62A810FFBE33E2743946C4428C030D4E。实例旧 JAR 已备份、被占用；后台替换助手 PID 15976，replace-2.4.128-20261206-005306.json，状态 pending，最长 2 小时。 源码、资源、测试、docs、tools 的构建前后目录一致；未做游戏内交互、Sodium 大谱或多人实测。
+
+## 2.4.129 · 实际播放区域的入场与轨道变换
+
+- 基线 a213d03 / 2.4.128。实例的正式播放谱面 BPM 220、流速 2×、rise 提前 4 拍持续 1 拍；首次 stageEntranceRegression 在 38.18 格的动画中间帧按预期失败，旧正式窗口只有 25 格。未改动用户存档。
+- 首轮修正后，stageEntranceRegression、holdPlaybackRegression、editorNotePoseRegression 离线通过（23 秒）。
+- 扩展至 Minecraft 展示实体后，普通 JavaExec 初始化注册表因 Yarn 跨包方法访问抛 IllegalAccessError（12 秒），需从 Fabric 的开发类加载器启动实体探针。
+- Fabric Knot 开发类加载器（无窗口、无用户世界）初始化真实 BlockDisplayEntity 探针通过，35 秒：出生位置、播放区坐标、回拖、速度、旋转/缩放 DataTracker 更新及插值时长；不是客户端画面验收。
+- deploy --offline --build-cache --console=plain，BUILD SUCCESSFUL in 1m 36s；完整 check 通过。
+- JAR：2.4.129，SHA-256 8FEE2EC34E0D6F261B0E496B7D4CBB911504ED82E89BCE9204C004A62C813627。实例旧 JAR 已备份、被占用；替换助手 PID 28300，replace-2.4.129-20261206-013741.json，状态 pending，最长 2 小时。 构建前后受管理目录无变化；未做 PCL 客户端实景或多人验收。

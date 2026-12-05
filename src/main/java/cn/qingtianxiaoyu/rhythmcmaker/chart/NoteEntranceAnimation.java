@@ -55,9 +55,13 @@ public final class NoteEntranceAnimation {
         return previous == 1 && Arrays.equals(keys.getLast().value, identity);
     }
 
+    static double startBeat(ChartManifest.TrackEntrance entrance, ChartManifest.Note note) {
+        return note.beat - entrance.lead + Math.clamp(note.animationDelayBeats, 0, Math.max(0, entrance.lead - entrance.duration));
+    }
+
     public static Pose sample(ChartManifest.TrackEntrance entrance, Definition definition, ChartManifest.Note note, double beat) {
         if (entrance == null || definition == null || note.animationDisabled || entrance.duration <= 0) return IDENTITY;
-        double start = note.beat - entrance.lead + Math.clamp(note.animationDelayBeats, 0, Math.max(0, entrance.lead - entrance.duration));
+        double start = startBeat(entrance, note);
         if (beat >= start + entrance.duration) return IDENTITY;
         double p = Math.clamp((beat - start) / entrance.duration, 0, 1);
         return new Pose(sample(definition.positionOffset, ZERO, p), sample(definition.rotationOffset, ZERO, p),
