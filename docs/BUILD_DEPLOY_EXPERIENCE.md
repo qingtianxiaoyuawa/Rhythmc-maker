@@ -44,3 +44,9 @@
 - 基线 `3acd131` / 2.4.120。登录申请与官方 Charter 一致：`openid profile offline_access creator:read creator:publish`。只扩大请求的权限，不新增刷新令牌持久化、作品列表或发布操作；登录页如实说明。回归中的旧只读 scope 断言更新为精确权限集，保留公开客户端与其余测试。
 - JDK 25 执行 `gradlew.bat deploy --offline --build-cache --console=plain`，`BUILD SUCCESSFUL`（1 分 10 秒）；完整 `check` 及账户测试通过。2.4.121 产物 28,667,085 字节，SHA-256 `760C5C22B958127AB09838E95AC1ADCACAE7A066830C3EABBF1BA0B2121A3B66`。
 - 2.4.120 已备份，本机 Rhythmc 3.0 实例已部署 2.4.121，哈希和包内版本均已校验；站点公开元数据公布全部五项 scope，但按实际新 scope 预检仍返回 `invalid_client`。未进行真实账户授权。
+
+## 2.4.122 · 标题屏账户卡排版
+
+- 基线 `3c7b523` / 2.4.121（用户本轮截图所示标题屏），只调整标题菜单里的账户卡；沿用现有点击、键盘焦点、头像、账户名和登录状态/ID。侧卡按菜单对齐，设固定高度；窄窗退为入口，完整名称/状态可悬停查看。文本用 GUI 原生整数坐标、原字号、不叠加阴影；不改变 OAuth 或关于页。
+- JDK 25.0.1 执行 `gradlew.bat deploy --offline --build-cache --console=plain`：`BUILD SUCCESSFUL`（2 分 31 秒），完整 `check` 与账户布局回归通过；受管理目录集合未变化。2.4.122 产物 28,667,347 字节，SHA-256 `059250C7E84FBC6043D8A32F6A44ECC7C1889AD2D19C3FB8A07A59AD1BAEC410`。
+- 2.4.121 已校验并备份，本机 Rhythmc 3.0 已替换为 2.4.122，部署文件哈希与包内版本一致。未切换正在使用的游戏会话；实机画面对比尚未验证。

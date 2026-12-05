@@ -13,6 +13,7 @@ import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.screen.TitleScreen;
 import net.minecraft.client.gui.screen.narration.NarrationMessageBuilder;
+import net.minecraft.client.gui.tooltip.Tooltip;
 import net.minecraft.client.gui.widget.ClickableWidget;
 import net.minecraft.client.input.KeyInput;
 import net.minecraft.client.texture.GlTexture;
@@ -32,6 +33,7 @@ import java.io.IOException;
 final class RhythmcAccountUi {
     private static final Identifier AVATAR = Identifier.of("rhythmc_maker", "net/account_avatar");
     private static final int AVATAR_PIXELS = 96;
+    private static final int CARD_HEIGHT = 82;
     private static final Text TITLE = Text.literal("RhythMC 账户");
     private static Attempt attempt;
     private static RhythmcAccountOAuth.Login login;
@@ -46,11 +48,13 @@ final class RhythmcAccountUi {
             if (!(screen instanceof TitleScreen)) return;
             var buttons = Screens.getButtons(screen);
             buttons.removeIf(AccountCard.class::isInstance);
-            int right = width / 2 + 124, top = height / 4 + 48;
+            int menuTop = height / 4 + 48;
+            int right = width / 2 + 124, top = menuTop;
             for (var widget : buttons) {
-                if (widget.visible && widget.getX() < width / 2 + 112 && widget.getRight() > width / 2 - 108
-                        && widget.getY() >= height / 4 && widget.getY() <= top + 132) {
+                if (widget.visible && widget.getX() < width / 2 + 124 && widget.getRight() > width / 2 - 108
+                        && widget.getY() >= height / 4 && widget.getY() <= menuTop + 132) {
                     right = Math.max(right, widget.getRight());
+                    if (widget.getWidth() >= 100) top = Math.min(top, widget.getY());
                 }
             }
             CardBounds bounds = bounds(width, height, right, top);
@@ -65,11 +69,10 @@ final class RhythmcAccountUi {
     }
 
     static CardBounds bounds(int width, int height, int menuRight, int menuTop) {
-        int x = menuRight + 14;
-        int space = width - x - 8;
-        if (space >= 45 && height - menuTop >= 70) {
-            int w = Math.min(104, space), h = Math.min(w + 27, height - menuTop - 8);
-            return new CardBounds(x + Math.max(0, (space - w) / 2), menuTop, w, h);
+        int x = menuRight + 12;
+        int space = width - x - 10;
+        if (space >= 80 && height - menuTop >= CARD_HEIGHT + 10) {
+            return new CardBounds(x, menuTop, Math.min(106, space), CARD_HEIGHT);
         }
         // Narrow or high-GUI-scale windows still get a focusable title-screen entry above the menu.
         int w = Math.min(100, Math.max(1, width - 12));
@@ -211,6 +214,7 @@ final class RhythmcAccountUi {
     private static final class AccountCard extends ClickableWidget {
         private final MinecraftClient client;
         private final Screen parent;
+        private String tooltip = "";
 
         AccountCard(MinecraftClient client, Screen parent, CardBounds bounds) {
             super(bounds.x(), bounds.y(), bounds.width(), bounds.height(), TITLE);
@@ -230,38 +234,47 @@ final class RhythmcAccountUi {
 
         @Override protected void renderWidget(DrawContext context, int mouseX, int mouseY, float delta) {
             int x = getX(), y = getY(), w = getWidth(), h = getHeight();
-            int border = isHovered() || isFocused() ? 0xFFE2EDFF : 0xFF6B8AB0;
-            context.fill(x, y, x + w, y + h, border);
-            context.fill(x + 1, y + 1, x + w - 1, y + h - 1, 0xDF142433);
-            if (h <= 24) {
-                line(context, "RhythMC 账户", x + 4, y + 6, w - 8, 0xFFFFFFFF);
+            String name = name(client);
+            String action = login == null ? "登录 RhythMC" : detail();
+            String nextTooltip = name + "\n" + action;
+            if (!nextTooltip.equals(tooltip)) {
+                tooltip = nextTooltip;
+                setTooltip(Tooltip.of(Text.literal(tooltip)));
+            }
+
+            boolean highlighted = isHovered() || isFocused();
+            int edge = highlighted ? 0xFF75BAF2 : 0xFF455C75;
+            int surface = highlighted ? 0xFF17273B : 0xFF111C2A;
+            context.fill(x + 2, y, x + w - 2, y + h, edge);
+            context.fill(x, y + 2, x + w, y + h - 2, edge);
+            context.fill(x + 2, y + 1, x + w - 2, y + h - 1, surface);
+            context.fill(x + 1, y + 2, x + w - 1, y + h - 2, surface);
+            if (h < CARD_HEIGHT) {
+                line(context, "RhythMC 账户", x + 6, y + (h - client.textRenderer.fontHeight) / 2, w - 12, 0xFFF1F6FF);
                 return;
             }
-            int size = Math.min(w - 12, h - 30), ax = x + (w - size) / 2, ay = y + 6;
-            String name = name(client);
+
+            int size = 20, ax = x + 8, ay = y + 9;
             if (avatar == null) {
-                context.fill(ax, ay, ax + size, ay + size, 0xFF284F7A);
-                var matrices = context.getMatrices();
-                matrices.pushMatrix();
-                matrices.translate(ax + size / 2.0f, ay + size / 2.0f);
-                float scale = Math.max(1.0f, Math.min(3.0f, size / 18.0f));
-                matrices.scale(scale, scale);
+                context.fill(ax, ay, ax + size, ay + size, 0xFF294A69);
                 String initial = AboutScreen.avatarInitial(name);
-                context.drawTextWithShadow(client.textRenderer, initial, -client.textRenderer.getWidth(initial) / 2, -4, 0xFFFFFFFF);
-                matrices.popMatrix();
+                context.drawText(client.textRenderer, initial, ax + (size - client.textRenderer.getWidth(initial)) / 2,
+                        ay + (size - client.textRenderer.fontHeight) / 2, 0xFFF1F6FF, false);
             } else {
                 context.drawTexture(RenderPipelines.GUI_TEXTURED, AVATAR, ax, ay, 0, 0, size, size,
                         AVATAR_PIXELS, AVATAR_PIXELS, AVATAR_PIXELS, AVATAR_PIXELS);
             }
-            line(context, name, x + 6, ay + size + 4, w - 12, 0xFFFFFFFF);
-            line(context, login == null ? "登录 RhythMC" : detail(), x + 6, ay + size + 15, w - 12, 0xFFC2D1E5);
+            line(context, "RhythMC", ax + size + 6, ay + (size - client.textRenderer.fontHeight) / 2, w - 42, 0xFFBBD3ED);
+            context.fill(x + 8, y + 37, x + w - 8, y + 38, 0xFF34475B);
+            line(context, name, x + 8, y + 45, w - 16, 0xFFF5F8FF);
+            line(context, action, x + 8, y + 61, w - 16, login == null ? 0xFFA9D6FF : 0xFFB7C6D9);
         }
 
         private void line(DrawContext context, String value, int x, int y, int width, int color) {
-            if (width <= 0) return;
             var text = client.textRenderer;
-            String shown = text.getWidth(value) <= width ? value : text.trimToWidth(value, Math.max(0, width - text.getWidth("…"))) + "…";
-            context.drawTextWithShadow(text, shown, x, y, color);
+            if (width < text.getWidth("…")) return;
+            String shown = text.getWidth(value) <= width ? value : text.trimToWidth(value, width - text.getWidth("…")) + "…";
+            context.drawText(text, shown, x, y, color, false);
         }
     }
 }
