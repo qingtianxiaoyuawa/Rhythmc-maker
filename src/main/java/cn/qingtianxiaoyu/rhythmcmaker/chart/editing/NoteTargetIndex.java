@@ -6,7 +6,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 public final class NoteTargetIndex {
-    private record BlockKey(int x, int y, int z) {}
+    private record BlockKey(int track, int x, int y, int z) {}
 
     private final Map<String, ChartManifest.Note> notesById;
     private final Map<BlockKey, ChartManifest.Note> blockNotes;
@@ -33,7 +33,16 @@ public final class NoteTargetIndex {
     }
 
     public ChartManifest.Note find(String noteId, int x, int y, int z) {
-        return noteId != null ? notesById.get(noteId) : blockNotes.get(new BlockKey(x, y, z));
+        if (noteId != null) return notesById.get(noteId);
+        var primary = blockNotes.get(new BlockKey(0, x, y, z));
+        if (primary != null) return primary;
+        return blockNotes.entrySet().stream().filter(entry -> entry.getKey().x == x && entry.getKey().y == y && entry.getKey().z == z)
+                .map(Map.Entry::getValue).findFirst().orElse(null);
+    }
+
+    public ChartManifest.Note find(int track, String noteId, int x, int y, int z) {
+        var note = noteId != null ? notesById.get(noteId) : blockNotes.get(new BlockKey(track, x, y, z));
+        return note != null && note.trackId == track ? note : null;
     }
 
     public ChartManifest.Note findById(String noteId) {
@@ -56,6 +65,6 @@ public final class NoteTargetIndex {
     }
 
     private static BlockKey blockKey(ChartManifest.Note note) {
-        return new BlockKey((int) Math.floor(note.x), (int) Math.floor(note.y), (int) Math.floor(note.z));
+        return new BlockKey(note.trackId, (int) Math.floor(note.x), (int) Math.floor(note.y), (int) Math.floor(note.z));
     }
 }

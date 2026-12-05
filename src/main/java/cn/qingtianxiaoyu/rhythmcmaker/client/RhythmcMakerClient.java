@@ -170,9 +170,12 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             }
         }));
         ClientPlayNetworking.registerGlobalReceiver(EditorHudNotice.ID, (packet, context) -> context.client().execute(() -> receiveEditorHud(packet)));
-        ClientSendMessageEvents.ALLOW_COMMAND.register(command -> !CHART_ENTRY_TRANSFER.isLoading());
+        ClientPlayNetworking.registerGlobalReceiver(cn.qingtianxiaoyu.rhythmcmaker.common.chart.TrackEditorPackets.State.ID,
+                (packet, context) -> context.client().execute(() -> TrackEditorClient.receive(context.client(), packet)));
+        ClientSendMessageEvents.ALLOW_COMMAND.register(command -> !CHART_ENTRY_TRANSFER.isLoading() && !TrackEditorClient.busy());
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             CHART_ENTRY_TRANSFER.disconnect();
+            TrackEditorClient.clear();
             canUndoTrackSnap = false;
             sceneSettingSelection = null;
             sceneSettingsOpenRequested = false;
@@ -181,6 +184,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         WorldRenderEvents.AFTER_ENTITIES.register(RhythmcMakerClient::renderScrollPlaybackBox);
         WorldRenderEvents.AFTER_ENTITIES.register(SceneEditorGuides::render);
         var category = KeyBinding.Category.create(net.minecraft.util.Identifier.of("rhythmc_maker", "main"));
+        TrackWheelScreen.register(category);
         settingsKey = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.rhythmc_maker.settings", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_H, category));
         selectPlaybackStartKey = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.rhythmc_maker.select_playback_start", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_LEFT_ALT, category));
         HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, Identifier.of(RhythmcMaker.MOD_ID, "editor_sidebar"),
@@ -197,7 +201,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                         ? ActionResult.SUCCESS : ActionResult.PASS;
             }
             Item item = stack.getItem();
-            if (ClientSceneAccess.operationBusy() && isRhythmcMenuItem(item)) return ActionResult.SUCCESS;
+            if ((ClientSceneAccess.operationBusy() || TrackEditorClient.busy()) && isRhythmcMenuItem(item)) return ActionResult.SUCCESS;
             MinecraftClient client = MinecraftClient.getInstance();
             if (item == RhythmcMaker.START_CHART_ITEM) client.setScreen(new StartChartWorkspaceScreen());
             else if (RhythmcMaker.isAboutMenuItem(item)) client.setScreen(new AboutScreen());
@@ -207,6 +211,9 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             else if (item == RhythmcMaker.MORE_OPTIONS_RETURN_ITEM) sendCommand(client, "rhythmc_more_return");
             else if (item == RhythmcMaker.EXPORT_ITEM) client.setScreen(new ExportChartScreen());
             else if (item == RhythmcMaker.SCENE_EDITOR_ITEM) client.setScreen(new SceneEditScreen());
+            else if (item == RhythmcMaker.TRACK_EDITOR_ITEM) {
+                if (canEditTracks(client)) client.setScreen(new TrackEditorScreen());
+            }
             else if (item == RhythmcMaker.EFFECT_TRACK_ITEM) client.setScreen(new EffectTrackScreen());
             else if (item == RhythmcMaker.SAVE_SCENE_ITEM) return ActionResult.SUCCESS;
             else if (item == RhythmcMaker.PLAYBACK_PAUSE_ITEM) {
@@ -297,6 +304,8 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             }
             if (CHART_ENTRY_TRANSFER.isLoading()) return;
             CHART_ENTRY_TRANSFER.clearOutsideEditor(client);
+            TrackEditorClient.tick(client);
+            TrackWheelScreen.tickBinding(client);
             ScenePreviewCapture.tick(client);
             if (!inEditorDimension) {
                 if (effectEditorPreviewPrepared) stopEffectEditorPreview();
@@ -317,7 +326,8 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             }
             if (ClientSceneAccess.operationBusy() && client.currentScreen != null && isRhythmcScreen(client.currentScreen)) client.setScreen(null);
             updateEditorSidebarSnapshot(client);
-            while (settingsKey.wasPressed()) if (!ClientSceneAccess.operationBusy()) client.setScreen(new SettingsScreen());
+            while (settingsKey.wasPressed()) if (!ClientSceneAccess.operationBusy() && !TrackEditorClient.busy()
+                    && !(client.currentScreen instanceof TrackWheelScreen)) client.setScreen(new SettingsScreen());
             boolean inPlaybackArea = client.player != null && isEditorDimension(client) && Math.abs(client.player.getX() - 200.5) < 2.0 && Math.abs(client.player.getY() - 66.0) < 2.0 && Math.abs(client.player.getZ() - 0.0) < 2.0;
             boolean inChartDimension = client.player != null && isEditorDimension(client);
             if (inChartDimension) preloadActiveChartAudio();
@@ -382,7 +392,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     }
 
     private static void beginPlayback(MinecraftClient client) {
-        if (client.player == null) return;
+        if (client.player == null || CHART_ENTRY_TRANSFER.isLoading() || TrackEditorClient.busy()) return;
         playbackToggleCooldownTicks = 6;
         boolean stopping = playbackSessionActive || playbackAudioRequested || audioEngine.isPlaying();
         if (stopping) {
@@ -697,6 +707,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             case START_BEAT -> overlay.showToast("起始 Beat 已修改", notice.detail());
             case SCROLL_PLAYBACK -> overlay.showToast("滚动播放", notice.detail());
             case FORMAL_PLAYBACK -> overlay.showToast("正式播放", notice.detail());
+            case TRACK_PLAYBACK -> overlay.showToast("轨道播放", notice.detail());
             case SNAP, UNDO -> {
                 boolean snap = notice.kind() == EditorHudNotice.Kind.SNAP;
                 String key = snap ? "track-snap" : "track-snap-undo";
@@ -713,7 +724,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
 
     static boolean canUndoTrackSnap() { return canUndoTrackSnap; }
 
-    private static String playbackTitle() { return "scroll".equals(playbackMode) ? "滚动播放" : "正式播放"; }
+    private static String playbackTitle() { return "scroll".equals(playbackMode) ? "滚动播放" : "track".equals(playbackMode) ? "轨道播放" : "正式播放"; }
 
     private static String playbackSpeedLabel() {
         return java.math.BigDecimal.valueOf(playbackPitchRate()).stripTrailingZeros().toPlainString() + "×";
@@ -721,7 +732,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
 
     private static void syncPlaybackPreference() {
         var config = ClientChartAccess.config();
-        playbackMode = "scroll".equals(config.playbackMode) ? "scroll" : "formal";
+        playbackMode = config.playbackMode;
     }
 
     private static boolean isShiftPressed(MinecraftClient client) {
@@ -914,6 +925,13 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         int totalCentiseconds = Math.max(0, (int) Math.floor(seconds * 100.0));
         int minutes = totalCentiseconds / 6000;
         return String.format(Locale.ROOT, "%02d:%05.2f", minutes, (totalCentiseconds % 6000) / 100.0);
+    }
+
+    static boolean canEditTracks(MinecraftClient client) {
+        return client.player != null && client.world != null
+                && cn.qingtianxiaoyu.rhythmcmaker.ChartDimensionManager.isChartWorld(client.world.getRegistryKey())
+                && !CHART_ENTRY_TRANSFER.isLoading() && !ClientSceneAccess.operationBusy() && !inSceneEditor(client)
+                && !playbackSessionActive && !effectEditorPreviewPrepared;
     }
 
     static boolean isEditorDimension(MinecraftClient client) {
@@ -1169,6 +1187,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         }
     }
     public static boolean tryOpenNoteEditor(MinecraftClient client) {
+        if (TrackEditorClient.busy()) return false;
         if (client.player == null || client.currentScreen != null || !isEditorDimension(client)
                 || !RhythmcMaker.isNoteEditTool(client.player.getMainHandStack())) return false;
         ChartManifest chart = ClientChartAccess.resolveActiveChart();
@@ -1190,7 +1209,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         return true;
     }
     private static boolean isRhythmcScreen(net.minecraft.client.gui.screen.Screen screen) {
-        return screen instanceof EffectTrackScreen || screen instanceof NoteEditScreen
+        return screen instanceof EffectTrackScreen || screen instanceof TrackEditorScreen || screen instanceof TrackWheelScreen || screen instanceof NoteEditScreen
                 || screen instanceof SceneSettingsScreen || screen instanceof AboutScreen
                 || screen instanceof ChartMenuScreen || screen instanceof PlaybackMenuScreen
                 || screen instanceof StartChartWorkspaceScreen
@@ -1207,7 +1226,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                 || item == RhythmcMaker.MORE_SETTINGS_ITEM
                 || item == RhythmcMaker.MORE_OPTIONS_RETURN_ITEM || item == RhythmcMaker.EXPORT_ITEM
                 || item == RhythmcMaker.SCENE_EDITOR_ITEM
-                || item == RhythmcMaker.EFFECT_TRACK_ITEM || item == RhythmcMaker.SAVE_SCENE_ITEM
+                || item == RhythmcMaker.EFFECT_TRACK_ITEM || item == RhythmcMaker.TRACK_EDITOR_ITEM || item == RhythmcMaker.SAVE_SCENE_ITEM
                 || item == RhythmcMaker.SCENE_SETTINGS_ITEM || item == RhythmcMaker.PLAY_ITEM;
     }
     private static void sendClientFeedback(net.minecraft.client.network.ClientPlayerEntity player, Text message) {

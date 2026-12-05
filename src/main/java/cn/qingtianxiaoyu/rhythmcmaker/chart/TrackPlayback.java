@@ -77,7 +77,9 @@ public final class TrackPlayback {
         private final java.util.function.DoubleUnaryOperator distance;
 
         Prepared(ChartManifest.Track track, List<ChartManifest.SpeedEvent> legacySpeedEvents, ChartTiming.Prepared timing) {
-            speed = events(track == null ? null : track.speedEvents, legacySpeedEvents);
+            var preparedSpeed = events(track == null ? null : track.speedEvents, legacySpeedEvents);
+            speed = preparedSpeed.isEmpty() && track != null
+                    ? List.of(new ChartManifest.NumEvent(0, 1_000_000, 1, 1, 0)) : preparedSpeed;
             xTransform = new MotionCurve(track == null ? null : track.xTransformEvents);
             yTransform = new MotionCurve(track == null ? null : track.yTransformEvents);
             zTransform = new MotionCurve(track == null ? null : track.zTransformEvents);

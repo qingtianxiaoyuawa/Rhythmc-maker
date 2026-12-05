@@ -24,6 +24,15 @@ public enum TrackEventChannel {
         this.defaultValue = defaultValue;
     }
 
+    public String label() {
+        return switch (this) {
+            case SPEED -> "速度";
+            case X_TRANSFORM -> "位移 X"; case Y_TRANSFORM -> "位移 Y"; case Z_TRANSFORM -> "位移 Z";
+            case X_ROTATE -> "旋转 X"; case Y_ROTATE -> "旋转 Y"; case Z_ROTATE -> "旋转 Z";
+            case X_SCALE -> "缩放 X"; case Y_SCALE -> "缩放 Y"; case Z_SCALE -> "缩放 Z";
+        };
+    }
+
     public String jsonKey() {
         return jsonKey;
     }

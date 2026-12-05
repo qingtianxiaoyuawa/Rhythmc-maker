@@ -251,7 +251,7 @@ public final class Rhythmc3Exporter {
         JsonObject result = new JsonObject(); result.addProperty("id", track.id);
         for (TrackEventChannel channel : TrackEventChannel.values()) {
             JsonArray fallback = new JsonArray();
-            if (channel == TrackEventChannel.SPEED) fallback = speedEventList(chart, endBeat);
+            if (channel == TrackEventChannel.SPEED) fallback = track.id == 0 ? speedEventList(chart, endBeat) : eventList(0, endBeat, 1);
             result.add(channel.jsonKey(), numEventList(channel.events(track), fallback));
         }
         JsonArray notes = new JsonArray(); if (chart.notes != null) for (ChartManifest.Note note : chart.notes) if (note != null && !note.visualOnly && note.trackId == track.id) {

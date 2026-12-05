@@ -56,3 +56,12 @@
 - 基线 `1b35a65` / 2.4.122；保留标题屏卡片、离线玩家身份与关于页入口，统一标为暂未接入。停用登录按钮及启动入口，保留 OAuth 源码和权限定义，README 同步标注本版不可用。
 - JDK 25.0.1 执行 `gradlew.bat deploy --offline --build-cache --console=plain`：`BUILD SUCCESSFUL`（1 分 1 秒），完整 `check` 与账户回归通过；受管理目录集合未变。首次 JAR 探针因 `javap` 输出编码未匹配中文，改用 `-J-Dstdout.encoding=UTF-8` 后确认发布包里的启动方法直接返回，界面保留禁用提示，无需重编。
 - 本机 Rhythmc 3.0 已备份 2.4.122 并部署 2.4.123，文件大小 28,666,636 字节，SHA-256 `01210AB08974A43DAE3C9A58802790C224DAF251D13D01364B90A6230B607EEE`，版本与哈希均已核对。未启动游戏实机验收。
+
+## 2.4.124 · 多轨道编辑与试听验证过程
+
+- 基线 `e39cd3c` / 2.4.123。使用隔离发布工作树；无已验收窗口重排，播放菜单保留两个原有选择并新增第三项。
+- JDK 25，离线 `compileJava`：首轮失败为重赋值局部变量进入 lambda、imgui-java 的 `calcTextSize(String)` 不是静态方法；修正后 `BUILD SUCCESSFUL`（16 秒）。
+- 定向 `trackEditingRegression` 首次失败：纯 JVM 测试引用原版 `ChunkPos` 触发未引导的 registry。首次 `deploy` 试用原版 `Bootstrap` 后在 Loom 裸测试 classpath 触发 `RegistryEntry.Reference#setRegistryKey` 包访问错误；版本恢复为 2.4.123，未部署。改为纯数值 `ChunkCell` 索引，世界线程再转换为 `ChunkPos`，不改变正式的区块装载路径。不使用原版 bootstrap 或删减既有测试来绕过失败。
+- 改正后离线 `trackEditingRegression`：`BUILD SUCCESSFUL`（16 秒），同位坐标隔离、远区块范围、恢复范围、事件校验、默认速度、入场时序与 Hold 分组回归通过。
+- 最终离线 `gradlew.bat deploy --offline --build-cache --console=plain`：`BUILD SUCCESSFUL`（59 秒），完整 `check` 通过，106 项受管理目录无变化。2.4.124 产物 28717076 字节，SHA-256 `85616DD5E9A7E1D2C203E039D10CFA4C9E468A7FC89D6A9C664B244E2B3714AE`。
+- 本机 Rhythmc 3.0 已备份 2.4.123 并替换为 2.4.124，部署 JAR 哈希及包内版本与构建一致。多人服、圆盘画面和大谱面远区块切换耗时未做实机验收；正式运行服应同时更新客户端与服务端。旧 RMCC 导出不含 Maker 入场预设。

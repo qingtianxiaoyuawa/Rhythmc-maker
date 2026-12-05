@@ -99,8 +99,20 @@ public final class ChartManifest {
         }
     }
 
+    public int editorActiveTrack;
+    public int editorNextTrackId = 1;
+
+    public static final class TrackEntrance {
+        public String preset = "grow";
+        public double lead = 4;
+        public double duration = 1;
+        public boolean hideBeforeStart = true;
+    }
+
     public static final class Track {
         public int id;
+        public String name = "";
+        public TrackEntrance entrance;
         public java.util.List<NumEvent> speedEvents = new java.util.ArrayList<>();
         public java.util.List<NumEvent> xTransformEvents = new java.util.ArrayList<>();
         public java.util.List<NumEvent> yTransformEvents = new java.util.ArrayList<>();

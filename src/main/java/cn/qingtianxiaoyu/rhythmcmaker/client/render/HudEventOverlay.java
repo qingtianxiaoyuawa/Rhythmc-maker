@@ -77,6 +77,8 @@ public final class HudEventOverlay {
         events.completeProgress(EDITOR_OPERATION);
     }
 
+    public void cancelTrackedProgress(String key) { events.cancelProgress(key); }
+
     public void updateTrackedProgress(String key, String title, String detail, int percent) {
         events.progress(key, title, detail, percent);
     }

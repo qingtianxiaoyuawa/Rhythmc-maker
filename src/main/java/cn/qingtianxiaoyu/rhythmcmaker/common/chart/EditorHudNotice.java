@@ -16,7 +16,7 @@ public record EditorHudNotice(Kind kind, int percent, String detail, boolean und
                 buf.writeBoolean(packet.undoAvailable);
             }, buf -> new EditorHudNotice(buf.readEnumConstant(Kind.class), buf.readVarInt(), buf.readString(256), buf.readBoolean()));
 
-    public enum Kind { SNAP, UNDO, UNDO_STATE, SCROLL_PLAYBACK, FORMAL_PLAYBACK, START_BEAT }
+    public enum Kind { SNAP, UNDO, UNDO_STATE, SCROLL_PLAYBACK, FORMAL_PLAYBACK, START_BEAT, TRACK_PLAYBACK }
 
     @Override public Id<EditorHudNotice> getId() { return ID; }
 }

@@ -17,6 +17,12 @@ Open the account card on the right of Minecraft's title screen or **关于 → �
 
 The RhythMC site administrator must register a **public native OAuth client** for Maker (default ID `rhythmc-maker`, or pass `-Drhythmc.maker.oauthClientId=<registered-public-id>` as a Java argument). Register `http://127.0.0.1:47811/callback` through `http://127.0.0.1:47815/callback` as exact redirect URIs, with authorization code, PKCE S256, and scopes `openid profile offline_access creator:read creator:publish`. No client secret is used. The default ID currently requires site-side registration.
 
+## 轨道编辑与试听
+
+- 在谱面维度打开 **更多选项 → 快捷栏第 3 格（矿车）→ 轨道编辑器**。左侧管理轨道，右侧编辑属性，下方按通道编辑事件。拖动条目移动、拖动两端调整长度，Ctrl 点击或框选多条；点击 **应用修改** 提交。默认轨道不可删除；先切到另一轨道，再右键删除未被特效引用的轨道。
+- 在普通编辑模式长按 **B**：划向轨道、松手确认；中心区或 Esc 取消，滚轮翻页。活动轨道由服务端统一管理；替换包括视距之外的真实音符方块。替换期间不能编辑或执行命令，较大的谱面会有进度条。
+- **Shift + 右键播放 → 轨道播放**：在正式播放区以当前起始拍和倍速试听选中轨道，仅播放该轨道的音符、Hold 和歌曲，不播放全局特效。入场预设是 Maker 本地谱面与备份的功能，旧 RMCC 导出不包含入场预设。
+
 ## Chart backups
 
 In an integrated single-player editor world, select a chart in the chart library and click **备份**. ZIP archives are stored in `<instance>/rhythmc maker/bak` and can be managed from **备份管理** in any world in that instance. Import creates a new chart rather than overwriting an existing one. Use the original game instance directory, not `mods/` or `saves/<world>/`.

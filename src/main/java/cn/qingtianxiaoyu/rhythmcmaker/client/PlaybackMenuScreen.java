@@ -13,7 +13,7 @@ import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.text.Text;
 
 final class PlaybackMenuScreen extends Screen {
-    private static final String[] MODES = {"滚动播放", "正式播放"};
+    private static final String[] MODES = {"滚动播放", "正式播放", "轨道播放"};
     private final ImInt mode = new ImInt();
     private final ImDouble speed = new ImDouble();
 
@@ -61,12 +61,12 @@ final class PlaybackMenuScreen extends Screen {
 
     private void syncFields() {
         var config = ClientChartAccess.config();
-        mode.set("scroll".equals(config.playbackMode) ? 0 : 1);
+        mode.set("scroll".equals(config.playbackMode) ? 0 : "track".equals(config.playbackMode) ? 2 : 1);
         speed.set(PlaybackSpeedPresets.normalize(config.playbackPitchPercent));
     }
 
     private void saveMode() {
-        String value = mode.get() == 0 ? "scroll" : "formal";
+        String value = mode.get() == 0 ? "scroll" : mode.get() == 2 ? "track" : "formal";
         var config = ClientChartAccess.config();
         if (value.equals(config.playbackMode)) return;
         config.playbackMode = value;

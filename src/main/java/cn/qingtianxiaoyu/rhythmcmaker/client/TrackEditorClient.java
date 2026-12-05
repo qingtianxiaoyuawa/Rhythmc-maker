@@ -1,0 +1,81 @@
+package cn.qingtianxiaoyu.rhythmcmaker.client;
+
+import cn.qingtianxiaoyu.rhythmcmaker.ChartDimensionManager;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest;
+import cn.qingtianxiaoyu.rhythmcmaker.client.render.HudEventOverlay;
+import cn.qingtianxiaoyu.rhythmcmaker.common.chart.TrackEditorPackets;
+import com.google.gson.Gson;
+import java.util.Arrays;
+import java.util.List;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.minecraft.client.MinecraftClient;
+
+final class TrackEditorClient {
+    private static final Gson JSON = new Gson();
+    private static final String PROGRESS = "track-switch";
+    static TrackEditorPackets.State state;
+    static List<ChartManifest.Track> tracks = List.of();
+    private static long nextFetch;
+    private static long pendingUntil;
+
+    private TrackEditorClient() {}
+
+    static boolean busy() {
+        return System.nanoTime() < pendingUntil || state != null && state.busy();
+    }
+
+    static boolean matches(MinecraftClient client, String chart) {
+        return client.world != null && client.world.getRegistryKey().getValue().getPath()
+                .equals(ChartDimensionManager.stableDimensionId(chart));
+    }
+
+    static void tick(MinecraftClient client) {
+        if (state != null && !matches(client, state.chart())) clear();
+        if (!RhythmcMakerClient.canEditTracks(client)) return;
+        if (state == null && System.nanoTime() >= nextFetch) fetch();
+    }
+
+    static void receive(MinecraftClient client, TrackEditorPackets.State packet) {
+        if (!matches(client, packet.chart())) return;
+        boolean switching = state != null && state.busy() && state.progress() >= 0;
+        if (!packet.document().isEmpty()) {
+            var decoded = JSON.fromJson(packet.document(), ChartManifest.Track[].class);
+            tracks = decoded == null ? List.of() : Arrays.stream(decoded).filter(java.util.Objects::nonNull).toList();
+        }
+        state = packet;
+        pendingUntil = 0;
+        nextFetch = 0;
+        var hud = HudEventOverlay.getInstance();
+        if (packet.busy() && packet.progress() >= 0) {
+            hud.updateTrackedProgress(PROGRESS, "切换轨道", packet.message(), packet.progress());
+        } else if (switching && !packet.message().isBlank()) {
+            hud.finishTrackedProgress(PROGRESS, packet.progress() == 100 ? "轨道切换完成" : "轨道切换失败",
+                    packet.message(), packet.progress() == 100);
+        } else if (!packet.message().isBlank()) {
+            hud.showToast(packet.progress() < 0 ? "轨道操作未完成" : "轨道编辑器", packet.message());
+        }
+    }
+
+    static void clear() {
+        state = null;
+        tracks = List.of();
+        nextFetch = 0;
+        pendingUntil = 0;
+        HudEventOverlay.getInstance().cancelTrackedProgress(PROGRESS);
+    }
+
+    static void fetch() {
+        if (!ClientPlayNetworking.canSend(TrackEditorPackets.Request.ID)) return;
+        nextFetch = System.nanoTime() + 5_000_000_000L;
+        ClientPlayNetworking.send(new TrackEditorPackets.Request(TrackEditorPackets.Action.FETCH, "", 0, 0, ""));
+    }
+
+    static boolean send(TrackEditorPackets.Action action, int track, ChartManifest.Track draft) {
+        if (busy() || state == null || !ClientPlayNetworking.canSend(TrackEditorPackets.Request.ID)) return false;
+        String document = draft == null ? "" : JSON.toJson(draft);
+        if (document.length() > TrackEditorPackets.MAX_DOCUMENT) throw new IllegalArgumentException("轨道事件数据过大");
+        pendingUntil = System.nanoTime() + 10_000_000_000L;
+        ClientPlayNetworking.send(new TrackEditorPackets.Request(action, state.chart(), state.revision(), track, document));
+        return true;
+    }
+}

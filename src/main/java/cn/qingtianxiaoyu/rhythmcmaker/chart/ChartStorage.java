@@ -1080,6 +1080,8 @@ public static Path temporaryDirectory(MinecraftServer server) throws IOException
         metadata.effectEditorLayout = source.effectEditorLayout;
         metadata.initialArena = source.initialArena;
         metadata.arenaBindings = source.arenaBindings == null ? new java.util.LinkedHashMap<>() : new java.util.LinkedHashMap<>(source.arenaBindings);
+        metadata.editorActiveTrack = source.editorActiveTrack;
+        metadata.editorNextTrackId = source.editorNextTrackId;
         metadata.tracks = new ArrayList<>();
         metadata.notes = new ArrayList<>();
         metadata.effects = new ArrayList<>();

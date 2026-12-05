@@ -294,7 +294,15 @@ tasks.register("rhythmcAccountRegression", JavaExec) {
     mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.RhythmcAccountRegression"
 }
 
+tasks.register("trackEditingRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.TrackEditingRegression"
+}
+
 tasks.named("check") {
+    dependsOn tasks.named("trackEditingRegression")
     dependsOn tasks.named("rhythmcAccountRegression")
     dependsOn tasks.named("judgeFrameColorRegression")
     dependsOn tasks.named("chartBackupRegression")

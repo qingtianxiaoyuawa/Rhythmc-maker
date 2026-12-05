@@ -84,7 +84,7 @@ public final class RhythmcMakerConfig {
         playbackPitchPercent = Double.isFinite(playbackPitchPercent)
                 ? Math.max(1.0, Math.min(1000.0, playbackPitchPercent))
                 : 100.0;
-        if (!"scroll".equals(playbackMode)) playbackMode = "formal";
+        if (!"scroll".equals(playbackMode) && !"track".equals(playbackMode)) playbackMode = "formal";
         if (lobbySidebarContent == null || lobbySidebarContent.isBlank()) lobbySidebarContent = "可以在设置修改此处显示内容~";
         if (lobbySidebarContent.length() > 120) lobbySidebarContent = lobbySidebarContent.substring(0, 120);
     }
