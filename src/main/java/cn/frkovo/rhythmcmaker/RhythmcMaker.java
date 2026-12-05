@@ -146,7 +146,9 @@ public final class RhythmcMaker implements ModInitializer {
     private static final BlockPos EDITOR_SPAWN = new BlockPos(0, 66, 0);
     public static final RegistryKey<World> CHARTER_DIMENSION = RegistryKey.of(RegistryKeys.WORLD, Identifier.of(MOD_ID, "charter"));
     public static final Item START_CHART_ITEM = registerMenuItem("start_chart", "开始写谱");
-    public static final Item AWA_ITEM = registerMenuItem("awa", "awa~");
+    // Keep the old registry entry only so saved stacks still resolve after upgrading.
+    private static final Item LEGACY_ABOUT_ITEM = registerMenuItem("awa", "关于");
+    public static final Item ABOUT_ITEM = registerMenuItem("about", "关于");
     public static final Item SETTINGS_ITEM = registerMenuItem("settings", "设置");
     public static final Item MORE_SETTINGS_ITEM = registerMenuItem("more_settings", "更多选项");
     public static final Item SCENE_EDITOR_ITEM = registerMenuItem("scene_editor", "场景编辑器");
@@ -787,7 +789,7 @@ return true;
     private static void giveCharterItems(ServerPlayerEntity player) {
         player.getInventory().clear();
         player.getInventory().setStack(0, menuStack(START_CHART_ITEM));
-        player.getInventory().setStack(4, menuStack(AWA_ITEM));
+        player.getInventory().setStack(4, menuStack(ABOUT_ITEM));
         player.getInventory().setStack(8, menuStack(SETTINGS_ITEM));
         player.currentScreenHandler.sendContentUpdates();
     }
@@ -7330,6 +7332,10 @@ private static void showSceneBoundary(MinecraftServer server) {
         if (dx >= -1 && dx <= 1) return template.getOrDefault(((y - 64) << 4) | (dx + 2), Blocks.AIR.getDefaultState());
         return Blocks.AIR.getDefaultState();
     }
+    public static boolean isAboutMenuItem(Item item) {
+        return item == ABOUT_ITEM || item == LEGACY_ABOUT_ITEM;
+    }
+
     private static Item registerMenuItem(String id, String name) {
         Identifier identifier = Identifier.of(MOD_ID, id);
         RegistryKey<Item> key = RegistryKey.of(RegistryKeys.ITEM, identifier);

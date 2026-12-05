@@ -12,7 +12,6 @@ import io.wispforest.owo.ui.core.Surface;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.screen.option.ControlsOptionsScreen;
 import net.minecraft.text.Text;
-import net.minecraft.util.Identifier;
 
 import java.util.HashSet;
 import java.util.Set;
@@ -38,14 +37,8 @@ final class PlaceholderScreen extends RhythmcScreen {
         root.surface(Surface.VANILLA_TRANSLUCENT);
         int pageWidth = Math.max(320, Math.min(this.width - 24, 520));
         FlowLayout page = layout(UIContainers.verticalFlow(Sizing.fixed(pageWidth), Sizing.content()), 12, 7, 0xEE0F1721, 0xFF55779E);
-        page.child(menuHeader(title, section.equals("awa-menu") ? null : "RhythMC Maker 设置与工具", pageWidth - 24));
-        if (section.equals("awa-menu")) {
-            page.child(UIComponents.texture(
-                    Identifier.of("rhythmc_maker", "textures/gui/awa_menu.png"),
-                    0, 0, 979, 979, 979, 979
-                ).horizontalSizing(Sizing.fixed(300)).verticalSizing(Sizing.fixed(300)));
-            page.child(UIComponents.label(Text.literal("awa~")));
-        } else if (title.equals("设置")) {
+        page.child(menuHeader(title, "RhythMC Maker 设置与工具", pageWidth - 24));
+        if (title.equals("设置")) {
             page.child(UIComponents.button(Text.literal("按键设置"), button -> MinecraftClient.getInstance().setScreen(new PlaceholderScreen("按键设置", "keys"))).horizontalSizing(Sizing.fill()));
             page.child(UIComponents.button(Text.literal("制谱器设置"), button -> MinecraftClient.getInstance().setScreen(new PlaceholderScreen("制谱器设置", "editor"))).horizontalSizing(Sizing.fill()));
             page.child(UIComponents.button(Text.literal("显示设置"), button -> MinecraftClient.getInstance().setScreen(new PlaceholderScreen("显示设置", "display"))).horizontalSizing(Sizing.fill()));

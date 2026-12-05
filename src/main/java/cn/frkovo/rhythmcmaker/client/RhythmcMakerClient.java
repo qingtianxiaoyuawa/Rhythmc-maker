@@ -199,7 +199,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             if (ClientSceneAccess.operationBusy() && isRhythmcMenuItem(item)) return ActionResult.SUCCESS;
             MinecraftClient client = MinecraftClient.getInstance();
             if (item == RhythmcMaker.START_CHART_ITEM) client.setScreen(new StartChartWorkspaceScreen());
-            else if (item == RhythmcMaker.AWA_ITEM) client.setScreen(new PlaceholderScreen("awa~", "awa-menu"));
+            else if (RhythmcMaker.isAboutMenuItem(item)) client.setScreen(new AboutScreen());
             else if (item == RhythmcMaker.SETTINGS_ITEM) client.setScreen(new SettingsScreen());
             else if (item == RhythmcMaker.CHART_MENU_ITEM) client.setScreen(new ChartMenuScreen());
             else if (item == RhythmcMaker.MORE_SETTINGS_ITEM) sendCommand(client, "rhythmc_more_options");
@@ -1192,7 +1192,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     }
     private static boolean isRhythmcScreen(net.minecraft.client.gui.screen.Screen screen) {
         return screen instanceof RhythmcScreen || screen instanceof EffectTrackScreen || screen instanceof NoteEditScreen
-                || screen instanceof SceneSettingsScreen
+                || screen instanceof SceneSettingsScreen || screen instanceof AboutScreen
                 || screen instanceof ChartMenuScreen || screen instanceof PlaybackMenuScreen
                 || screen instanceof StartChartWorkspaceScreen
                 || screen instanceof ExportChartScreen || screen instanceof SnapConfirmScreen;
@@ -1203,7 +1203,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     private static boolean isRhythmcMenuItem(Item item) {
         if (item == RhythmcMaker.PLAYBACK_PAUSE_ITEM || item == RhythmcMaker.PLAYBACK_FORWARD_ITEM
                 || item == RhythmcMaker.PLAYBACK_REWIND_ITEM) return true;
-        return item == RhythmcMaker.START_CHART_ITEM || item == RhythmcMaker.AWA_ITEM
+        return item == RhythmcMaker.START_CHART_ITEM || RhythmcMaker.isAboutMenuItem(item)
                 || item == RhythmcMaker.SETTINGS_ITEM || item == RhythmcMaker.CHART_MENU_ITEM
                 || item == RhythmcMaker.MORE_SETTINGS_ITEM
                 || item == RhythmcMaker.MORE_OPTIONS_RETURN_ITEM || item == RhythmcMaker.EXPORT_ITEM
