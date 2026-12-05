@@ -25,7 +25,7 @@ public record SceneSettings(SceneManifest.Stage stage, SceneManifest.Colors colo
         buf.writeDouble(stage.spawn().z());
         buf.writeDouble(stage.judge().z());
         buf.writeString(colors.border(), 256);
-        for (String name : SceneManifest.COLOR_NAMES) buf.writeString(colors.frames().get(name), 256);
+        for (String name : SceneManifest.COLOR_NAMES) buf.writeString(colors.resolve(name), 256);
     }
 
     private static SceneSettings read(RegistryByteBuf buf) {

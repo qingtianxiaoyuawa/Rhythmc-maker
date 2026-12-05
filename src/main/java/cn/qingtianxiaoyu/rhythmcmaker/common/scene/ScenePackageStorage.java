@@ -34,11 +34,22 @@ public final class ScenePackageStorage {
                 JsonArray array = new JsonArray(); array.add(block.x()); array.add(block.y()); array.add(block.z()); return array;
             })
             .registerTypeAdapter(SceneManifest.FrameBlock.class, (JsonDeserializer<SceneManifest.FrameBlock>) (json, type, context) -> {
-                if (!json.isJsonArray() || json.getAsJsonArray().size() != 3) throw new com.google.gson.JsonParseException("frameBlocks 必须为三整数坐标数组");
-                JsonArray array = json.getAsJsonArray();
-                for (var element : array) if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isNumber() || !element.getAsString().matches("-?[0-9]+")) throw new com.google.gson.JsonParseException("frameBlocks 坐标必须为整数");
-                return new SceneManifest.FrameBlock(array.get(0).getAsInt(), array.get(1).getAsInt(), array.get(2).getAsInt());
+                if (json.isJsonArray() && json.getAsJsonArray().size() == 3) {
+                    JsonArray array = json.getAsJsonArray();
+                    return new SceneManifest.FrameBlock(frameCoordinate(array.get(0)), frameCoordinate(array.get(1)), frameCoordinate(array.get(2)));
+                }
+                if (json.isJsonObject()) {
+                    JsonObject object = json.getAsJsonObject();
+                    return new SceneManifest.FrameBlock(frameCoordinate(object.get("x")), frameCoordinate(object.get("y")), frameCoordinate(object.get("z")));
+                }
+                throw new com.google.gson.JsonParseException("frameBlocks 必须为三整数坐标");
             }).create();
+    private static int frameCoordinate(com.google.gson.JsonElement element) {
+        if (element == null || !element.isJsonPrimitive() || !element.getAsJsonPrimitive().isNumber()
+                || !element.getAsString().matches("-?[0-9]+")) throw new com.google.gson.JsonParseException("frameBlocks 坐标必须为整数");
+        return Integer.parseInt(element.getAsString());
+    }
+
     private static final long MAX_PACKAGE_BYTES = 64L * 1024 * 1024;
     private static final int MAX_MANIFEST_BYTES = 1024 * 1024;
     private static final int MAX_STRUCTURE_BYTES = 256 * 1024 * 1024;
@@ -145,6 +156,7 @@ public final class ScenePackageStorage {
                     manifest.createdAt(), manifest.updatedAt(), manifest.author(), manifest.description(),
                     manifest.contributors(), manifest.derivedFromName(), manifest.playerVisible());
         }
+        if (manifest.colors() == null) manifest = manifest.withColors(SceneManifest.Colors.defaults());
         manifest.validate();
         if (!sha256(structureBytes).equals(manifest.structureHash())) throw new IOException("structureHash 与 structure.schem 不匹配");
         SceneStructure structure = SceneStructure.read(structureBytes);

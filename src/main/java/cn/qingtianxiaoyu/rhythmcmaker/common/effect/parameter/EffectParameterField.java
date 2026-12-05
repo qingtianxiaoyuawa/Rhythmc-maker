@@ -22,7 +22,7 @@ public record EffectParameterField(String name, String label, EffectParameterCon
             case INTEGER, LONG -> EffectPropertyValueKind.INTEGER;
             case DECIMAL -> EffectPropertyValueKind.DECIMAL;
             case BOOLEAN -> EffectPropertyValueKind.BOOLEAN;
-            case ENUM -> EffectPropertyValueKind.ENUM;
+            case ENUM, FRAME_COLOR -> EffectPropertyValueKind.ENUM;
             case VECTOR, RGBA -> EffectPropertyValueKind.VECTOR;
             case INTEGER_LIST -> EffectPropertyValueKind.INTEGER_ARRAY;
             case STRING_LIST, NOTE_TYPES, VECTOR_LIST, RGB_LIST -> EffectPropertyValueKind.JSON;

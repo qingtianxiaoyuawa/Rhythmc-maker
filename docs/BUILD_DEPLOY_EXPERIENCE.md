@@ -23,3 +23,12 @@
 - JDK 25.0.1 执行 `gradlew.bat chartBackupRegression --offline --build-cache --console=plain` 成功（25 秒）：ZIP 元数据、跨世界独立副本、分数拍草稿、歌曲、RMA 和场景草稿往返通过；拒绝非法条目及不完整谱面，失败未发布部分数据。
 - 发布构建：`gradlew.bat deploy --offline --build-cache --console=plain` 成功（1 分 9 秒），全量 `check` 通过。源码目录未被构建改变。产物 28,635,172 字节，SHA-256 `1B9928B1E079F193FFB7C261D5C41E627E3D85852614DFCCAB00B516BA936F25`。
 - 替换时旧版 JAR 被占用，已校验 2.4.117 备份并启动最多等待 2 小时的替换脚本；记录 `replace-2.4.118-20261205-141238.json`（当前状态 pending）。未在游戏内实测菜单与 HUD。
+
+## 2.4.119 · 官方判定框颜色
+
+- 基线：Maker `bd017ee` / 2.4.118；官方参考为本地 `RhythMC-Charter-V2` 0.5.3-beta.2（调色板、拍点折叠和运行时换块）。
+- 2.4.118 延迟替换已完成：`replace-2.4.118-20261205-141238.json` 为 `done`；本轮在替换前复验实际 JAR。
+- 首次执行 `gradlew.bat deploy --offline --build-cache --console=plain`（JDK 25）时 Java 编译成功；新增回归因夹具预先创建了空 RMA，触发 `saveAtomic` 的旧包校验。未部署，已回退版本并改为在临时目录内使用未创建的包路径。
+- 再次执行同一发布命令：`BUILD SUCCESSFUL`（37 秒），完整 `check` 和新增 `JudgeFrameColorRegression` 通过。`2.4.119` 由发布任务递增；构建产物 28,641,079 字节，SHA-256 `AA6FBCCB82450A2A48B0A28D1955D8219944A82ADFE0F5F527E491A6F9276036`，JAR 文件名、Fabric 元数据和版本文件一致。
+- 部署状态为 `pending replace`：实例日志显示运行 `2.4.118`，旧 JAR 被 Minecraft 占用，已备份并校验。替换任务 `deploy-tools/replace-2.4.119-20261205-143834.ps1`（同名 `.json` 和 `.log`）最多等待两小时；不要把构建通过或提交成功等同于运行实例生效。
+- 本轮只接入正式播放舞台的方块换色，不修改滚动播放或特效编辑器的原世界轨道；游戏内换色、跳拍和异步换场未实机验收。

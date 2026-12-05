@@ -1,6 +1,7 @@
 package cn.qingtianxiaoyu.rhythmcmaker.common.effect.parameter;
 
 import com.google.gson.JsonArray;
+import cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneManifest;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -110,6 +111,7 @@ public final class EffectParameterCodec {
         JsonElement value;
         try {
             value = switch (field.control()) {
+                case FRAME_COLOR -> new JsonPrimitive(SceneManifest.normalizeFrameColor(input));
                 case TEXT, MULTILINE_TEXT, ENUM -> new JsonPrimitive(normalizeText(field, input));
                 case STRING_LIST -> {
                     JsonArray lines = new JsonArray();
@@ -128,7 +130,7 @@ public final class EffectParameterCodec {
     public String input(EffectParameterField field, JsonElement value) {
         if (value == null) return "";
         if ((field.control() == EffectParameterControl.TEXT || field.control() == EffectParameterControl.MULTILINE_TEXT
-                || field.control() == EffectParameterControl.ENUM) && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) return field.control() == EffectParameterControl.ENUM ? value.getAsString() : EffectTextFormatter.getInstance().normalize(value.getAsString());
+                || field.control() == EffectParameterControl.ENUM || field.control() == EffectParameterControl.FRAME_COLOR) && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) return field.control() == EffectParameterControl.FRAME_COLOR ? SceneManifest.normalizeFrameColor(value.getAsString()) : normalizeText(field, value.getAsString());
         if (field.control() == EffectParameterControl.STRING_LIST && validate(field, value).isEmpty()) {
             List<String> lines = new ArrayList<>();
             for (JsonElement line : value.getAsJsonArray()) lines.add(EffectTextFormatter.getInstance().normalize(line.getAsString()));
@@ -176,6 +178,7 @@ public final class EffectParameterCodec {
                 if ((field.name().equals("id") || field.name().equals("arena")) && value.getAsString().isBlank()) yield "不能为空";
                 yield "";
             }
+            case FRAME_COLOR -> isString(value) && SceneManifest.isFrameColorName(SceneManifest.normalizeFrameColor(value.getAsString())) ? "" : "颜色名无效（使用字母、数字、下划线或连字符）";
             case ENUM -> isString(value) && field.choices().contains(value.getAsString()) ? "" : "请从列表中选择合法值";
             case BOOLEAN -> value.isJsonPrimitive() && value.getAsJsonPrimitive().isBoolean() ? "" : "必须是 boolean";
             case INTEGER, LONG -> number(value, field.minimum(), field.maximum(), true, field.control() == EffectParameterControl.INTEGER);

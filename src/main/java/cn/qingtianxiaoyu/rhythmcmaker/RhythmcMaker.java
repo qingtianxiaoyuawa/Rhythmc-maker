@@ -877,7 +877,9 @@ return true;
             SCENE_IMPORT_TASKS.poll();
             if (task.playbackSessionId != null && task.sceneId != null) {
                 PlaybackSession playback = PLAYBACK_SESSIONS.values().stream().filter(session -> session.sessionId.equals(task.playbackSessionId)).findFirst().orElse(null);
-                if (playback != null && task.sceneId.equals(playback.activeSceneId)) playback.applySceneJudgePlane(task.sceneId);
+                if (playback != null && task.sceneId.equals(playback.activeSceneId)) {
+                    playback.applySceneJudgePlane(task.sceneManifest, task.frameAnchor, task.frameColors);
+                }
             }
             task.finished.accept(null);
             boolean remaining = SCENE_IMPORT_TASKS.stream().anyMatch(pending -> pending.chart.id.equals(task.chart.id));
@@ -2880,6 +2882,15 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
     // Keep the applied footprint independently of the editable RMA (which may be saved at a smaller size).
     private static final Map<String, StageVolume> STAGE_FOOTPRINTS = new java.util.HashMap<>();
 
+    private static SceneManifest.Colors playbackFrameColors(SceneManifest manifest,
+            cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneStructure structure) {
+        var colors = manifest.colors();
+        if (!validSceneFrameBlock(colors.border())) {
+            colors = new SceneManifest.Colors(SceneManifest.Colors.defaults().border(), colors.frames(), colors.frameBlocks());
+        }
+        return colors.frameBlocks().isEmpty() ? structure.captureFrameBlocks(colors) : colors;
+    }
+
     private static final class SceneImportTask {
         private final ChartManifest chart;
         private final Path file;
@@ -2889,6 +2900,9 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         private boolean openingStage;
         private ServerWorld world;
         private StageVolume target, previous;
+        private SceneManifest sceneManifest;
+        private SceneManifest.Anchor frameAnchor;
+        private SceneManifest.Colors frameColors;
         private BlockState[] palette;
         private int[] blocks;
         private int clearCursor;
@@ -2951,10 +2965,14 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                 var defaults = defaultStage(laneCount(chart));
                 structure = defaults.structure();
                 anchor = defaults.anchor();
+                if (playbackSessionId != null) frameColors = structure.captureFrameBlocks(defaults.colors());
             } else {
                 structure = cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneStructure.read(Files.readAllBytes(file));
-                anchor = SceneEditStorage.manifest(server, chart.id, sceneId).anchor();
+                sceneManifest = SceneEditStorage.manifest(server, chart.id, sceneId);
+                anchor = sceneManifest.anchor();
+                if (playbackSessionId != null) frameColors = playbackFrameColors(sceneManifest, structure);
             }
+            frameAnchor = anchor;
             var size = structure.size();
             target = new StageVolume(centerX - anchor.x(), centerY - anchor.y(), centerZ - anchor.z(),
                     size.width(), size.height(), size.length());
@@ -3086,7 +3104,13 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                 throw new IOException("判定框用了不存在的方块");
             }
             scene.stage = settings.stage();
-            scene.colors = settings.colors();
+            var previousColors = scene.colors;
+            var frames = new java.util.LinkedHashMap<>(previousColors.frames());
+            settings.colors().frames().forEach((name, id) -> {
+                if (!id.equals(previousColors.resolve(name))) frames.put(name, id);
+            });
+            if (frames.size() > 32) throw new IOException("判定框调色板最多支持 32 个自定义条目");
+            scene.colors = new SceneManifest.Colors(settings.colors().border(), frames, previousColors.frameBlocks());
             SceneEditStorage.save(server, chart.id, scenes);
             accepted = true;
         } catch (IOException | RuntimeException exception) {
@@ -4781,6 +4805,10 @@ private static void showSceneBoundary(MinecraftServer server) {
             }
             if (session.formal && session.sceneChanged) {
                 restoreInitialPlaybackScene(server, session);
+            } else if (session.formal) {
+                session.judgeFrameColor = SceneManifest.DEFAULT_FRAME_COLOR;
+                try { session.applyCurrentJudgeFrameColor(); }
+                catch (RuntimeException exception) { LOGGER.warn("Failed to restore judge frame for chart {}", session.chart.id, exception); }
             }
             if (returnPlayer && session.formal) {
                 try {
@@ -4990,7 +5018,11 @@ private static void showSceneBoundary(MinecraftServer server) {
         private final Map<HiddenNoteKey, java.util.ArrayDeque<DisplayEntity.BlockDisplayEntity>> displayPools = new java.util.HashMap<>();
         private final Map<Integer, Team> glowTeams = new java.util.HashMap<>();
         private Formatting observerGlowColor = Formatting.WHITE;
-        private String judgeFrameColor = "border";
+        private String judgeFrameColor = SceneManifest.DEFAULT_FRAME_COLOR;
+        private String appliedFrameBlock;
+        private SceneManifest.Anchor frameAnchor;
+        private SceneManifest.Colors frameColors;
+        private String pastedSceneId;
         private Long worldTime;
         private int lastShownTime = Integer.MIN_VALUE;
         private final long originalWorldTimeOfDay;
@@ -5058,7 +5090,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             clearGlowTeam();
             clearHiddenNoteFilter();
             observerGlowColor = Formatting.WHITE;
-            judgeFrameColor = "border";
+            judgeFrameColor = SceneManifest.DEFAULT_FRAME_COLOR;
             resetChartPotionEffects(player);
             for (int index = 0; index < effects.size(); index++) {
                 JsonObject effect = effects.get(index);
@@ -5091,11 +5123,15 @@ private static void showSceneBoundary(MinecraftServer server) {
                     }
                     case APPLY_REMAINING -> applyTitleAt(player, effect, targetSeconds);
                     case LATEST_STATE -> {
-                        if (latestStateIndexes.contains(index)) playTrackEffectSafely(this, player, effect, targetSeconds, index);
+                        if (latestStateIndexes.contains(index)) {
+                            if (type.equals("JUDGE_FRAME_COLOR")) judgeFrameColor = requestedJudgeFrameColor(effect);
+                            else playTrackEffectSafely(this, player, effect, targetSeconds, index);
+                        }
                     }
                     case NORMAL -> playTrackEffectSafely(this, player, effect, targetSeconds, index);
                 }
             }
+            applyCurrentJudgeFrameColor();
             restoreWorldWeatherAtBeat(score.beatAt(targetSeconds));
             updateTimeEffect(player, score.beatAt(targetSeconds));
             initializeTextDisplays(targetSeconds);
@@ -5132,7 +5168,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             this.returnPitch = returnPitch;
             this.chart = chart;
             this.activeSceneId = openingSceneId(chart);
-            this.openingStage = loadPlaybackStage(activeSceneId);
+            this.openingStage = loadOpeningFrame();
             this.judgeCenter = playbackJudgeCenter(openingStage);
             this.originalWorldTimeOfDay = world.getTimeOfDay();
             captureOriginalWorldWeather();
@@ -5453,20 +5489,40 @@ private static void showSceneBoundary(MinecraftServer server) {
             if (observerTeam != null) observerTeam.setColor(observerGlowColor);
             updateGlowTeam();
         }
-        private void applyJudgeFrameColor(JsonObject effect) {
-            String color = effectString(effect, "color", "border").trim();
-            judgeFrameColor = SceneManifest.COLOR_NAMES.contains(color) ? color : "border";
-            if (isSceneId(activeSceneId) && SCENE_IMPORT_TASKS.stream().noneMatch(task -> sessionId.equals(task.playbackSessionId) && activeSceneId.equals(task.sceneId))) applyCurrentJudgeFrameColor();
+        private static String requestedJudgeFrameColor(JsonObject effect) {
+            return SceneManifest.normalizeFrameColor(effectString(effect, "color", SceneManifest.DEFAULT_FRAME_COLOR));
         }
-        private SceneManifest.Stage loadPlaybackStage(String sceneId) {
-            if (!isSceneId(sceneId)) return null;
-            try {
-                return cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneStageCoordinates.toMaker(
-                        SceneEditStorage.manifest(world.getServer(), chart.id, sceneId).stage());
-            } catch (IOException exception) {
-                LOGGER.warn("Failed to read playback stage {}", sceneId, exception);
+        private void applyJudgeFrameColor(JsonObject effect) {
+            judgeFrameColor = requestedJudgeFrameColor(effect);
+            applyCurrentJudgeFrameColor();
+        }
+        private SceneManifest.Stage loadOpeningFrame() {
+            if (activeSceneId.isEmpty()) {
+                var defaults = defaultStage(laneCount(chart));
+                adoptJudgeFrame(defaults.anchor(), defaults.structure().captureFrameBlocks(defaults.colors()));
                 return null;
             }
+            try {
+                var snapshot = ScenePackageStorage.read(SceneEditStorage.packagePath(world.getServer(), chart.id, activeSceneId));
+                SceneManifest manifest = snapshot.manifest();
+                var colors = manifest.colors();
+                if (colors.frameBlocks().isEmpty()) {
+                    colors = playbackFrameColors(manifest, cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneStructure.read(snapshot.structure()));
+                } else if (!validSceneFrameBlock(colors.border())) {
+                    colors = new SceneManifest.Colors(SceneManifest.Colors.defaults().border(), colors.frames(), colors.frameBlocks());
+                }
+                adoptJudgeFrame(manifest.anchor(), colors);
+                return cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneStageCoordinates.toMaker(manifest.stage());
+            } catch (IOException exception) {
+                LOGGER.warn("Failed to read playback stage {}", activeSceneId, exception);
+                return null;
+            }
+        }
+        private void adoptJudgeFrame(SceneManifest.Anchor anchor, SceneManifest.Colors colors) {
+            frameAnchor = anchor;
+            frameColors = colors;
+            pastedSceneId = activeSceneId;
+            appliedFrameBlock = colors.border();
         }
         private static SceneManifest.Point playbackJudgeCenter(SceneManifest.Stage stage) {
             if (stage == null) return new SceneManifest.Point(TEXT_DISPLAY_CENTER_X, TEXT_DISPLAY_CENTER_Y, TEXT_DISPLAY_CENTER_Z);
@@ -5479,9 +5535,11 @@ private static void showSceneBoundary(MinecraftServer server) {
             player.teleport(world, PLAYBACK_PLATFORM_X + 0.5 + spawn.x(), PLAYBACK_PLATFORM_Y + spawn.y(),
                     PLAYBACK_PLATFORM_Z + 0.5 + spawn.z(), Set.of(), (float) spawn.yaw(), 0.0f, false);
         }
-        private void applySceneJudgePlane(String sceneId) {
+        private void applySceneJudgePlane(SceneManifest manifest, SceneManifest.Anchor anchor, SceneManifest.Colors colors) {
+            adoptJudgeFrame(anchor, colors);
             SceneManifest.Point previous = judgeCenter;
-            judgeCenter = playbackJudgeCenter(loadPlaybackStage(sceneId));
+            judgeCenter = playbackJudgeCenter(manifest == null ? null
+                    : cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneStageCoordinates.toMaker(manifest.stage()));
             if (!previous.equals(judgeCenter)) {
                 double dx = judgeCenter.x() - previous.x(), dy = judgeCenter.y() - previous.y(), dz = judgeCenter.z() - previous.z();
                 for (DisplayEntity.TextDisplayEntity display : textDisplays.values()) {
@@ -5491,22 +5549,26 @@ private static void showSceneBoundary(MinecraftServer server) {
             applyCurrentJudgeFrameColor();
         }
         private void applyCurrentJudgeFrameColor() {
-            if (!isSceneId(activeSceneId)) return;
-            try {
-                SceneManifest manifest = SceneEditStorage.manifest(world.getServer(), chart.id, activeSceneId);
-                String blockId = "border".equals(judgeFrameColor) ? manifest.colors().border() : manifest.colors().frames().getOrDefault(judgeFrameColor, manifest.colors().border());
-                BlockState state = parseImportedState(blockId);
-                if (state.isAir() || manifest.colors().frameBlocks().isEmpty()) return;
-                int baseX = PLAYBACK_PLATFORM_X - manifest.anchor().x();
-                int baseY = PLAYBACK_PLATFORM_Y - manifest.anchor().y();
-                int baseZ = PLAYBACK_PLATFORM_Z - manifest.anchor().z();
-                for (SceneManifest.FrameBlock frame : manifest.colors().frameBlocks()) {
-                    BlockPos position = new BlockPos(baseX + frame.x(), baseY + frame.y(), baseZ + frame.z());
-                    if (!world.getBlockState(position).equals(state)) world.setBlockState(position, state, 2);
-                }
-            } catch (IOException | RuntimeException exception) {
-                LOGGER.warn("Failed to apply judge frame color for scene {}", activeSceneId, exception);
+            if (frameColors == null || !activeSceneId.equals(pastedSceneId) || frameColors.frameBlocks().isEmpty()
+                    || SCENE_IMPORT_TASKS.stream().anyMatch(task -> sessionId.equals(task.playbackSessionId))) return;
+            String blockId = frameColors.resolve(judgeFrameColor);
+            if (!validSceneFrameBlock(blockId)) {
+                String standard = SceneManifest.Colors.defaults().frames().get(judgeFrameColor);
+                blockId = standard == null ? frameColors.border() : standard;
+                if (!validSceneFrameBlock(blockId)) return;
             }
+            if (blockId.equals(appliedFrameBlock)) return;
+            BlockState state = parseImportedState(blockId);
+            int baseX = PLAYBACK_PLATFORM_X - frameAnchor.x();
+            int baseY = PLAYBACK_PLATFORM_Y - frameAnchor.y();
+            int baseZ = PLAYBACK_PLATFORM_Z - frameAnchor.z();
+            boolean applied = true;
+            BlockPos.Mutable position = new BlockPos.Mutable();
+            for (SceneManifest.FrameBlock frame : frameColors.frameBlocks()) {
+                position.set(baseX + frame.x(), baseY + frame.y(), baseZ + frame.z());
+                if (!world.getBlockState(position).equals(state)) applied &= world.setBlockState(position, state, 2);
+            }
+            appliedFrameBlock = applied ? blockId : null;
         }
         private void clearGlowTeam() {
             for (DisplayEntity.BlockDisplayEntity display : displays.values()) {
@@ -6102,11 +6164,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             }
         }
         private void queueArenaScene(String sceneId) throws IOException {
-            boolean alreadyPending = SCENE_IMPORT_TASKS.stream().anyMatch(task -> sessionId.equals(task.playbackSessionId)
-                    && sceneId.equals(task.sceneId));
-            if (alreadyPending || (sceneId.equals(activeSceneId) && !sceneChanged)) {
-                return;
-            }
+            if (sceneId.equals(activeSceneId)) return;
             var task = stageTask(world.getServer(), chart, sceneId, sessionId);
             SCENE_IMPORT_TASKS.removeIf(pending -> sessionId.equals(pending.playbackSessionId) && pending.writeCursor == 0 && pending.clearCursor == 0);
             activeSceneId = sceneId;

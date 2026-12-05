@@ -45,9 +45,7 @@ public final class EffectParameterSchema {
                 "BLACK", "DARK_BLUE", "DARK_GREEN", "DARK_AQUA", "DARK_RED", "DARK_PURPLE", "GOLD", "GRAY",
                 "DARK_GRAY", "BLUE", "GREEN", "AQUA", "RED", "LIGHT_PURPLE", "YELLOW", "WHITE")));
         add("JUDGE_FRAME_COLOR", "判定框颜色", true,
-                enumeration("color", "判定框颜色", "WHITE", List.of(
-                        "BLACK", "DARK_BLUE", "DARK_GREEN", "DARK_AQUA", "DARK_RED", "DARK_PURPLE", "GOLD", "GRAY",
-                        "DARK_GRAY", "BLUE", "GREEN", "AQUA", "RED", "LIGHT_PURPLE", "YELLOW", "WHITE")));
+                field("color", "判定框颜色", FRAME_COLOR, "\"border\"", "按当前场景的调色板立即换色；默认色恢复边框材质。"));
         add("MESSAGE", "聊天消息", true, field("contents", "消息内容", STRING_LIST, "[\"消息\"]", "每行发送一条消息。"));
         add("TEXT_DISPLAY", "文本展示实体", true,
                 vector("position", "位置偏移 [x,y,z]（格）", "[0,1.5,0]", "相对固定播放中心 (200.5, 66, -1.5) 的偏移；不填写绝对世界坐标。"),

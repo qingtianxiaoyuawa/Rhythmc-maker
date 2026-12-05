@@ -280,7 +280,15 @@ tasks.register("chartBackupRegression", JavaExec) {
     dependsOn tasks.named("testClasses")
 }
 
+tasks.register("judgeFrameColorRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.common.scene.JudgeFrameColorRegression"
+}
+
 tasks.named("check") {
+    dependsOn tasks.named("judgeFrameColorRegression")
     dependsOn tasks.named("chartBackupRegression")
     dependsOn tasks.named("effectEditorPresentationRegression")
     dependsOn tasks.named("hudEventQueueRegression")

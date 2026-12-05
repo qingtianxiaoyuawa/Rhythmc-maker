@@ -1,6 +1,7 @@
 package cn.qingtianxiaoyu.rhythmcmaker.client.render;
 
 import cn.qingtianxiaoyu.rhythmcmaker.client.ClientSceneAccess;
+import cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneManifest;
 import cn.qingtianxiaoyu.rhythmcmaker.scene.SceneEditStorage;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.parameter.EffectParameterCodec;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.parameter.EffectParameterControl;
@@ -323,6 +324,7 @@ public final class EffectParameterEditor {
                     if (ImGui.inputTextMultiline("##value", state.input, -1, 80, ImGuiInputTextFlags.CallbackResize)) commitInput(form, state);
                 }
                 case ENUM -> renderEnum(form, state);
+                case FRAME_COLOR -> renderFrameColor(form, state);
                 case BOOLEAN -> {
                     ImBoolean value = new ImBoolean(state.value.getAsBoolean());
                     String checkboxLabel = field.name().equals("glowing") ? "发光##value" : "开启##value";
@@ -429,7 +431,7 @@ public final class EffectParameterEditor {
     private boolean shapeMatches(EffectParameterControl control, JsonElement value) {
         if (value == null || value.isJsonNull()) return false;
         return switch (control) {
-            case TEXT, MULTILINE_TEXT, ENUM -> value.isJsonPrimitive() && value.getAsJsonPrimitive().isString();
+            case TEXT, MULTILINE_TEXT, ENUM, FRAME_COLOR -> value.isJsonPrimitive() && value.getAsJsonPrimitive().isString();
             case INTEGER, LONG, DECIMAL -> value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber();
             case BOOLEAN -> value.isJsonPrimitive() && value.getAsJsonPrimitive().isBoolean();
             case VECTOR, RGBA -> numericVector(value, control == EffectParameterControl.RGBA ? 4 : 3);
@@ -468,7 +470,7 @@ public final class EffectParameterEditor {
             List<SceneEditStorage.Scene> scenes = ClientSceneAccess.savedScenes().stream().filter(scene -> scene.saved).toList();
             Map<String, Long> nameCounts = scenes.stream().collect(java.util.stream.Collectors.groupingBy(scene -> scene.displayName, java.util.stream.Collectors.counting()));
             List<SceneOption> options = scenes.stream().filter(scene -> nameCounts.getOrDefault(scene.displayName, 0L) == 1L)
-                    .map(scene -> new SceneOption(scene.sceneId, scene.displayName)).toList();
+                    .map(scene -> new SceneOption(scene.sceneId, scene.displayName, scene.colors)).toList();
             if (options.size() != scenes.size()) sceneReadError = "存在同名场景；请先重命名，歧义场景不会用于特效。";
             return options;
         } catch (java.io.IOException exception) {
@@ -477,7 +479,7 @@ public final class EffectParameterEditor {
         }
     }
 
-    private record SceneOption(String id, String displayName) {}
+    private record SceneOption(String id, String displayName, SceneManifest.Colors colors) {}
 
     private List<Integer> trackIds(ChartManifest chart) {
         if (chart == null) return List.of();
@@ -703,6 +705,50 @@ public final class EffectParameterEditor {
             }
         }
         return names.isEmpty() ? "请选择药水效果" : String.join("、", names);
+    }
+
+    private void renderFrameColor(EventForm form, FieldState state) {
+        String border = SceneManifest.DEFAULT_FRAME_COLOR;
+        List<String> choices = new ArrayList<>();
+        choices.add(border);
+        if (currentChart != null) {
+            String sceneId = frameColorSceneReference(currentChart.initialArena);
+            double target = frameColorBeat(form.event), latest = Double.NEGATIVE_INFINITY;
+            for (JsonObject event : availableEvents) {
+                if (!codec.type(event).equals("ARENA")) continue;
+                double beat = frameColorBeat(event);
+                if (!Double.isFinite(beat) || !Double.isFinite(target) || beat > target || beat < latest) continue;
+                JsonElement arena = codec.read(event, "arena");
+                if (arena == null || !arena.isJsonPrimitive() || !arena.getAsJsonPrimitive().isString()
+                        || arena.getAsString().isBlank()) continue;
+                latest = beat;
+                sceneId = frameColorSceneReference(arena.getAsString());
+            }
+            if (sceneId.isEmpty()) choices.addAll(SceneManifest.COLOR_NAMES);
+            else for (SceneOption scene : availableScenes) if (scene.id().equals(sceneId) || scene.displayName().equals(sceneId)) {
+                choices.addAll(scene.colors().palette().keySet());
+                break;
+            }
+        }
+        String current = SceneManifest.normalizeFrameColor(state.value.getAsString());
+        if (ImGui.beginCombo("##value", current.equals(border) ? "默认色（border）" : current)) {
+            for (String choice : choices) {
+                String label = choice.equals(border) ? "默认色（border）" : choice;
+                if (ImGui.selectable(label + "##" + choice, choice.equals(current))) commitValue(form, state, new JsonPrimitive(choice));
+            }
+            ImGui.endCombo();
+        }
+        if (!choices.contains(current) && !availableScenes.isEmpty()) ImGui.textDisabled("此颜色不在当前拍点的场景选项中。");
+    }
+
+    private String frameColorSceneReference(String reference) {
+        String value = reference == null ? "" : reference.strip();
+        return currentChart.arenaBindings == null ? value : currentChart.arenaBindings.getOrDefault(value, value);
+    }
+
+    private static double frameColorBeat(JsonObject event) {
+        try { return event.get("beat").getAsDouble(); }
+        catch (RuntimeException ignored) { return Double.NaN; }
     }
 
     private void renderEnum(EventForm form, FieldState state) {

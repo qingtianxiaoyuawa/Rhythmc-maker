@@ -6,6 +6,8 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Locale;
+import java.util.regex.Pattern;
 
 public record SceneManifest(String format, int version, String id, int revision, String name,
                             String icon, boolean initial, Size size, Anchor anchor, Stage stage, Colors colors,
@@ -59,14 +61,48 @@ public record SceneManifest(String format, int version, String id, int revision,
                     new Point(Math.round(judge.x() * 2) / 2.0, Math.round(judge.y() * 2) / 2.0, Math.round(judge.z() * 2) / 2.0));
         }
     }
+    public static final String DEFAULT_FRAME_COLOR = "border";
+    private static final String DEFAULT_BORDER_BLOCK = "minecraft:cyan_concrete";
+    private static final Pattern FRAME_COLOR_NAME = Pattern.compile("[a-z0-9][a-z0-9_-]{0,23}");
+
+    public static String normalizeFrameColor(String name) { return name.strip().toLowerCase(Locale.ROOT); }
+    public static boolean isFrameColorName(String name) { return FRAME_COLOR_NAME.matcher(name).matches(); }
+
+    public SceneManifest withColors(Colors value) {
+        return new SceneManifest(format, version, id, revision, name, icon, initial, size, anchor, stage,
+                value, structureHash, createdAt, updatedAt, author, description, contributors, derivedFromName, playerVisible);
+    }
+
     public record FrameBlock(int x, int y, int z) {}
     public record Colors(String border, Map<String, String> frames, List<FrameBlock> frameBlocks) {
-        public Colors { frames = Map.copyOf(frames); frameBlocks = List.copyOf(frameBlocks); }
-        public String resolve(String name) { return frames.containsKey(name) ? frames.get(name) : border; }
-        public static Colors defaults() {
-            Map<String, String> frames = new LinkedHashMap<>();
-            for (String color : COLOR_NAMES) frames.put(color, "minecraft:" + color + "_concrete");
-            return new Colors("minecraft:cyan_concrete", frames, List.of());
+        public Colors {
+            border = border == null || border.isBlank() ? DEFAULT_BORDER_BLOCK : border.strip();
+            Map<String, String> normalized = new LinkedHashMap<>();
+            if (frames != null) frames.forEach((name, id) -> {
+                if (normalized.putIfAbsent(normalizeFrameColor(name), id.strip()) != null) {
+                    throw new IllegalArgumentException("重复的判定框颜色名：" + name);
+                }
+            });
+            frames = java.util.Collections.unmodifiableMap(normalized);
+            frameBlocks = frameBlocks == null ? List.of() : List.copyOf(frameBlocks);
+        }
+        public Map<String, String> palette() {
+            Map<String, String> palette = new LinkedHashMap<>(defaults().frames());
+            palette.putAll(frames);
+            return palette;
+        }
+        public String resolve(String name) {
+            if (frames.containsKey(name)) return frames.get(name);
+            return COLOR_NAMES.contains(name) ? "minecraft:" + name + "_concrete" : border;
+        }
+        public static Colors defaults() { return Defaults.COLORS; }
+        private static final class Defaults {
+            private static final Colors COLORS = new Colors(DEFAULT_BORDER_BLOCK, standardPalette(), List.of());
+            private static Map<String, String> standardPalette() {
+                Map<String, String> frames = new LinkedHashMap<>();
+                for (String color : COLOR_NAMES) frames.put(color, "minecraft:" + color + "_concrete");
+                return frames;
+            }
         }
     }
 
@@ -120,8 +156,12 @@ public record SceneManifest(String format, int version, String id, int revision,
         if (stage == null || stage.spawn == null || stage.judge == null) throw new IOException("缺少 stage.spawn/judge");
         double[] coordinates = {stage.spawn.x, stage.spawn.y, stage.spawn.z, stage.spawn.yaw, stage.judge.x, stage.judge.y, stage.judge.z};
         for (double coordinate : coordinates) if (!Double.isFinite(coordinate)) throw new IOException("stage 坐标不是有限数值");
-        if (colors == null || !blockId(colors.border) || colors.frames == null || colors.frames.size() != COLOR_NAMES.size() || !colors.frames.keySet().containsAll(COLOR_NAMES) || colors.frameBlocks == null) throw new IOException("判定框颜色字段无效");
-        for (String block : colors.frames.values()) if (!blockId(block)) throw new IOException("判定框方块 ID 无效");
+        if (colors == null || !blockId(colors.border) || colors.frames.size() > 32) throw new IOException("判定框颜色字段无效");
+        for (var entry : colors.frames.entrySet()) {
+            if (!isFrameColorName(entry.getKey()) || DEFAULT_FRAME_COLOR.equals(entry.getKey())) throw new IOException("判定框颜色名无效");
+            if (!blockId(entry.getValue())) throw new IOException("判定框方块 ID 无效");
+        }
+        if (colors.frameBlocks.size() > 16_384) throw new IOException("判定框坐标过多");
         for (FrameBlock block : colors.frameBlocks) if (block.x < 0 || block.x >= size.width || block.y < 0 || block.y >= size.height || block.z < 0 || block.z >= size.length) throw new IOException("frameBlocks 超出结构范围");
         if (structureHash == null || !structureHash.matches("[0-9a-f]{64}")) throw new IOException("结构 hash 无效");
         try { Instant.parse(createdAt); Instant.parse(updatedAt); } catch (RuntimeException exception) { throw new IOException("场景时间必须为 ISO-8601 UTC", exception); }

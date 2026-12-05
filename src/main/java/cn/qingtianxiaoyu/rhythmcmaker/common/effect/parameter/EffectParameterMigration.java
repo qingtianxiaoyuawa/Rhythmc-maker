@@ -1,6 +1,7 @@
 package cn.qingtianxiaoyu.rhythmcmaker.common.effect.parameter;
 
 import com.google.gson.JsonArray;
+import cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneManifest;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
@@ -63,6 +64,11 @@ public final class EffectParameterMigration {
                 result.add("colors", colors);
                 result.remove("color");
             }
+        }
+        if (type.equals("JUDGE_FRAME_COLOR")) {
+            JsonElement color = result.get("color");
+            if (color == null) result.addProperty("color", SceneManifest.DEFAULT_FRAME_COLOR);
+            else if (string(color)) result.addProperty("color", SceneManifest.normalizeFrameColor(color.getAsString()));
         }
         if (type.equals("EFFECT")) migrateEffect(result);
         if (type.equals("CLEAR_EFFECT")) migrateClearedEffects(result);
