@@ -88,3 +88,10 @@
 - 发布构建 `gradlew.bat deploy --offline --build-cache --console=plain`：`BUILD SUCCESSFUL`；版本由 2.4.126 自动递增为 2.4.127，完整 `check` 通过，107 项受管理目录不变。
 - HUD 快照只标记待更新，不随百分比清空；预览在 ImGui 底层遮住整窗原始帧，依据当前停靠中心等比裁切，两个编辑器相机、白框和播放头共用帧拍点。尚未实机验收拖动停靠分隔线、播放白框、Shift 滑条交互或多人切轨。
 - 发布 JAR 28,757,019 字节，SHA-256 `459C90CD26422E6E20838386F5772D4F1C90C26D10D6DC9E8CBD9F605E728846`，包内元数据及源版本一致。Rhythmc 3.0 的 2.4.126 已备份校验，仍被游戏占用。首个替换进程缺少 `Get-FileHash`，改用 .NET SHA-256 后已验证替换助手 `replace-2.4.127-20261206-002013.ps1` 在运行；最多等待两小时，释放后验证新包再移除旧包。本次记录时为待替换。历史 2.4.23/2.4.25 挂起标记与本轮无关，未重启。
+
+## 2.4.128 · 轨道时间轴与音符动态预览
+
+- 基线 fd22561 / 2.4.127。JDK 25.0.1，离线定向 trackWorkspaceRegression、editorRefinementRegression、trackPresentationRegression、hudEventQueueRegression 通过，24 秒。原来预览仅移动判定白框并响铃；正式播放已有轨道和入场采样。
+- 新增 editorNotePoseRegression（14 秒通过）：检验未保存轨道与已保存谱面隔离、速度积分、位移/旋转/缩放叠加入场采样、倒拖和单音符禁用。
+- 发布：deploy --offline --build-cache --console=plain，BUILD SUCCESSFUL in 1m 2s，完整 check 通过。
+- JAR：2.4.128，SHA-256 CEE5C4DEB19761713946E8D514999DFD62A810FFBE33E2743946C4428C030D4E。实例旧 JAR 已备份、被占用；后台替换助手 PID 15976，replace-2.4.128-20261206-005306.json，状态 pending，最长 2 小时。 源码、资源、测试、docs、tools 的构建前后目录一致；未做游戏内交互、Sodium 大谱或多人实测。

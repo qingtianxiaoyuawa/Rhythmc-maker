@@ -100,6 +100,11 @@ final class TrackEditorScreen extends Screen {
         if (client != null) client.options.setPerspective(net.minecraft.client.option.Perspective.FIRST_PERSON);
     }
 
+    private long previewRevision;
+    private void markChanged() { dirty = true; previewRevision++; }
+    ChartManifest.Track previewTrack() { return draft; }
+    long previewRevision() { return previewRevision; }
+
     double idleCameraBeat() { return playhead; }
 
     net.minecraft.util.math.Vec3d cameraPosition(double beat) {
@@ -214,21 +219,10 @@ final class TrackEditorScreen extends Screen {
     }
 
     private void renderTimelinePanel(boolean locked) {
-        ImGui.pushStyleColor(ImGuiCol.TitleBg, 0xFF1C2D40);
-        ImGui.pushStyleColor(ImGuiCol.TitleBgActive, TIMELINE_GROUP);
-        ImGui.pushStyleColor(ImGuiCol.Tab, 0xFF213146);
-        ImGui.pushStyleColor(ImGuiCol.TabHovered, 0xFF35547F);
-        ImGui.pushStyleColor(ImGuiCol.TabActive, 0xFF2C4467);
-        ImGui.pushStyleColor(ImGuiCol.TabUnfocused, 0xFF1C2D40);
-        ImGui.pushStyleColor(ImGuiCol.TabUnfocusedActive, TIMELINE_GROUP);
-        ImGui.pushStyleColor(ImGuiCol.FrameBg, 0xFF29384C);
-        ImGui.pushStyleColor(ImGuiCol.FrameBgHovered, 0xFF304969);
-        ImGui.pushStyleColor(ImGuiCol.FrameBgActive, 0xFF35547F);
-        try {
-            if (ImGui.begin(TIMELINE, ImGuiWindowFlags.NoScrollWithMouse | ImGuiWindowFlags.NoScrollbar) && draft != null) renderTimeline(!locked);
-            else timelineFocused = false;
-            ImGui.end();
-        } finally { ImGui.popStyleColor(10); }
+        // Use the same ImGui dock and input colours as the effect timeline.
+        if (ImGui.begin(TIMELINE, ImGuiWindowFlags.NoScrollWithMouse | ImGuiWindowFlags.NoScrollbar) && draft != null) renderTimeline(!locked);
+        else timelineFocused = false;
+        ImGui.end();
     }
 
     private void renderToolbar(float width) {
@@ -385,7 +379,7 @@ final class TrackEditorScreen extends Screen {
         if (selected.isEmpty()) {
             section("基本信息");
             field("名称");
-            if (ImGui.inputText("##轨道名称", name)) { checkpoint(); draft.name = name.get(); dirty = true; }
+            if (ImGui.inputText("##轨道名称", name)) { checkpoint(); draft.name = name.get(); markChanged(); }
             section("音符入场");
             var presets = new ArrayList<>(cn.qingtianxiaoyu.rhythmcmaker.chart.NoteEntranceAnimation.PRESETS);
             var labels = new ArrayList<>(cn.qingtianxiaoyu.rhythmcmaker.chart.NoteEntranceAnimation.LABELS);
@@ -407,13 +401,13 @@ final class TrackEditorScreen extends Screen {
                     draft.entrance.preset = presets.get(entrance.get());
                     draft.entrance.definition = chart == null || chart.noteAnimations == null ? null : chart.noteAnimations.get(draft.entrance.preset);
                 }
-                dirty = true;
+                markChanged();
             }
             if (draft.entrance != null) {
                 var e = draft.entrance;
                 e.lead = number("提前拍数", e.lead); e.duration = number("持续拍数", e.duration);
                 var hidden = new imgui.type.ImBoolean(e.hideBeforeStart);
-                if (ImGui.checkbox("入场前隐藏", hidden)) { checkpoint(); e.hideBeforeStart = hidden.get(); dirty = true; }
+                if (ImGui.checkbox("入场前隐藏", hidden)) { checkpoint(); e.hideBeforeStart = hidden.get(); markChanged(); }
             }
             section("轨道操作");
             ImGui.beginDisabled(dirty);
@@ -433,7 +427,7 @@ final class TrackEditorScreen extends Screen {
             e.endValue = eventValue(e, 1, "结束值", e.endValue, limits);
             ImInt easing = new ImInt(e.easingType);
             field("缓动");
-            if (ImGui.combo("##缓动", easing, EASINGS)) { checkpoint(); e.easingType = easing.get(); dirty = true; message = ""; }
+            if (ImGui.combo("##缓动", easing, EASINGS)) { checkpoint(); e.easingType = easing.get(); markChanged(); message = ""; }
             drawEasing(e.easingType);
         } else {
             section("批量管理");
@@ -461,7 +455,7 @@ final class TrackEditorScreen extends Screen {
         ImDouble value = new ImDouble(old);
         field(label);
         if (ImGui.inputDouble("##" + label, value, 0, 0, "%.5g", imgui.flag.ImGuiInputTextFlags.EnterReturnsTrue)) {
-            checkpoint(); dirty = true;
+            checkpoint(); markChanged();
         } else return old;
         return value.get();
     }
@@ -484,7 +478,7 @@ final class TrackEditorScreen extends Screen {
         checkpoint();
         event.startBeat = start;
         event.endBeat = end;
-        dirty = true;
+        markChanged();
         message = "";
     }
 
@@ -510,7 +504,7 @@ final class TrackEditorScreen extends Screen {
                 }
                 valueEditEvent = null;
                 if (exactValue.get() == current) return current;
-                checkpoint(); dirty = true; message = "";
+                checkpoint(); markChanged(); message = "";
                 return exactValue.get();
             }
             if (!focusing && !ImGui.isItemActive()) valueEditEvent = null;
@@ -529,7 +523,7 @@ final class TrackEditorScreen extends Screen {
         }
         if (!changed || !ChartTrackRules.validValue(sliderValue.get()) || sliderValue.get() == current) return current;
         if (!sliderRecorded) { checkpoint(); sliderRecorded = true; }
-        dirty = true; message = "";
+        markChanged(); message = "";
         return sliderValue.get();
     }
 
@@ -618,7 +612,7 @@ final class TrackEditorScreen extends Screen {
             checkpoint();
             edit.apply(draft);
             selected.clear(); selected.addAll(edit.selection());
-            dirty = true; message = "";
+            markChanged(); message = "";
         } catch (IllegalArgumentException e) { message = e.getMessage(); }
     }
 
@@ -640,7 +634,7 @@ final class TrackEditorScreen extends Screen {
             range.reveal(playhead, maxBeat());
         }
         int divisions = divisions();
-        ImGui.textColored(TIMELINE_GOLD, "轨道时间轴"); ImGui.sameLine();
+        ImGui.textColored(0xFF66CCFF, "轨道时间轴"); ImGui.sameLine();
         if (EditorTimelineControls.button("track-play", "播放 / 暂停（空格）", RhythmcMakerClient.isEffectEditorPlaybackRequested() || pendingPlay ? EditorTimelineControls.PAUSE : EditorTimelineControls.PLAY)) togglePreview();
         ImGui.sameLine(); if (EditorTimelineControls.button("track-restart", "停止并回到开头", EditorTimelineControls.STOP)) { pendingPlay = false; RhythmcMakerClient.replayEffectEditorPlayback(); seek(0); }
         ImGui.sameLine(); if (EditorTimelineControls.button("track-previous", "上一分拍（←；Shift 整拍）", EditorTimelineControls.PREVIOUS)) seek(playhead - 1.0 / divisions);
@@ -660,7 +654,7 @@ final class TrackEditorScreen extends Screen {
         float bottom = top + Math.max(header + 1, ImGui.getContentRegionAvailY() - footer);
         float rowsTop = top + header;
         int contentHeight = (int) (height * ROWS.length + category * GROUPS.length);
-        int maxRowScroll = Math.max(0, contentHeight - (int) (bottom - rowsTop));
+        int maxRowScroll = Math.max(0, contentHeight - (int) height);
         rowScroll = Math.clamp(rowScroll, 0, maxRowScroll);
         double total = maxBeat(), start = range.left() * total, end = (range.left() + range.span()) * total;
         float unit = (width - labelWidth) / (float) (end - start);
@@ -668,7 +662,7 @@ final class TrackEditorScreen extends Screen {
         boolean hovered = interactive && ImGui.isItemHovered();
         var draw = ImGui.getWindowDrawList();
         draw.addRectFilled(left, top, right, bottom, 0xFF17191D);
-        draw.addRectFilled(left, top, right, rowsTop, 0xFF222830);
+        draw.addRectFilled(left, top, right, rowsTop, 0xFF171D26);
         draw.addLine(left, rowsTop, right, rowsTop, TIMELINE_RULE);
         draw.addLine(axis, top, axis, bottom, TIMELINE_RULE);
         float mx = ImGui.getMousePosX(), my = ImGui.getMousePosY();
@@ -692,18 +686,22 @@ final class TrackEditorScreen extends Screen {
             draw.addText(left + 17, y + 3, TIMELINE_MUTED, channel.label());
         }
         draw.popClipRect();
-        double labelStep = 1.0 / divisions;
-        while (labelStep * unit < 128) labelStep *= 2;
-        double gridStep = 1.0 / divisions;
-        while (gridStep * unit < 10) gridStep *= 2;
-        int labelStride = Math.max(1, (int)Math.round(labelStep / gridStep));
-        for (int marker = (int)Math.ceil(start / gridStep); marker * gridStep <= end; marker++) {
-            double b = marker * gridStep;
+        double snap = 1.0 / divisions;
+        double labelStep = Math.max(snap, Math.ceil(EditorTimelineControls.majorStep(end - start, right - axis) / snap) * snap);
+        double gridStep = Math.max(snap, Math.ceil(labelStep / (4 * snap)) * snap);
+        for (double b = Math.ceil(start / gridStep) * gridStep; b <= end; b += gridStep) {
             float x = axis + (float)(b - start) * unit;
-            boolean labeled = marker % labelStride == 0;
-            draw.addLine(x, top, x, bottom, labeled ? 0xFF344657 : 0xFF242D37);
-            if (labeled && x + 115 < right) draw.addText(x + 4, top + 6, 0xFFD5DCE5, beatLabel(b, divisions));
+            draw.addLine(x, rowsTop, x, bottom, 0xFF242D37);
         }
+        draw.pushClipRect(axis, top, right, rowsTop, true);
+        for (double b = Math.ceil(start / labelStep) * labelStep; b <= end; b += labelStep) {
+            float x = axis + (float)(b - start) * unit;
+            draw.addLine(x, top, x, rowsTop, TIMELINE_RULE);
+            draw.pushClipRect(x + 2, top, x + (float)(labelStep * unit) - 2, rowsTop, true);
+            draw.addText(x + 4, top + 6, 0xFFD5DCE5, beatLabel(b, divisions));
+            draw.popClipRect();
+        }
+        draw.popClipRect();
         draw.pushClipRect(axis, rowsTop, right, bottom, true);
         for (int i = 0; i < ROWS.length; i++) {
             float y = rowsTop + i * height + (1 + i / 3) * category - rowScroll;
@@ -711,11 +709,11 @@ final class TrackEditorScreen extends Screen {
                 if (e.startBeat > end || e.endBeat < start) continue;
                 float x1 = axis + (float)(e.startBeat - start) * unit, x2 = axis + (float)(e.endBeat - start) * unit;
                 if (e.startBeat == e.endBeat) x2 = x1 + 2;
-                draw.addRectFilled(x1, y + 3, x2, y + height - 3, TIMELINE_GOLD, 4);
+                draw.addRectFilled(x1, y + 3, x2, y + height - 3, ImGui.getColorU32(ImGuiCol.ButtonActive), 4);
                 if (selected.contains(e)) draw.addRect(x1, y + 3, x2, y + height - 3, 0xFFFFFFFF, 4, 0, 2);
                 if (x2 - x1 > 15) {
                     draw.pushClipRect(x1 + 3, y, x2 - 2, y + height, true);
-                    draw.addText(Math.max(axis, x1) + 5, y + 4, 0xFF162331, String.format(Locale.ROOT, "%.3g → %.3g", e.startValue, e.endValue));
+                    draw.addText(Math.max(axis, x1) + 5, y + 4, ImGui.getColorU32(ImGuiCol.Text), String.format(Locale.ROOT, "%.3g → %.3g", e.startValue, e.endValue));
                     draw.popClipRect();
                 }
                 if (hovered && my >= rowsTop && my < bottom && mx >= Math.max(axis, x1) && mx <= x2 && my >= y + 3 && my <= y + height - 3) {
@@ -761,6 +759,8 @@ final class TrackEditorScreen extends Screen {
             else if (!io.getKeyCtrl()) rowScroll = Math.clamp(rowScroll + (wheel > 0 ? -1 : 1) * 3 * (int) height, 0, maxRowScroll);
             io.setMouseWheel(0);
         }
+        if (dragging != null ? (dragStart || dragEnd) && ImGui.isMouseDown(0) : (hitStart || hitEnd) && !io.getKeyCtrl())
+            ImGui.setMouseCursor(imgui.flag.ImGuiMouseCursor.ResizeEW);
         if (hit != null && !ImGui.isMouseDown(0)) ImGui.setTooltip(beatLabel(hit.startBeat, divisions) + " → "
                 + beatLabel(hit.endBeat, divisions) + "\n" + hit.startValue + " → " + hit.endValue);
         if (hovered && mx >= axis && my >= rowsTop && my < bottom && mouseRow >= 0 && ImGui.isMouseClicked(1)) {
@@ -807,7 +807,7 @@ final class TrackEditorScreen extends Screen {
                 if (!dragRecorded) { checkpoint(); dragRecorded = true; }
                 dragging.startBeat = startBeat;
                 dragging.endBeat = endBeat;
-                dirty = true; message = "";
+                markChanged(); message = "";
             }
         }
         if (!ImGui.isMouseDown(0)) {
@@ -845,6 +845,7 @@ final class TrackEditorScreen extends Screen {
 
     @Override public void removed() {
         RhythmcMakerClient.stopEffectEditorPreview();
+        EditorNotePreview.clear();
         viewport.close();
         if (client != null && previousPerspective != null) client.options.setPerspective(previousPerspective);
         previousPerspective = null;
@@ -865,7 +866,7 @@ final class TrackEditorScreen extends Screen {
         if (!canPlace(channel, null, start, end)) return;
         checkpoint();
         var event = new NumEvent(start, end, value, value, 0);
-        events.add(event); selected.clear(); selected.add(event); dirty = true; message = "";
+        events.add(event); selected.clear(); selected.add(event); markChanged(); message = "";
         range.reveal(start, maxBeat());
     }
 
@@ -887,7 +888,7 @@ final class TrackEditorScreen extends Screen {
         if (selected.isEmpty()) return;
         checkpoint();
         for (var channel : ROWS) channel.events(draft).removeIf(selected::contains);
-        selected.clear(); dirty = true;
+        selected.clear(); markChanged();
     }
 
     private boolean hasHistory(java.util.Map<Integer, java.util.ArrayDeque<ChartManifest.Track>> history) {
@@ -908,7 +909,7 @@ final class TrackEditorScreen extends Screen {
         draft = from.get(draft.id).pop();
         name.set(draft.name);
         selected.clear(); dragging = null; box = false;
-        dirty = true;
+        markChanged();
     }
 
     @Override public boolean keyPressed(KeyInput input) {

@@ -6350,18 +6350,9 @@ private static void showSceneBoundary(MinecraftServer server) {
             double beat = score.beatAt(seconds);
             var pose = score.track(note.trackId).poseAt(beat);
             var entrance = score.entrance(note, beat);
-            var offset = entrance.position();
-            var local = pose.noteOffset(note.x + offset[0], note.y - noteHeightBase(note.type) + offset[1],
-                    (note.sourceZ == null ? 0 : note.sourceZ) + offset[2], travel);
-            display.setPosition(judgeCenter.x() + local.x(), judgeCenter.y() + (note.type == 2 ? -.5 : .5) + local.y(), judgeCenter.z() - local.z());
-            var angles = entrance.rotation();
-            Quaternionf rotation = pose.rotation().mul(new Quaternionf().rotationXYZ((float)Math.toRadians(note.rotationX + angles[0]),
-                    (float)Math.toRadians(note.rotationY + angles[1]), (float)Math.toRadians(note.rotationZ + angles[2])));
-            var growth = entrance.scale();
-            Vector3f scale = new Vector3f((float)(note.scaleX * pose.scaleX() * growth[0]),
-                    (float)(note.scaleY * pose.scaleY() * growth[1]), (float)(note.scaleZ * pose.scaleZ() * growth[2]));
-            if (entrance.hidden()) scale.zero();
-            display.setTransformation(cn.qingtianxiaoyu.rhythmcmaker.common.note.NoteGeometry.centeredTransform(rotation, scale));
+            var visual = cn.qingtianxiaoyu.rhythmcmaker.chart.NotePlaybackPose.sample(note, pose, entrance, travel);
+            display.setPosition(judgeCenter.x() + visual.offset().x(), judgeCenter.y() + (note.type == 2 ? -.5 : .5) + visual.offset().y(), judgeCenter.z() - visual.offset().z());
+            display.setTransformation(cn.qingtianxiaoyu.rhythmcmaker.common.note.NoteGeometry.centeredTransform(visual.rotation(), visual.scale()));
         }
         private void clearTextDisplays() {
             for (DisplayEntity.TextDisplayEntity display : textDisplays.values()) display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED);

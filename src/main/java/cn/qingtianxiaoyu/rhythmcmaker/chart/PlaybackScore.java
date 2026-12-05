@@ -13,10 +13,15 @@ public final class PlaybackScore {
     private final double blocksPerSecond;
 
     public PlaybackScore(ChartManifest chart, double speedMultiplier) {
+        this(chart, speedMultiplier, chart.tracks);
+    }
+
+    /** Evaluate an editor draft without changing the saved chart. */
+    public PlaybackScore(ChartManifest chart, double speedMultiplier, java.util.List<ChartManifest.Track> profiles) {
         timing = ChartTiming.prepare(chart);
         offset = chart.offsetMillis / 1000.0;
         blocksPerSecond = 20.0 * speedMultiplier;
-        if (chart.tracks != null) for (var t : chart.tracks) {
+        if (profiles != null) for (var t : profiles) {
             if (t != null) {
                 tracks.put(t.id, new TrackPlayback.Prepared(t, t.id == 0 ? chart.speedEvents : null, timing));
                 if (t.entrance != null) {

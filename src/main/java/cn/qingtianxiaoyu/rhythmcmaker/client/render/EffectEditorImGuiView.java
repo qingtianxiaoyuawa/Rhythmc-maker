@@ -837,7 +837,7 @@ public final class EffectEditorImGuiView {
         drawList.addLine(left, rowsTop, timelineRight, rowsTop, 0xFF4D5968, 1.0f);
 
         double gridStep = 1.0 / chart.divisionsPerBeat;
-        double majorStep = Math.max(gridStep, Math.ceil(timelineMajorStep(visibleBeatSpan, timelineWidth) / gridStep) * gridStep);
+        double majorStep = Math.max(gridStep, Math.ceil(EditorTimelineControls.majorStep(visibleBeatSpan, timelineWidth) / gridStep) * gridStep);
         double minorStep = Math.max(gridStep, Math.ceil(majorStep / 4.0 / gridStep) * gridStep);
         double firstMinor = Math.floor(minBeat / minorStep) * minorStep;
         for (double beat = firstMinor; beat <= maxVisibleBeat + minorStep * 0.5; beat += minorStep) {
@@ -1596,14 +1596,6 @@ public final class EffectEditorImGuiView {
     private static double timelineXToBeat(float x, float left, float width, double minBeat, double maxBeat) {
         double amount = clamp01((x - left) / Math.max(1.0f, width));
         return minBeat + amount * (maxBeat - minBeat);
-    }
-
-    private static double timelineMajorStep(double visibleSpan, float width) {
-        double target = visibleSpan / Math.max(3.0, width / 100.0);
-        double magnitude = Math.pow(10.0, Math.floor(Math.log10(Math.max(0.0001, target))));
-        double normalised = target / magnitude;
-        double step = normalised <= 1.0 ? 1.0 : normalised <= 2.0 ? 2.0 : normalised <= 5.0 ? 5.0 : 10.0;
-        return Math.max(1.0e-6, step * magnitude);
     }
 
     private static double clamp01(double value) {

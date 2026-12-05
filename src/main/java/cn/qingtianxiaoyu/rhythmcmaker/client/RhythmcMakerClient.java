@@ -182,6 +182,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             sceneSettingsOpenRequested = false;
             SceneEditorGuides.clear();
         });
+        EditorNotePreview.register();
         WorldRenderEvents.AFTER_ENTITIES.register(RhythmcMakerClient::renderScrollPlaybackBox);
         WorldRenderEvents.AFTER_ENTITIES.register(SceneEditorGuides::render);
         var category = KeyBinding.Category.create(net.minecraft.util.Identifier.of("rhythmc_maker", "main"));

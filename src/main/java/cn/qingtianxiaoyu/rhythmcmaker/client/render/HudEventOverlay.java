@@ -57,8 +57,12 @@ public final class HudEventOverlay {
         });
     }
 
+    private static boolean timelineOpen() {
+        return RhythmcMakerClient.isTimelineEditor(MinecraftClient.getInstance().currentScreen);
+    }
+
     public void showToast(String title, String detail) {
-        events.toast(title, detail);
+        if (!timelineOpen()) events.toast(title, detail);
     }
 
     public void notifySaveStatus(String message) {
@@ -70,20 +74,21 @@ public final class HudEventOverlay {
     }
 
     public void updateProgress(String title, String detail, int percent) {
-        events.progress(EDITOR_OPERATION, title, detail, percent);
+        updateTrackedProgress(EDITOR_OPERATION, title, detail, percent);
     }
 
     public void finishProgress() {
-        events.completeProgress(EDITOR_OPERATION);
+        if (timelineOpen()) events.cancelProgress(EDITOR_OPERATION); else events.completeProgress(EDITOR_OPERATION);
     }
 
     public void cancelTrackedProgress(String key) { events.cancelProgress(key); }
 
     public void updateTrackedProgress(String key, String title, String detail, int percent) {
-        events.progress(key, title, detail, percent);
+        if (!timelineOpen()) events.progress(key, title, detail, percent);
     }
 
     public void finishTrackedProgress(String key, String title, String detail, boolean success) {
+        if (timelineOpen()) { events.cancelProgress(key); return; }
         if (success) events.completeProgress(key, title, detail);
         else {
             events.cancelProgress(key);

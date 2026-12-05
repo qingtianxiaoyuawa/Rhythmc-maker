@@ -7,6 +7,14 @@ public final class EditorTimelineControls {
     private EditorTimelineControls() {}
     public static final int PLAY = 0, PAUSE = 1, STOP = 2, PREVIOUS = 3, NEXT = 4;
 
+    public static double majorStep(double visibleSpan, float width) {
+        double target = visibleSpan / Math.max(3.0, width / 100.0);
+        double magnitude = Math.pow(10.0, Math.floor(Math.log10(Math.max(0.0001, target))));
+        double normalised = target / magnitude;
+        double step = normalised <= 1.0 ? 1.0 : normalised <= 2.0 ? 2.0 : normalised <= 5.0 ? 5.0 : 10.0;
+        return Math.max(1.0e-6, step * magnitude);
+    }
+
     public static boolean button(String id, String tooltip, int icon) {
         boolean clicked = ImGui.invisibleButton("##" + id, 24, 24);
         var draw = ImGui.getWindowDrawList();

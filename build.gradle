@@ -391,3 +391,11 @@ tasks.register("editorRefinementRegression", JavaExec) {
 }
 
 tasks.named("check") { dependsOn tasks.named("editorRefinementRegression") }
+
+tasks.register("editorNotePoseRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.EditorNotePoseRegression"
+}
+tasks.named("check") { dependsOn tasks.named("editorNotePoseRegression") }
