@@ -196,7 +196,7 @@ public final class Rhythmc3Exporter {
         EditorTrackLayoutFile.write(folder.resolve(EditorTrackLayoutFile.FILE_NAME), EditorTrackLayout.of(chart));
     }
 
-    private static void writeChart(Path folder, ChartManifest chart, String initialArenaId) throws IOException {
+    static void writeChart(Path folder, ChartManifest chart, String initialArenaId) throws IOException {
         ChartTiming.Prepared timing = ChartTiming.prepare(chart);
         double endBeat = Math.max(8.0, timing.secondsToBeat(Math.max(0.0, chart.durationSeconds)));
         if (chart.notes != null) for (ChartManifest.Note note : chart.notes) if (note != null) endBeat = Math.max(endBeat, exportBeat(note) + 8.0);
@@ -231,7 +231,25 @@ public final class Rhythmc3Exporter {
         if (chart.tracks != null) for (ChartManifest.Track value : chart.tracks) if (value != null) trackDefinitions.put(value.id, value);
         trackDefinitions.computeIfAbsent(0, ChartManifest.Track::new);
         if (chart.notes != null) for (ChartManifest.Note note : chart.notes) if (note != null) trackDefinitions.computeIfAbsent(note.trackId, ChartManifest.Track::new);
-        for (ChartManifest.Track definition : trackDefinitions.values()) tracks.add(trackJson(chart, definition, endBeat));
+        var definitions = new JsonObject();
+        if (chart.noteAnimations != null) chart.noteAnimations.forEach((name, definition) -> definitions.add(name, GSON.toJsonTree(definition)));
+        for (ChartManifest.Track track : trackDefinitions.values()) {
+            var data = trackJson(chart, track, endBeat);
+            var animation = NoteEntranceAnimation.definition(track.entrance);
+            if (animation != null) {
+                var value = GSON.toJsonTree(animation);
+                String preset = track.entrance.preset;
+                if (definitions.has(preset) && !definitions.get(preset).equals(value)) {
+                    preset = "maker-track-" + track.id;
+                    while (definitions.has(preset) && !definitions.get(preset).equals(value)) preset += "_";
+                }
+                definitions.add(preset, value);
+                data.add("noteAnimation", NoteEntranceAnimation.binding(track.entrance, preset));
+            }
+            tracks.add(data);
+        }
+        if (definitions.size() > 128) throw new IOException("入场预设超过官方格式的 128 个上限");
+        if (!definitions.isEmpty()) root.add("noteAnimations", definitions);
         root.add("tracks", tracks);
         JsonArray effects = new JsonArray();
         if (chart.effects != null) for (JsonObject effect : chart.effects) if (effect != null) effects.add(Rhythmc3EffectCodec.exportEffect(effect));
@@ -257,6 +275,12 @@ public final class Rhythmc3Exporter {
         JsonArray notes = new JsonArray(); if (chart.notes != null) for (ChartManifest.Note note : chart.notes) if (note != null && !note.visualOnly && note.trackId == track.id) {
             JsonObject value = new JsonObject(); value.addProperty("noteType", Math.max(0, Math.min(3, note.type))); value.addProperty("beat", exportBeat(note));
             value.add("pos", relativeNotePosition(note));
+            if (note.animationDisabled || note.animationDelayBeats > 0) {
+                var animation = new JsonObject();
+                if (note.animationDisabled) animation.addProperty("disabled", true);
+                if (note.animationDelayBeats > 0) animation.addProperty("delayBeats", note.animationDelayBeats);
+                value.add("animation", animation);
+            }
             JsonArray scale = new JsonArray(); scale.add(note.scaleX); scale.add(note.scaleY); scale.add(note.scaleZ); value.add("scale", scale);
             JsonArray rotation = new JsonArray(); rotation.add(note.rotationX); rotation.add(note.rotationY); rotation.add(note.rotationZ); value.add("rotation", rotation); if (note.type == 2 && note.holdGroup >= 0) value.addProperty("holdGroup", note.holdGroup); notes.add(value);
         }

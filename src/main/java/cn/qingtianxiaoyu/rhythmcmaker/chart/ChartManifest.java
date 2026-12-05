@@ -102,7 +102,10 @@ public final class ChartManifest {
     public int editorActiveTrack;
     public int editorNextTrackId = 1;
 
+    public java.util.Map<String, NoteEntranceAnimation.Definition> noteAnimations = new java.util.LinkedHashMap<>();
+
     public static final class TrackEntrance {
+        public NoteEntranceAnimation.Definition definition;
         public String preset = "grow";
         public double lead = 4;
         public double duration = 1;
@@ -150,6 +153,8 @@ public final class ChartManifest {
         public int holdGroup = -1;
         public cn.qingtianxiaoyu.rhythmcmaker.common.note.HoldRole holdRole = cn.qingtianxiaoyu.rhythmcmaker.common.note.HoldRole.SINGLE;
         public boolean visualOnly;
+        public double animationDelayBeats;
+        public boolean animationDisabled;
         public transient cn.qingtianxiaoyu.rhythmcmaker.common.note.EditorBeat editorBeat;
 
         public Note() {

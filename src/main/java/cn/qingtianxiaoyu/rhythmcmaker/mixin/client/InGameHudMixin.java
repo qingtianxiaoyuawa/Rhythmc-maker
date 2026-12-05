@@ -1,6 +1,5 @@
 package cn.qingtianxiaoyu.rhythmcmaker.mixin.client;
 
-import cn.qingtianxiaoyu.rhythmcmaker.client.EffectTrackScreen;
 import cn.qingtianxiaoyu.rhythmcmaker.client.RhythmcMakerClient;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
@@ -16,6 +15,6 @@ abstract class InGameHudMixin {
     @Inject(method = "render", at = @At("HEAD"), cancellable = true)
     private void rhythmcMaker$hideEditorHud(DrawContext context, RenderTickCounter tickCounter, CallbackInfo callback) {
         var screen = MinecraftClient.getInstance().currentScreen;
-        if (screen instanceof EffectTrackScreen || RhythmcMakerClient.shouldHideStartChartHud(screen)) callback.cancel();
+        if (RhythmcMakerClient.shouldHideEditorHud(screen)) callback.cancel();
     }
 }

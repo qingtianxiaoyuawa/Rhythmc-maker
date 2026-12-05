@@ -65,3 +65,12 @@
 - 改正后离线 `trackEditingRegression`：`BUILD SUCCESSFUL`（16 秒），同位坐标隔离、远区块范围、恢复范围、事件校验、默认速度、入场时序与 Hold 分组回归通过。
 - 最终离线 `gradlew.bat deploy --offline --build-cache --console=plain`：`BUILD SUCCESSFUL`（59 秒），完整 `check` 通过，106 项受管理目录无变化。2.4.124 产物 28717076 字节，SHA-256 `85616DD5E9A7E1D2C203E039D10CFA4C9E468A7FC89D6A9C664B244E2B3714AE`。
 - 本机 Rhythmc 3.0 已备份 2.4.123 并替换为 2.4.124，部署 JAR 哈希及包内版本与构建一致。多人服、圆盘画面和大谱面远区块切换耗时未做实机验收；正式运行服应同时更新客户端与服务端。旧 RMCC 导出不含 Maker 入场预设。
+
+## 2.4.125 · 轨道编辑器时间轴、切轨及官方入场格式
+
+- 基线 `3aecd234` / 2.4.124，使用隔离工作树。保留特效编辑器原界面和播放行为，以本地 Charter V2 `0.5.3-beta.2` 源码核对预设和 RMCC 字段。切轨索引复用全量音符脚印，最多同时请求 24 个区块，跳过暂未就绪的区块，完成后后台按自动保存周期持久化选轨；不削减远区块范围。
+- JDK 25，`gradlew.bat compileJava --offline --build-cache --console=plain` 首轮 `BUILD SUCCESSFUL`（14 秒）；追加工具栏后定向编译失败（9 秒），原因是 imgui-java 的 `calcTextSize(String)` 不是静态入口，换为现有特效编辑器使用的 `calcTextSize(ImVec2, String)`。
+- `gradlew.bat trackPresentationRegression --offline --build-cache --console=plain`：`BUILD SUCCESSFUL`（17 秒）；通过普通滚动分轨、Hold 头尾、特效预览全轨、官方四预设采样、单音符覆盖、谱面快照及 RMCC 导入导出回归。
+- `gradlew.bat deploy --offline --build-cache --console=plain`：`BUILD SUCCESSFUL`（1 分 14 秒），完整 `check` 通过，107 项受管理目录不变。发布包 `rhythmc-maker-2.4.125.jar` 为 28,737,083 字节，SHA-256 `C953CA13EA292B9726498003F02F78E7BE5636A4F3A38090300372BA07D923B9`，文件名、`gradle.properties` 和包内 `fabric.mod.json` 版本一致。
+- Java 21 Loom 客户端初始化资源与音频成功，日志识别 `2.4.125`；未进谱验证界面，也未验证大谱切轨耗时或双客户端远程服。官方自定义关键帧可通过 RMCC 导入并使用，未新增整套自定义关键帧绘制界面。
+- 本机 Rhythmc 3.0 的 `2.4.124` 正被游戏占用，备份已校验。已启动有限期替换助手 `replace-2.4.125-20261205-225847.ps1`（2 小时），现为待替换；释放后验证新版哈希和包内版本再移除旧 JAR，不结束游戏进程。历史 2.4.5 记录为已校验完成，已被后续版本替代，不影响本轮。

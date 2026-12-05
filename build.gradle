@@ -362,3 +362,13 @@ tasks.register("deploy") {
 buildTask.configure { dependsOn tasks.named("bumpPatchVersion") }
 tasks.named("processResources") { mustRunAfter tasks.named("bumpPatchVersion") }
 tasks.withType(AbstractArchiveTask).configureEach { mustRunAfter tasks.named("bumpPatchVersion") }
+
+// Scroll playback isolation and Charter entrance RMCC round-trip coverage.
+tasks.register("trackPresentationRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.TrackPresentationRegression"
+}
+
+tasks.named("check") { dependsOn tasks.named("trackPresentationRegression") }

@@ -211,6 +211,7 @@ public final class ChartStorage {
         chart.bpms = ChartTiming.sorted(chart.bpms, 120);
         chart.bpm = chart.bpms.get(0).bpm;
         ChartTiming.Prepared timing = ChartTiming.prepare(chart);
+        NoteEntranceAnimation.readDefinitions(chart, root);
         if (root.has("tracks") && root.get("tracks").isJsonArray()) for (JsonElement trackElement : root.getAsJsonArray("tracks")) {
             if (!trackElement.isJsonObject()) continue;
             importRhythmc3Track(chart, timing, trackElement.getAsJsonObject());
@@ -223,7 +224,7 @@ public final class ChartStorage {
         create(server, chart, stagedAudio, audioDuration, null, ensureReferencedScenes);
         return chart;
     }
-    private static void importRhythmc3Document(ChartManifest chart, JsonObject root) throws IOException {
+    static void importRhythmc3Document(ChartManifest chart, JsonObject root) throws IOException {
         JsonObject meta = root.getAsJsonObject("meta");
         if (meta == null) throw new IOException("3.0 难度文件缺少 meta");
         if (meta.has("offset") || meta.has("offsetMillis")) chart.offsetMillis = jsonNumber(meta, "offset", jsonNumber(meta, "offsetMillis", chart.offsetMillis)).longValue();
@@ -240,6 +241,7 @@ public final class ChartStorage {
         chart.bpms = ChartTiming.sorted(chart.bpms, chart.bpm);
         chart.bpm = chart.bpms.get(0).bpm;
         ChartTiming.Prepared timing = ChartTiming.prepare(chart);
+        NoteEntranceAnimation.readDefinitions(chart, root);
         if (root.has("tracks") && root.get("tracks").isJsonArray()) for (JsonElement trackElement : root.getAsJsonArray("tracks")) {
             if (trackElement.isJsonObject()) importRhythmc3Track(chart, timing, trackElement.getAsJsonObject());
         }
@@ -265,6 +267,7 @@ public final class ChartStorage {
         for (TrackEventChannel channel : TrackEventChannel.values()) {
             channel.setEvents(track, readNumEvents(source, channel.jsonKey()));
         }
+        NoteEntranceAnimation.readBinding(chart, track, source);
         chart.tracks.add(track);
         if (!source.has("notes") || !source.get("notes").isJsonArray()) return;
         for (JsonElement sourceElement : source.getAsJsonArray("notes")) {
@@ -276,6 +279,7 @@ public final class ChartStorage {
             ChartManifest.Note note = new ChartManifest.Note();
             note.id = UUID.randomUUID().toString(); note.trackId = track.id; note.type = jsonNumber(noteSource, "noteType", 0).intValue();
             note.beat = beat; note.time = timing.beatToSeconds(beat); note.holdGroup = jsonNumber(noteSource, "holdGroup", -1).intValue();
+            NoteEntranceAnimation.readOverride(note, noteSource);
             readVector(noteSource, "pos", values -> {
                 note.sourceX = values[0];
                 note.sourceY = values[1];
@@ -1080,6 +1084,7 @@ public static Path temporaryDirectory(MinecraftServer server) throws IOException
         metadata.effectEditorLayout = source.effectEditorLayout;
         metadata.initialArena = source.initialArena;
         metadata.arenaBindings = source.arenaBindings == null ? new java.util.LinkedHashMap<>() : new java.util.LinkedHashMap<>(source.arenaBindings);
+        metadata.noteAnimations = source.noteAnimations;
         metadata.editorActiveTrack = source.editorActiveTrack;
         metadata.editorNextTrackId = source.editorNextTrackId;
         metadata.tracks = new ArrayList<>();

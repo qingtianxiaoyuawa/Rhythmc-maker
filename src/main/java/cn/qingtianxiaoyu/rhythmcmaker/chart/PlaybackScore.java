@@ -9,6 +9,7 @@ public final class PlaybackScore {
     private final double offset;
     private final Map<Integer, TrackPlayback.Prepared> tracks = new HashMap<>();
     private final Map<Integer, ChartManifest.TrackEntrance> entrances = new HashMap<>();
+    private final Map<Integer, NoteEntranceAnimation.Definition> animations = new HashMap<>();
     private final double blocksPerSecond;
 
     public PlaybackScore(ChartManifest chart, double speedMultiplier) {
@@ -18,13 +19,18 @@ public final class PlaybackScore {
         if (chart.tracks != null) for (var t : chart.tracks) {
             if (t != null) {
                 tracks.put(t.id, new TrackPlayback.Prepared(t, t.id == 0 ? chart.speedEvents : null, timing));
-                if (t.entrance != null) entrances.put(t.id, t.entrance);
+                if (t.entrance != null) {
+                    entrances.put(t.id, t.entrance);
+                    animations.put(t.id, NoteEntranceAnimation.definition(t.entrance));
+                }
             }
         }
         tracks.computeIfAbsent(0, id -> new TrackPlayback.Prepared(null, chart.speedEvents, timing));
     }
 
-    public ChartManifest.TrackEntrance entrance(int trackId) { return entrances.get(trackId); }
+    public NoteEntranceAnimation.Pose entrance(ChartManifest.Note note, double beat) {
+        return NoteEntranceAnimation.sample(entrances.get(note.trackId), animations.get(note.trackId), note, beat);
+    }
 
     public double secondsAt(double beat) { return timing.beatToSeconds(beat) + offset; }
     public double beatAt(double seconds) { return timing.secondsToBeat(seconds - offset); }

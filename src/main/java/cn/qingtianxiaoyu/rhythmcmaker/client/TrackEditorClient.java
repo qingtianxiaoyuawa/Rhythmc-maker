@@ -32,7 +32,7 @@ final class TrackEditorClient {
     static void tick(MinecraftClient client) {
         if (state != null && !matches(client, state.chart())) clear();
         if (!RhythmcMakerClient.canEditTracks(client)) return;
-        if (state == null && System.nanoTime() >= nextFetch) fetch();
+        if ((state == null || tracks.isEmpty()) && System.nanoTime() >= nextFetch) fetch();
     }
 
     static void receive(MinecraftClient client, TrackEditorPackets.State packet) {
@@ -44,7 +44,7 @@ final class TrackEditorClient {
         }
         state = packet;
         pendingUntil = 0;
-        nextFetch = 0;
+        if (!tracks.isEmpty()) nextFetch = 0;
         var hud = HudEventOverlay.getInstance();
         if (packet.busy() && packet.progress() >= 0) {
             hud.updateTrackedProgress(PROGRESS, "切换轨道", packet.message(), packet.progress());
@@ -70,11 +70,11 @@ final class TrackEditorClient {
         ClientPlayNetworking.send(new TrackEditorPackets.Request(TrackEditorPackets.Action.FETCH, "", 0, 0, ""));
     }
 
-    static boolean send(TrackEditorPackets.Action action, int track, ChartManifest.Track draft) {
+    static boolean send(TrackEditorPackets.Action action, int track, Object draft) {
         if (busy() || state == null || !ClientPlayNetworking.canSend(TrackEditorPackets.Request.ID)) return false;
         String document = draft == null ? "" : JSON.toJson(draft);
         if (document.length() > TrackEditorPackets.MAX_DOCUMENT) throw new IllegalArgumentException("轨道事件数据过大");
-        pendingUntil = System.nanoTime() + 10_000_000_000L;
+        pendingUntil = System.nanoTime() + (action == TrackEditorPackets.Action.UPDATE ? 30_000_000_000L : 10_000_000_000L);
         ClientPlayNetworking.send(new TrackEditorPackets.Request(action, state.chart(), state.revision(), track, document));
         return true;
     }

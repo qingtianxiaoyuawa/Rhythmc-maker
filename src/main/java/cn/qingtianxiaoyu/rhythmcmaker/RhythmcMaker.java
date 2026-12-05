@@ -183,6 +183,7 @@ public final class RhythmcMaker implements ModInitializer {
     private static final ChunkTicketType EDITOR_TRACK_SWITCH_TICKET = new ChunkTicketType(0, ChunkTicketType.FOR_LOADING | ChunkTicketType.FOR_SIMULATION);
     private static final Map<RegistryKey<World>, EditorTrackSwitch> TRACK_SWITCHES = new ConcurrentHashMap<>();
     private static final Map<String, Integer> TRACK_REVISIONS = new ConcurrentHashMap<>();
+    private static final java.util.Set<String> TRACK_SAVES = new java.util.HashSet<>();
     private static final Set<RegistryKey<World>> TRACK_INITIALIZED = ConcurrentHashMap.newKeySet();
     private static final ChunkTicketType EDITOR_ENTRY_TICKET = new ChunkTicketType(0, ChunkTicketType.FOR_LOADING);
     private static final long EDITOR_ENTRY_TIMEOUT_NANOS = java.util.concurrent.TimeUnit.MINUTES.toNanos(3);
@@ -317,7 +318,7 @@ public final class RhythmcMaker implements ModInitializer {
             CHART_CACHE_BY_ID.clear();
             CHART_CACHE_BY_WORLD.clear();
             STAGE_FOOTPRINTS.clear();
-            TRACK_SWITCHES.clear(); TRACK_REVISIONS.clear(); TRACK_INITIALIZED.clear();
+            TRACK_SWITCHES.clear(); TRACK_REVISIONS.clear(); TRACK_SAVES.clear(); TRACK_INITIALIZED.clear();
             config = RhythmcMakerConfig.load(server);
             Path root = server.getSavePath(net.minecraft.util.WorldSavePath.ROOT).toAbsolutePath().normalize();
             installHubMap(root);
@@ -596,6 +597,15 @@ public final class RhythmcMaker implements ModInitializer {
                             com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "value")))));
             }
             dispatcher.register(transformCommand.then(transformTarget));
+            dispatcher.register(net.minecraft.server.command.CommandManager.literal("rhythmc_note_entrance")
+                    .then(net.minecraft.server.command.CommandManager.argument("noteId", com.mojang.brigadier.arguments.StringArgumentType.word())
+                        .then(net.minecraft.server.command.CommandManager.argument("delay", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg(0))
+                            .then(net.minecraft.server.command.CommandManager.argument("disabled", com.mojang.brigadier.arguments.BoolArgumentType.bool())
+                                .executes(context -> editChartNoteEntrance(context.getSource().getPlayerOrThrow(),
+                                        com.mojang.brigadier.arguments.StringArgumentType.getString(context, "noteId"),
+                                        com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "delay"),
+                                        com.mojang.brigadier.arguments.BoolArgumentType.getBool(context, "disabled")))))));
+
             dispatcher.register(net.minecraft.server.command.CommandManager.literal("rhythmc_note_drag_begin")
                     .then(net.minecraft.server.command.CommandManager.argument("noteId", com.mojang.brigadier.arguments.StringArgumentType.word())
                             .executes(context -> beginNoteSliderDrag(context.getSource().getPlayerOrThrow(),
@@ -1534,6 +1544,7 @@ public final class RhythmcMaker implements ModInitializer {
         target.x = source.x; target.y = source.y; target.z = source.z; target.sourceX = source.sourceX; target.sourceY = source.sourceY; target.sourceZ = source.sourceZ;
         target.scaleX = source.scaleX; target.scaleY = source.scaleY; target.scaleZ = source.scaleZ; target.rotationX = source.rotationX; target.rotationY = source.rotationY; target.rotationZ = source.rotationZ; target.holdGroup = source.holdGroup;
         target.holdRole = source.holdRole; target.visualOnly = source.visualOnly; target.editorBeat = source.editorBeat;
+        target.animationDelayBeats = source.animationDelayBeats; target.animationDisabled = source.animationDisabled;
         return target;
     }
 
@@ -1751,6 +1762,24 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         double x = field == cn.qingtianxiaoyu.rhythmcmaker.common.note.NoteCoordinateField.X ? value : note.x;
         double y = field == cn.qingtianxiaoyu.rhythmcmaker.common.note.NoteCoordinateField.Y ? value : NoteEditRules.editorRelativeY(note.y, note.type);
         return editChartNote(source, noteId, x, y, note.beat);
+    }
+
+    private static int editChartNoteEntrance(ServerPlayerEntity player, String noteId, double delay, boolean disabled) {
+        if (!(player.getEntityWorld() instanceof ServerWorld world) || !isEditorWorld(world)
+                || !isNoteEditTool(player.getMainHandStack()) || rejectEditorTrackAdjustment(player) || isSceneOperationBusy(player.getUuid())
+                || !Double.isFinite(delay) || delay < 0) return 0;
+        var server = world.getServer();
+        var chart = loadActiveChart(player, server);
+        if (chart == null || !chart.dimensionId.equals(world.getRegistryKey().getValue().getPath())) return 0;
+        var note = chart.notes.stream().filter(candidate -> onActiveTrack(chart, candidate) && noteId.equals(candidate.id)).findFirst().orElse(null);
+        if (note == null || note.visualOnly) return 0;
+        note.animationDelayBeats = delay;
+        note.animationDisabled = disabled;
+        invalidateTrackSnapUndo(player.getUuid());
+        try { updateChart(server, chart); }
+        catch (IOException failure) { LOGGER.warn("Could not persist note entrance", failure); return 0; }
+        sendEditorFeedback(player, Text.literal("音符入场设置已更新"));
+        return 1;
     }
 
     private record NoteSliderDrag(ServerWorld world, ChartManifest chart, String noteId) {}
@@ -1988,7 +2017,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             sendTrackState(player, chart, task == null ? 100 : task.blocked ? -1 : task.progress(), task != null && task.blocked ? "轨道恢复失败；已锁定编辑，请重新载入世界" : "", true);
             return;
         }
-        if (!chart.id.equals(request.chart()) || request.revision() != revision || TRACK_SWITCHES.containsKey(world.getRegistryKey())
+        if (!chart.id.equals(request.chart()) || request.revision() != revision || TRACK_SAVES.contains(chart.id) || TRACK_SWITCHES.containsKey(world.getRegistryKey())
                 || hasPendingEditorTrackDisplayWork(world.getRegistryKey()) || EDITOR_AREA_TASKS.containsKey(world.getRegistryKey())
                 || EDITOR_TRACK_REBUILD_TASKS.containsKey(world.getRegistryKey()) || isChartImporting(chart.id)
                 || world.getPlayers().stream().anyMatch(other -> hasPlaybackSession(other.getUuid())
@@ -2052,16 +2081,49 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                     updateChartTotalBeats(chart);
                 }
                 case UPDATE -> {
-                    var changed = CHART_SNAPSHOT_GSON.fromJson(request.document(), ChartManifest.Track.class);
-                    ChartTrackRules.validate(changed);
-                    changed.id = track.id;
+                    var json = com.google.gson.JsonParser.parseString(request.document());
+                    var changes = json.isJsonArray() ? CHART_SNAPSHOT_GSON.fromJson(json, ChartManifest.Track[].class)
+                            : new ChartManifest.Track[]{CHART_SNAPSHOT_GSON.fromJson(json, ChartManifest.Track.class)};
+                    if (changes.length == 0 || changes.length > chart.tracks.size()) throw new IllegalArgumentException("轨道草稿无效");
                     var tracks = new java.util.ArrayList<>(chart.tracks);
-                    tracks.set(tracks.indexOf(track), changed);
+                    var ids = new java.util.HashSet<Integer>();
+                    for (var changed : changes) {
+                        ChartTrackRules.validate(changed);
+                        if (!json.isJsonArray()) changed.id = track.id;
+                        var original = ChartTrackRules.find(chart, changed.id);
+                        if (original == null || !ids.add(changed.id)) throw new IllegalArgumentException("轨道草稿已失效");
+                        tracks.set(tracks.indexOf(original), changed);
+                    }
                     trackDocument(tracks);
+                    var previousTracks = chart.tracks;
+                    var previousSpeed = chart.speedEvents;
                     chart.tracks = tracks;
-                    if (changed.id == 0) chart.speedEvents = changed.speedEvents.stream().map(event ->
+                    if (ids.contains(0)) chart.speedEvents = ChartTrackRules.find(chart, 0).speedEvents.stream().map(event ->
                             new ChartManifest.SpeedEvent(event.startBeat, event.endBeat, event.startValue, event.endValue, event.easingType))
                             .collect(java.util.stream.Collectors.toCollection(java.util.ArrayList::new));
+                    var server = world.getServer();
+                    TRACK_SAVES.add(chart.id);
+                    try {
+                        updateChartAndWaitForPersistence(server, chart).whenComplete((unused, failure) -> server.execute(() -> {
+                            TRACK_SAVES.remove(chart.id);
+                            if (failure == null) {
+                                TRACK_REVISIONS.merge(chart.id, 1, Integer::sum);
+                                for (var other : world.getPlayers()) invalidateTrackSnapUndo(other.getUuid());
+                                sendTrackState(world, chart, 100, "轨道草稿已保存", true);
+                            } else {
+                                chart.tracks = previousTracks;
+                                chart.speedEvents = previousSpeed;
+                                try { saveChart(server, chart); } catch (IOException error) { LOGGER.warn("Could not mark chart for retry", error); }
+                                if (player.getEntityWorld() == world) sendTrackState(player, chart, -1, "轨道保存失败，草稿已保留，可重试", true);
+                            }
+                        }));
+                    } catch (IOException | RuntimeException failure) {
+                        TRACK_SAVES.remove(chart.id);
+                        chart.tracks = previousTracks;
+                        chart.speedEvents = previousSpeed;
+                        throw failure;
+                    }
+                    return;
                 }
                 default -> { return; }
             }
@@ -2117,10 +2179,12 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         final TrackNoteFootprint footprint;
         final List<TrackNoteFootprint.ChunkCell> chunks;
         final boolean initial;
-        final Set<ChunkPos> tickets = new java.util.HashSet<>();
+        static final int WINDOW = 24;
+        final Map<TrackNoteFootprint.ChunkCell, ChunkPos> pending = new java.util.LinkedHashMap<>();
         List<ChartManifest.Note> clear = List.of(), place = List.of();
-        int chunk, cursor, lastPercent = -1;
-        boolean prepared, rollback, blocked;
+        int issued, completed, cursor, lastPercent = -1;
+        TrackNoteFootprint.ChunkCell current;
+        boolean rollback, blocked;
         long lastAdvance = System.nanoTime();
 
         EditorTrackSwitch(ServerWorld world, ChartManifest chart, int from, int to, TrackNoteFootprint footprint, boolean initial) {
@@ -2128,27 +2192,34 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             chunks = footprint.chunks(from, to, initial);
         }
 
-        int progress() { return Math.min(99, 100 * chunk / Math.max(1, chunks.size())); }
+        int progress() { return Math.min(99, 100 * completed / Math.max(1, chunks.size())); }
         int target() { return rollback ? from : to; }
         void release() {
-            for (var pos : tickets) world.getChunkManager().removeTicket(EDITOR_TRACK_SWITCH_TICKET, pos, 2);
-            tickets.clear();
+            for (var pos : pending.values()) world.getChunkManager().removeTicket(EDITOR_TRACK_SWITCH_TICKET, pos, 2);
+            pending.clear();
         }
 
         boolean advance() {
-            int budget = 512;
-            long deadline = System.nanoTime() + 3_000_000L;
-            for (int i = chunk; i < Math.min(chunks.size(), chunk + 4); i++) {
-                var cell = chunks.get(i);
+            int budget = 1024;
+            long deadline = System.nanoTime() + 4_000_000L;
+            while (issued < chunks.size() && pending.size() < WINDOW) {
+                var cell = chunks.get(issued++);
                 var pos = new ChunkPos(cell.x(), cell.z());
-                if (tickets.add(pos)) world.getChunkManager().addTicket(EDITOR_TRACK_SWITCH_TICKET, pos, 2);
+                pending.put(cell, pos);
+                world.getChunkManager().addTicket(EDITOR_TRACK_SWITCH_TICKET, pos, 2);
             }
-            while (chunk < chunks.size() && budget > 0 && System.nanoTime() < deadline) {
-                var cell = chunks.get(chunk);
-                var key = new ChunkPos(cell.x(), cell.z());
-                if (!tickets.contains(key) || world.getChunkManager().getWorldChunk(key.x, key.z) == null
-                        || !world.isChunkLoaded(key.toLong())) return false;
-                if (!prepared) {
+            while (completed < chunks.size() && budget > 0 && System.nanoTime() < deadline) {
+                if (current == null) {
+                    for (var item : pending.entrySet()) {
+                        var pos = item.getValue();
+                        if (world.getChunkManager().getWorldChunk(pos.x, pos.z) != null && world.isChunkLoaded(pos.toLong())) {
+                            current = item.getKey();
+                            break;
+                        }
+                    }
+                    if (current == null) return false;
+                    var cell = current;
+                    var key = pending.get(cell);
                     if (initial) clear = footprint.recoveryNotes(cell);
                     else if (!rollback) clear = footprint.notes(from, cell);
                     else {
@@ -2164,7 +2235,6 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                             && entity.getCommandTags().stream().anyMatch(tag -> tag.startsWith(notePrefix) || tag.startsWith(holdPrefix)))) {
                         display.discard();
                     }
-                    prepared = true;
                 }
                 while (cursor < clear.size() + place.size() && budget-- > 0 && System.nanoTime() < deadline) {
                     boolean removing = cursor < clear.size();
@@ -2185,11 +2255,10 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                     lastAdvance = System.nanoTime();
                 }
                 if (cursor < clear.size() + place.size()) return false;
-                world.getChunkManager().removeTicket(EDITOR_TRACK_SWITCH_TICKET, key, 2);
-                tickets.remove(key);
-                chunk++; cursor = 0; prepared = false; lastAdvance = System.nanoTime();
+                world.getChunkManager().removeTicket(EDITOR_TRACK_SWITCH_TICKET, pending.remove(current), 2);
+                completed++; cursor = 0; current = null; lastAdvance = System.nanoTime();
             }
-            return chunk == chunks.size();
+            return completed == chunks.size();
         }
     }
 
@@ -2209,8 +2278,9 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                 }
                 task.chart.editorActiveTrack = task.target();
                 if (!task.initial && !task.rollback) {
-                    TRACK_REVISIONS.merge(task.chart.id, 1, Integer::sum);
-                    updateChart(task.world.getServer(), task.chart);
+                    // A selection changes neither the definitions nor the cached note index.
+                    // Let periodic persistence snapshot the chart off the switch completion path.
+                    saveChart(task.world.getServer(), task.chart);
                     var cached = CHART_CACHE_BY_ID.get(task.chart.id);
                     if (cached != null) synchronized (cached) {
                         cached.trackFootprint = task.footprint;
@@ -2221,7 +2291,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                 task.release();
                 TRACK_SWITCHES.remove(entry.getKey(), task);
                 if (!task.initial) sendTrackState(task.world, task.chart, task.rollback ? -1 : 100,
-                        task.rollback ? "切换失败，已恢复原轨道" : "已切换至 " + ChartTrackRules.label(ChartTrackRules.find(task.chart, task.target())), true);
+                        task.rollback ? "切换失败，已恢复原轨道" : "已切换至 " + ChartTrackRules.label(ChartTrackRules.find(task.chart, task.target())), false);
             } catch (IOException | RuntimeException failure) {
                 LOGGER.warn("Track block update failed for chart {}", task.chart.id, failure);
                 task.release();
@@ -2231,7 +2301,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                     sendTrackState(task.world, task.chart, -1, "轨道恢复失败；已锁定编辑，请重新载入世界", true);
                 } else {
                     task.rollback = true;
-                    task.chunk = 0; task.cursor = 0; task.prepared = false; task.lastAdvance = System.nanoTime();
+                    task.issued = 0; task.completed = 0; task.cursor = 0; task.current = null; task.lastAdvance = System.nanoTime();
                     sendTrackState(task.world, task.chart, 0, "正在恢复原轨道", false);
                 }
             }
@@ -2407,9 +2477,9 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         java.util.concurrent.CompletableFuture<Void> saveCompletion;
         synchronized (state) {
             if (!state.dirty || state.saving) return false;
-            state.saving = true;
             revision = state.revision;
             snapshot = copyChart(state.chart);
+            state.saving = true;
             if (state.saveCompletion.isDone()) state.saveCompletion = new java.util.concurrent.CompletableFuture<>();
             saveCompletion = state.saveCompletion;
         }
@@ -2426,7 +2496,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                     state.saving = false;
                 }
                 if (saveAgain) server.execute(() -> queueChartSave(server, state));
-            } catch (IOException exception) {
+            } catch (IOException | RuntimeException exception) {
                 synchronized (state) {
                     state.saving = false;
                     saveCompletion.completeExceptionally(exception);
@@ -5211,20 +5281,8 @@ private static void showSceneBoundary(MinecraftServer server) {
             this.world = world;
             this.chart = chart;
             this.score = new PlaybackScore(chart, config.playerSpeed);
-            this.notes = new java.util.ArrayList<>(HoldGroupModel.getInstance().runtimeNotes(chart));
-            this.notes.removeIf(note -> note.id == null || !Double.isFinite(note.beat)
-                    || note.type == 2 && note.holdGroup >= 0);
-            for (HoldInterval hold : HoldInterval.fromChart(chart)) {
-                ChartManifest.Note head = hold.members().getFirst();
-                notes.add(head);
-                holdBoundaries.put(head, true);
-                if (hold.hasEndJudgementBoundary()) {
-                    ChartManifest.Note tail = hold.members().getLast();
-                    notes.add(tail);
-                    holdBoundaries.put(tail, false);
-                }
-            }
-            this.notes.sort(java.util.Comparator.comparingDouble(note -> note.beat));
+            this.notes = cn.qingtianxiaoyu.rhythmcmaker.chart.playback.ScrollJudgementNotes.schedule(chart,
+                    effectPreview, holdBoundaries);
             this.noteTimes = new java.util.ArrayList<>(notes.size());
             for (ChartManifest.Note note : notes) noteTimes.add(score.secondsAt(note.beat));
             this.endSeconds = Math.max(chart.durationSeconds, noteTimes.isEmpty() ? 0.0 : noteTimes.getLast()) + 0.1;
@@ -6231,18 +6289,18 @@ private static void showSceneBoundary(MinecraftServer server) {
         private void applyNotePose(DisplayEntity.BlockDisplayEntity display, ChartManifest.Note note, double seconds, double travel) {
             double beat = score.beatAt(seconds);
             var pose = score.track(note.trackId).poseAt(beat);
-            var entrance = score.entrance(note.trackId);
-            double progress = ChartTrackRules.entranceProgress(entrance, note.beat, beat);
-            double[] position = displayPosition(note, pose, travel);
-            boolean hidden = entrance != null && entrance.hideBeforeStart && beat < note.beat - entrance.lead;
-            if (entrance != null && "rise".equals(entrance.preset)) position[1] -= (1 - progress) * 1.25;
-            display.setPosition(position[0], position[1], position[2]);
-            Quaternionf rotation = pose.rotation().mul(cn.qingtianxiaoyu.rhythmcmaker.common.note.NoteGeometry.rotation(note));
-            Vector3f scale = new Vector3f((float) (note.scaleX * pose.scaleX()),
-                    (float) (note.scaleY * pose.scaleY()), (float) (note.scaleZ * pose.scaleZ()));
-            // Pre-start visibility affects only the display, never the judgment or Hold scheduling.
-            if (hidden) scale.zero();
-            else if (entrance != null && "grow".equals(entrance.preset)) scale.mul((float) (0.2 + 0.8 * progress));
+            var entrance = score.entrance(note, beat);
+            var offset = entrance.position();
+            var local = pose.noteOffset(note.x + offset[0], note.y - noteHeightBase(note.type) + offset[1],
+                    (note.sourceZ == null ? 0 : note.sourceZ) + offset[2], travel);
+            display.setPosition(judgeCenter.x() + local.x(), judgeCenter.y() + (note.type == 2 ? -.5 : .5) + local.y(), judgeCenter.z() - local.z());
+            var angles = entrance.rotation();
+            Quaternionf rotation = pose.rotation().mul(new Quaternionf().rotationXYZ((float)Math.toRadians(note.rotationX + angles[0]),
+                    (float)Math.toRadians(note.rotationY + angles[1]), (float)Math.toRadians(note.rotationZ + angles[2])));
+            var growth = entrance.scale();
+            Vector3f scale = new Vector3f((float)(note.scaleX * pose.scaleX() * growth[0]),
+                    (float)(note.scaleY * pose.scaleY() * growth[1]), (float)(note.scaleZ * pose.scaleZ() * growth[2]));
+            if (entrance.hidden()) scale.zero();
             display.setTransformation(cn.qingtianxiaoyu.rhythmcmaker.common.note.NoteGeometry.centeredTransform(rotation, scale));
         }
         private void clearTextDisplays() {
@@ -7005,7 +7063,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         boolean occupiedEditorDecoration = (swap != null || isValidNotePosition(currentPosition, chart, world))
                 && !world.getBlockState(currentPosition).isAir()
                 && !isNoteBlock(world.getBlockState(currentPosition).getBlock());
-        boolean dragging = NOTE_SLIDER_DRAGS.containsValue(new NoteSliderDrag(world, chart, note.id));
+        boolean dragging = swap == null && NOTE_SLIDER_DRAGS.containsValue(new NoteSliderDrag(world, chart, note.id));
         boolean currentUsesDisplay = NoteEditRules.usesDisplayEntity(note) || occupiedEditorDecoration || dragging;
         boolean samePosition = previousPosition.equals(currentPosition);
         boolean otherAtPreviousPosition = swap == null && chart.notes.stream().anyMatch(candidate -> candidate != null
@@ -7055,7 +7113,11 @@ private static void showSceneBoundary(MinecraftServer server) {
         boolean replaceOwnBlock = !previousUsesDisplay && samePosition && currentBlockType == previousType;
         boolean validEditorSlot = swap == null ? isValidNotePosition(currentPosition, chart, world) : currentBlockType >= 0;
         if (!otherAtCurrentPosition && (world.getBlockState(currentPosition).isAir() || replaceOwnBlock || validEditorSlot)) {
-            world.setBlockState(currentPosition, blockStateForType(note.type), 3);
+            var desired = blockStateForType(note.type);
+            if (!world.getBlockState(currentPosition).equals(desired)
+                    && !world.setBlockState(currentPosition, desired, swap == null ? 3 : 2) && swap != null) {
+                throw new IllegalStateException("无法放置轨道方块 " + currentPosition);
+            }
         }
     }
 

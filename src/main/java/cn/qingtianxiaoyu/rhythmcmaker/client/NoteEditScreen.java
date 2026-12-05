@@ -45,6 +45,8 @@ public final class NoteEditScreen extends Screen {
     private final ImInt beatDenominator = new ImInt(1);
     private final ImDouble relativeX = new ImDouble();
     private final ImDouble relativeY = new ImDouble();
+    private final ImDouble entranceDelay = new ImDouble();
+    private final imgui.type.ImBoolean entranceDisabled = new imgui.type.ImBoolean();
     private final ImDouble[] transforms = new ImDouble[NoteTransformField.values().length];
 
     public NoteEditScreen(ChartManifest chart, ChartManifest.Note note) {
@@ -66,6 +68,8 @@ public final class NoteEditScreen extends Screen {
                 ? note.editorBeat : EditorBeat.fromValue(note.beat, chart.divisionsPerBeat);
         setBeatFields(beat);
         for (NoteTransformField field : NoteTransformField.values()) transforms[field.ordinal()].set(field.get(note));
+        entranceDelay.set(note.animationDelayBeats);
+        entranceDisabled.set(note.animationDisabled);
         fieldsNeedRefresh = false;
     }
 
@@ -162,6 +166,19 @@ public final class NoteEditScreen extends Screen {
         }
         ImGui.endDisabled();
         ImGui.textDisabled("滑条支持 Ctrl + 左键输入数值。");
+        if (canEdit && ImGui.collapsingHeader("音符入场覆盖")) {
+            ImGui.textWrapped("沿用轨道入场预设。延迟过长时自动截断，保证在判定拍前结束。");
+            ImGui.checkbox("禁用此音符入场", entranceDisabled);
+            ImGui.setNextItemWidth(120);
+            ImGui.inputDouble("延迟（拍）", entranceDelay, 0, 0, "%.5g");
+            double delay = entranceDelay.get();
+            ImGui.beginDisabled(!Double.isFinite(delay) || delay < 0);
+            if (ImGui.button("应用入场覆盖")) {
+                send(client, "rhythmc_note_entrance " + note.id + " " + delay + " " + entranceDisabled.get());
+                fieldsNeedRefresh = true;
+            }
+            ImGui.endDisabled();
+        }
     }
 
     private void renderCoordinate(MinecraftClient client, String label, String axis, ImDouble value,

@@ -327,7 +327,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             if (ClientSceneAccess.operationBusy() && client.currentScreen != null && isRhythmcScreen(client.currentScreen)) client.setScreen(null);
             updateEditorSidebarSnapshot(client);
             while (settingsKey.wasPressed()) if (!ClientSceneAccess.operationBusy() && !TrackEditorClient.busy()
-                    && !(client.currentScreen instanceof TrackWheelScreen)) client.setScreen(new SettingsScreen());
+                    && !(client.currentScreen instanceof TrackWheelScreen) && !(client.currentScreen instanceof TrackEditorScreen)) client.setScreen(new SettingsScreen());
             boolean inPlaybackArea = client.player != null && isEditorDimension(client) && Math.abs(client.player.getX() - 200.5) < 2.0 && Math.abs(client.player.getY() - 66.0) < 2.0 && Math.abs(client.player.getZ() - 0.0) < 2.0;
             boolean inChartDimension = client.player != null && isEditorDimension(client);
             if (inChartDimension) preloadActiveChartAudio();
@@ -638,6 +638,23 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     public static boolean isEffectEditorCameraLocked() {
         MinecraftClient client = MinecraftClient.getInstance();
         return effectEditorCameraLocked && client.currentScreen instanceof EffectTrackScreen && isEditorDimension(client);
+    }
+
+    public static boolean isTrackEditorCameraLocked() {
+        var client = MinecraftClient.getInstance();
+        return client.currentScreen instanceof TrackEditorScreen && isEditorDimension(client);
+    }
+
+    public static Vec3d editorCameraPosition() {
+        if (MinecraftClient.getInstance().currentScreen instanceof TrackEditorScreen editor) return editor.cameraPosition();
+        return effectEditorCameraPosition();
+    }
+
+    public static float editorCameraFov(float fallback) {
+        if (MinecraftClient.getInstance().currentScreen instanceof TrackEditorScreen editor) {
+            return editor.previewFov() > 0 ? editor.previewFov() : fallback;
+        }
+        return effectEditorCameraFov(fallback);
     }
 
     public static Vec3d effectEditorCameraPosition() {
@@ -1215,8 +1232,8 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                 || screen instanceof StartChartWorkspaceScreen
                 || screen instanceof ExportChartScreen || screen instanceof SnapConfirmScreen || screen instanceof SupportQrScreen;
     }
-    public static boolean shouldHideStartChartHud(net.minecraft.client.gui.screen.Screen screen) {
-        return screen instanceof StartChartWorkspaceScreen;
+    public static boolean shouldHideEditorHud(net.minecraft.client.gui.screen.Screen screen) {
+        return screen instanceof StartChartWorkspaceScreen || screen instanceof TrackEditorScreen || screen instanceof EffectTrackScreen;
     }
     private static boolean isRhythmcMenuItem(Item item) {
         if (item == RhythmcMaker.PLAYBACK_PAUSE_ITEM || item == RhythmcMaker.PLAYBACK_FORWARD_ITEM

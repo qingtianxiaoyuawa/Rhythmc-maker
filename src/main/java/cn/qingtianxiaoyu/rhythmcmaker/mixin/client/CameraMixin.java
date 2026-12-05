@@ -23,8 +23,8 @@ abstract class CameraMixin {
     @Inject(method = "update", at = @At("TAIL"))
     private void rhythmcMaker$bindEffectPreviewCamera(World world, Entity focusedEntity, boolean thirdPerson,
                                                        boolean inverseView, float tickDelta, CallbackInfo callback) {
-        if (!RhythmcMakerClient.isEffectEditorCameraLocked()) return;
-        setPos(RhythmcMakerClient.effectEditorCameraPosition());
+        if (!RhythmcMakerClient.isEffectEditorCameraLocked() && !RhythmcMakerClient.isTrackEditorCameraLocked()) return;
+        setPos(RhythmcMakerClient.editorCameraPosition());
         setRotation(90.0f, 90.0f);
     }
 }

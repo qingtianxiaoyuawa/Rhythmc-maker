@@ -63,11 +63,13 @@ public final class ChartTrackRules {
         }
         track.name = track.name.strip();
         var entrance = track.entrance;
-        if (entrance != null && (entrance.preset == null || !List.of("rise", "grow").contains(entrance.preset)
+        if (entrance != null && (entrance.preset == null || !entrance.preset.matches("[A-Za-z0-9._-]{1,64}")
                 || !Double.isFinite(entrance.lead) || !Double.isFinite(entrance.duration) || entrance.duration <= 0
-                || entrance.duration > entrance.lead || entrance.lead > 64)) {
-            throw new IllegalArgumentException("入场动画应在判定拍前完成，提前量不超过 64 拍");
+                || entrance.duration > entrance.lead)) {
+            throw new IllegalArgumentException("入场动画应在判定拍前完成");
         }
+        if (entrance != null) cn.qingtianxiaoyu.rhythmcmaker.chart.NoteEntranceAnimation.validate(
+                cn.qingtianxiaoyu.rhythmcmaker.chart.NoteEntranceAnimation.definition(entrance));
         for (var channel : TrackEventChannel.values()) {
             var events = channel.events(track);
             if (events == null || events.size() > 2048) throw new IllegalArgumentException("轨道通道事件过多或无效");
