@@ -1,5 +1,6 @@
 package cn.frkovo.rhythmcmaker.client;
 
+import cn.frkovo.rhythmcmaker.client.render.HudEventOverlay;
 import cn.frkovo.rhythmcmaker.RhythmcMaker;
 import cn.frkovo.rhythmcmaker.chart.ChartManifest;
 import cn.frkovo.rhythmcmaker.client.render.ImGuiRuntime;
@@ -233,6 +234,7 @@ final class SceneEditScreen extends Screen {
             actionInProgress = true;
             feedback = "正在删除场景…";
             ClientSceneAccess.deleteAsync(deleting.index, message -> {
+                HudEventOverlay.getInstance().showToast("删除场景", message);
                 actionInProgress = false;
                 selected = null;
                 feedback = message;

@@ -10,7 +10,7 @@ final class HudEventQueue {
     private static final long TOAST_LIFETIME_NANOS = 2_600_000_000L;
     private static final long PROGRESS_LINGER_NANOS = 500_000_000L;
     private static final long EXIT_DURATION_NANOS = 260_000_000L;
-    private static final int MAX_EVENTS = 8;
+    static final int MAX_EVENTS = 8;
     private final LongSupplier nanoTime;
     private final ArrayDeque<Entry> entries = new ArrayDeque<>();
     private long nextId;

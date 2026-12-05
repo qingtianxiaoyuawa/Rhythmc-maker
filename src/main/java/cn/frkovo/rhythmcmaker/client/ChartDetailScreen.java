@@ -1,5 +1,6 @@
 package cn.frkovo.rhythmcmaker.client;
 
+import cn.frkovo.rhythmcmaker.client.render.HudEventOverlay;
 import cn.frkovo.rhythmcmaker.chart.ChartManifest;
 import io.wispforest.owo.ui.component.TextBoxComponent;
 import io.wispforest.owo.ui.component.UIComponents;
@@ -114,7 +115,7 @@ final class ChartDetailScreen extends RhythmcScreen {
                 return;
             }
             ClientChartAccess.deleteAsync(chart).whenComplete((ignored, failure) -> client.execute(() -> {
-                if (failure == null) { ClientChartAccess.status("谱面已删除"); client.setScreen(new ChartListScreen()); }
+                if (failure == null) { HudEventOverlay.getInstance().showToast("删除谱面", "谱面已删除"); client.setScreen(new ChartListScreen()); }
                 else { ClientChartAccess.status("删除谱面失败：" + failure.getMessage()); client.setScreen(this); }
             }));
         }, Text.literal("你真的要删除吗？"), Text.literal("此操作不可恢复"), Text.literal("确认"), Text.literal("取消")));

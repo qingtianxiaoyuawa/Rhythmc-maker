@@ -1,5 +1,6 @@
 package cn.frkovo.rhythmcmaker.client.render;
 
+import cn.frkovo.rhythmcmaker.client.EffectTrackScreen;
 import com.google.gson.Gson;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -19,12 +20,13 @@ public final class HudEventOverlay {
     private static final String DATA_PREFIX = "data:text/html;base64,";
     private static final String EDITOR_OPERATION = "editor-operation";
     private static final String CHART_ENTRY = "chart-entry";
+    private static final int CARD_ROW_PIXELS = 74;
+    private static final int STACK_PADDING_PIXELS = 4;
     private final HudEventQueue events = new HudEventQueue();
     private WebBrowser browser;
     private boolean loaded;
     private int pixelWidth;
     private int pixelHeight;
-    private boolean renderScaleConfigured;
     private List<HudEventQueue.Event> sentEvents = List.of();
 
     private HudEventOverlay() { }
@@ -88,8 +90,8 @@ public final class HudEventOverlay {
         events.toast("进入谱面失败", detail);
     }
 
-    public void render(DrawContext context) {
-        if (!WebBrowser.ready()) return;
+    public void render(DrawContext context, int sidebarHeight) {
+        if (MinecraftClient.getInstance().currentScreen instanceof EffectTrackScreen || !WebBrowser.ready()) return;
         List<HudEventQueue.Event> snapshot = events.snapshot(loaded);
         if (snapshot.isEmpty() && browser == null) return;
 
@@ -97,22 +99,20 @@ public final class HudEventOverlay {
         int screenHeight = context.getScaledWindowHeight();
         if (screenWidth < 90 || screenHeight < 54) return;
         int scale = Math.max(1, (int) MinecraftClient.getInstance().getWindow().getScaleFactor());
-        int margin = Math.max(3, 10 / scale);
-        int width = Math.min(screenWidth - 2 * margin, Math.min(360 / scale, Math.max(180 / scale, screenWidth * 2 / 5)));
-        int cardHeight = Math.max(1, 74 / scale);
-        int visibleCount = Math.min(snapshot.size(), Math.max(1, (screenHeight - 2 * margin) / cardHeight));
-        if (visibleCount < snapshot.size()) snapshot = snapshot.subList(0, visibleCount);
-        int height = Math.min(screenHeight - 2 * margin, Math.max(1, snapshot.size() * cardHeight));
+        int margin = Math.max(2, 10 / scale);
+        int width = WebSidebarHud.width(screenWidth, scale, margin);
+        int top = margin + sidebarHeight;
+        int rows = Math.min(HudEventQueue.MAX_EVENTS,
+                ((screenHeight - top - margin) * scale - STACK_PADDING_PIXELS) / CARD_ROW_PIXELS);
+        if (rows < 1) return;
+        // Keep the browser viewport unchanged when the number of events changes.
+        int height = Math.ceilDiv(rows * CARD_ROW_PIXELS + STACK_PADDING_PIXELS, scale);
+        if (rows < snapshot.size()) snapshot = snapshot.subList(0, rows);
         if (browser == null) browser = WebBrowser.create(pageUrl(), true);
         if (pixelWidth != width * scale || pixelHeight != height * scale) {
             pixelWidth = width * scale;
             pixelHeight = height * scale;
             browser.resize(pixelWidth, pixelHeight);
-            renderScaleConfigured = false;
-        }
-        if (!renderScaleConfigured && browser.view() != null) {
-            browser.setRenderScale(width, height, scale);
-            renderScaleConfigured = true;
         }
         if (!loaded || !browser.isTextureReady()) return;
         if (!snapshot.equals(sentEvents)) {
@@ -123,7 +123,7 @@ public final class HudEventOverlay {
         if (snapshot.isEmpty()) return;
         var image = browser.getTextureIdentifier();
         if (image != null) {
-            context.drawTexture(RenderPipelines.GUI_TEXTURED, image, margin, margin,
+            context.drawTexture(RenderPipelines.GUI_TEXTURED, image, screenWidth - width - margin, top,
                     0, 0, width, height, width, height);
         }
     }
@@ -134,7 +134,6 @@ public final class HudEventOverlay {
         loaded = false;
         pixelWidth = 0;
         pixelHeight = 0;
-        renderScaleConfigured = false;
         sentEvents = List.of();
     }
 

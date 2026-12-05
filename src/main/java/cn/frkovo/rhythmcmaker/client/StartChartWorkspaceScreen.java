@@ -1,5 +1,6 @@
 package cn.frkovo.rhythmcmaker.client;
 
+import cn.frkovo.rhythmcmaker.client.render.HudEventOverlay;
 import cn.frkovo.rhythmcmaker.chart.ChartManifest;
 import cn.frkovo.rhythmcmaker.client.render.ImGuiRuntime;
 import cn.frkovo.rhythmcmaker.client.render.ImportProgressDialog;
@@ -108,6 +109,7 @@ final class StartChartWorkspaceScreen extends Screen {
         currentDrawContext = context;
         if (!ImGuiRuntime.beginFrame(client)) { currentDrawContext = null; return; }
         try { renderWorkspace(); } finally { currentDrawContext = null; ImGuiRuntime.endFrame(); }
+        HudEventOverlay.getInstance().render(context, 0);
     }
 
     @Override public boolean shouldPause() { return false; }
@@ -727,7 +729,7 @@ final class StartChartWorkspaceScreen extends Screen {
         busy = false;
     }
     private void duplicateSelected() { if (busy || selected == null) return; finishOperation(ClientChartAccess.duplicateAsync(selected), "谱面复制成功", this::loadCharts); }
-    private void deleteSelected() { if (busy || selected == null) return; ChartManifest deleting = selected; finishOperation(ClientChartAccess.deleteAsync(deleting), "谱面已删除", () -> { selected = null; loadCharts(); page = Page.LIST; }); }
+    private void deleteSelected() { if (busy || selected == null) return; ChartManifest deleting = selected; finishOperation(ClientChartAccess.deleteAsync(deleting), "谱面已删除", () -> { HudEventOverlay.getInstance().showToast("删除谱面", "谱面已删除"); selected = null; loadCharts(); page = Page.LIST; }); }
     private void finishOperation(CompletableFuture<?> operation, String success, Runnable afterSuccess) { busy = true; message = "正在处理谱面操作…"; operation.whenComplete((result, failure) -> MinecraftClient.getInstance().execute(() -> { busy = false; if (failure != null) { Throwable cause = failure instanceof CompletionException && failure.getCause() != null ? failure.getCause() : failure; message = "操作失败：" + safe(cause.getMessage(), cause.getClass().getSimpleName()); return; } message = success; afterSuccess.run(); })); }
     private void openEditor(ChartManifest chart) { ClientChartAccess.setActiveChart(chart); MinecraftClient client = MinecraftClient.getInstance(); if (client.player == null) { message = "当前没有可用玩家"; return; } client.player.networkHandler.sendChatCommand("rhythmc_enter " + chart.id); }
     private void loadCharts() { try { charts = ClientChartAccess.charts(); } catch (Exception exception) { message = "读取谱面失败：" + safe(exception.getMessage(), "未知错误"); } }

@@ -89,6 +89,8 @@ public final class EffectEditorImGuiView {
     private String contextTrackId;
     private double contextBeat;
     private String pendingDeleteTrack;
+    private String deletionNotice;
+    private long deletionNoticeUntil;
     private boolean closeRequested;
     private Runnable confirmedCloseAction;
     private final ImDouble beatField = new ImDouble();
@@ -235,6 +237,7 @@ public final class EffectEditorImGuiView {
         drawInspector(leftWidth + centerWidth, top, rightWidth, contentHeight);
         drawTimeline(0.0f, top + contentHeight, width, timelineHeight);
         drawCloseConfirmation();
+        drawDeletionNotice(width);
         handleCameraWheelOutsideTimeline();
         ImGui.endDisabled();
         ImGui.popStyleColor(4);
@@ -1244,7 +1247,10 @@ public final class EffectEditorImGuiView {
         if (ImGui.beginPopup("轨道操作##track-context")) {
             timelineMenuHovered = ImGui.isWindowHovered();
             if (ImGui.menuItem("复制轨道")) copyTrack(contextTrackId);
-            if (ImGui.menuItem("清空轨道")) clearTrack(contextTrackId);
+            if (ImGui.menuItem("清空轨道")) {
+                clearTrack(contextTrackId);
+                showDeletionNotice("已清空轨道特效");
+            }
             if (ImGui.menuItem("删除轨道")) pendingDeleteTrack = contextTrackId;
             ImGui.endPopup();
         }
@@ -1255,6 +1261,7 @@ public final class EffectEditorImGuiView {
             if (ImGui.button("删除")) {
                 clearTrack(pendingDeleteTrack);
                 layoutModel.removeTrack(pendingDeleteTrack);
+                showDeletionNotice("已删除轨道及其特效");
                 pendingDeleteTrack = null;
                 ImGui.closeCurrentPopup();
             }
@@ -1676,6 +1683,20 @@ public final class EffectEditorImGuiView {
         status = "已新增 " + definition.displayName();
     }
 
+    private void showDeletionNotice(String message) {
+        deletionNotice = message;
+        deletionNoticeUntil = System.nanoTime() + 2_600_000_000L;
+    }
+
+    private void drawDeletionNotice(float width) {
+        if (deletionNotice == null || System.nanoTime() >= deletionNoticeUntil) return;
+        ImGui.calcTextSize(toolbarTextSize, deletionNotice);
+        float left = Math.max(8.0f, width - toolbarTextSize.x - 30.0f);
+        var foreground = ImGui.getForegroundDrawList();
+        foreground.addRectFilled(left, 58.0f, width - 8.0f, 90.0f, 0xFF263443, 7.0f);
+        foreground.addText(left + 10.0f, 67.0f, 0xFFF9E5BB, deletionNotice);
+    }
+
     private void deleteSelected() {
         JsonObject event = selectedEvent();
         if (event == null || registry.find(eventType(event)) == null) return;
@@ -1695,6 +1716,7 @@ public final class EffectEditorImGuiView {
         dirty = true;
         cachedTimelineRows = null;
         syncBuffers();
+        showDeletionNotice("已删除特效：" + registry.find(eventType(event)).displayName());
     }
 
     private void copySelectedEffects() {
@@ -1722,6 +1744,7 @@ public final class EffectEditorImGuiView {
         rememberForUndo();
         List<Integer> indices = new ArrayList<>(selectedIndices);
         indices.sort(java.util.Collections.reverseOrder());
+        int before = workingEffects.size();
         for (int index : indices) {
             if (index < 0 || index >= workingEffects.size()) continue;
             workingEffects.remove(index);
@@ -1733,6 +1756,8 @@ public final class EffectEditorImGuiView {
         dirty = true;
         cachedTimelineRows = null;
         syncBuffers();
+        int removed = before - workingEffects.size();
+        if (removed > 0) showDeletionNotice("已删除 " + removed + " 个选中特效");
     }
 
     private void select(int index) {

@@ -5,43 +5,44 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
 <title>RhythMC Events</title>
 <style>
-  :root { color-scheme: dark; font: 13px/1.35 system-ui, 'Microsoft YaHei UI', sans-serif }
+  :root { color-scheme: dark; font: 14px/1.35 system-ui, 'Microsoft YaHei UI', sans-serif }
   * { box-sizing: border-box }
-  body { margin: 0; padding: 3px; overflow: hidden; background: transparent }
-  .stack { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; width: 100% }
+  body { margin: 0; padding: 4px; overflow: hidden; background: transparent }
+  .stack { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; width: 100% }
   .event {
-    width: min(100%, 352px); padding: 6px 8px; overflow: hidden;
+    width: min(100%, 352px); height: 70px; padding: 7px 8px; overflow: hidden;
     color: #eef4fa; background: #171d26f2; border: 1px solid #48596d;
-    border-radius: 8px; box-shadow: 0 2px 4px #0005;
-    transform-origin: left center;
+    border-radius: 9px; box-shadow: 0 2px 4px #0005;
+    transform-origin: right center;
   }
   .event.enter { animation: enter 240ms cubic-bezier(.18,.75,.25,1) both }
-  .event.shift { animation: shift 200ms ease-out both }
+  .event.shift { animation: shift 200ms ease-out }
   .event.leaving { animation: leave 240ms ease-in both; pointer-events: none }
-  @keyframes enter { from { opacity: 0; transform: translateX(-105%) } to { opacity: 1; transform: translateX(0) } }
-  @keyframes shift { from { opacity: .72; transform: translateY(-24px) } to { opacity: 1; transform: translateY(0) } }
-  @keyframes leave { to { opacity: 0; transform: translateX(-110%) } }
-  .heading { display: flex; align-items: center; gap: 7px; color: #8edcff; font-weight: 650 }
+  @keyframes enter { from { opacity: 0; transform: translateX(105%) } to { opacity: 1; transform: translateX(0) } }
+  @keyframes shift { from { opacity: .72; transform: translateY(var(--shift)) } to { opacity: 1; transform: translateY(0) } }
+  @keyframes leave { to { opacity: 0; transform: translateX(110%) } }
+  [hidden] { display: none !important }
+  .heading { display: flex; align-items: center; gap: 6px; color: #8edcff; font-weight: 650 }
+  .title, .detail { white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+  .percent { margin-left: auto; flex: none; font-size: 13px; font-variant-numeric: tabular-nums }
   .dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: currentColor }
-  .detail { margin: 2px 0 0 13px; color: #b5bfcc; overflow-wrap: anywhere }
-  .bar { height: 4px; margin: 4px 0 0 13px; overflow: hidden; border-radius: 99px; background: #36475b }
+  .detail { margin: 5px 0 0; color: #d5e2ef; font-size: 12px }
+  .bar { height: 4px; margin: 5px 0 0; overflow: hidden; border-radius: 99px; background: #36475b }
   .bar > i { display: block; height: 100%; width: 0; border-radius: inherit; background: #8edcff; transition: width 120ms linear }
-  .percent { float: right; margin-left: 8px; color: #8edcff; font-variant-numeric: tabular-nums }
-  @media (max-width: 230px) { .event { padding: 7px 8px } .detail,.bar { margin-left: 0 } }
+
   @media (prefers-reduced-motion: reduce) { .event { animation-duration: 1ms !important } .bar > i { transition: none } }
 </style>
 <main class="stack" id="stack"></main>
 <script>
   const stack = document.getElementById('stack');
-  let previousIds = new Set();
+  let previousPositions = new Map();
   window.rhythmcEvents = events => {
     const incoming = new Set(events.map(event => String(event.id)));
     for (const node of [...stack.children]) {
       if (!incoming.has(node.dataset.id)) node.remove();
     }
-    const added = events.some(event => !previousIds.has(String(event.id)));
-    const ordered = [];
-    for (const event of events) {
+    const positions = new Map();
+    for (const [index, event] of events.entries()) {
       const id = String(event.id);
       let card = stack.querySelector(`[data-id="${id}"]`);
       const isNew = !card;
@@ -55,7 +56,6 @@
         dot.className = 'dot';
         const title = document.createElement('span');
         title.className = 'title';
-        heading.append(dot, title);
         const detail = document.createElement('p');
         detail.className = 'detail';
         const percent = document.createElement('span');
@@ -64,7 +64,8 @@
         bar.className = 'bar';
         const fill = document.createElement('i');
         bar.append(fill);
-        card.append(heading, detail, percent, bar);
+        heading.append(dot, title, percent);
+        card.append(heading, bar, detail);
       }
       card.classList.toggle('leaving', event.exiting);
       card.querySelector('.title').textContent = event.title;
@@ -75,15 +76,18 @@
       card.querySelector('.percent').textContent = isProgress ? `${event.progress}%` : '';
       card.querySelector('.bar > i').style.width = isProgress ? `${event.progress}%` : '0';
       if (isNew) card.classList.add('enter');
-      else if (added && !event.exiting) {
-        card.classList.remove('shift');
+      const previousIndex = previousPositions.get(id);
+      if (!isNew && previousIndex !== index && !event.exiting) {
+        card.classList.remove('enter', 'shift');
+        card.style.setProperty('--shift', `${(previousIndex - index) * 74}px`);
         void card.offsetWidth;
         card.classList.add('shift');
       }
-      ordered.push(card);
+      // Moving a connected card in the DOM would restart its CSS animation.
+      if (stack.children[index] !== card) stack.insertBefore(card, stack.children[index] ?? null);
+      positions.set(id, index);
     }
-    for (const card of ordered) stack.append(card);
-    previousIds = incoming;
+    previousPositions = positions;
   };
   const mode = new URLSearchParams(location.search).get('preview');
   if (mode) {

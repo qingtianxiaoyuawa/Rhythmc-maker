@@ -54,8 +54,8 @@ public final class WebSidebarHud {
 
         int scale = Math.max(1, (int) MinecraftClient.getInstance().getWindow().getScaleFactor());
         int margin = Math.max(2, 10 / scale);
-        int width = Math.min(screenWidth - 2 * margin, Math.min(360 / scale, Math.max(180 / scale, screenWidth * 2 / 5)));
-        int height = Math.min(screenHeight - 2 * margin, (content.hubContent() ? 200 : 126) / scale);
+        int width = width(screenWidth, scale, margin);
+        int height = Math.min(screenHeight - 2 * margin, viewportHeight(content.hubContent(), scale));
         if (browser == null) browser = WebBrowser.create(pageUrl(), true);
 
         if (pixelWidth != width * scale || pixelHeight != height * scale) {
@@ -76,6 +76,14 @@ public final class WebSidebarHud {
             context.drawTexture(RenderPipelines.GUI_TEXTURED, image, screenWidth - width - margin, margin,
                     0, 0, width, height, width, height);
         }
+    }
+
+    static int width(int screenWidth, int scale, int margin) {
+        return Math.min(screenWidth - 2 * margin, Math.min(360 / scale, Math.max(180 / scale, screenWidth * 2 / 5)));
+    }
+
+    public static int viewportHeight(boolean hubContent, int scale) {
+        return (hubContent ? 200 : 126) / scale;
     }
 
     private static boolean sameContent(Content a, Content b) {

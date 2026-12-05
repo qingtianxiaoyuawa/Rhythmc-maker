@@ -1,5 +1,6 @@
 package cn.frkovo.rhythmcmaker.client;
 
+import cn.frkovo.rhythmcmaker.client.render.HudEventOverlay;
 import cn.frkovo.rhythmcmaker.RhythmcMaker;
 import cn.frkovo.rhythmcmaker.scene.SceneEditStorage;
 import net.minecraft.client.MinecraftClient;
@@ -123,7 +124,8 @@ public final class ClientSceneAccess {
     }
 
     static void delete(int sceneIndex) {
-        deleteAsync(sceneIndex, ClientSceneAccess::status, error -> status("删除失败：" + error));
+        deleteAsync(sceneIndex, message -> HudEventOverlay.getInstance().showToast("删除场景", message),
+                error -> status("删除失败：" + error));
     }
 
     static void setInitialSceneAsync(String sceneId, boolean enabled, Runnable success, Consumer<String> failure) {

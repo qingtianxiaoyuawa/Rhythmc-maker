@@ -38,6 +38,7 @@ import cn.frkovo.rhythmcmaker.common.effect.EffectPayload;
 import cn.frkovo.rhythmcmaker.common.effect.WeatherOptions;
 import cn.frkovo.rhythmcmaker.common.importing.ChartImportProgress;
 import cn.frkovo.rhythmcmaker.common.chart.ChartEntryAck;
+import cn.frkovo.rhythmcmaker.common.chart.EditorDeletionNotice;
 import cn.frkovo.rhythmcmaker.common.chart.ChartEntryHandshake;
 import cn.frkovo.rhythmcmaker.common.chart.ChartEntryPayload;
 import cn.frkovo.rhythmcmaker.common.chart.ChartEntryPayload.Stage;
@@ -288,6 +289,7 @@ public final class RhythmcMaker implements ModInitializer {
         ServerPlayNetworking.registerGlobalReceiver(SceneSettings.Update.ID, (packet, context) ->
                 context.server().execute(() -> updateSceneSettings(context.player(), context.server(), packet)));
         PayloadTypeRegistry.playS2C().register(ChartEntryPayload.ID, ChartEntryPayload.CODEC);
+        PayloadTypeRegistry.playS2C().register(EditorDeletionNotice.ID, EditorDeletionNotice.CODEC);
         PayloadTypeRegistry.playC2S().register(ChartEntryAck.ID, ChartEntryAck.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(ChartEntryAck.ID, (ack, context) -> context.server().execute(() -> acknowledgeEditorEntry(context.player(), ack)));
         Registry.register(Registries.TICKET_TYPE, Identifier.of(MOD_ID, "editor_entry"), EDITOR_ENTRY_TICKET);
@@ -464,7 +466,7 @@ return true;
             int brokenType = noteTypeForBlockState(state);
             boolean exactNoteBlock = chart != null && chart.notes != null && chart.notes.stream()
                     .anyMatch(note -> NoteEditRules.hasBlockRepresentationAt(note, brokenType, pos.getX(), pos.getY(), pos.getZ()));
-            if (exactNoteBlock) removeNote(chart, serverWorld, pos, brokenType, serverPlayer.getUuid());
+            if (exactNoteBlock) removeNote(chart, serverWorld, pos, brokenType, serverPlayer);
         });
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             ServerPlayerEntity player = handler.getPlayer();
@@ -2960,7 +2962,11 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         if (chart == null) { sendEditorFeedback(player, Text.literal("当前没有活动谱面")); return 0; }
         try { deleteSceneEditorFromClient(source.getServer(), chart.id, index); }
         catch (IOException exception) { sendEditorFeedback(player, Text.literal(exception.getMessage())); return 0; }
-        source.sendFeedback(() -> Text.literal("场景已删除，后续场景已前移补位"), false);
+        if (ServerPlayNetworking.canSend(player, EditorDeletionNotice.ID)) {
+            ServerPlayNetworking.send(player, new EditorDeletionNotice(EditorDeletionNotice.Target.SCENE, 1));
+        } else {
+            source.sendFeedback(() -> Text.literal("场景已删除，后续场景已前移补位"), false);
+        }
         return 1;
     }
     private static int saveSceneEditorCommand(net.minecraft.server.command.ServerCommandSource source) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
@@ -6233,7 +6239,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         return note != null && !NoteEditRules.usesDisplayEntity(note)
             && note.x == pos.getX() && note.y == pos.getY() && note.z == pos.getZ();
     }
-    private static void removeNote(ChartManifest chart, ServerWorld world, BlockPos pos, int brokenType, UUID playerId) {
+    private static void removeNote(ChartManifest chart, ServerWorld world, BlockPos pos, int brokenType, ServerPlayerEntity player) {
         ChartManifest.Note broken = chart.notes.stream()
                 .filter(note -> note != null && note.type == brokenType && isBlockNoteAt(note, pos))
                 .findFirst().orElse(null);
@@ -6247,8 +6253,16 @@ private static void showSceneBoundary(MinecraftServer server) {
                 world.setBlockState(notePosition, Blocks.AIR.getDefaultState(), 3);
             }
         }
-        invalidateTrackSnapUndo(playerId);
-        try { saveChart(world.getServer(), chart); } catch (IOException ignored) { }
+        invalidateTrackSnapUndo(player.getUuid());
+        try {
+            saveChart(world.getServer(), chart);
+            if (!removed.isEmpty() && ServerPlayNetworking.canSend(player, EditorDeletionNotice.ID)) {
+                var target = broken.type == 2 ? EditorDeletionNotice.Target.HOLD : EditorDeletionNotice.Target.NOTE;
+                ServerPlayNetworking.send(player, new EditorDeletionNotice(target, removed.size()));
+            }
+        } catch (IOException failure) {
+            sendEditorFeedback(player, Text.literal("音符删除保存失败"));
+        }
     }
     private static void repositionNotes(ChartManifest chart) {
         EditorNoteLayout.repositionNotes(chart);

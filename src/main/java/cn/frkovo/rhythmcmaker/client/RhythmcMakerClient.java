@@ -5,6 +5,7 @@ import cn.frkovo.rhythmcmaker.client.input.UseClickGate;
 import cn.frkovo.rhythmcmaker.client.render.HudEventOverlay;
 import cn.frkovo.rhythmcmaker.client.render.WebSidebarHud;
 import cn.frkovo.rhythmcmaker.common.chart.ChartEntryPayload;
+import cn.frkovo.rhythmcmaker.common.chart.EditorDeletionNotice;
 import cn.frkovo.rhythmcmaker.common.scene.SceneManifest;
 import cn.frkovo.rhythmcmaker.common.scene.SceneSettings;
 import cn.frkovo.rhythmcmaker.common.scene.SceneSettingSelection;
@@ -157,6 +158,14 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                 }));
         ClientPlayNetworking.registerGlobalReceiver(ChartEntryPayload.ID, (packet, context) -> context.client().execute(() ->
                 CHART_ENTRY_TRANSFER.receive(context.client(), packet, audioEngine, playbackPitchRate(), ClientChartAccess.config().musicVolumeMultiplier)));
+        ClientPlayNetworking.registerGlobalReceiver(EditorDeletionNotice.ID, (packet, context) -> context.client().execute(() -> {
+            HudEventOverlay overlay = HudEventOverlay.getInstance();
+            switch (packet.target()) {
+                case NOTE -> overlay.showToast("删除音符", "音符已删除");
+                case HOLD -> overlay.showToast("删除长按音符", "已删除 " + packet.count() + " 个长按音符段");
+                case SCENE -> overlay.showToast("删除场景", "场景已删除，后续场景已前移补位");
+            }
+        }));
         ClientSendMessageEvents.ALLOW_COMMAND.register(command -> !CHART_ENTRY_TRANSFER.isLoading());
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             CHART_ENTRY_TRANSFER.disconnect();
@@ -174,7 +183,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, Identifier.of(RhythmcMaker.MOD_ID, "operation_progress"),
                 (drawContext, tickCounter) -> renderOperationProgress(drawContext));
         HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, Identifier.of(RhythmcMaker.MOD_ID, "event_overlay"),
-                (drawContext, tickCounter) -> HudEventOverlay.getInstance().render(drawContext));
+                (drawContext, tickCounter) -> renderHudEvents(drawContext));
         UseItemCallback.EVENT.register((player, world, hand) -> {
             if (!world.isClient()) return ActionResult.PASS;
             var stack = player.getStackInHand(hand);
@@ -722,6 +731,14 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         selectedPlaybackChartId = chart.id;
         selectedPlaybackBeat = Math.max(1, Math.min(Math.max(1, chart.beatCount), chart.selectedStartBeat));
     }
+    private static void renderHudEvents(DrawContext context) {
+        MinecraftClient client = MinecraftClient.getInstance();
+        int scale = Math.max(1, (int) client.getWindow().getScaleFactor());
+        int sidebarHeight = client.currentScreen == null && sidebarSnapshot != null
+                ? WebSidebarHud.viewportHeight(sidebarSnapshot.hubContent(), scale) : 0;
+        HudEventOverlay.getInstance().render(context, sidebarHeight);
+    }
+
     private static void renderEditorSidebar(DrawContext drawContext) {
         MinecraftClient client = MinecraftClient.getInstance();
         if (client.player == null || client.currentScreen != null || sidebarSnapshot == null) return;
