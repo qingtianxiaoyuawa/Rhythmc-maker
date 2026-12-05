@@ -189,7 +189,6 @@ public final class ChartMenuScreen extends Screen {
                 && layout.trackHeight() == chart.trackHeight;
         ImGui.beginDisabled(heightBlocked || widthBlocked || unchanged);
         if (ImGui.button("确认修改##track")) {
-            PlaceholderScreen.invalidateTrackSnapState();
             RhythmcMakerClient.sendChartCommand("rhythmc_layout_set " + layout.divisionsPerBeat() + " " + layout.laneCount() + " " + layout.trackHeight());
             ClientChartAccess.status("正在应用制谱器轨道：" + layout.laneCount() + " × " + layout.divisionsPerBeat() + " × " + layout.trackHeight());
         }

@@ -313,9 +313,6 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             String operationNotice = ClientSceneAccess.consumeOperationNotice();
             if (operationNotice != null) {
                 ClientSceneAccess.status(operationNotice);
-                if (operationNotice.startsWith("轨道吸附完成：") && client.player != null) {
-                    PlaceholderScreen.setTrackSnapUndoAvailable(client.player.getUuid(), ClientChartAccess.activeChart());
-                }
             }
             if (ClientSceneAccess.operationBusy() && client.currentScreen != null && isRhythmcScreen(client.currentScreen)) client.setScreen(null);
             updateEditorSidebarSnapshot(client);
@@ -695,7 +692,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         canUndoTrackSnap = notice.undoAvailable();
         HudEventOverlay overlay = HudEventOverlay.getInstance();
         switch (notice.kind()) {
-            case UNDO_STATE -> PlaceholderScreen.invalidateTrackSnapState();
+            case UNDO_STATE -> { }
             case SCROLL_PLAYBACK -> overlay.showToast("滚动播放", notice.detail());
             case FORMAL_PLAYBACK -> overlay.showToast("正式播放", notice.detail());
             case SNAP, UNDO -> {
@@ -1191,7 +1188,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         return true;
     }
     private static boolean isRhythmcScreen(net.minecraft.client.gui.screen.Screen screen) {
-        return screen instanceof RhythmcScreen || screen instanceof EffectTrackScreen || screen instanceof NoteEditScreen
+        return screen instanceof EffectTrackScreen || screen instanceof NoteEditScreen
                 || screen instanceof SceneSettingsScreen || screen instanceof AboutScreen
                 || screen instanceof ChartMenuScreen || screen instanceof PlaybackMenuScreen
                 || screen instanceof StartChartWorkspaceScreen

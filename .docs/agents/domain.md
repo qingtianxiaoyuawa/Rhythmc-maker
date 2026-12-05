@@ -3,6 +3,8 @@
 This is a single-context project.
 
 - Project context: `README.md` and the notes under `.docs/`
+- In-game UI: Dear ImGui screens plus the separate WebGUI HUD; owo-lib is not a runtime or build dependency.
+- Main screen entry points: `StartChartWorkspaceScreen`, `SceneEditScreen`, `SettingsScreen`, `AboutScreen`, and `SupportQrScreen`.
 - Agent instructions: `AGENTS.md`
 - Issue tracker / triage notes: `.docs/agents/`
 

@@ -1,5 +1,9 @@
 # Rhythmc maker
 
+## UI and runtime dependencies
+
+All in-game menus and editor screens use the project's Dear ImGui integration; the WebGUI-powered HUD remains a separate web UI. The project does not require owo-lib. Chart workspace/import, scene editing, settings, About, and support QR screens are implemented in the native ImGui screen flow.
+
 ## Launch the test client
 
 Use JDK 25 to run Gradle. The mod targets Java 21 for Minecraft 1.21.11.
