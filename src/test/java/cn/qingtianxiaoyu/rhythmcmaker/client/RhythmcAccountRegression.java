@@ -28,8 +28,11 @@ public final class RhythmcAccountRegression {
         var uri = RhythmcAccountOAuth.authorizeUri("maker-test", RhythmcAccountOAuth.redirectUri(47811), "test-state", challenge);
         String query = URLDecoder.decode(uri.getRawQuery(), StandardCharsets.UTF_8);
         require(uri.getScheme().equals("https") && uri.getHost().equals(RhythmcAccountOAuth.SITE.getHost()), "wrong authorization origin");
-        require(query.contains("scope=openid profile creator:read") && !query.contains("creator:publish")
-                && !query.contains("client_secret") && !query.contains("offline_access"), "login must be read-only and public");
+        String scopes = java.util.Arrays.stream(query.split("&")).filter(part -> part.startsWith("scope="))
+                .findFirst().orElseThrow().substring("scope=".length());
+        require(java.util.Set.of(scopes.split(" ")).equals(java.util.Set.of("openid", "profile", "offline_access", "creator:read", "creator:publish")),
+                "login must request the exact Maker permissions");
+        require(!query.contains("client_secret"), "login must remain a public client");
     }
 
     private static void loopbackIgnoresUnrelatedRequests() throws Exception {

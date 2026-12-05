@@ -103,6 +103,7 @@ final class RhythmcAccountUi {
             }
         } else {
             ImGui.textWrapped("当前为离线模式，请先登录 RhythMC 账户。");
+            ImGui.textWrapped("官网将请求资料、长期登录、作品读取及发布管理权限。当前 Maker 仅使用账户资料，不会读取、发布或修改作品，也不会保存长期会话。");
             if (ImGui.button("登录##rhythmc-account-login")) start(client);
         }
         if (!status.isBlank()) ImGui.textWrapped(status);

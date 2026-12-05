@@ -38,3 +38,9 @@
 - 基线：Maker `229642c` / 2.4.119；参考官方 Charter 0.5.3-beta.2 的授权码 + PKCE、本机回环和 `/api/creator/v1/me`。账户卡和关于页共享仅客户端、仅内存的会话，不请求发布或离线访问权限。官网授权预检返回 `invalid_client`，需站方登记 Maker 的公开客户端、回调和 scopes，未借用官方客户端身份。
 - JDK 25 执行 `gradlew.bat deploy --offline --build-cache --console=plain`：`BUILD SUCCESSFUL`（1 分 2 秒），完整 `check` 与新增 OAuth/回环/头像/标题屏布局回归通过，受管理目录集合未变。产物 28,666,938 字节，SHA-256 `212D7F3719850F7BBF44721D8D4983C0CECEEDBAAE56067D145FDD29FF1C42FB`，JAR 与版本文件均为 2.4.120。
 - 复验上一轮 2.4.119 待替换标记为 `done`、目标哈希与版本一致；已备份该版本，替换为 2.4.120 并校验部署目标。未启动游戏实测标题屏渲染或完成真实账户授权；站方登记通过后再联调。
+
+## 2.4.121 · RhythMC OAuth 权限对齐
+
+- 基线 `3acd131` / 2.4.120。登录申请与官方 Charter 一致：`openid profile offline_access creator:read creator:publish`。只扩大请求的权限，不新增刷新令牌持久化、作品列表或发布操作；登录页如实说明。回归中的旧只读 scope 断言更新为精确权限集，保留公开客户端与其余测试。
+- JDK 25 执行 `gradlew.bat deploy --offline --build-cache --console=plain`，`BUILD SUCCESSFUL`（1 分 10 秒）；完整 `check` 及账户测试通过。2.4.121 产物 28,667,085 字节，SHA-256 `760C5C22B958127AB09838E95AC1ADCACAE7A066830C3EABBF1BA0B2121A3B66`。
+- 2.4.120 已备份，本机 Rhythmc 3.0 实例已部署 2.4.121，哈希和包内版本均已校验；站点公开元数据公布全部五项 scope，但按实际新 scope 预检仍返回 `invalid_client`。未进行真实账户授权。

@@ -37,7 +37,7 @@ final class RhythmcAccountOAuth {
     static final String DEFAULT_CLIENT_ID = "rhythmc-maker";
     static final int FIRST_PORT = 47811, LAST_PORT = 47815;
     private static final String AUTH = "/api/auth/oauth2/";
-    private static final String SCOPE = "openid profile creator:read";
+    private static final String SCOPE = "openid profile offline_access creator:read creator:publish";
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8))
             .followRedirects(HttpClient.Redirect.NEVER).build();
     private static final SecureRandom RANDOM = new SecureRandom();
