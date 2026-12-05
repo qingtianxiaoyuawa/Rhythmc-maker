@@ -3,8 +3,10 @@ package cn.frkovo.rhythmcmaker.client;
 import cn.frkovo.rhythmcmaker.client.render.ImGuiRuntime;
 import cn.frkovo.rhythmcmaker.common.scene.SceneManifest;
 import imgui.ImGui;
+import imgui.flag.ImGuiCol;
 import imgui.flag.ImGuiCond;
 import imgui.flag.ImGuiWindowFlags;
+import imgui.type.ImInt;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
@@ -20,7 +22,9 @@ import java.util.function.Consumer;
 final class SceneSettingsScreen extends Screen {
     private static final String[] PAGES = {"判定面与初始站位", "判定框", "保存"};
     private static final String[] COLOR_NAMES = {"白色", "橙色", "品红", "淡蓝", "黄色", "黄绿", "粉红", "灰色", "淡灰", "青色", "紫色", "蓝色", "棕色", "绿色", "红色", "黑色"};
+    private final ImInt compactPage = new ImInt();
     private int page;
+    private float lastDisplayWidth, lastDisplayHeight;
 
     SceneSettingsScreen() { super(Text.literal("场景设置")); }
 
@@ -29,30 +33,54 @@ final class SceneSettingsScreen extends Screen {
 
     @Override
     public void render(DrawContext context, int mouseX, int mouseY, float delta) {
-        if (!ImGuiRuntime.beginFrame(MinecraftClient.getInstance())) return;
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (!ImGuiRuntime.beginFrame(client)) return;
         try {
             float displayWidth = ImGui.getIO().getDisplaySizeX();
             float displayHeight = ImGui.getIO().getDisplaySizeY();
-            float width = Math.max(1, Math.min(displayWidth - 16, displayWidth * .92f));
-            float height = Math.max(1, Math.min(displayHeight - 16, displayHeight * .92f));
-            ImGui.setNextWindowPos((displayWidth - width) * .5f, (displayHeight - height) * .5f, ImGuiCond.Always);
-            ImGui.setNextWindowSize(width, height, ImGuiCond.Always);
-            if (ImGui.begin("场景设置##scene-settings", ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoResize
-                    | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoDocking)) {
-                fill(context, ImGui.getWindowPosX(), ImGui.getWindowPosY(), width, height, 0xF010131A);
-                float availableWidth = ImGui.getContentRegionAvailX();
-                float side = Math.max(1, Math.min(230, Math.min(Math.max(142, availableWidth * .25f), availableWidth * .45f)));
-                float contentHeight = Math.max(1, ImGui.getContentRegionAvailY() - ImGui.getFrameHeightWithSpacing() - 8);
-                boolean nav = ImGui.beginChild("##scene-settings-nav", side, contentHeight, true, ImGuiWindowFlags.NoBackground);
-                if (nav) for (int index = 0; index < PAGES.length; index++) {
-                    ImGui.pushID(index);
-                    if (ImGui.selectable(PAGES[index], page == index, 0, 0, 34)) page = index;
-                    ImGui.popID();
+            float width = Math.max(1.0f, Math.min(displayWidth - 24.0f, Math.max(560.0f, displayWidth * 0.82f)));
+            float height = Math.max(1.0f, Math.min(displayHeight - 24.0f, Math.max(360.0f, displayHeight * 0.78f)));
+            ImGui.setNextWindowPos((displayWidth - width) * 0.5f, (displayHeight - height) * 0.5f, ImGuiCond.FirstUseEver);
+            ImGui.setNextWindowSize(width, height, ImGuiCond.FirstUseEver);
+            ImGui.setNextWindowSizeConstraints(Math.min(360.0f, width), Math.min(260.0f, height),
+                    Math.max(1.0f, displayWidth - 16.0f), Math.max(1.0f, displayHeight - 16.0f));
+            // Vanilla draws the block previews before ImGui is submitted, so only this page needs its background below them.
+            boolean blockPreviewPage = page == 1;
+            if (blockPreviewPage) ImGui.setNextWindowBgAlpha(0.0f);
+            if (ImGui.begin("场景设置##scene-settings", ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoDocking)) {
+                if (ImGui.isWindowAppearing() || displayWidth != lastDisplayWidth || displayHeight != lastDisplayHeight) {
+                    float x = Math.max(0.0f, Math.min(ImGui.getWindowPosX(), displayWidth - ImGui.getWindowSizeX()));
+                    float y = Math.max(0.0f, Math.min(ImGui.getWindowPosY(), displayHeight - ImGui.getWindowSizeY()));
+                    if (x != ImGui.getWindowPosX() || y != ImGui.getWindowPosY()) ImGui.setWindowPos(x, y);
+                    lastDisplayWidth = displayWidth;
+                    lastDisplayHeight = displayHeight;
                 }
-                ImGui.endChild();
-                ImGui.sameLine();
-                if (ImGui.beginChild("##scene-settings-content", Math.max(1, ImGui.getContentRegionAvailX()),
-                        contentHeight, true, ImGuiWindowFlags.NoBackground)) {
+                if (blockPreviewPage) drawWindowBackground(context);
+                ImGui.text("场景设置");
+                ImGui.separator();
+                float availableWidth = ImGui.getContentRegionAvailX();
+                boolean narrow = availableWidth < 450.0f;
+                if (narrow) {
+                    compactPage.set(page);
+                    ImGui.setNextItemWidth(Math.max(1.0f, availableWidth));
+                    if (ImGui.combo("##scene-settings-page", compactPage, PAGES)) page = compactPage.get();
+                }
+                float contentHeight = Math.max(1.0f, ImGui.getContentRegionAvailY() - ImGui.getFrameHeightWithSpacing() - 8.0f);
+                if (!narrow) {
+                    float side = Math.min(210.0f, Math.max(170.0f, availableWidth * 0.24f));
+                    if (ImGui.beginChild("##scene-settings-nav", side, contentHeight, true)) {
+                        for (int index = 0; index < PAGES.length; index++) {
+                            ImGui.pushID(index);
+                            if (ImGui.selectable(PAGES[index], page == index, 0,
+                                    Math.max(1.0f, ImGui.getContentRegionAvailX()), 38.0f)) page = index;
+                            ImGui.popID();
+                        }
+                    }
+                    ImGui.endChild();
+                    ImGui.sameLine();
+                }
+                if (ImGui.beginChild("##scene-settings-content", Math.max(1.0f, ImGui.getContentRegionAvailX()),
+                        contentHeight, true)) {
                     RhythmcMakerClient.SceneSettingSelectionState state = RhythmcMakerClient.sceneSettingSelection();
                     if (state == null) ImGui.text("场景设置会话已结束");
                     else if (state.pending) ImGui.text("正在同步设置…");
@@ -65,7 +93,10 @@ final class SceneSettingsScreen extends Screen {
                 if (ImGui.button("关闭##scene-settings-close")) close();
             }
             ImGui.end();
-        } finally { ImGuiRuntime.endFrame(); }
+        } finally {
+            ImGuiRuntime.endFrame();
+            if (client.currentScreen != this) ImGuiRuntime.discardPendingDrawData();
+        }
     }
 
     private void drawStage(RhythmcMakerClient.SceneSettingSelectionState state) {
@@ -121,7 +152,7 @@ final class SceneSettingsScreen extends Screen {
 
     private void drawSave(RhythmcMakerClient.SceneSettingSelectionState state) {
         ImGui.text("保存场景");
-        ImGui.text("捕获并保存当前场景结构，保存完成后返回制谱器轨道。");
+        ImGui.textWrapped("捕获并保存当前场景结构，保存完成后返回制谱器轨道。");
         if (ImGui.button("保存##scene-save", 116, 36)) {
             state.armed = RhythmcMakerClient.SceneSettingSelectionState.NONE;
             state.pending = true;
@@ -145,17 +176,37 @@ final class SceneSettingsScreen extends Screen {
     }
 
     private void drawBlock(DrawContext context, float x, float y, String blockId) {
-        float scale = (float) MinecraftClient.getInstance().getWindow().getScaleFactor();
-        context.getMatrices().pushMatrix();
-        context.getMatrices().translate((x + 5) / scale, (y + 5) / scale);
-        context.getMatrices().scale(1.5f / scale, 1.5f / scale);
-        context.drawItem(blockStack(blockId), 0, 0);
-        context.getMatrices().popMatrix();
+        float scale = MinecraftClient.getInstance().getWindow().getScaleFactor();
+        var drawList = ImGui.getWindowDrawList();
+        var min = drawList.getClipRectMin();
+        var max = drawList.getClipRectMax();
+        context.enableScissor((int) Math.ceil(min.x / scale), (int) Math.ceil(min.y / scale),
+                (int) Math.floor(max.x / scale), (int) Math.floor(max.y / scale));
+        var matrices = context.getMatrices();
+        matrices.pushMatrix();
+        try {
+            matrices.translate((x + 5.0f) / scale, (y + 5.0f) / scale);
+            matrices.scale(1.5f / scale, 1.5f / scale);
+            context.drawItem(blockStack(blockId), 0, 0);
+        } finally {
+            matrices.popMatrix();
+            context.disableScissor();
+        }
     }
 
-    private void fill(DrawContext context, float x, float y, float width, float height, int color) {
-        float scale = (float) MinecraftClient.getInstance().getWindow().getScaleFactor();
-        context.fill((int)(x/scale), (int)(y/scale), (int)((x+width)/scale), (int)((y+height)/scale), color);
+    private void drawWindowBackground(DrawContext context) {
+        float scale = MinecraftClient.getInstance().getWindow().getScaleFactor();
+        int abgr = ImGui.getColorU32(ImGuiCol.WindowBg);
+        int argb = (abgr & 0xFF00FF00) | ((abgr & 0xFF) << 16) | ((abgr >>> 16) & 0xFF);
+        var matrices = context.getMatrices();
+        matrices.pushMatrix();
+        try {
+            matrices.translate(ImGui.getWindowPosX() / scale, ImGui.getWindowPosY() / scale);
+            matrices.scale(1.0f / scale, 1.0f / scale);
+            context.fill(0, 0, (int) ImGui.getWindowSizeX(), (int) ImGui.getWindowSizeY(), argb);
+        } finally {
+            matrices.popMatrix();
+        }
     }
 
     private static ItemStack blockStack(String id) {
@@ -174,5 +225,8 @@ final class SceneSettingsScreen extends Screen {
     }
     @Override public boolean charTyped(CharInput input) { return true; }
     @Override public void close() { RhythmcMakerClient.cancelSceneSelection(); MinecraftClient.getInstance().setScreen(null); }
-    @Override public void removed() { ImGuiRuntime.discardPendingDrawData(); }
+    @Override public void removed() {
+        ImGuiRuntime.discardPendingDrawData();
+        ImGuiRuntime.saveWindowSettings();
+    }
 }
