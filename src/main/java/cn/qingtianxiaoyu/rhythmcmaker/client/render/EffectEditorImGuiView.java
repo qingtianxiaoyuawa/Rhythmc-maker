@@ -704,25 +704,15 @@ public final class EffectEditorImGuiView {
     }
 
     private void drawTimelineControl(String id, String tooltip, TimelineControl control) {
-        float size = 24.0f;
-        if (ImGui.invisibleButton("##" + id, size, size)) activateTimelineControl(control);
-        float left = ImGui.getItemRectMinX();
-        float top = ImGui.getItemRectMinY();
-        float right = ImGui.getItemRectMaxX();
-        float bottom = ImGui.getItemRectMaxY();
-        boolean hovered = ImGui.isItemHovered();
-        boolean active = ImGui.isItemActive();
-        ImDrawList drawList = ImGui.getWindowDrawList();
-        if (hovered || active) {
-            drawList.addRectFilled(left, top, right, bottom, active ? 0xFF36475B : 0xFF263443, 3.0f);
-        }
-        drawTimelineControlIcon(drawList, control, (left + right) * 0.5f, (top + bottom) * 0.5f,
-                hovered ? 0xFF8EDCFF : 0xFFD5E2EF);
-        if (hovered) {
-            String currentTooltip = control == TimelineControl.PLAY_PAUSE
-                    ? RhythmcMakerClient.isEffectEditorPlaybackRequested() ? "暂停" : "播放"
-                    : tooltip;
-            ImGui.setTooltip(currentTooltip);
+        boolean playing = RhythmcMakerClient.isEffectEditorPlaybackRequested();
+        int icon = switch (control) {
+            case PLAY_PAUSE -> playing ? EditorTimelineControls.PAUSE : EditorTimelineControls.PLAY;
+            case RETURN_TO_START -> EditorTimelineControls.STOP;
+            case PREVIOUS -> EditorTimelineControls.PREVIOUS;
+            case NEXT -> EditorTimelineControls.NEXT;
+        };
+        if (EditorTimelineControls.button(id, control == TimelineControl.PLAY_PAUSE ? playing ? "暂停" : "播放" : tooltip, icon)) {
+            activateTimelineControl(control);
         }
     }
 
@@ -737,35 +727,6 @@ public final class EffectEditorImGuiView {
             }
             case PREVIOUS -> moveTimelinePlayhead(-1, false);
             case NEXT -> moveTimelinePlayhead(1, false);
-        }
-    }
-
-    private static void drawTimelineControlIcon(ImDrawList drawList, TimelineControl control,
-                                                float centerX, float centerY, int colour) {
-        switch (control) {
-            case PLAY_PAUSE -> {
-                if (RhythmcMakerClient.isEffectEditorPlaybackRequested()) {
-                    drawList.addRectFilled(centerX - 5.0f, centerY - 6.0f, centerX - 1.0f, centerY + 6.0f, colour);
-                    drawList.addRectFilled(centerX + 1.0f, centerY - 6.0f, centerX + 5.0f, centerY + 6.0f, colour);
-                } else {
-                    drawList.addTriangleFilled(centerX - 4.0f, centerY - 6.0f,
-                            centerX - 4.0f, centerY + 6.0f, centerX + 6.0f, centerY, colour);
-                }
-            }
-            case RETURN_TO_START -> {
-                drawList.addRectFilled(centerX - 5.0f, centerY - 5.0f,
-                        centerX + 5.0f, centerY + 5.0f, colour);
-            }
-            case PREVIOUS -> {
-                drawList.addRectFilled(centerX + 4.0f, centerY - 6.0f, centerX + 6.0f, centerY + 6.0f, colour);
-                drawList.addTriangleFilled(centerX + 2.0f, centerY - 6.0f,
-                        centerX + 2.0f, centerY + 6.0f, centerX - 6.0f, centerY, colour);
-            }
-            case NEXT -> {
-                drawList.addRectFilled(centerX - 6.0f, centerY - 6.0f, centerX - 4.0f, centerY + 6.0f, colour);
-                drawList.addTriangleFilled(centerX - 2.0f, centerY - 6.0f,
-                        centerX - 2.0f, centerY + 6.0f, centerX + 6.0f, centerY, colour);
-            }
         }
     }
 

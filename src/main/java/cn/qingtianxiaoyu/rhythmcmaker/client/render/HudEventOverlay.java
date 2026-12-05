@@ -1,6 +1,6 @@
 package cn.qingtianxiaoyu.rhythmcmaker.client.render;
 
-import cn.qingtianxiaoyu.rhythmcmaker.client.EffectTrackScreen;
+import cn.qingtianxiaoyu.rhythmcmaker.client.RhythmcMakerClient;
 import com.google.gson.Gson;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -105,7 +105,7 @@ public final class HudEventOverlay {
     }
 
     public void render(DrawContext context, int sidebarHeight) {
-        if (MinecraftClient.getInstance().currentScreen instanceof EffectTrackScreen || !WebBrowser.ready()) return;
+        if (RhythmcMakerClient.isTimelineEditor(MinecraftClient.getInstance().currentScreen) || !WebBrowser.ready()) return;
         List<HudEventQueue.Event> snapshot = events.snapshot(loaded);
         if (snapshot.isEmpty() && browser == null) return;
 

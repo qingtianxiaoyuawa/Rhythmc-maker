@@ -21,7 +21,7 @@ final class TrackEditorClient {
     private TrackEditorClient() {}
 
     static boolean busy() {
-        return System.nanoTime() < pendingUntil || state != null && state.busy();
+        return System.nanoTime() < pendingUntil || state != null && (state.busy() || state.rebuilding());
     }
 
     static boolean matches(MinecraftClient client, String chart) {
@@ -42,7 +42,15 @@ final class TrackEditorClient {
             var decoded = JSON.fromJson(packet.document(), ChartManifest.Track[].class);
             tracks = decoded == null ? List.of() : Arrays.stream(decoded).filter(java.util.Objects::nonNull).toList();
         }
+        boolean layoutFinished = !packet.rebuilding() && (state == null || state.rebuilding() || state.divisions() != packet.divisions());
         state = packet;
+        if ((packet.rebuilding() || packet.busy()) && client.currentScreen instanceof TrackEditorScreen) RhythmcMakerClient.stopEffectEditorPreview();
+        var chart = ClientChartAccess.activeChart();
+        if (layoutFinished && chart != null && packet.chart().equals(chart.id) && chart.divisionsPerBeat != packet.divisions()) {
+            ClientChartAccess.applyLocalLayout(cn.qingtianxiaoyu.rhythmcmaker.chart.editing.EditorTrackLayout.of(
+                    chart.laneCount, packet.divisions(), chart.trackHeight));
+        }
+        RhythmcMakerClient.requestSidebarRefresh();
         pendingUntil = 0;
         if (!tracks.isEmpty()) nextFetch = 0;
         var hud = HudEventOverlay.getInstance();
@@ -54,6 +62,16 @@ final class TrackEditorClient {
         } else if (!packet.message().isBlank()) {
             hud.showToast(packet.progress() < 0 ? "轨道操作未完成" : "轨道编辑器", packet.message());
         }
+    }
+
+    static String activeLabel(ChartManifest chart) {
+        if (state != null && state.chart().equals(chart.id)) {
+            for (var track : tracks) if (track.id == state.active()) return cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTrackRules.label(track);
+            return "Track " + state.active();
+        }
+        var rules = cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTrackRules.find(chart,
+                cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTrackRules.active(chart));
+        return rules == null ? "Track 0" : cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTrackRules.label(rules);
     }
 
     static void clear() {

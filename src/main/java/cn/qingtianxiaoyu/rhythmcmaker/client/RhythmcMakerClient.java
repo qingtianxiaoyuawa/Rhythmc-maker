@@ -421,7 +421,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     static void prepareEffectEditorPreview() {
         MinecraftClient client = MinecraftClient.getInstance();
         ChartManifest chart = ClientChartAccess.resolveActiveChart();
-        if (!isEffectEditorCameraLocked() || chart == null || chart.bpm <= 0 || effectEditorPreviewPrepared) return;
+        if ((!isEffectEditorCameraLocked() && !isTrackEditorCameraLocked()) || chart == null || chart.bpm <= 0 || effectEditorPreviewPrepared) return;
         if (playbackAudioRequested || audioEngine.isPlaying()) finishPlayback(client, true);
         syncPlaybackPreference();
         playbackMode = "scroll";
@@ -432,7 +432,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         playbackStartBeat = effectEditorPlayheadBeat;
         playbackTimingProfile = ChartTiming.prepare(chart);
         playbackStartSeconds = PlaybackCoordinates.songTimeAtBeat(chart, playbackTimingProfile, playbackStartBeat);
-        sendCommand(client, "rhythmc_effect_preview_prepare");
+        sendCommand(client, isTrackEditorCameraLocked() ? "rhythmc_effect_preview_prepare track" : "rhythmc_effect_preview_prepare");
         sendCommand(client, "rhythmc_effect_preview_seek " + String.format(Locale.ROOT, "%.6f", effectEditorPlayheadBeat));
         pendingEffectEditorSeek = false;
     }
@@ -456,7 +456,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         flushEffectEditorPreviewSeek();
         startEffectEditorPlayback(effectEditorPlayheadBeat);
         HudEventOverlay.getInstance().showToast(resuming ? "继续预览" : "播放预览",
-                resuming ? "继续播放" : "特效预览已开始");
+                resuming ? "继续播放" : isTrackEditorCameraLocked() ? "轨道预览已开始" : "特效预览已开始");
     }
 
     static void replayEffectEditorPlayback() {
@@ -494,7 +494,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         ChartManifest chart = ClientChartAccess.resolveActiveChart();
         if (chart != null) effectEditorPlayheadBeat = PlaybackCoordinates.beatAtSongTime(chart, playbackTimingProfile, playbackStartSeconds);
         effectEditorPlaybackPaused = true;
-        HudEventOverlay.getInstance().showToast("暂停预览", "特效预览已暂停");
+        HudEventOverlay.getInstance().showToast("暂停预览", isTrackEditorCameraLocked() ? "轨道预览已暂停" : "特效预览已暂停");
         playbackAudioRequested = false;
         effectEditorPlaybackRequested = false;
         pendingPlaybackCommand = null;
@@ -638,6 +638,14 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     public static boolean isEffectEditorCameraLocked() {
         MinecraftClient client = MinecraftClient.getInstance();
         return effectEditorCameraLocked && client.currentScreen instanceof EffectTrackScreen && isEditorDimension(client);
+    }
+
+    public static void presentTrackEditorPreview(MinecraftClient client) {
+        if (client.currentScreen instanceof TrackEditorScreen editor) editor.presentPreview(client);
+    }
+
+    public static boolean isTimelineEditor(net.minecraft.client.gui.screen.Screen screen) {
+        return screen instanceof EffectTrackScreen || screen instanceof TrackEditorScreen;
     }
 
     public static boolean isTrackEditorCameraLocked() {
@@ -802,7 +810,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         MinecraftClient client = MinecraftClient.getInstance();
         int scale = Math.max(1, (int) client.getWindow().getScaleFactor());
         int sidebarHeight = client.currentScreen == null && sidebarSnapshot != null
-                ? WebSidebarHud.viewportHeight(sidebarSnapshot.hubContent(), scale) : 0;
+                ? WebSidebarHud.viewportHeight(sidebarSnapshot.hubContent(), !sidebarSnapshot.editingTrack().isEmpty(), scale) : 0;
         HudEventOverlay.getInstance().render(context, sidebarHeight);
     }
 
@@ -812,7 +820,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         SidebarSnapshot snapshot = sidebarSnapshot;
         WEB_SIDEBAR.render(drawContext, sidebarSnapshotContext,
                 new WebSidebarHud.Content(snapshot.status(), snapshot.currentTime(), snapshot.totalTime(),
-                        snapshot.progress(), snapshot.details(), snapshot.hubContent()));
+                        snapshot.progress(), snapshot.details(), snapshot.hubContent(), snapshot.editingTrack()));
     }
 
     private static void updateEditorSidebarSnapshot(MinecraftClient client) {
@@ -881,7 +889,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                 currentSeconds / totalSeconds, new String[] {
                     "Beat " + currentBeat + " / " + totalBeatCount + "  ·  " + divisions + " 分/Beat  ·  轨道 "
                             + Math.max(1, Math.min(9, chart.laneCount)) + "×" + chart.trackHeight
-                }, false);
+                }, false, TrackEditorClient.activeLabel(chart));
     }
 
     private static SidebarSnapshot hubSidebar() {
@@ -915,7 +923,11 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     }
 
     private record SidebarSnapshot(String status, String currentTime, String totalTime, double progress,
-                                   String[] details, boolean hubContent) {}
+                                   String[] details, boolean hubContent, String editingTrack) {
+        SidebarSnapshot(String status, String currentTime, String totalTime, double progress, String[] details, boolean hubContent) {
+            this(status, currentTime, totalTime, progress, details, hubContent, "");
+        }
+    }
 
     static double easeHudProgress(double current, double target, double deltaSeconds) {
         if (!Double.isFinite(current)) return target;
@@ -948,7 +960,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         return client.player != null && client.world != null
                 && cn.qingtianxiaoyu.rhythmcmaker.ChartDimensionManager.isChartWorld(client.world.getRegistryKey())
                 && !CHART_ENTRY_TRANSFER.isLoading() && !ClientSceneAccess.operationBusy() && !inSceneEditor(client)
-                && !playbackSessionActive && !effectEditorPreviewPrepared;
+                && !playbackSessionActive && (!effectEditorPreviewPrepared || client.currentScreen instanceof TrackEditorScreen);
     }
 
     static boolean isEditorDimension(MinecraftClient client) {
@@ -1055,7 +1067,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
 
     private static void renderScrollPlaybackBox(WorldRenderContext context) {
         MinecraftClient client = MinecraftClient.getInstance();
-        boolean frozenEditorPreview = effectEditorPreviewPrepared && isEffectEditorCameraLocked() && !playbackAudioRequested;
+        boolean frozenEditorPreview = effectEditorPreviewPrepared && (isEffectEditorCameraLocked() || isTrackEditorCameraLocked()) && !playbackAudioRequested;
         if ((!playbackAudioRequested && !frozenEditorPreview) || !"scroll".equals(playbackMode) || client.player == null || !isEditorDimension(client)) return;
         ChartManifest chart = ClientChartAccess.resolveActiveChart();
         if (chart == null) return;

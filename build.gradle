@@ -372,3 +372,12 @@ tasks.register("trackPresentationRegression", JavaExec) {
 }
 
 tasks.named("check") { dependsOn tasks.named("trackPresentationRegression") }
+
+tasks.register("trackWorkspaceRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.TrackWorkspaceRegression"
+}
+
+tasks.named("check") { dependsOn tasks.named("trackWorkspaceRegression") }

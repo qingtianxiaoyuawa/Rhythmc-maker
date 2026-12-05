@@ -15,17 +15,17 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 abstract class MinecraftClientMixin {
     @Inject(method = "handleInputEvents", at = @At("HEAD"), cancellable = true)
     private void rhythmcMaker$blockEditorGameplayInput(CallbackInfo callback) {
-        if (MinecraftClient.getInstance().currentScreen instanceof EffectTrackScreen) callback.cancel();
+        if (RhythmcMakerClient.isTimelineEditor(MinecraftClient.getInstance().currentScreen)) callback.cancel();
     }
 
     @Inject(method = "doAttack", at = @At("HEAD"), cancellable = true)
     private void rhythmcMaker$blockEditorAttack(CallbackInfoReturnable<Boolean> callback) {
-        if (MinecraftClient.getInstance().currentScreen instanceof EffectTrackScreen) callback.setReturnValue(false);
+        if (RhythmcMakerClient.isTimelineEditor(MinecraftClient.getInstance().currentScreen)) callback.setReturnValue(false);
     }
 
     @Inject(method = "doItemUse", at = @At("HEAD"), cancellable = true)
     private void rhythmcMaker$blockEditorUse(CallbackInfo callback) {
-        if (MinecraftClient.getInstance().currentScreen instanceof EffectTrackScreen) callback.cancel();
+        if (RhythmcMakerClient.isTimelineEditor(MinecraftClient.getInstance().currentScreen)) callback.cancel();
     }
 
     @Inject(method = "doItemUse", at = @At("HEAD"), cancellable = true)
@@ -38,7 +38,7 @@ abstract class MinecraftClientMixin {
 
     @Inject(method = "handleBlockBreaking", at = @At("HEAD"), cancellable = true)
     private void rhythmcMaker$blockEditorBreaking(boolean breaking, CallbackInfo callback) {
-        if (MinecraftClient.getInstance().currentScreen instanceof EffectTrackScreen) callback.cancel();
+        if (RhythmcMakerClient.isTimelineEditor(MinecraftClient.getInstance().currentScreen)) callback.cancel();
     }
 
     @Inject(
@@ -53,6 +53,7 @@ abstract class MinecraftClientMixin {
         if (MinecraftClient.getInstance().currentScreen instanceof EffectTrackScreen editor) {
             editor.presentPreview(MinecraftClient.getInstance());
         }
+        RhythmcMakerClient.presentTrackEditorPreview(MinecraftClient.getInstance());
         ImGuiRuntime.renderPendingDrawData();
     }
 }

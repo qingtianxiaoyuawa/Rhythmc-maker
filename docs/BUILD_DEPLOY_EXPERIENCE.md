@@ -74,3 +74,10 @@
 - `gradlew.bat deploy --offline --build-cache --console=plain`：`BUILD SUCCESSFUL`（1 分 14 秒），完整 `check` 通过，107 项受管理目录不变。发布包 `rhythmc-maker-2.4.125.jar` 为 28,737,083 字节，SHA-256 `C953CA13EA292B9726498003F02F78E7BE5636A4F3A38090300372BA07D923B9`，文件名、`gradle.properties` 和包内 `fabric.mod.json` 版本一致。
 - Java 21 Loom 客户端初始化资源与音频成功，日志识别 `2.4.125`；未进谱验证界面，也未验证大谱切轨耗时或双客户端远程服。官方自定义关键帧可通过 RMCC 导入并使用，未新增整套自定义关键帧绘制界面。
 - 本机 Rhythmc 3.0 的 `2.4.124` 正被游戏占用，备份已校验。已启动有限期替换助手 `replace-2.4.125-20261205-225847.ps1`（2 小时），现为待替换；释放后验证新版哈希和包内版本再移除旧 JAR，不结束游戏进程。历史 2.4.5 记录为已校验完成，已被后续版本替代，不影响本轮。
+
+## 2.4.126 · 轨道编辑器布局、预览与 HUD 对齐
+
+- 基线 `f1dabf1` / 2.4.125，在隔离工作树修改。复验上次自动替换已完成，2.4.125 成为 Rhythmc 3.0 的当前部署版本。图二原文件截断，缩小预览成功恢复有效区域，确认旧布局的露底缝隙和手持物重叠。
+- JDK 25，`gradlew.bat trackWorkspaceRegression --offline --build-cache --console=plain`：`BUILD SUCCESSFUL`（26 秒），覆盖时间轴全览、鼠标锚定缩放、拖动边界与播放头追踪。
+- `gradlew.bat deploy --offline --build-cache --console=plain`：`BUILD SUCCESSFUL`（1 分 3 秒），完整 `check` 通过；107 项受管理目录不变。无头 Chromium 对 HUD 做 180/245/360 物理像素测试，长中英文轨道名保持单行省略，并检查了卡片竖向裁切和横向溢出。
+- Rhythmc 3.0 旧 JAR 2.4.125 已备份校验、移除；已部署 2.4.126，文件名、包内版本及源版本一致，28,747,397 字节，SHA-256 `D0A0CE5962724F236893831928F5A7A8DEAFD119188E6F32750AA67F1B2AF7FE`。轨道分拍状态扩展了 Fabric 数据包，远程端应同步升级。未做游戏内宽窄窗口对照和多人远区块实测。

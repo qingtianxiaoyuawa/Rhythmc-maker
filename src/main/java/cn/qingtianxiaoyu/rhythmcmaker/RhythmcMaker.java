@@ -180,6 +180,7 @@ public final class RhythmcMaker implements ModInitializer {
     private static final Map<UUID, Integer> PENDING_PLAYER_SETUP = new ConcurrentHashMap<>();
     private static final Map<UUID, PendingHoldGroup> PENDING_HOLD_GROUPS = new ConcurrentHashMap<>();
     private static final Map<UUID, PendingEditorEntry> PENDING_EDITOR_ENTRIES = new ConcurrentHashMap<>();
+    private static final ChunkTicketType TRACK_PREVIEW_TICKET = new ChunkTicketType(60, ChunkTicketType.FOR_LOADING);
     private static final ChunkTicketType EDITOR_TRACK_SWITCH_TICKET = new ChunkTicketType(0, ChunkTicketType.FOR_LOADING | ChunkTicketType.FOR_SIMULATION);
     private static final Map<RegistryKey<World>, EditorTrackSwitch> TRACK_SWITCHES = new ConcurrentHashMap<>();
     private static final Map<String, Integer> TRACK_REVISIONS = new ConcurrentHashMap<>();
@@ -298,6 +299,7 @@ public final class RhythmcMaker implements ModInitializer {
         ServerPlayNetworking.registerGlobalReceiver(TrackEditorPackets.Request.ID, (packet, context) ->
                 context.server().execute(() -> handleTrackEditor(context.player(), packet)));
         Registry.register(Registries.TICKET_TYPE, Identifier.of(MOD_ID, "editor_track_switch"), EDITOR_TRACK_SWITCH_TICKET);
+        Registry.register(Registries.TICKET_TYPE, Identifier.of(MOD_ID, "track_preview"), TRACK_PREVIEW_TICKET);
         PayloadTypeRegistry.playS2C().register(SceneSettings.Open.ID, SceneSettings.Open.CODEC);
         PayloadTypeRegistry.playS2C().register(SceneSettings.Result.ID, SceneSettings.Result.CODEC);
         PayloadTypeRegistry.playC2S().register(SceneSettings.Fetch.ID, SceneSettings.Fetch.CODEC);
@@ -722,7 +724,9 @@ public final class RhythmcMaker implements ModInitializer {
                                     com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "rate"),
                                     com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "songSeconds"))))))));
             dispatcher.register(net.minecraft.server.command.CommandManager.literal("rhythmc_effect_preview_prepare")
-                .executes(context -> prepareEffectPreview(context.getSource())));
+                .executes(context -> prepareEffectPreview(context.getSource(), false))
+                .then(net.minecraft.server.command.CommandManager.literal("track")
+                    .executes(context -> prepareEffectPreview(context.getSource(), true))));
             dispatcher.register(net.minecraft.server.command.CommandManager.literal("rhythmc_effect_preview_close")
                 .executes(context -> closeEffectPreview(context.getSource())));
             dispatcher.register(net.minecraft.server.command.CommandManager.literal("rhythmc_effect_preview_pause")
@@ -2012,6 +2016,8 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         ChartManifest chart = loadActiveChart(player, world.getServer());
         if (chart == null || !chart.dimensionId.equals(world.getRegistryKey().getValue().getPath())) return;
         int revision = TRACK_REVISIONS.getOrDefault(chart.id, 0);
+        boolean divisions = request.action() == TrackEditorPackets.Action.DIVISIONS;
+        boolean geometryChange = divisions || request.action() == TrackEditorPackets.Action.SELECT;
         if (request.action() == TrackEditorPackets.Action.FETCH) {
             var task = TRACK_SWITCHES.get(world.getRegistryKey());
             sendTrackState(player, chart, task == null ? 100 : task.blocked ? -1 : task.progress(), task != null && task.blocked ? "轨道恢复失败；已锁定编辑，请重新载入世界" : "", true);
@@ -2020,7 +2026,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         if (!chart.id.equals(request.chart()) || request.revision() != revision || TRACK_SAVES.contains(chart.id) || TRACK_SWITCHES.containsKey(world.getRegistryKey())
                 || hasPendingEditorTrackDisplayWork(world.getRegistryKey()) || EDITOR_AREA_TASKS.containsKey(world.getRegistryKey())
                 || EDITOR_TRACK_REBUILD_TASKS.containsKey(world.getRegistryKey()) || isChartImporting(chart.id)
-                || world.getPlayers().stream().anyMatch(other -> hasPlaybackSession(other.getUuid())
+                || world.getPlayers().stream().anyMatch(other -> trackEditBlockedByPlayback(other, geometryChange)
                         || isEnteringChart(other.getUuid()) || ACTIVE_SCENE_EDITORS.containsKey(other.getUuid()) || isEditorOperationBusy(other.getUuid()))) {
             var switching = TRACK_SWITCHES.get(world.getRegistryKey());
             sendTrackState(player, chart, switching != null && !switching.blocked ? switching.progress() : -1,
@@ -2028,11 +2034,19 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             return;
         }
         try {
+            if (divisions) {
+                if (request.track() < 1 || request.track() > 32) throw new IllegalArgumentException("每 Beat 分数须为 1–32");
+                closeIdleTrackPreviews(world);
+                if (updateEffectEditorDivisions(player, request.track())) sendTrackState(world, chart, 100, "", false);
+                else sendTrackState(player, chart, -1, "每 Beat 分数未更新，请稍后重试", false);
+                return;
+            }
             var track = ChartTrackRules.find(chart, request.track());
             if (track == null && request.action() != TrackEditorPackets.Action.CREATE) throw new IllegalArgumentException("轨道不存在");
             switch (request.action()) {
                 case SELECT -> {
                     if (track.id == activeNoteTrack(chart)) { sendTrackState(player, chart, 100, "", true); return; }
+                    closeIdleTrackPreviews(world);
                     for (var other : world.getPlayers()) {
                         finishNoteSliderDrag(other.getUuid());
                         cancelPendingHoldGroup(other.getUuid());
@@ -2131,7 +2145,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             for (var other : world.getPlayers()) invalidateTrackSnapUndo(other.getUuid());
             updateChart(world.getServer(), chart);
             sendTrackState(world, chart, 100, "轨道已更新", true);
-        } catch (IOException | RuntimeException failure) {
+        } catch (IOException | RuntimeException | com.mojang.brigadier.exceptions.CommandSyntaxException failure) {
             String reason = failure instanceof IllegalArgumentException && failure.getMessage() != null
                     ? failure.getMessage() : "轨道操作失败，请查看服务端日志";
             sendTrackState(player, chart, -1, reason.length() <= 256 ? reason : "轨道操作失败", true);
@@ -2152,7 +2166,8 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             catch (IllegalArgumentException oversized) { progress = -1; message = oversized.getMessage(); }
         }
         ServerPlayNetworking.send(player, new TrackEditorPackets.State(chart.id, TRACK_REVISIONS.getOrDefault(chart.id, 0),
-                activeNoteTrack(chart), progress, trackSwitchBusy(player), message, data));
+                activeNoteTrack(chart), progress, trackSwitchBusy(player), message, data, divisionsPerBeat(chart),
+                player.getEntityWorld() instanceof ServerWorld world && EDITOR_TRACK_REBUILD_TASKS.containsKey(world.getRegistryKey())));
     }
 
     private static void sendTrackState(ServerWorld world, ChartManifest chart, int progress, String message, boolean full) {
@@ -4433,17 +4448,42 @@ private static void showSceneBoundary(MinecraftServer server) {
             throw failure;
         }
     }
-    private static int prepareEffectPreview(net.minecraft.server.command.ServerCommandSource source) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+    private static boolean trackEditBlockedByPlayback(ServerPlayerEntity player, boolean geometryChange) {
+        UUID id = player.getUuid();
+        if (PLAYBACK_SESSIONS.containsKey(id)) return true;
+        var preview = SCROLL_JUDGEMENT_SESSIONS.get(id);
+        return preview != null && (!preview.trackPreview || geometryChange && preview.runtime.isRunning());
+    }
+
+    private static void closeIdleTrackPreviews(ServerWorld world) {
+        for (var player : List.copyOf(world.getPlayers())) {
+            if (hasTrackPreview(player)) stopPlayback(world.getServer(), player, false);
+        }
+    }
+
+    private static boolean hasTrackPreview(ServerPlayerEntity player) {
+        var session = SCROLL_JUDGEMENT_SESSIONS.get(player.getUuid());
+        return session != null && session.trackPreview;
+    }
+
+    private static int prepareEffectPreview(net.minecraft.server.command.ServerCommandSource source, boolean trackPreview) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayerEntity player = source.getPlayerOrThrow();
         ChartManifest chart = loadActiveChart(player, source.getServer());
         if (chart == null || !(player.getEntityWorld() instanceof ServerWorld world) || !isEditorWorld(world) || chart.bpm <= 0) return 0;
+        if (trackPreview && (rejectEditorTrackAdjustment(player) || EDITOR_TRACK_REBUILD_TASKS.containsKey(world.getRegistryKey()))) return 0;
         ScrollJudgementSession session = SCROLL_JUDGEMENT_SESSIONS.get(player.getUuid());
-        if (session == null || !session.effectPreview || session.world != world || !chart.id.equals(session.chart.id)) {
+        if (session == null || !session.effectPreview || session.trackPreview != trackPreview
+                || session.world != world || !chart.id.equals(session.chart.id)) {
             stopPlayback(source.getServer(), player, false);
-            session = new ScrollJudgementSession(world, chart, player, true);
+            session = new ScrollJudgementSession(world, chart, player, true, trackPreview);
             SCROLL_JUDGEMENT_SESSIONS.put(player.getUuid(), session);
         }
-        ensureEffectPreviewPlayer(player, world, chart, 0.0);
+        // Unlike effect preview's original lazy anchor, the track editor also needs chunks for a paused scrub.
+        if (trackPreview) {
+            EffectPreviewPlayerState state = EFFECT_PREVIEW_PLAYERS.computeIfAbsent(player.getUuid(),
+                    ignored -> new EffectPreviewPlayerState(world, player.getX(), player.getY(), player.getZ(), player.getYaw(), player.getPitch()));
+            state.anchorEnabled = true;
+        } else ensureEffectPreviewPlayer(player, world, chart, 0.0);
         return 1;
     }
     private static int playEffectPreview(net.minecraft.server.command.ServerCommandSource source, double requestedBeat) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
@@ -4512,8 +4552,9 @@ private static void showSceneBoundary(MinecraftServer server) {
     }
     private static int closeEffectPreview(net.minecraft.server.command.ServerCommandSource source) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayerEntity player = source.getPlayerOrThrow();
+        var session = SCROLL_JUDGEMENT_SESSIONS.get(player.getUuid());
+        if (session == null || !session.effectPreview) return 0;
         stopPlayback(source.getServer(), player, false);
-        restoreEffectPreviewPlayer(player);
         return 1;
     }
     private static void ensureEffectPreviewPlayer(ServerPlayerEntity player, ServerWorld world, ChartManifest chart, double beat) {
@@ -4527,7 +4568,18 @@ private static void showSceneBoundary(MinecraftServer server) {
         double targetX = laneWallRightX(chart) + 0.5;
         double targetY = 72.0;
         double targetZ = PlaybackCoordinates.editorWorldZAtBeat(chart, beat);
-        ensurePlaybackChunkLoaded(world, new ChunkPos(BlockPos.ofFloored(targetX, targetY, targetZ)));
+        var chunk = new ChunkPos(BlockPos.ofFloored(targetX, targetY, targetZ));
+        if (hasTrackPreview(player)) {
+            long tick = world.getServer().getTicks();
+            if (!chunk.equals(state.ticketCenter) || tick - state.ticketTick >= 40) {
+                state.ticketCenter = chunk;
+                state.ticketTick = tick;
+                for (int dz = -2; dz <= 2; dz++) {
+                    world.getChunkManager().addTicket(TRACK_PREVIEW_TICKET, new ChunkPos(chunk.x, chunk.z + dz), 0);
+                }
+            }
+            if (world.getChunkManager().getWorldChunk(chunk.x, chunk.z) == null) return;
+        } else ensurePlaybackChunkLoaded(world, chunk);
         if (state.matchesPreviewPosition(player, targetX, targetY, targetZ)) return;
         if (player.getGameMode() != GameMode.SPECTATOR) player.changeGameMode(GameMode.SPECTATOR);
         player.teleport(world, targetX, targetY, targetZ, Set.of(), -90.0f, 90.0f, false);
@@ -4548,6 +4600,7 @@ private static void showSceneBoundary(MinecraftServer server) {
     private static void restoreEffectPreviewPlayer(ServerPlayerEntity player) {
         EffectPreviewPlayerState state = EFFECT_PREVIEW_PLAYERS.remove(player.getUuid());
         if (state == null) return;
+        if (hasTrackPreview(player) && Double.isNaN(state.lastPreviewX)) return;
         if (!(player.getEntityWorld() instanceof ServerWorld world) || world != state.world) {
             player.teleport(state.world, state.returnX, state.returnY, state.returnZ, Set.of(), state.returnYaw, state.returnPitch, false);
             player.changeGameMode(GameMode.CREATIVE);
@@ -5229,6 +5282,8 @@ private static void showSceneBoundary(MinecraftServer server) {
         private final double returnX, returnY, returnZ;
         private final float returnYaw, returnPitch;
         private boolean anchorEnabled;
+        private ChunkPos ticketCenter;
+        private long ticketTick;
         private double lastPreviewX = Double.NaN;
         private double lastPreviewY = Double.NaN;
         private double lastPreviewZ = Double.NaN;
@@ -5263,7 +5318,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         private final java.util.List<Double> noteTimes;
         private final Map<ChartManifest.Note, Boolean> holdBoundaries = new java.util.IdentityHashMap<>();
         private final double endSeconds;
-        private final boolean effectPreview;
+        private final boolean effectPreview, trackPreview;
         private double currentBeat;
         private boolean playedTapSoundThisTick;
         private boolean playedLookSoundThisTick;
@@ -5278,17 +5333,22 @@ private static void showSceneBoundary(MinecraftServer server) {
         }
 
         private ScrollJudgementSession(ServerWorld world, ChartManifest chart, ServerPlayerEntity owner, boolean effectPreview) {
+            this(world, chart, owner, effectPreview, false);
+        }
+
+        private ScrollJudgementSession(ServerWorld world, ChartManifest chart, ServerPlayerEntity owner, boolean effectPreview, boolean trackPreview) {
             this.world = world;
             this.chart = chart;
             this.score = new PlaybackScore(chart, config.playerSpeed);
             this.notes = cn.qingtianxiaoyu.rhythmcmaker.chart.playback.ScrollJudgementNotes.schedule(chart,
-                    effectPreview, holdBoundaries);
+                    effectPreview && !trackPreview, holdBoundaries);
             this.noteTimes = new java.util.ArrayList<>(notes.size());
             for (ChartManifest.Note note : notes) noteTimes.add(score.secondsAt(note.beat));
             this.endSeconds = Math.max(chart.durationSeconds, noteTimes.isEmpty() ? 0.0 : noteTimes.getLast()) + 0.1;
             this.runtime = cn.qingtianxiaoyu.rhythmcmaker.client.playback.PlaybackRuntime.stopped(
                     0.0, 1.0, java.util.List.of(), noteTimes, 0);
             this.effectPreview = effectPreview;
+            this.trackPreview = trackPreview;
             this.currentBeat = 0.0;
         }
 
@@ -7386,6 +7446,8 @@ private static void showSceneBoundary(MinecraftServer server) {
                 sendEditorFeedback(completedPlayer, Text.literal("制谱器轨道调整完成：" + task.laneCount + " × " + task.divisions));
             }
             iterator.remove();
+            ChartManifest completedChart = CHART_CACHE_BY_WORLD.get(world.getRegistryKey());
+            if (completedChart != null) sendTrackState(world, completedChart, 100, "", false);
         }
     }
     private static boolean hasPendingEditorTrackDisplayWork(RegistryKey<World> worldKey) {

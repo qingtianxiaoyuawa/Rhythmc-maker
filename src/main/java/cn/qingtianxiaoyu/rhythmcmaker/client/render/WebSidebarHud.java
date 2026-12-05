@@ -25,7 +25,7 @@ public final class WebSidebarHud {
     private String sentIdentity;
 
     public record Content(String status, String currentTime, String totalTime,
-                          double progress, String[] details, boolean hubContent) {
+                          double progress, String[] details, boolean hubContent, String editingTrack) {
         public Content {
             progress = Double.isFinite(progress) ? Math.clamp(progress, 0.0, 1.0) : 0.0;
         }
@@ -55,7 +55,7 @@ public final class WebSidebarHud {
         int scale = Math.max(1, (int) MinecraftClient.getInstance().getWindow().getScaleFactor());
         int margin = Math.max(2, 10 / scale);
         int width = width(screenWidth, scale, margin);
-        int height = Math.min(screenHeight - 2 * margin, viewportHeight(content.hubContent(), scale));
+        int height = Math.min(screenHeight - 2 * margin, viewportHeight(content.hubContent(), !content.editingTrack().isEmpty(), scale));
         if (browser == null) browser = WebBrowser.create(pageUrl(), true);
 
         if (pixelWidth != width * scale || pixelHeight != height * scale) {
@@ -82,14 +82,15 @@ public final class WebSidebarHud {
         return Math.min(screenWidth - 2 * margin, Math.min(360 / scale, Math.max(180 / scale, screenWidth * 2 / 5)));
     }
 
-    public static int viewportHeight(boolean hubContent, int scale) {
-        return (hubContent ? 200 : 126) / scale;
+    public static int viewportHeight(boolean hubContent, boolean hasEditingTrack, int scale) {
+        return (hubContent ? 200 : hasEditingTrack ? 156 : 126) / scale;
     }
 
     private static boolean sameContent(Content a, Content b) {
         return b != null && a.progress() == b.progress() && a.hubContent() == b.hubContent()
                 && a.status().equals(b.status()) && a.currentTime().equals(b.currentTime())
-                && a.totalTime().equals(b.totalTime()) && Arrays.equals(a.details(), b.details());
+                && a.totalTime().equals(b.totalTime()) && a.editingTrack().equals(b.editingTrack())
+                && Arrays.equals(a.details(), b.details());
     }
 
     private void close() {
