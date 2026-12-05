@@ -100,11 +100,6 @@ final class TrackEditorScreen extends Screen {
         if (client != null) client.options.setPerspective(net.minecraft.client.option.Perspective.FIRST_PERSON);
     }
 
-    private long previewRevision;
-    private void markChanged() { dirty = true; previewRevision++; }
-    ChartManifest.Track previewTrack() { return draft; }
-    long previewRevision() { return previewRevision; }
-
     double idleCameraBeat() { return playhead; }
 
     net.minecraft.util.math.Vec3d cameraPosition(double beat) {
@@ -379,7 +374,7 @@ final class TrackEditorScreen extends Screen {
         if (selected.isEmpty()) {
             section("基本信息");
             field("名称");
-            if (ImGui.inputText("##轨道名称", name)) { checkpoint(); draft.name = name.get(); markChanged(); }
+            if (ImGui.inputText("##轨道名称", name)) { checkpoint(); draft.name = name.get(); dirty = true; }
             section("音符入场");
             var presets = new ArrayList<>(cn.qingtianxiaoyu.rhythmcmaker.chart.NoteEntranceAnimation.PRESETS);
             var labels = new ArrayList<>(cn.qingtianxiaoyu.rhythmcmaker.chart.NoteEntranceAnimation.LABELS);
@@ -401,13 +396,13 @@ final class TrackEditorScreen extends Screen {
                     draft.entrance.preset = presets.get(entrance.get());
                     draft.entrance.definition = chart == null || chart.noteAnimations == null ? null : chart.noteAnimations.get(draft.entrance.preset);
                 }
-                markChanged();
+                dirty = true;
             }
             if (draft.entrance != null) {
                 var e = draft.entrance;
                 e.lead = number("提前拍数", e.lead); e.duration = number("持续拍数", e.duration);
                 var hidden = new imgui.type.ImBoolean(e.hideBeforeStart);
-                if (ImGui.checkbox("入场前隐藏", hidden)) { checkpoint(); e.hideBeforeStart = hidden.get(); markChanged(); }
+                if (ImGui.checkbox("入场前隐藏", hidden)) { checkpoint(); e.hideBeforeStart = hidden.get(); dirty = true; }
             }
             section("轨道操作");
             ImGui.beginDisabled(dirty);
@@ -427,7 +422,7 @@ final class TrackEditorScreen extends Screen {
             e.endValue = eventValue(e, 1, "结束值", e.endValue, limits);
             ImInt easing = new ImInt(e.easingType);
             field("缓动");
-            if (ImGui.combo("##缓动", easing, EASINGS)) { checkpoint(); e.easingType = easing.get(); markChanged(); message = ""; }
+            if (ImGui.combo("##缓动", easing, EASINGS)) { checkpoint(); e.easingType = easing.get(); dirty = true; message = ""; }
             drawEasing(e.easingType);
         } else {
             section("批量管理");
@@ -455,7 +450,7 @@ final class TrackEditorScreen extends Screen {
         ImDouble value = new ImDouble(old);
         field(label);
         if (ImGui.inputDouble("##" + label, value, 0, 0, "%.5g", imgui.flag.ImGuiInputTextFlags.EnterReturnsTrue)) {
-            checkpoint(); markChanged();
+            checkpoint(); dirty = true;
         } else return old;
         return value.get();
     }
@@ -478,7 +473,7 @@ final class TrackEditorScreen extends Screen {
         checkpoint();
         event.startBeat = start;
         event.endBeat = end;
-        markChanged();
+        dirty = true;
         message = "";
     }
 
@@ -504,7 +499,7 @@ final class TrackEditorScreen extends Screen {
                 }
                 valueEditEvent = null;
                 if (exactValue.get() == current) return current;
-                checkpoint(); markChanged(); message = "";
+                checkpoint(); dirty = true; message = "";
                 return exactValue.get();
             }
             if (!focusing && !ImGui.isItemActive()) valueEditEvent = null;
@@ -523,7 +518,7 @@ final class TrackEditorScreen extends Screen {
         }
         if (!changed || !ChartTrackRules.validValue(sliderValue.get()) || sliderValue.get() == current) return current;
         if (!sliderRecorded) { checkpoint(); sliderRecorded = true; }
-        markChanged(); message = "";
+        dirty = true; message = "";
         return sliderValue.get();
     }
 
@@ -612,7 +607,7 @@ final class TrackEditorScreen extends Screen {
             checkpoint();
             edit.apply(draft);
             selected.clear(); selected.addAll(edit.selection());
-            markChanged(); message = "";
+            dirty = true; message = "";
         } catch (IllegalArgumentException e) { message = e.getMessage(); }
     }
 
@@ -807,7 +802,7 @@ final class TrackEditorScreen extends Screen {
                 if (!dragRecorded) { checkpoint(); dragRecorded = true; }
                 dragging.startBeat = startBeat;
                 dragging.endBeat = endBeat;
-                markChanged(); message = "";
+                dirty = true; message = "";
             }
         }
         if (!ImGui.isMouseDown(0)) {
@@ -845,7 +840,6 @@ final class TrackEditorScreen extends Screen {
 
     @Override public void removed() {
         RhythmcMakerClient.stopEffectEditorPreview();
-        EditorNotePreview.clear();
         viewport.close();
         if (client != null && previousPerspective != null) client.options.setPerspective(previousPerspective);
         previousPerspective = null;
@@ -866,7 +860,7 @@ final class TrackEditorScreen extends Screen {
         if (!canPlace(channel, null, start, end)) return;
         checkpoint();
         var event = new NumEvent(start, end, value, value, 0);
-        events.add(event); selected.clear(); selected.add(event); markChanged(); message = "";
+        events.add(event); selected.clear(); selected.add(event); dirty = true; message = "";
         range.reveal(start, maxBeat());
     }
 
@@ -888,7 +882,7 @@ final class TrackEditorScreen extends Screen {
         if (selected.isEmpty()) return;
         checkpoint();
         for (var channel : ROWS) channel.events(draft).removeIf(selected::contains);
-        selected.clear(); markChanged();
+        selected.clear(); dirty = true;
     }
 
     private boolean hasHistory(java.util.Map<Integer, java.util.ArrayDeque<ChartManifest.Track>> history) {
@@ -909,7 +903,7 @@ final class TrackEditorScreen extends Screen {
         draft = from.get(draft.id).pop();
         name.set(draft.name);
         selected.clear(); dragging = null; box = false;
-        markChanged();
+        dirty = true;
     }
 
     @Override public boolean keyPressed(KeyInput input) {

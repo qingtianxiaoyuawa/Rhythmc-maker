@@ -104,3 +104,10 @@
 - Fabric Knot 开发类加载器（无窗口、无用户世界）初始化真实 BlockDisplayEntity 探针通过，35 秒：出生位置、播放区坐标、回拖、速度、旋转/缩放 DataTracker 更新及插值时长；不是客户端画面验收。
 - deploy --offline --build-cache --console=plain，BUILD SUCCESSFUL in 1m 36s；完整 check 通过。
 - JAR：2.4.129，SHA-256 8FEE2EC34E0D6F261B0E496B7D4CBB911504ED82E89BCE9204C004A62C813627。实例旧 JAR 已备份、被占用；替换助手 PID 28300，replace-2.4.129-20261206-013741.json，状态 pending，最长 2 小时。 构建前后受管理目录无变化；未做 PCL 客户端实景或多人验收。
+
+## 2.4.130 · 编辑器恢复原始谱面预览
+
+- 基线 26bfc98 / 2.4.129，仅回退 a213d03 中的编辑器动态预览。对比 fd22561（2.4.127），客户端初始化、特效 Screen 和音符显示 Mixin 三个文件一致，无草稿采样、世界遮罩、模型包装/替绘注册残留。时间轴独立修正和服务端实际播放代码未变。
+- JDK 25.0.1，trackWorkspaceRegression、editorRefinementRegression、effectEditorPresentationRegression 离线通过。
+- deploy --offline --build-cache --console=plain，BUILD SUCCESSFUL in 1m 17s；完整 check 通过，包括正式播放真实展示实体的入场和轨道变换回归。
+- JAR 元数据、文件名、版本源一致；包内无 EditorNotePreview 和内部类，StageNoteFrame 仍在。SHA-256 9CD7308018BACDA840280550A908AF4DE4C604A226E14549915683C85A21588B。受管理目录无变化。部署串行等待 2.4.129 替换完成；首轮启动检查早于日志创建，复核同一助手 PID 27168 存活及首条日志，无重复启动。replace-2.4.130-20261206-014122.json 状态 pending，最长 2 小时。未实机验收编辑器。

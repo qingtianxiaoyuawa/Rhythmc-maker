@@ -83,7 +83,6 @@ public final class EffectTrackScreen extends Screen {
         RhythmcMakerClient.closeEffectEditorCamera();
         ImGuiRuntime.discardPendingDrawData();
         disposeEditor();
-        EditorNotePreview.clear();
         super.removed();
     }
 
