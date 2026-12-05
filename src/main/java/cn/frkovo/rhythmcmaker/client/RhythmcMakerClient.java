@@ -1195,7 +1195,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                 || screen instanceof SceneSettingsScreen || screen instanceof AboutScreen
                 || screen instanceof ChartMenuScreen || screen instanceof PlaybackMenuScreen
                 || screen instanceof StartChartWorkspaceScreen
-                || screen instanceof ExportChartScreen || screen instanceof SnapConfirmScreen;
+                || screen instanceof ExportChartScreen || screen instanceof SnapConfirmScreen || screen instanceof SupportQrScreen;
     }
     public static boolean shouldHideStartChartHud(net.minecraft.client.gui.screen.Screen screen) {
         return screen instanceof StartChartWorkspaceScreen;

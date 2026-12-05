@@ -16,9 +16,7 @@ import net.minecraft.client.gui.screen.ConfirmLinkScreen;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.input.CharInput;
 import net.minecraft.client.input.KeyInput;
-import net.minecraft.client.texture.GlTexture;
 import net.minecraft.text.Text;
-import net.minecraft.util.Identifier;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -34,13 +32,11 @@ final class AboutScreen extends Screen {
     private static final URI RHYTHMC = URI.create("https://rhythmc-wdev.frkovo.uk/profile/82505401?tab=home");
     private static final URI VERSION_SOURCE = URI.create("https://api.github.com/repos/qingtianxiaoyuawa/Rhythmc-maker/contents/gradle.properties?ref=main");
     private static final Pattern VERSION_LINE = Pattern.compile("(?m)^mod_version[ \\t]*=[ \\t]*(\\d+\\.\\d+\\.\\d+)[ \\t]*\\r?$");
-    private static final Identifier SUPPORT_QR = Identifier.of("rhythmc_maker", "textures/gui/support_qr.png");
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(6)).build();
     private final String currentVersion = FabricLoader.getInstance().getModContainer("rhythmc_maker")
             .map(mod -> mod.getMetadata().getVersion().getFriendlyString()).orElse("未知");
     private final ImInt compactPage = new ImInt();
     private int page;
-    private boolean showSupport;
     private boolean checking;
     private String latestVersion;
     private String updateStatus = "";
@@ -97,7 +93,7 @@ final class AboutScreen extends Screen {
             ImGui.separator();
             switch (page) {
                 case 0 -> renderVersions(client);
-                case 1 -> renderDeveloper(client);
+                case 1 -> renderDeveloper();
                 case 2 -> ImGui.textWrapped("当前为离线模式。账户登录、头像与个人资料设置将在后续版本接入。");
                 default -> { }
             }
@@ -179,7 +175,7 @@ final class AboutScreen extends Screen {
         }));
     }
 
-    private void renderDeveloper(MinecraftClient client) {
+    private void renderDeveloper() {
         ImGui.textUnformatted("开发者    qingtianxiaoyu_1");
         ImGui.spacing();
         linkRow("B 站", BILIBILI);
@@ -187,17 +183,7 @@ final class AboutScreen extends Screen {
         linkRow("RhythMC", RHYTHMC);
         ImGui.textUnformatted("赞赏码");
         ImGui.sameLine(106.0f);
-        if (ImGui.button((showSupport ? "收起" : "点击打开") + "##about-support")) showSupport = !showSupport;
-        if (showSupport) {
-            ImGui.spacing();
-            var texture = client.getTextureManager().getTexture(SUPPORT_QR).getGlTexture();
-            if (texture instanceof GlTexture image) {
-                float size = Math.max(1.0f, Math.min(360.0f, ImGui.getContentRegionAvailX()));
-                ImGui.image(image.getGlId(), size, size);
-            } else {
-                ImGui.textWrapped("当前渲染环境无法显示赞赏码。");
-            }
-        }
+        if (ImGui.button("点击打开##about-support")) MinecraftClient.getInstance().setScreen(new SupportQrScreen(this));
     }
 
     private void linkRow(String label, URI uri) {
