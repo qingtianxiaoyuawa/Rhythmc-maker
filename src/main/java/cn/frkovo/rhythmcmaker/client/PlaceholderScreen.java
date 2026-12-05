@@ -133,7 +133,7 @@ final class PlaceholderScreen extends RhythmcScreen {
                 trackSnapUndoAvailable = false;
                 MinecraftClient.getInstance().setScreen(new PlaceholderScreen("轨道吸附", "track-snap"));
             });
-            undo.active(trackSnapUndoAvailable && chart != null && chart.id.equals(trackSnapChartId));
+            undo.active(chart != null && (RhythmcMakerClient.canUndoTrackSnap() || trackSnapUndoAvailable && chart.id.equals(trackSnapChartId)));
             page.child(undo.horizontalSizing(Sizing.fill()));
         } else if (section.equals("track-snap-confirm")) {
             var chart = ClientChartAccess.refreshActiveChartNow();

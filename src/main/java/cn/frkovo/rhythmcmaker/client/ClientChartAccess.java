@@ -564,8 +564,21 @@ public final class ClientChartAccess {
             catch (IOException exception) { throw new java.util.concurrent.CompletionException(exception); }
         }, IMPORT_EXECUTOR);
     }
-    static Path exportRhythmc3(ChartManifest chart) throws IOException {
-        return Rhythmc3Exporter.export(server(), chart);
+    static CompletableFuture<Path> exportRhythmc3Async(ChartManifest chart, java.util.function.BiConsumer<String, Integer> progress) throws IOException {
+        MinecraftServer server = server();
+        ChartManifest snapshot = ChartStorage.copy(chart);
+        return runOnServerAsync(server, () -> {
+            if (server.getWorld(cn.frkovo.rhythmcmaker.ChartDimensionManager.key(snapshot)) == null) {
+                throw new IOException("请先进入该谱面制谱维度，再进行导出");
+            }
+            return snapshot;
+        }).thenApplyAsync(validated -> {
+            try {
+                return Rhythmc3Exporter.export(server, validated, progress);
+            } catch (IOException failure) {
+                throw new java.util.concurrent.CompletionException(failure);
+            }
+        }, IMPORT_EXECUTOR);
     }
 
     static boolean hasRhythmc3ExportWarnings(ChartManifest chart) {

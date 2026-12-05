@@ -2,6 +2,7 @@ package cn.frkovo.rhythmcmaker.client;
 
 import cn.frkovo.rhythmcmaker.chart.ChartManifest;
 import cn.frkovo.rhythmcmaker.client.render.ImGuiRuntime;
+import cn.frkovo.rhythmcmaker.client.render.HudEventOverlay;
 import imgui.ImGui;
 import imgui.flag.ImGuiCond;
 import imgui.flag.ImGuiWindowFlags;
@@ -17,6 +18,9 @@ import net.minecraft.util.Formatting;
 import java.io.IOException;
 
 final class ExportChartScreen extends Screen {
+    private static final String EXPORT_PROGRESS = "chart-export";
+    private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(ExportChartScreen.class);
+    private static boolean exportRunning;
     private final ChartManifest chart;
 
     ExportChartScreen() {
@@ -51,7 +55,10 @@ final class ExportChartScreen extends Screen {
                     readOnly("曲绘 / 3.0 icon", ClientChartAccess.itemName(chart.coverItemId));
                     ImGui.endChild();
                 }
+                boolean exporting = exportRunning;
+                if (exporting) ImGui.beginDisabled();
                 if (chart != null && ImGui.button("确认导出##export-confirm", -1.0f, 34.0f)) runExport();
+                if (exporting) ImGui.endDisabled();
                 if (ImGui.button("关闭##export-close", -1.0f, 30.0f)) client.setScreen(null);
             }
             ImGui.end();
@@ -68,20 +75,35 @@ final class ExportChartScreen extends Screen {
 
     private void runExport() {
         MinecraftClient client = MinecraftClient.getInstance();
+        if (exportRunning || client.player == null) return;
+        HudEventOverlay overlay = HudEventOverlay.getInstance();
+        if (client.getServer() == null) {
+            overlay.showToast("导出失败", "当前版本仅支持单人制谱器世界");
+            return;
+        }
+        var connection = client.getNetworkHandler();
+        boolean exportWarnings = ClientChartAccess.hasRhythmc3ExportWarnings(chart);
+        overlay.updateTrackedProgress(EXPORT_PROGRESS, "正在导出谱面", "准备导出", 0);
+        exportRunning = true;
         try {
-            ClientChartAccess.setActiveChart(chart);
-            boolean exportWarnings = ClientChartAccess.hasRhythmc3ExportWarnings(chart);
-            if (client.getServer() == null) throw new IOException("当前版本仅支持单人制谱器世界");
-            client.getServer().execute(() -> {
-                try {
-                    java.nio.file.Path exportFolder = ClientChartAccess.exportRhythmc3(chart);
-                    client.execute(() -> exportSucceeded(exportFolder, exportWarnings));
-                } catch (IOException | RuntimeException exception) {
-                    client.execute(() -> ClientChartAccess.status("导出失败，请查看 latest.log"));
+            ClientChartAccess.exportRhythmc3Async(chart, (detail, percent) -> client.execute(() -> {
+                if (client.getNetworkHandler() == connection) overlay.updateTrackedProgress(EXPORT_PROGRESS, "正在导出谱面", detail, percent);
+            })).whenComplete((folder, failure) -> client.execute(() -> {
+                exportRunning = false;
+                if (failure != null) LOGGER.warn("Chart export failed for {}", chart.id, failure);
+                if (client.getNetworkHandler() != connection) return;
+                if (failure == null) {
+                    overlay.finishTrackedProgress(EXPORT_PROGRESS, "导出成功", "可在聊天栏点击打开导出目录", true);
+                    exportSucceeded(folder, exportWarnings);
+                } else {
+                    overlay.finishTrackedProgress(EXPORT_PROGRESS, "导出失败", "请查看 latest.log", false);
+                    ClientChartAccess.status("导出失败，请查看 latest.log");
                 }
-            });
-        } catch (IOException exception) {
-            ClientChartAccess.status("保存导出信息失败，请查看 latest.log");
+            }));
+        } catch (IOException | RuntimeException failure) {
+            exportRunning = false;
+            LOGGER.warn("Chart export failed for {}", chart.id, failure);
+            overlay.finishTrackedProgress(EXPORT_PROGRESS, "导出失败", "请查看 latest.log", false);
         }
     }
 
@@ -94,7 +116,7 @@ final class ExportChartScreen extends Screen {
                 .withHoverEvent(new HoverEvent.ShowText(Text.literal("点击打开导出文件夹")))));
         if (exportWarnings) message.append(Text.literal("（已忽略 Maker 本地预览属性）").formatted(Formatting.YELLOW));
         client.player.sendMessage(message, false);
-        client.setScreen(null);
+        if (client.currentScreen == this) client.setScreen(null);
     }
 
     private static String number(double value) {

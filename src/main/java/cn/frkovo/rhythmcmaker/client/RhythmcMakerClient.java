@@ -6,6 +6,7 @@ import cn.frkovo.rhythmcmaker.client.render.HudEventOverlay;
 import cn.frkovo.rhythmcmaker.client.render.WebSidebarHud;
 import cn.frkovo.rhythmcmaker.common.chart.ChartEntryPayload;
 import cn.frkovo.rhythmcmaker.common.chart.EditorDeletionNotice;
+import cn.frkovo.rhythmcmaker.common.chart.EditorHudNotice;
 import cn.frkovo.rhythmcmaker.common.scene.SceneManifest;
 import cn.frkovo.rhythmcmaker.common.scene.SceneSettings;
 import cn.frkovo.rhythmcmaker.common.scene.SceneSettingSelection;
@@ -82,6 +83,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     private static final ChartEntryTransfer CHART_ENTRY_TRANSFER = new ChartEntryTransfer();
     private static long audioLoadRequest;
     private static String playbackMode = "formal";
+    private static boolean canUndoTrackSnap;
     private static boolean effectEditorPreviewPrepared;
     private static boolean effectEditorPlaybackRequested;
     private static boolean effectEditorPlaybackPaused;
@@ -161,14 +163,16 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         ClientPlayNetworking.registerGlobalReceiver(EditorDeletionNotice.ID, (packet, context) -> context.client().execute(() -> {
             HudEventOverlay overlay = HudEventOverlay.getInstance();
             switch (packet.target()) {
-                case NOTE -> overlay.showToast("删除音符", "音符已删除");
+                case NOTE -> { } // Ordinary note mining never creates a HUD event.
                 case HOLD -> overlay.showToast("删除长按音符", "已删除 " + packet.count() + " 个长按音符段");
                 case SCENE -> overlay.showToast("删除场景", "场景已删除，后续场景已前移补位");
             }
         }));
+        ClientPlayNetworking.registerGlobalReceiver(EditorHudNotice.ID, (packet, context) -> context.client().execute(() -> receiveEditorHud(packet)));
         ClientSendMessageEvents.ALLOW_COMMAND.register(command -> !CHART_ENTRY_TRANSFER.isLoading());
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             CHART_ENTRY_TRANSFER.disconnect();
+            canUndoTrackSnap = false;
             sceneSettingSelection = null;
             sceneSettingsOpenRequested = false;
             SceneEditorGuides.clear();
@@ -207,8 +211,8 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             else if (item == RhythmcMaker.PLAYBACK_PAUSE_ITEM) {
                 if (!playbackSessionActive) return ActionResult.SUCCESS;
                 playbackPaused = !playbackPaused;
-                HudEventOverlay.getInstance().showToast(playbackPaused ? "暂停" : "继续播放",
-                        playbackPaused ? "已暂停" : "继续播放");
+                HudEventOverlay.getInstance().showToast(playbackTitle() + (playbackPaused ? "已暂停" : "已继续"),
+                        playbackSpeedLabel());
                 if (playbackPaused) {
                     audioEngine.pause();
                     playbackAudioRequested = false;
@@ -306,7 +310,6 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                 syncSelectedPlaybackBeat(ClientChartAccess.activeChart());
                 if (playbackAudioRequested || audioEngine.isPlaying()) finishPlayback(client, true);
             }
-            if (client.player != null && RhythmcMaker.consumeTrackSnapUndoInvalidation(client.player.getUuid())) PlaceholderScreen.invalidateTrackSnapState();
             String operationNotice = ClientSceneAccess.consumeOperationNotice();
             if (operationNotice != null) {
                 ClientSceneAccess.status(operationNotice);
@@ -391,7 +394,6 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         playbackAudioRequested = true;
         playbackSessionActive = true;
         playbackPaused = false;
-        HudEventOverlay.getInstance().showToast("播放", "开始播放");
         playbackStopRequested = false;
         audioAttempted = false;
         playbackAudioDelayTicks = 2;
@@ -689,6 +691,35 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         return effectEditorPreviewPrepared;
     }
 
+    private static void receiveEditorHud(EditorHudNotice notice) {
+        canUndoTrackSnap = notice.undoAvailable();
+        HudEventOverlay overlay = HudEventOverlay.getInstance();
+        switch (notice.kind()) {
+            case UNDO_STATE -> PlaceholderScreen.invalidateTrackSnapState();
+            case SCROLL_PLAYBACK -> overlay.showToast("滚动播放", notice.detail());
+            case FORMAL_PLAYBACK -> overlay.showToast("正式播放", notice.detail());
+            case SNAP, UNDO -> {
+                boolean snap = notice.kind() == EditorHudNotice.Kind.SNAP;
+                String key = snap ? "track-snap" : "track-snap-undo";
+                if (notice.percent() >= 0 && notice.percent() < 100) {
+                    overlay.updateTrackedProgress(key, snap ? "正在吸附音符" : "正在撤销吸附", notice.detail(), notice.percent());
+                } else {
+                    String action = snap ? "音符吸附" : "撤销吸附";
+                    boolean success = notice.percent() == 100;
+                    overlay.finishTrackedProgress(key, action + (success ? "完成" : "失败"), notice.detail(), success);
+                }
+            }
+        }
+    }
+
+    static boolean canUndoTrackSnap() { return canUndoTrackSnap; }
+
+    private static String playbackTitle() { return "scroll".equals(playbackMode) ? "滚动播放" : "正式播放"; }
+
+    private static String playbackSpeedLabel() {
+        return java.math.BigDecimal.valueOf(playbackPitchRate()).stripTrailingZeros().toPlainString() + "×";
+    }
+
     private static void syncPlaybackPreference() {
         var config = ClientChartAccess.config();
         playbackMode = "scroll".equals(config.playbackMode) ? "scroll" : "formal";
@@ -979,7 +1010,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         playbackPaused = false;
         sidebarRefreshRequested = true;
         pendingPlaybackCommand = null;
-        if (wasPlaying) HudEventOverlay.getInstance().showToast("播放", "已停止");
+        if (wasPlaying && !effectEditorPreviewPrepared) HudEventOverlay.getInstance().showToast(playbackTitle() + "已停止", playbackSpeedLabel());
         if (stopServer && effectEditorPreviewPrepared) {
             sendCommand(client, "rhythmc_effect_preview_seek " + String.format(Locale.ROOT, "%.6f", effectEditorPlayheadBeat));
         } else if (stopServer && !playbackStopRequested) {

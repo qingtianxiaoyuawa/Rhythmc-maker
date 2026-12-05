@@ -39,6 +39,8 @@ import cn.frkovo.rhythmcmaker.common.effect.WeatherOptions;
 import cn.frkovo.rhythmcmaker.common.importing.ChartImportProgress;
 import cn.frkovo.rhythmcmaker.common.chart.ChartEntryAck;
 import cn.frkovo.rhythmcmaker.common.chart.EditorDeletionNotice;
+import cn.frkovo.rhythmcmaker.common.chart.EditorHudNotice;
+import cn.frkovo.rhythmcmaker.common.chart.EditorHudNotice.Kind;
 import cn.frkovo.rhythmcmaker.common.chart.ChartEntryHandshake;
 import cn.frkovo.rhythmcmaker.common.chart.ChartEntryPayload;
 import cn.frkovo.rhythmcmaker.common.chart.ChartEntryPayload.Stage;
@@ -290,6 +292,7 @@ public final class RhythmcMaker implements ModInitializer {
                 context.server().execute(() -> updateSceneSettings(context.player(), context.server(), packet)));
         PayloadTypeRegistry.playS2C().register(ChartEntryPayload.ID, ChartEntryPayload.CODEC);
         PayloadTypeRegistry.playS2C().register(EditorDeletionNotice.ID, EditorDeletionNotice.CODEC);
+        PayloadTypeRegistry.playS2C().register(EditorHudNotice.ID, EditorHudNotice.CODEC);
         PayloadTypeRegistry.playC2S().register(ChartEntryAck.ID, ChartEntryAck.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(ChartEntryAck.ID, (ack, context) -> context.server().execute(() -> acknowledgeEditorEntry(context.player(), ack)));
         Registry.register(Registries.TICKET_TYPE, Identifier.of(MOD_ID, "editor_entry"), EDITOR_ENTRY_TICKET);
@@ -374,6 +377,9 @@ public final class RhythmcMaker implements ModInitializer {
             processEditorNoteDisplaySweepTasks(server);
             processPendingEditorEntries(server);
             processTrackSnapTasks(server);
+            for (UUID playerId : TRACK_SNAP_UNDO_INVALIDATIONS) {
+                if (TRACK_SNAP_UNDO_INVALIDATIONS.remove(playerId)) sendEditorHud(server.getPlayerManager().getPlayer(playerId), Kind.UNDO_STATE, 0, "");
+            }
             processTrackSnapUndoTasks(server);
             maintainPlaybackChunkTickets(server);
             processScrollJudgementSessions(server);
@@ -1341,7 +1347,8 @@ return true;
         }
         TrackSnapTask task = new TrackSnapTask(player, chart, world, original);
         TRACK_SNAP_TASKS.put(player.getUuid(), task);
-        beginSceneOperation(player.getUuid(), "正在吸附中：0%（0/" + task.total + "）");
+        beginSceneOperation(player.getUuid(), "正在吸附音符");
+        sendEditorHud(player, Kind.SNAP, 0, "0 / " + task.total + " 个音符");
         return 1;
     }
 
@@ -1377,10 +1384,10 @@ return true;
                 task.retained.add(retained);
                 task.retainedKeys.add(key);
             }
-            if (task.lastProgressTick < 0 || tick - task.lastProgressTick >= 20L) {
+            if (task.lastProgressTick < 0 || tick - task.lastProgressTick >= 20L || task.cursor >= task.total) {
                 task.lastProgressTick = tick;
-                int percent = task.total == 0 ? 100 : Math.min(99, task.cursor * 100 / task.total);
-                updateSceneOperation(playerId, "正在吸附中：" + percent + "%（" + task.cursor + "/" + task.total + "）");
+                int percent = task.total == 0 ? 99 : Math.min(99, task.cursor * 100 / task.total);
+                sendEditorHud(server.getPlayerManager().getPlayer(playerId), Kind.SNAP, percent, task.cursor + " / " + task.total + " 个音符");
             }
             if (task.cursor >= task.total) finishTrackSnapTask(server, playerId, task);
         }
@@ -1390,7 +1397,7 @@ return true;
         if (!TRACK_SNAP_TASKS.remove(playerId, task)) return;
         try {
             if (task.changed.isEmpty() && task.removed.isEmpty()) {
-                completeSceneOperation(playerId, "没有需要吸附的音符");
+                finishTrackOperation(server, playerId, Kind.SNAP, true, "没有需要吸附的音符");
                 return;
             }
             task.chart.notes = task.retained;
@@ -1403,10 +1410,10 @@ return true;
             }
             TRACK_SNAP_UNDOS.put(playerId, new TrackSnapUndo(task.chart.id, task.original, snappedNoteIds));
             refreshNoteDisplays(task.world, task.chart);
-            completeSceneOperation(playerId, "轨道吸附完成：修改 " + task.changed.size() + " 个，删除重复 " + task.removed.size() + " 个，剩余 " + task.retained.size() + " 个");
+            finishTrackOperation(server, playerId, Kind.SNAP, true, "修改 " + task.changed.size() + " 个，移除重复 " + task.removed.size() + " 个");
         } catch (IOException | RuntimeException exception) {
             task.chart.notes = task.original;
-            completeSceneOperation(playerId, "轨道吸附失败，已完全回滚");
+            finishTrackOperation(server, playerId, Kind.SNAP, false, "吸附未完成，请查看日志");
             LOGGER.warn("Failed to persist fractional note snap for chart {}", task.chart.id, exception);
         }
     }
@@ -1419,19 +1426,33 @@ return true;
             sendEditorFeedback(player, Text.literal("没有可撤销的轨道吸附"));
             return 0;
         }
-        if (isSceneOperationBusy(player.getUuid())) return 0;
+        if (hasPlaybackSession(player.getUuid()) || isSceneOperationBusy(player.getUuid()) || !isEditorWorld(world)) return 0;
         TrackSnapUndoTask task = new TrackSnapUndoTask(chart, world, undo, copyNotes(chart.notes));
         TRACK_SNAP_UNDO_TASKS.put(player.getUuid(), task);
-        beginSceneOperation(player.getUuid(), "正在撤销吸附：0%（0/" + task.total + "）");
+        beginSceneOperation(player.getUuid(), "正在撤销吸附");
+        sendEditorHud(player, Kind.UNDO, 0, "0 / " + task.total + " 个音符");
         return 1;
     }
     private static void processTrackSnapUndoTasks(MinecraftServer server) {
         for (var entry : TRACK_SNAP_UNDO_TASKS.entrySet()) {
             UUID playerId = entry.getKey();
             TrackSnapUndoTask task = entry.getValue();
-            task.cursor = Math.min(task.total, task.cursor + 32);
-            int percent = task.total == 0 ? 100 : Math.min(99, task.cursor * 100 / task.total);
-            updateSceneOperation(playerId, "正在撤销吸附：" + percent + "%（" + task.cursor + "/" + task.total + "）");
+            int end = Math.min(task.total, task.cursor + 32);
+            int originalCount = task.undo.originalNotes.size();
+            while (task.cursor < end) {
+                int index = task.cursor++;
+                if (index < originalCount) task.restored.add(copyNote(task.undo.originalNotes.get(index)));
+                else {
+                    ChartManifest.Note note = task.current.get(index - originalCount);
+                    if (note.id == null || note.id.isBlank() || !task.undo.snappedNoteIds.contains(note.id)) task.restored.add(copyNote(note));
+                }
+            }
+            long tick = server.getTicks();
+            if (task.lastProgressTick < 0 || tick - task.lastProgressTick >= 20L || task.cursor >= task.total) {
+                task.lastProgressTick = tick;
+                int percent = task.total == 0 ? 99 : Math.min(99, task.cursor * 100 / task.total);
+                sendEditorHud(server.getPlayerManager().getPlayer(playerId), Kind.UNDO, percent, task.cursor + " / " + task.total + " 个音符");
+            }
             if (task.cursor >= task.total) finishTrackSnapUndoTask(server, playerId, task);
         }
     }
@@ -1440,24 +1461,26 @@ return true;
         if (!TRACK_SNAP_UNDO_TASKS.remove(playerId, task)) return;
         try {
             clearCurrentNoteBlocks(task.world, task.chart);
-            java.util.List<ChartManifest.Note> restored = new java.util.ArrayList<>();
-            java.util.Set<String> snappedNoteIds = task.undo.snappedNoteIds;
-            for (ChartManifest.Note note : task.undo.originalNotes) {
-                ChartManifest.Note copy = copyNote(note);
-                restored.add(copy);
-            }
-            for (ChartManifest.Note note : task.current) {
-                if (note.id == null || note.id.isBlank() || !snappedNoteIds.contains(note.id)) restored.add(copyNote(note));
-            }
-            task.chart.notes = restored;
+            task.chart.notes = task.restored;
             updateChartTotalBeats(task.chart);
             saveChartSynchronously(server, task.chart);
             TRACK_SNAP_UNDOS.remove(playerId);
             refreshNoteDisplays(task.world, task.chart);
-            completeSceneOperation(playerId, "已撤销上次轨道吸附");
+            finishTrackOperation(server, playerId, Kind.UNDO, true, "已恢复吸附前的音符");
         } catch (IOException | RuntimeException exception) {
-            completeSceneOperation(playerId, "撤销保存失败，未完成撤销");
+            finishTrackOperation(server, playerId, Kind.UNDO, false, "撤销未完成，请查看日志");
             LOGGER.warn("Failed to undo fractional note snap for chart {}", task.chart.id, exception);
+        }
+    }
+
+    private static void finishTrackOperation(MinecraftServer server, UUID playerId, Kind kind, boolean success, String detail) {
+        completeSceneOperation(playerId, detail);
+        sendEditorHud(server.getPlayerManager().getPlayer(playerId), kind, success ? 100 : -1, detail);
+    }
+
+    private static void sendEditorHud(ServerPlayerEntity player, Kind kind, int percent, String detail) {
+        if (player != null && ServerPlayNetworking.canSend(player, EditorHudNotice.ID)) {
+            ServerPlayNetworking.send(player, new EditorHudNotice(kind, percent, detail, canUndoTrackSnap(player.getUuid())));
         }
     }
 
@@ -3198,10 +3221,6 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         return playerId == null ? null : SCENE_OPERATION_NOTICES.remove(playerId);
     }
 
-    public static boolean consumeTrackSnapUndoInvalidation(UUID playerId) {
-        return playerId != null && TRACK_SNAP_UNDO_INVALIDATIONS.remove(playerId);
-    }
-
     private static void invalidateTrackSnapUndo(UUID playerId) {
         if (playerId != null && TRACK_SNAP_UNDOS.remove(playerId) != null) TRACK_SNAP_UNDO_INVALIDATIONS.add(playerId);
     }
@@ -3210,10 +3229,6 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         SCENE_OPERATION_NOTICES.remove(playerId);
         SCENE_OPERATION_STATUS.put(playerId, status);
     }
-    private static void updateSceneOperation(UUID playerId, String status) {
-        if (playerId != null && SCENE_OPERATION_STATUS.containsKey(playerId)) SCENE_OPERATION_STATUS.put(playerId, status);
-    }
-
     private static void completeSceneOperation(UUID playerId, String message) {
         if (playerId == null) return;
         SCENE_OPERATION_STATUS.remove(playerId);
@@ -3954,27 +3969,27 @@ private static void showSceneBoundary(MinecraftServer server) {
         double returnX = player.getX(), returnY = player.getY(), returnZ = player.getZ();
         float returnYaw = player.getYaw(), returnPitch = player.getPitch();
         cleanupPlaybackDisplayEntities(world, player.getUuid(), chart.id);
-        acquirePlaybackChunkTickets(player.getUuid(), world);
-        ensurePlaybackChunksLoaded(world);
-        player.teleport(world, PLAYBACK_PLATFORM_X + 0.5, PLAYBACK_PLATFORM_Y + 1.0, PLAYBACK_PLATFORM_Z + 0.5, Set.of(), 180.0f, 0.0f, false);
+        boolean scroll = "scroll".equalsIgnoreCase(requestedMode);
         try {
         int startBeatIndex = requestedStartBeat > 0 ? Math.max(1, Math.min(Math.max(1, chart.beatCount), requestedStartBeat)) : selectedStartBeat(player, chart);
         double startBeat = PlaybackCoordinates.beatAtIndex(startBeatIndex);
-        String mode = "scroll".equalsIgnoreCase(requestedMode) ? "scroll" : "formal";
         double startSeconds = PlaybackCoordinates.songTimeAtBeat(chart, ChartTiming.prepare(chart), startBeat);
         long startNanos = System.nanoTime() + PLAYBACK_START_DELAY_TICKS * 50_000_000L;
         if (Double.isFinite(audibleSongSeconds)) {
             startSeconds = audibleSongSeconds;
             startNanos = System.nanoTime();
         }
-        if ("scroll".equals(mode)) {
+        if (scroll) {
             SCROLL_JUDGEMENT_SESSIONS.put(player.getUuid(), new ScrollJudgementSession(world, chart, player, startSeconds, startNanos, rate));
         } else {
+            acquirePlaybackChunkTickets(player.getUuid(), world);
+            ensurePlaybackChunksLoaded(world);
+            player.teleport(world, PLAYBACK_PLATFORM_X + 0.5, PLAYBACK_PLATFORM_Y + 1.0, PLAYBACK_PLATFORM_Z + 0.5, Set.of(), 180.0f, 0.0f, false);
             java.util.List<net.minecraft.entity.effect.StatusEffectInstance> originalEffects = new java.util.ArrayList<>();
             for (net.minecraft.entity.effect.StatusEffectInstance effect : player.getStatusEffects()) {
                 originalEffects.add(new net.minecraft.entity.effect.StatusEffectInstance(effect));
             }
-            PlaybackSession session = new PlaybackSession(player.getUuid(), world, returnX, returnY, returnZ, returnYaw, returnPitch, chart, startSeconds, startNanos, mode, rate, originalEffects);
+            PlaybackSession session = new PlaybackSession(player.getUuid(), world, returnX, returnY, returnZ, returnYaw, returnPitch, chart, startSeconds, startNanos, "formal", rate, originalEffects);
             PLAYBACK_SESSIONS.put(player.getUuid(), session);
             session.rebuildPersistentEffectState(player, Math.nextDown(startSeconds));
             session.runtime.resetEventsAfterEffectState(Math.nextDown(startSeconds));
@@ -3982,14 +3997,15 @@ private static void showSceneBoundary(MinecraftServer server) {
         }
         installPlaybackHotbar(player);
         sendPlaybackHud(player, false);
-        sendEditorFeedback(player, Text.literal("开始" + ("scroll".equals(mode) ? "滚动" : "正式") + "播放：Beat " + startBeatIndex + "，" + rate + "x"));
+        String speed = java.math.BigDecimal.valueOf(rate).stripTrailingZeros().toPlainString();
+        sendEditorHud(player, scroll ? Kind.SCROLL_PLAYBACK : Kind.FORMAL_PLAYBACK, 100, "Beat " + startBeatIndex + " · " + speed + "×");
         return 1;
         } catch (RuntimeException failure) {
             if (hasPlaybackSession(player.getUuid())) {
                 stopPlayback(source.getServer(), player, true);
             } else {
                 SCROLL_JUDGEMENT_SESSIONS.remove(player.getUuid());
-                player.teleport(world, returnX, returnY, returnZ, Set.of(), returnYaw, returnPitch, false);
+                if (!scroll) player.teleport(world, returnX, returnY, returnZ, Set.of(), returnYaw, returnPitch, false);
                 releasePlaybackChunkTickets(source.getServer(), player.getUuid());
             }
             throw failure;
@@ -6245,6 +6261,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         ChartManifest.Note broken = chart.notes.stream()
                 .filter(note -> note != null && note.type == brokenType && isBlockNoteAt(note, pos))
                 .findFirst().orElse(null);
+        boolean holdGroup = broken != null && broken.type == 2 && broken.holdGroup >= 0;
         List<ChartManifest.Note> removed = HoldGroupRules.removeGroup(chart, broken);
         for (ChartManifest.Note note : removed) {
             removeNoteDisplay(world, noteTag(chart.id, note.id));
@@ -6258,9 +6275,8 @@ private static void showSceneBoundary(MinecraftServer server) {
         invalidateTrackSnapUndo(player.getUuid());
         try {
             saveChart(world.getServer(), chart);
-            if (!removed.isEmpty() && ServerPlayNetworking.canSend(player, EditorDeletionNotice.ID)) {
-                var target = broken.type == 2 ? EditorDeletionNotice.Target.HOLD : EditorDeletionNotice.Target.NOTE;
-                ServerPlayNetworking.send(player, new EditorDeletionNotice(target, removed.size()));
+            if (holdGroup && !removed.isEmpty() && ServerPlayNetworking.canSend(player, EditorDeletionNotice.ID)) {
+                ServerPlayNetworking.send(player, new EditorDeletionNotice(EditorDeletionNotice.Target.HOLD, removed.size()));
             }
         } catch (IOException failure) {
             sendEditorFeedback(player, Text.literal("音符删除保存失败"));
@@ -7335,12 +7351,13 @@ private static void showSceneBoundary(MinecraftServer server) {
         private final ServerWorld world;
         private final TrackSnapUndo undo;
         private final java.util.List<ChartManifest.Note> current;
+        private final java.util.List<ChartManifest.Note> restored = new java.util.ArrayList<>();
         private final int total;
         private int cursor;
         private long lastProgressTick = -1L;
         private TrackSnapUndoTask(ChartManifest chart, ServerWorld world, TrackSnapUndo undo, java.util.List<ChartManifest.Note> current) {
             this.chart = chart; this.world = world; this.undo = undo; this.current = current;
-            this.total = Math.max(1, current.size() + undo.originalNotes.size());
+            this.total = current.size() + undo.originalNotes.size();
         }
     }
     private static final class TrackSnapTask {

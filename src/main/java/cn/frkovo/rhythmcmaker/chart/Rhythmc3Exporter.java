@@ -1,6 +1,5 @@
 package cn.frkovo.rhythmcmaker.chart;
 
-import cn.frkovo.rhythmcmaker.ChartDimensionManager;
 import cn.frkovo.rhythmcmaker.common.chart.Rhythmc3EffectCodec;
 import cn.frkovo.rhythmcmaker.scene.SceneEditStorage;
 import com.google.gson.Gson;
@@ -39,9 +38,9 @@ public final class Rhythmc3Exporter {
     private Rhythmc3Exporter() {
     }
 
-    public static Path export(MinecraftServer server, ChartManifest chart) throws IOException {
+    public static Path export(MinecraftServer server, ChartManifest chart, java.util.function.BiConsumer<String, Integer> progress) throws IOException {
         if (chart == null || chart.id == null || chart.id.isBlank()) throw new IOException("谱面不存在");
-        chart = ChartStorage.copy(chart);
+        progress.accept("校验谱面与场景引用", 10);
         if (chart.effects != null) {
             for (JsonObject effect : chart.effects) {
                 if (effect == null) continue;
@@ -52,9 +51,6 @@ public final class Rhythmc3Exporter {
                 }
             }
         }
-        ServerWorld world = server.getWorld(ChartDimensionManager.key(chart));
-        if (world == null) throw new IOException("请先进入该谱面制谱维度，再进行导出");
-
         Path exportRoot = ChartStorage.chartDirectoryPath(server, chart.id).resolve("exports").toAbsolutePath().normalize();
         String songFolderName = safeExportName(chart.title);
         java.util.List<SceneEditStorage.Scene> scenes = SceneEditStorage.list(server, chart.id);
@@ -72,11 +68,15 @@ public final class Rhythmc3Exporter {
         try {
             Path makerFolder = temporary.resolve("maker").normalize();
             Files.createDirectories(makerFolder);
+            progress.accept("写入谱面和轨道信息", 30);
             writeManifest(temporary, chart);
             writeEditorTrackLayout(makerFolder, chart);
             writeChart(temporary, chart, initialSceneId);
-            exportScenes(server, world, chart, temporary.resolve("arenas"), scenes);
+            progress.accept("打包场景文件", 55);
+            exportScenes(server, chart, temporary.resolve("arenas"), scenes);
+            progress.accept("复制歌曲音频", 80);
             copyAudio(server, temporary, chart);
+            progress.accept("整理导出文件", 95);
             writeExportManifest(temporary, chart, initialSceneId);
             Files.move(temporary, folder, StandardCopyOption.ATOMIC_MOVE);
             return folder;
@@ -94,7 +94,7 @@ public final class Rhythmc3Exporter {
         return candidate;
     }
 
-    private static void exportScenes(MinecraftServer server, ServerWorld world, ChartManifest chart, Path arenas, java.util.List<SceneEditStorage.Scene> scenes) throws IOException {
+    private static void exportScenes(MinecraftServer server, ChartManifest chart, Path arenas, java.util.List<SceneEditStorage.Scene> scenes) throws IOException {
         Files.createDirectories(arenas);
         for (SceneEditStorage.Scene scene : scenes) {
             if (!scene.saved) continue;

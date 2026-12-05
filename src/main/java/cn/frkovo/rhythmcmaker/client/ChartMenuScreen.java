@@ -1,6 +1,5 @@
 package cn.frkovo.rhythmcmaker.client;
 
-import cn.frkovo.rhythmcmaker.RhythmcMaker;
 import cn.frkovo.rhythmcmaker.chart.ChartManifest;
 import cn.frkovo.rhythmcmaker.chart.EditorTrackLayout;
 import cn.frkovo.rhythmcmaker.common.effect.WeatherOptions;
@@ -32,7 +31,6 @@ public final class ChartMenuScreen extends Screen {
     private final ImInt laneSelection = new ImInt();
     private ChartManifest chartSnapshot;
     private boolean hasFractional;
-    private boolean canUndo;
     private boolean infoSaveInFlight;
     private boolean infoSaveQueued;
     private long infoSaveAfterNanos;
@@ -90,7 +88,6 @@ public final class ChartMenuScreen extends Screen {
             if (note.type != 2) maximumNoteY = Math.max(maximumNoteY, note.y);
         }
         MinecraftClient client = MinecraftClient.getInstance();
-        canUndo = client.player != null && client.getServer() != null && RhythmcMaker.canUndoTrackSnap(client.player.getUuid());
         RhythmcMakerClient.requestSidebarRefresh();
     }
     void refreshLayoutFields() {
@@ -100,7 +97,6 @@ public final class ChartMenuScreen extends Screen {
         divisions.set(layout.divisionsPerBeat());
         lanes.set(layout.laneCount());
         height.set(layout.trackHeight());
-        canUndo = false;
     }
     private void renderMenu(MinecraftClient client) {
         ChartManifest chart = chartSnapshot;
@@ -163,6 +159,7 @@ public final class ChartMenuScreen extends Screen {
         if (ImGui.button("传送至制谱器平台##teleport-editor", -1.0f, 30.0f)) RhythmcMakerClient.sendChartCommand("rhythmc_teleport_editor_platform");
         ImGui.separator(); ImGui.text("轨道吸附"); ImGui.textWrapped("吸附轨道可能导致音符时机改变，请确认操作");
         if (!hasFractional) ImGui.beginDisabled(); if (ImGui.button("确认吸附##snap")) client.setScreen(new SnapConfirmScreen(this)); if (!hasFractional) ImGui.endDisabled();
+        boolean canUndo = RhythmcMakerClient.canUndoTrackSnap();
         if (!canUndo) ImGui.beginDisabled(); if (ImGui.button("撤销吸附##snap-undo")) RhythmcMakerClient.sendChartCommand("rhythmc_track_snap_undo"); if (!canUndo) ImGui.endDisabled();
     }
     private void trackPage(MinecraftClient client, ChartManifest chart) {
