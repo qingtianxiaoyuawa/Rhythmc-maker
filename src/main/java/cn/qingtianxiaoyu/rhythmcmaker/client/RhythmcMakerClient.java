@@ -693,6 +693,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         HudEventOverlay overlay = HudEventOverlay.getInstance();
         switch (notice.kind()) {
             case UNDO_STATE -> { }
+            case START_BEAT -> overlay.showToast("起始 Beat 已修改", notice.detail());
             case SCROLL_PLAYBACK -> overlay.showToast("滚动播放", notice.detail());
             case FORMAL_PLAYBACK -> overlay.showToast("正式播放", notice.detail());
             case SNAP, UNDO -> {

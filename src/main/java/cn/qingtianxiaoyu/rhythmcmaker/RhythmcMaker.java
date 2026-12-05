@@ -2329,6 +2329,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         try { saveChart(server, chart); } catch (IOException ignored) { return 0; }
         restoreSelectedStartBeat(world, chart, previous);
         markSelectedStartBeat(world, chart, selected);
+        sendEditorHud(player, Kind.START_BEAT, 100, "Beat " + selected);
         sendEditorFeedback(player, Text.literal("播放起始 Beat：" + selected));
         return 1;
     }
@@ -2350,6 +2351,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         try { saveChart(source.getServer(), chart); } catch (IOException ignored) { return 0; }
         restoreSelectedStartBeat(world, chart, previous);
         markSelectedStartBeat(world, chart, selectedBeat);
+        sendEditorHud(player, Kind.START_BEAT, 100, "Beat " + selectedBeat);
         sendEditorFeedback(player, Text.literal("播放起始 Beat：" + selectedBeat));
         return 1;
     }

@@ -272,7 +272,16 @@ tasks.register("effectEditorPresentationRegression", JavaExec) {
     dependsOn tasks.named("testClasses")
 }
 
+tasks.register("chartBackupRegression", JavaExec) {
+    group = "verification"
+    description = "Verifies chart backup round-trips and invalid archive rejection."
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.ChartBackupRegression"
+    dependsOn tasks.named("testClasses")
+}
+
 tasks.named("check") {
+    dependsOn tasks.named("chartBackupRegression")
     dependsOn tasks.named("effectEditorPresentationRegression")
     dependsOn tasks.named("hudEventQueueRegression")
     dependsOn tasks.named("noteEditorInputRegression")

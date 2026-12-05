@@ -1127,8 +1127,12 @@ public static Path temporaryDirectory(MinecraftServer server) throws IOException
     }
 
     private static ChartManifest parseLocalChart(MinecraftServer server, String chartId) throws IOException {
-        ChartManifest chart = parseManifest(localManifestPath(server, chartId));
-        JsonObject root = JsonParser.parseString(Files.readString(localChartPath(server, chartId), StandardCharsets.UTF_8)).getAsJsonObject();
+        return readChartDirectory(chartDirectory(server, chartId));
+    }
+
+    static ChartManifest readChartDirectory(Path directory) throws IOException {
+        ChartManifest chart = parseManifest(directory.resolve("manifests.json"));
+        JsonObject root = JsonParser.parseString(Files.readString(directory.resolve("chart.rmcc"), StandardCharsets.UTF_8)).getAsJsonObject();
         if (root.has("meta") && root.get("meta").isJsonObject()) chart = GSON.fromJson(root.get("meta"), CHART_TYPE);
         if (root.has("tracks") && root.get("tracks").isJsonArray()) chart.tracks = GSON.fromJson(root.get("tracks"), new TypeToken<List<ChartManifest.Track>>() {}.getType());
         if (root.has("notes") && root.get("notes").isJsonArray()) chart.notes = GSON.fromJson(root.get("notes"), new TypeToken<List<ChartManifest.Note>>() {}.getType());
@@ -1143,7 +1147,7 @@ public static Path temporaryDirectory(MinecraftServer server) throws IOException
             if (layout.has("selectedStartBeat")) chart.selectedStartBeat = layout.get("selectedStartBeat").getAsInt();
         }
         cn.qingtianxiaoyu.rhythmcmaker.common.note.HoldGroupModel.getInstance().initializeRoles(chart);
-        Path draft = localChartPath(server, chartId).resolveSibling("editor.rmcd");
+        Path draft = directory.resolve("editor.rmcd");
         if (Files.isRegularFile(draft)) cn.qingtianxiaoyu.rhythmcmaker.common.note.NoteEditorDraft.apply(Files.readString(draft, StandardCharsets.UTF_8), chart);
         return chart;
     }
@@ -1191,7 +1195,7 @@ public static Path temporaryDirectory(MinecraftServer server) throws IOException
         }
     }
 
-    private static void deleteTree(Path directory) throws IOException {
+    static void deleteTree(Path directory) throws IOException {
         if (!Files.exists(directory)) return;
         try (var walk = Files.walk(directory)) {
             walk.sorted(Comparator.reverseOrder()).forEach(path -> { try { Files.deleteIfExists(path); } catch (IOException exception) { throw new RuntimeException(exception); } });

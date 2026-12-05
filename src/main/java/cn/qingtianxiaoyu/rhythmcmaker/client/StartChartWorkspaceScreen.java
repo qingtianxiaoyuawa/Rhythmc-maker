@@ -2,6 +2,7 @@ package cn.qingtianxiaoyu.rhythmcmaker.client;
 
 import cn.qingtianxiaoyu.rhythmcmaker.client.render.HudEventOverlay;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartBackupStorage;
 import cn.qingtianxiaoyu.rhythmcmaker.client.render.ImGuiRuntime;
 import cn.qingtianxiaoyu.rhythmcmaker.client.render.ImportProgressDialog;
 import cn.qingtianxiaoyu.rhythmcmaker.common.importing.ChartCreationProgress;
@@ -34,7 +35,12 @@ import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.registry.Registries;
 
 final class StartChartWorkspaceScreen extends Screen {
-    private enum Page { LIST, IMPORT_TYPE, IMPORT_2, IMPORT_3, FORM, INITIAL, COMMENTS }
+    private enum Page { LIST, BACKUPS, IMPORT_TYPE, IMPORT_2, IMPORT_3, FORM, INITIAL, COMMENTS }
+    private static final String BACKUP_IMPORT_TYPE = "备份";
+    private List<ChartBackupStorage.Entry> backups = List.of();
+    private ChartBackupStorage.Entry selectedBackup;
+    private int unreadableBackups;
+    private boolean cancelConfirmation;
     private Page page = Page.LIST;
     private List<ChartManifest> charts = List.of();
     private ChartManifest selected;
@@ -147,7 +153,11 @@ final class StartChartWorkspaceScreen extends Screen {
             if (importFailure != null) closeImportDialog();
             return true;
         }
-        if (input.isEscape()) { closeOrBack(); return true; }
+        if (input.isEscape() && pendingConfirmation != null) {
+            cancelConfirmation = true;
+            return true;
+        }
+        if (input.isEscape()) { if (!busy) closeOrBack(); return true; }
         return true;
     }
     @Override public boolean charTyped(CharInput input) { return true; }
@@ -162,12 +172,16 @@ final class StartChartWorkspaceScreen extends Screen {
             return;
         }
         if (importProgress != null) {
-            String returnLabel = returnToImportAfterFailure ? "返回导入界面" : "返回开始写谱主菜单";
+            boolean returnToBackups = importFailure != null && BACKUP_IMPORT_TYPE.equals(activeImportType);
+            String returnLabel = returnToBackups ? "返回备份管理" : returnToImportAfterFailure ? "返回导入界面" : "返回开始写谱主菜单";
             if (ImportProgressDialog.render(activeImportType, importProgress, importFailure, returnLabel)) {
-                boolean returnToImport = importFailure != null && returnToImportAfterFailure;
-                String completedImportType = activeImportType;
-                closeImportDialog();
-                page = returnToImport ? importPageFor(completedImportType) : Page.LIST;
+                if (importFailure == null) finishSuccessfulImport();
+                else {
+                    boolean returnToImport = returnToImportAfterFailure;
+                    String completedImportType = activeImportType;
+                    closeImportDialog();
+                    page = returnToBackups ? Page.BACKUPS : returnToImport ? importPageFor(completedImportType) : Page.LIST;
+                }
             }
             return;
         }
@@ -185,14 +199,16 @@ final class StartChartWorkspaceScreen extends Screen {
     private void renderHeader() {
         ImGui.text(pageTitle());
         ImGui.sameLine();
-        if (page != Page.LIST && ImGui.button("返回##workspace-back")) closeOrBack();
+        if (page != Page.LIST && ImGui.button("返回##workspace-back") && !busy) closeOrBack();
         ImGui.sameLine();
-        if (ImGui.button("刷新谱面##workspace-refresh")) loadCharts();
+        if (ImGui.button((page == Page.BACKUPS ? "刷新备份" : "刷新谱面") + "##workspace-refresh") && !busy) {
+            if (page == Page.BACKUPS) loadBackups(); else loadCharts();
+        }
         if (!message.isBlank()) { ImGui.textWrapped(message); }
     }
 
     private String pageTitle() { return switch (page) {
-        case LIST -> "谱面库"; case IMPORT_TYPE -> "导入谱面"; case IMPORT_2 -> "导入 2.0 谱面"; case IMPORT_3 -> "导入 3.0 谱面";
+        case LIST -> "谱面库"; case BACKUPS -> "备份管理"; case IMPORT_TYPE -> "导入谱面"; case IMPORT_2 -> "导入 2.0 谱面"; case IMPORT_3 -> "导入 3.0 谱面";
         case FORM -> editing ? "编辑谱面信息" : "新建谱面"; case INITIAL -> "开场状态设置";
         case COMMENTS -> "注释设置";
     }; }
@@ -202,66 +218,94 @@ final class StartChartWorkspaceScreen extends Screen {
     }
 
     private void renderPage() { switch (page) {
-        case LIST -> renderList(); case IMPORT_TYPE -> renderImportType(); case IMPORT_2 -> renderImport2(); case IMPORT_3 -> renderImport3();
+        case LIST -> renderList(); case BACKUPS -> renderLibraryPanels(true); case IMPORT_TYPE -> renderImportType(); case IMPORT_2 -> renderImport2(); case IMPORT_3 -> renderImport3();
         case FORM, INITIAL, COMMENTS -> renderFormArea();
     } }
 
     private void renderList() {
         if (!busy && ImGui.button("导入谱面##list-import")) { page = Page.IMPORT_TYPE; importVersionIndex = 1; importModeIndex = 0; clearMessage(); }
-        ImGui.sameLine(); if (ImGui.button("新建谱面##list-create")) startCreate();
-        ImGui.sameLine(); if (ImGui.button("从备份中导入（暂不可用）##list-backup")) message = "备份导入暂不可用";
+        ImGui.sameLine(); if (ImGui.button("新建谱面##list-create") && !busy) startCreate();
+        ImGui.sameLine(); if (ImGui.button("备份管理##list-backup") && !busy) {
+            page = Page.BACKUPS;
+            clearMessage();
+            loadBackups();
+        }
         ImGui.separator();
+        renderLibraryPanels(false);
+    }
+
+    private void renderLibraryPanels(boolean backupPage) {
+        ImGui.pushID(backupPage ? "backup-library" : "chart-library");
         float available = ImGui.getContentRegionAvailX();
         float availableHeight = Math.max(160.0f, ImGui.getContentRegionAvailY());
-        float libraryWidth = available * .74f;
+        float libraryWidth = backupPage ? Math.max(1.0f, available - Math.max(180.0f, available * .26f)) : available * .74f;
         float infoWidth = available - libraryWidth - ImGui.getStyle().getItemSpacingX();
         boolean libraryVisible = ImGui.beginChild("chart-library##workspace", libraryWidth, availableHeight, true, ImGuiWindowFlags.NoBackground);
         if (libraryVisible) fillCurrentWindow(0xF01A1E27);
-        if (libraryVisible) renderLibrary(libraryWidth);
+        if (libraryVisible) renderLibrary(backupPage);
         ImGui.endChild(); ImGui.sameLine();
         boolean infoVisible = ImGui.beginChild("chart-information##workspace", 0, availableHeight, true, ImGuiWindowFlags.NoBackground);
         if (infoVisible) fillCurrentWindow(0xF01A1E27);
-        if (infoVisible) renderChartInformation(infoWidth);
+        if (infoVisible) {
+            if (backupPage) renderBackupInformation(infoWidth); else renderChartInformation(infoWidth);
+        }
         ImGui.endChild();
+        ImGui.popID();
     }
 
-    private void renderLibrary(float libraryWidth) {
+    private void renderLibrary(boolean backupPage) {
         float availableHeight = Math.max(160.0f, ImGui.getContentRegionAvailY());
-        float available = ImGui.getContentRegionAvailX();
         boolean listVisible = ImGui.beginChild("chart-list##workspace", 0, availableHeight, true, ImGuiWindowFlags.NoBackground);
         if (listVisible) fillCurrentWindow(0xD51E242F);
         if (listVisible) {
-            if (charts.isEmpty()) ImGui.textWrapped("暂无谱面，点击上方新建或导入。");
+            if (backupPage) {
+                if (backups.isEmpty()) ImGui.textWrapped(busy ? "正在读取备份…" : "暂无谱面备份。");
+                if (unreadableBackups > 0) ImGui.textDisabled("无法读取的 ZIP：" + unreadableBackups);
+            } else if (charts.isEmpty()) ImGui.textWrapped("暂无谱面，点击上方新建或导入。");
             float scale = (float) MinecraftClient.getInstance().getWindow().getScaleFactor();
             float clipX = ImGui.getWindowPosX(), clipY = ImGui.getWindowPosY();
             currentDrawContext.enableScissor((int) (clipX / scale), (int) (clipY / scale), (int) ((clipX + ImGui.getWindowSizeX()) / scale), (int) ((clipY + ImGui.getWindowSizeY()) / scale));
-            for (ChartManifest chart : charts) renderChartListItem(chart);
-            currentDrawContext.disableScissor();
+            try {
+                if (backupPage) {
+                    for (ChartBackupStorage.Entry entry : backups) {
+                        if (renderChartListItem(entry.archive().getFileName().toString(), entry.title(), ClientChartAccess.difficultyText(entry.difficulty(), entry.level()),
+                                entry.level(), entry.coverItemId(), entry.version(), "备份 " + entry.displayTime(), entry.equals(selectedBackup))) {
+                            selectedBackup = entry;
+                        }
+                    }
+                } else for (ChartManifest chart : charts) {
+                    if (renderChartListItem(chart.id, chart.title, ClientChartAccess.difficultyText(chart), chart.level,
+                            chart.coverItemId, chart.version, "最后修改 " + safe(chart.lastEdited, "—"),
+                            selected != null && chart.id.equals(selected.id))) selected = chart;
+                }
+            } finally { currentDrawContext.disableScissor(); }
         }
         ImGui.endChild();
     }
 
-    private void renderChartListItem(ChartManifest chart) {
+    private boolean renderChartListItem(String id, String song, String difficulty, double level,
+                                        String coverId, String chartVersion, String dateLabel, boolean active) {
         float rowX = ImGui.getCursorScreenPosX();
         float rowY = ImGui.getCursorScreenPosY();
         float rowWidth = Math.max(1.0f, ImGui.getContentRegionAvailX());
         float rowHeight = 64.0f;
         float cursorX = ImGui.getCursorPosX();
         float cursorY = ImGui.getCursorPosY();
-        if (ImGui.invisibleButton("##chart-row-" + chart.id, rowWidth, rowHeight)) selected = chart;
-        fillPanel(rowX, rowY, rowWidth, rowHeight, selected != null && chart.id.equals(selected.id) ? 0xA0353B48 : 0x60303844);
-        if (selected != null && chart.id.equals(selected.id)) {
+        boolean clicked = ImGui.invisibleButton("##chart-row-" + id, rowWidth, rowHeight) && !busy;
+        fillPanel(rowX, rowY, rowWidth, rowHeight, active || clicked ? 0xA0353B48 : 0x60303844);
+        if (active || clicked) {
             ImGui.getWindowDrawList().addRect(rowX, rowY, rowX + rowWidth, rowY + rowHeight, 0xFFB77BFF, 0, 0, 1.5f);
         }
-        if (currentDrawContext != null) drawCoverItem(chart.coverItemId, rowX + 5, rowY + 8, 48.0f);
+        if (currentDrawContext != null) drawCoverItem(coverId, rowX + 5, rowY + 8, 48.0f);
         float textWidth = Math.max(1.0f, rowWidth - 62.0f);
         ImGui.setCursorPos(cursorX + 58.0f, cursorY + 5.0f);
-        ImGui.text(clipText(safe(chart.title, "未命名"), textWidth));
+        ImGui.text(clipText(safe(song, "未命名"), textWidth));
         ImGui.setCursorPos(cursorX + 58.0f, cursorY + 23.0f);
-        ImGui.text(clipText(ClientChartAccess.difficultyText(chart) + " · " + chart.level, textWidth));
+        ImGui.text(clipText(safe(difficulty, "—") + " · " + level, textWidth));
         ImGui.setCursorPos(cursorX + 58.0f, cursorY + 42.0f);
-        ImGui.text(clipText("版本 " + safe(chart.version, "1.0") + "   最后修改 " + safe(chart.lastEdited, "—"), textWidth));
+        ImGui.text(clipText("版本 " + safe(chartVersion, "1.0") + "   " + dateLabel, textWidth));
         ImGui.setCursorPos(cursorX, cursorY + rowHeight + ImGui.getStyle().getItemSpacingY());
+        return clicked;
     }
 
     private void renderChartInformation(float infoWidth) {
@@ -278,8 +322,27 @@ final class StartChartWorkspaceScreen extends Screen {
         if (!busy && ImGui.button("开始写谱##chart-edit", -1.0f, 0.0f)) openEditor(selected);
         if (!busy && ImGui.button("编辑信息##chart-info", -1.0f, 0.0f)) startEdit(selected);
         if (!busy && ImGui.button("复制谱面##chart-copy", -1.0f, 0.0f)) pendingConfirmation = "duplicate";
-        if (ImGui.button("备份（暂不可用）##chart-backup", -1.0f, 0.0f)) message = "备份功能暂不可用";
+        if (!busy && ImGui.button("备份##chart-backup", -1.0f, 0.0f)) backupSelected();
         if (!busy && ImGui.button("删除谱面##chart-delete", -1.0f, 0.0f)) pendingConfirmation = "delete";
+    }
+
+    private void renderBackupInformation(float infoWidth) {
+        ImGui.text("备份信息");
+        ImGui.separator();
+        if (selectedBackup == null) { ImGui.textWrapped("选择备份后查看详细信息。"); return; }
+        float iconSize = Math.max(32.0f, Math.min(infoWidth - 24.0f, 128.0f));
+        renderItemIcon(selectedBackup.coverItemId(), iconSize, "##backup-cover");
+        ImGui.textWrapped("歌曲名称：" + selectedBackup.title());
+        ImGui.textWrapped("来源世界：" + selectedBackup.worldName());
+        ImGui.text("备份时间：" + selectedBackup.displayTime());
+        ImGui.textWrapped("版本：" + safe(selectedBackup.version(), "1.0"));
+        ImGui.separator();
+        ImGui.setCursorPosY(ImGui.getCursorPosY() + Math.max(0.0f,
+                ImGui.getContentRegionAvailY() - 2.0f * ImGui.getFrameHeightWithSpacing()));
+        ImGui.beginDisabled(busy);
+        if (ImGui.button("删除备份##backup-delete", -1.0f, 0.0f)) pendingConfirmation = "backup-delete";
+        if (ImGui.button("导入备份##backup-restore", -1.0f, 0.0f)) pendingConfirmation = "backup-restore";
+        ImGui.endDisabled();
     }
 
     private void renderConfirmationDialog() {
@@ -287,16 +350,29 @@ final class StartChartWorkspaceScreen extends Screen {
         String popup = "确认谱面操作##chart-confirm-" + pendingConfirmation;
         if (!ImGui.isPopupOpen(popup)) ImGui.openPopup(popup);
         if (ImGui.beginPopupModal(popup, ImGuiWindowFlags.AlwaysAutoResize)) {
-            boolean deleting = pendingConfirmation.equals("delete");
-            ImGui.text(deleting ? "确定删除所选谱面？此操作无法撤销。" : "确定复制所选谱面？将创建一份独立副本。");
+            ImGui.text(switch (pendingConfirmation) {
+                case "delete" -> "确定删除所选谱面？此操作无法撤销。";
+                case "backup-delete" -> "确定删除此 ZIP 备份？不会删除游戏中的谱面。";
+                case "backup-restore" -> "确定导入所选备份？将在当前世界创建独立副本。";
+                default -> "确定复制所选谱面？将创建一份独立副本。";
+            });
+            if (selectedBackup != null && pendingConfirmation.startsWith("backup-")) {
+                ImGui.textWrapped(selectedBackup.title() + " · " + selectedBackup.displayTime());
+            }
             if (ImGui.button("确认##chart-confirm-ok")) {
                 String action = pendingConfirmation;
                 pendingConfirmation = null;
                 ImGui.closeCurrentPopup();
-                if (action.equals("delete")) deleteSelected(); else duplicateSelected();
+                switch (action) {
+                    case "delete" -> deleteSelected();
+                    case "backup-delete" -> deleteSelectedBackup();
+                    case "backup-restore" -> restoreSelectedBackup();
+                    default -> duplicateSelected();
+                }
             }
             ImGui.sameLine();
-            if (ImGui.button("取消##chart-confirm-cancel")) {
+            if (ImGui.button("取消##chart-confirm-cancel") || cancelConfirmation) {
+                cancelConfirmation = false;
                 pendingConfirmation = null;
                 ImGui.closeCurrentPopup();
             }
@@ -728,6 +804,55 @@ final class StartChartWorkspaceScreen extends Screen {
         returnToImportAfterFailure = false;
         busy = false;
     }
+    private void loadBackups() {
+        busy = true;
+        ClientChartAccess.listBackupsAsync().whenComplete((listing, failure) -> MinecraftClient.getInstance().execute(() -> {
+            busy = false;
+            if (failure != null) { message = "读取备份失败：" + operationError(failure); return; }
+            backups = listing.entries();
+            unreadableBackups = listing.unreadable();
+            if (selectedBackup != null && !backups.contains(selectedBackup)) selectedBackup = null;
+        }));
+    }
+
+    private void backupSelected() {
+        if (selected == null || busy) return;
+        busy = true;
+        message = "正在备份谱面…";
+        ClientChartAccess.backupAsync(selected.id).whenComplete((entry, failure) -> MinecraftClient.getInstance().execute(() -> {
+            busy = false;
+            if (failure != null) { message = "备份失败：" + operationError(failure); return; }
+            message = "已备份：" + entry.archive().getFileName();
+            HudEventOverlay.getInstance().showToast("谱面备份成功", entry.title());
+        }));
+    }
+
+    private void deleteSelectedBackup() {
+        if (selectedBackup == null || busy) return;
+        ChartBackupStorage.Entry entry = selectedBackup;
+        finishOperation(ClientChartAccess.deleteBackupAsync(entry), "备份已删除", () -> {
+            selectedBackup = null;
+            HudEventOverlay.getInstance().showToast("删除备份", entry.title());
+            loadBackups();
+        });
+    }
+
+    private void restoreSelectedBackup() {
+        if (selectedBackup == null || busy) return;
+        beginImportView(BACKUP_IMPORT_TYPE);
+        ClientChartAccess.restoreBackupAsync(selectedBackup, this::receiveImportProgress)
+                .whenComplete((chart, failure) -> MinecraftClient.getInstance().execute(() -> {
+                    if (failure != null) { failImportView(failure); return; }
+                    completeImport(chart.id);
+                    HudEventOverlay.getInstance().showToast("备份导入成功", chart.title);
+                }));
+    }
+
+    private static String operationError(Throwable failure) {
+        Throwable cause = failure instanceof CompletionException && failure.getCause() != null ? failure.getCause() : failure;
+        return safe(cause.getMessage(), cause.getClass().getSimpleName());
+    }
+
     private void duplicateSelected() { if (busy || selected == null) return; finishOperation(ClientChartAccess.duplicateAsync(selected), "谱面复制成功", this::loadCharts); }
     private void deleteSelected() { if (busy || selected == null) return; ChartManifest deleting = selected; finishOperation(ClientChartAccess.deleteAsync(deleting), "谱面已删除", () -> { HudEventOverlay.getInstance().showToast("删除谱面", "谱面已删除"); selected = null; loadCharts(); page = Page.LIST; }); }
     private void finishOperation(CompletableFuture<?> operation, String success, Runnable afterSuccess) { busy = true; message = "正在处理谱面操作…"; operation.whenComplete((result, failure) -> MinecraftClient.getInstance().execute(() -> { busy = false; if (failure != null) { Throwable cause = failure instanceof CompletionException && failure.getCause() != null ? failure.getCause() : failure; message = "操作失败：" + safe(cause.getMessage(), cause.getClass().getSimpleName()); return; } message = success; afterSuccess.run(); })); }

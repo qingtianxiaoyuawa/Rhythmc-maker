@@ -1,6 +1,7 @@
 package cn.qingtianxiaoyu.rhythmcmaker.client;
 
 import cn.qingtianxiaoyu.rhythmcmaker.RhythmcMaker;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartBackupStorage;
 import cn.qingtianxiaoyu.rhythmcmaker.client.render.HudEventOverlay;
 
 import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest;
@@ -430,6 +431,44 @@ public final class ClientChartAccess {
             }
         }, IMPORT_EXECUTOR).thenCompose(staged -> createAsync(chart, staged, progress));
     }
+    private static Path backupDirectory() {
+        return net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve(ChartStorage.ROOT_FOLDER).resolve("bak");
+    }
+
+    static CompletableFuture<ChartBackupStorage.Listing> listBackupsAsync() {
+        return runBackupIo(() -> ChartBackupStorage.list(backupDirectory()));
+    }
+
+    static CompletableFuture<ChartBackupStorage.Entry> backupAsync(String chartId) {
+        MinecraftServer server;
+        try { server = server(); } catch (IOException exception) { return CompletableFuture.failedFuture(exception); }
+        return runOnServerAsync(server, () -> new BackupSource(ChartStorage.chartDirectoryPath(server, chartId),
+                server.getSaveProperties().getLevelName(), RhythmcMaker.activeChartSnapshot(server, chartId)))
+                .thenCompose(source -> runBackupIo(() -> ChartBackupStorage.create(backupDirectory(), source.directory(),
+                        source.worldName(), source.snapshot())));
+    }
+
+    static CompletableFuture<Void> deleteBackupAsync(ChartBackupStorage.Entry entry) {
+        return runBackupIo(() -> { ChartBackupStorage.delete(backupDirectory(), entry); return null; });
+    }
+
+    static CompletableFuture<ChartManifest> restoreBackupAsync(ChartBackupStorage.Entry entry, Consumer<ChartImportProgress> progress) {
+        MinecraftServer server;
+        try { server = server(); } catch (IOException exception) { return CompletableFuture.failedFuture(exception); }
+        return runOnServerAsync(server, () -> ChartStorage.root(server)).thenCompose(worldRoot -> runBackupIo(() ->
+                ChartBackupStorage.restore(backupDirectory(), entry, worldRoot, percent -> notifyImportProgress(progress, null,
+                        percent < 88 ? ChartImportProgress.Stage.READING_CHART : ChartImportProgress.Stage.WRITING_CHART, percent))));
+    }
+
+    private static <T> CompletableFuture<T> runBackupIo(ServerSupplier<T> action) {
+        return CompletableFuture.supplyAsync(() -> {
+            try { return action.get(); }
+            catch (IOException exception) { throw new java.util.concurrent.CompletionException(exception); }
+        }, IMPORT_EXECUTOR);
+    }
+
+    private record BackupSource(Path directory, String worldName, ChartManifest snapshot) { }
+
     static CompletableFuture<ChartManifest> duplicateAsync(ChartManifest chart) {
         MinecraftServer server;
         try { server = server(); } catch (IOException exception) { return CompletableFuture.failedFuture(exception); }
@@ -618,7 +657,11 @@ public final class ClientChartAccess {
     }
 
     static String difficultyText(ChartManifest chart) {
-        return chart.difficulty + "  " + String.format(Locale.ROOT, "%.1f", chart.level);
+        return difficultyText(chart.difficulty, chart.level);
+    }
+
+    static String difficultyText(String difficulty, double level) {
+        return difficulty + "  " + String.format(Locale.ROOT, "%.1f", level);
     }
 
     static int difficultyColor(String difficulty) {
