@@ -65,6 +65,11 @@ public final class PlaybackRuntime {
         return clock.displaySeconds(nowNanos, renderLeadTicks);
     }
 
+    /** Visual-only horizon; reads the same rate/anchor as judgment and freezes on pause. */
+    public synchronized double displaySeconds(long nowNanos, int horizonTicks) {
+        return clock.displaySeconds(nowNanos, horizonTicks);
+    }
+
     public synchronized Step advance(long nowNanos, int maxEffects, int maxNotes) {
         double sourceSeconds = currentSeconds(nowNanos);
         return new Step(sourceSeconds, clock.displaySeconds(nowNanos, renderLeadTicks),

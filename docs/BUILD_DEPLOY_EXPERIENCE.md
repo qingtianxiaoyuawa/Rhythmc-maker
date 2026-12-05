@@ -111,3 +111,11 @@
 - JDK 25.0.1，trackWorkspaceRegression、editorRefinementRegression、effectEditorPresentationRegression 离线通过。
 - deploy --offline --build-cache --console=plain，BUILD SUCCESSFUL in 1m 17s；完整 check 通过，包括正式播放真实展示实体的入场和轨道变换回归。
 - JAR 元数据、文件名、版本源一致；包内无 EditorNotePreview 和内部类，StageNoteFrame 仍在。SHA-256 9CD7308018BACDA840280550A908AF4DE4C604A226E14549915683C85A21588B。受管理目录无变化。部署串行等待 2.4.129 替换完成；首轮启动检查早于日志创建，复核同一助手 PID 27168 存活及首条日志，无重复启动。replace-2.4.130-20261206-014122.json 状态 pending，最长 2 小时。未实机验收编辑器。
+
+## 2.4.131 · 播放流动与音符池预热
+
+- 基线 a5b534b / 2.4.130。首次定向编译失败（9 秒），原因是误用 PlaybackRuntime.rate()、一个隐藏音符调用点仍用旧的 recycle 签名。发布版本尚未递增。
+- 改为从当前播放时钟取两 tick 抬前量（暂停无抬前），修复遗漏的调用点。compileJava、chartEntryHandshakeRegression、playbackDisplayInterpolationRegression 离线通过。
+- playbackFlowRegression 离线通过（31 秒）。Fabric 注册表内的真实 BlockDisplayEntity 逐一复用 64 个身份，8 批就绪；部分失败释放与退出清理通过。原版 PositionInterpolator 模拟一次位置包延迟：旧 Z -39/-39 停住，新 Z -39/-38 连续推进；不代表实机 FPS。
+- deploy --offline --build-cache --console=plain，BUILD SUCCESSFUL in 1m 49s；完整 check 通过。逐帧复用分轨位姿及距离，懒缓存音符落点；进谱密度估算仅用于实体容量，不覆盖播放的最新谱面。
+- 已复验上版 2.4.130 完成部署。2.4.131 SHA-256 70E655E7C5D8B31A1AC3D583D5DCD8B6302918598FE95A22D9B46F089838E2AD。实例旧 JAR 已备份并移除，新 JAR 哈希与包内版本一致。 构建前后受管理目录无变化。未做 PCL 实景 FPS 或多人压测，编辑器预览未改动。

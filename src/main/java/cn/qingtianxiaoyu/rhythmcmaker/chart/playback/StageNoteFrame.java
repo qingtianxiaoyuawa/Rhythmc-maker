@@ -11,8 +11,15 @@ public final class StageNoteFrame {
     public static NotePlaybackPose apply(DisplayEntity.BlockDisplayEntity display, PlaybackScore score, ChartManifest.Note note,
                                          double seconds, double travel, SceneManifest.Point center, NotePlaybackPose previous) {
         double beat = score.beatAt(seconds);
-        var pose = NotePlaybackPose.sample(note, score.track(note.trackId).poseAt(beat), score.entrance(note, beat), travel);
-        int ticks = previous == null ? 0 : 1;
+        return apply(display, score, note, beat, travel, center, previous, score.track(note.trackId).poseAt(beat), 1);
+    }
+    // Two ticks cover a single late position update. Runtime targets the same horizon on the audio clock.
+    public static final int MOVEMENT_TICKS = 2;
+    public static NotePlaybackPose apply(DisplayEntity.BlockDisplayEntity display, PlaybackScore score, ChartManifest.Note note,
+                                         double beat, double travel, SceneManifest.Point center, NotePlaybackPose previous,
+                                         TrackPlayback.Pose track, int movementTicks) {
+        var pose = NotePlaybackPose.sample(note, track, score.entrance(note, beat), travel);
+        int ticks = previous == null ? 0 : movementTicks;
         display.setTeleportDuration(ticks);
         display.setPosition(center.x() + pose.offset().x, center.y() + (note.type == 2 ? -.5 : .5) + pose.offset().y, center.z() - pose.offset().z);
         if (previous == null || !pose.rotation().equals(previous.rotation()) || !pose.scale().equals(previous.scale())) {

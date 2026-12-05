@@ -410,3 +410,14 @@ tasks.register("stageEntranceRegression", JavaExec) {
     systemProperty "fabric.remapClasspathFile", file(".gradle/loom-cache/remapClasspath.txt").absolutePath
 }
 tasks.named("check") { dependsOn tasks.named("stageEntranceRegression") }
+
+tasks.register("playbackFlowRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.PlaybackFlowRegression"
+    workingDir layout.buildDirectory.dir("playback-flow-regression").get().asFile
+    doFirst { workingDir.mkdirs() }
+    systemProperty "fabric.remapClasspathFile", file(".gradle/loom-cache/remapClasspath.txt").absolutePath
+}
+tasks.named("check") { dependsOn tasks.named("playbackFlowRegression") }

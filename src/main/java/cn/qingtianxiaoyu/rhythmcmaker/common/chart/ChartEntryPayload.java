@@ -27,7 +27,7 @@ public record ChartEntryPayload(UUID token, Stage stage, int percent, String det
 
     public enum Stage {
         CHART("1/4 · 谱面"), TRACK("2/4 · 制谱器轨道"), SONG("3/4 · 歌曲"),
-        CHUNKS("4/4 · 必要区块"), COMPLETE("已进入谱面"), FAILED("加载失败");
+        CHUNKS("4/4 · 区块与音符实体"), COMPLETE("已进入谱面"), FAILED("加载失败");
 
         private final String label;
 

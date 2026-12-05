@@ -32,6 +32,8 @@ import cn.qingtianxiaoyu.rhythmcmaker.client.playback.PotionDurationAtSeek;
 import cn.qingtianxiaoyu.rhythmcmaker.client.playback.PlaybackFrameScheduler;
 import cn.qingtianxiaoyu.rhythmcmaker.client.playback.PlaybackDemandProfile;
 import cn.qingtianxiaoyu.rhythmcmaker.client.playback.PlaybackDiagnostics;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.playback.StageNotePool;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.playback.StageNoteFrame;
 import cn.qingtianxiaoyu.rhythmcmaker.client.playback.DisplayPose;
 import cn.qingtianxiaoyu.rhythmcmaker.client.playback.PersistentEffectStateFold;
 import cn.qingtianxiaoyu.rhythmcmaker.client.playback.TextDisplayBootstrap;
@@ -179,6 +181,12 @@ public final class RhythmcMaker implements ModInitializer {
     private static final Map<UUID, Integer> ACTIVE_CHART_LANES = new ConcurrentHashMap<>();
     private static final Map<UUID, Integer> PENDING_PLAYER_SETUP = new ConcurrentHashMap<>();
     private static final Map<UUID, PendingHoldGroup> PENDING_HOLD_GROUPS = new ConcurrentHashMap<>();
+    private record StageReserve(ServerWorld world, String chartId, StageNotePool pool, PlaybackDemandProfile profile) {}
+    private static final Map<UUID, StageReserve> STAGE_RESERVES = new java.util.HashMap<>();
+    private static void releaseStageReserve(UUID owner) {
+        var old = STAGE_RESERVES.remove(owner);
+        if (old != null) old.pool.close();
+    }
     private static final Map<UUID, PendingEditorEntry> PENDING_EDITOR_ENTRIES = new ConcurrentHashMap<>();
     private static final ChunkTicketType TRACK_PREVIEW_TICKET = new ChunkTicketType(60, ChunkTicketType.FOR_LOADING);
     private static final ChunkTicketType EDITOR_TRACK_SWITCH_TICKET = new ChunkTicketType(0, ChunkTicketType.FOR_LOADING | ChunkTicketType.FOR_SIMULATION);
@@ -330,7 +338,8 @@ public final class RhythmcMaker implements ModInitializer {
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             for (UUID id : List.copyOf(NOTE_SLIDER_DRAGS.keySet())) finishNoteSliderDrag(id);
-            PENDING_EDITOR_ENTRIES.values().forEach(RhythmcMaker::releaseEntryChunks);
+            List.copyOf(PENDING_EDITOR_ENTRIES.values()).forEach(RhythmcMaker::finishEditorEntry);
+            List.copyOf(STAGE_RESERVES.keySet()).forEach(RhythmcMaker::releaseStageReserve);
             PENDING_EDITOR_ENTRIES.clear();
             TRACK_SWITCHES.values().forEach(EditorTrackSwitch::release);
             TRACK_SWITCHES.clear();
@@ -502,8 +511,8 @@ public final class RhythmcMaker implements ModInitializer {
             cancelPendingHoldGroup(player.getUuid());
             boolean returningFromChart = player.getEntityWorld() instanceof ServerWorld world && isEditorWorld(world);
             PENDING_PLAYER_SETUP.remove(player.getUuid());
-            PendingEditorEntry pending = PENDING_EDITOR_ENTRIES.remove(player.getUuid());
-            if (pending != null) releaseEntryChunks(pending);
+            PendingEditorEntry pending = PENDING_EDITOR_ENTRIES.get(player.getUuid());
+            if (pending != null) finishEditorEntry(pending);
             restoreSceneHotbar(player);
             queueSceneCaptureOnDisconnect(server, player);
             ACTIVE_SCENE_EDITORS.remove(player.getUuid());
@@ -513,6 +522,7 @@ public final class RhythmcMaker implements ModInitializer {
             SCENE_OPERATION_STATUS.remove(player.getUuid());
             DIMENSION_TRAVEL_READY.remove(player.getUuid());
             stopPlayback(server, player, false);
+            releaseStageReserve(player.getUuid());
             releasePlaybackChunkTickets(server, player.getUuid());
             if (returningFromChart && isCharterWorld(server, server.getOverworld())) {
                 player.teleport(server.getOverworld(), CHARTER_SPAWN.getX(), CHARTER_SPAWN.getY(), CHARTER_SPAWN.getZ(), Set.of(), 0.0f, 0.0f, false);
@@ -1132,10 +1142,25 @@ public final class RhythmcMaker implements ModInitializer {
         }
         int ready = 0;
         for (ChunkPos pos : entry.chunks) if (editor.getChunkManager().getWorldChunk(pos.x, pos.z) != null) ready++;
-        sendEntryProgress(entry, ready * 100 / entry.chunks.size(), "区块 " + ready + "/" + entry.chunks.size());
-        if (ready != entry.chunks.size()) return;
+        if (ready != entry.chunks.size()) {
+            sendEntryProgress(entry, ready * 75 / entry.chunks.size(), "区块 " + ready + "/" + entry.chunks.size());
+            return;
+        }
         if (isChartImporting(entry.chartId)) return;
         if (CHART_IMPORT_FAILURES.containsKey(entry.chartId)) throw new IOException("播放区初始化失败，请查看服务端日志");
+        if (entry.notePool == null) {
+            entry.demand = PlaybackDemandProfile.from(entry.chart);
+            entry.notePool = new StageNotePool(entry.demand.maxVisibleNotes());
+        }
+        boolean warm = entry.notePool.warmStep(() -> {
+            var display = new PlaybackBlockDisplayEntity(editor);
+            display.setNoGravity(true); display.setInvulnerable(true);
+            parkStageNote(display);
+            return editor.spawnEntity(display) ? display : null;
+        });
+        sendEntryProgress(entry, 75 + 25 * entry.notePool.size() / Math.max(1, entry.notePool.target()),
+                "音符实体 " + entry.notePool.size() + "/" + entry.notePool.target());
+        if (!warm) return;
         String validationError = validateEditorEntry(server, entry.player, entry.chart, editor);
         if (validationError != null) throw new IOException("进入谱面制谱维度已取消：" + validationError);
         markSelectedStartBeat(editor, entry.chart, beat);
@@ -1146,6 +1171,9 @@ public final class RhythmcMaker implements ModInitializer {
         entry.handshake.advance();
         ServerPlayNetworking.send(entry.player, new ChartEntryPayload(entry.handshake.token(), Stage.COMPLETE, 100, "谱面已就绪", new byte[0], false));
         sendTrackState(entry.player, entry.chart, 100, "", true);
+        releaseStageReserve(entry.player.getUuid());
+        STAGE_RESERVES.put(entry.player.getUuid(), new StageReserve(editor, entry.chartId, entry.notePool, entry.demand));
+        entry.notePool = null; // ownership transfers only for a completed entry
         finishEditorEntry(entry);
     }
 
@@ -1170,6 +1198,7 @@ public final class RhythmcMaker implements ModInitializer {
 
     private static void finishEditorEntry(PendingEditorEntry entry) {
         PENDING_EDITOR_ENTRIES.remove(entry.player.getUuid(), entry);
+        if (entry.notePool != null) { entry.notePool.close(); entry.notePool = null; }
         releaseEntryChunks(entry);
     }
 
@@ -1204,6 +1233,8 @@ public final class RhythmcMaker implements ModInitializer {
         private String reportedDetail;
         private String failure;
         private boolean dimensionEntered;
+        private StageNotePool notePool;
+        private PlaybackDemandProfile demand;
         private boolean trackInitializationStarted;
 
         private PendingEditorEntry(ServerPlayerEntity player, String chartId) {
@@ -1257,6 +1288,7 @@ public final class RhythmcMaker implements ModInitializer {
                 LOGGER.warn("Failed to record chart return time for {}", chartId, exception);
             }
         }
+        releaseStageReserve(player.getUuid());
         ACTIVE_CHARTS.remove(player.getUuid());
         ACTIVE_CHART_LANES.remove(player.getUuid());
         SELECTED_START_BEATS.remove(player.getUuid());
@@ -4379,7 +4411,7 @@ private static void showSceneBoundary(MinecraftServer server) {
     private static int togglePlayback(net.minecraft.server.command.ServerCommandSource source, int requestedStartBeat, String requestedMode, double rate, double audibleSongSeconds) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         if (!Double.isFinite(rate) || rate <= 0 || (!Double.isNaN(audibleSongSeconds) && (!Double.isFinite(audibleSongSeconds) || audibleSongSeconds < 0))) return 0;
         ServerPlayerEntity player = source.getPlayerOrThrow();
-        if (trackSwitchBusy(player)) return 0;
+        if (trackSwitchBusy(player) || isEnteringChart(player.getUuid())) return 0;
         if (ACTIVE_SCENE_EDITORS.containsKey(player.getUuid())) {
             sendEditorFeedback(player, Text.literal("场景搭建期间不能播放谱面"));
             return 0;
@@ -4632,6 +4664,11 @@ private static void showSceneBoundary(MinecraftServer server) {
             acquirePlaybackChunkTickets(player.getUuid(), world);
             ensurePlaybackChunksLoaded(world);
         }
+        STAGE_RESERVES.entrySet().removeIf(entry -> {
+            var player = server.getPlayerManager().getPlayer(entry.getKey());
+            if (player != null && player.getEntityWorld() == entry.getValue().world) return false;
+            entry.getValue().pool.close(); return true;
+        });
         for (UUID playerId : Set.copyOf(PLAYBACK_CHUNK_TICKETS_BY_PLAYER.keySet())) {
             if (!chartDimensionPlayers.contains(playerId)) releasePlaybackChunkTickets(server, playerId);
         }
@@ -4752,6 +4789,11 @@ private static void showSceneBoundary(MinecraftServer server) {
                 session.updateTextDisplays(songTime, displaySongTime, updateDisplayPositions);
             }
             if (session.formal) {
+                // Keep judgment on songTime. Only visible motion looks two client ticks ahead.
+                displaySongTime = session.runtime.displaySeconds(nowNanos, StageNoteFrame.MOVEMENT_TICKS);
+                session.frameBeat = session.score.beatAt(displaySongTime);
+                session.frameTracks.clear();
+                session.sourceTrackPositions.clear(); session.visualTrackPositions.clear();
                 session.advanceHoldPlayback(session.currentPlaybackBeat, player);
                 session.updateHoldDisplays(player, songTime, displaySongTime, updateDisplayPositions);
                 for (var iterator = session.displays.entrySet().iterator(); iterator.hasNext();) {
@@ -4759,14 +4801,13 @@ private static void showSceneBoundary(MinecraftServer server) {
                     ChartManifest.Note note = session.notesById.get(entry.getKey());
                     DisplayEntity.BlockDisplayEntity display = entry.getValue();
                     if (note == null) { display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED); iterator.remove(); continue; }
-                    if (session.shouldHide(note)) { session.recycle(note, display); iterator.remove(); continue; }
-                    display.setGlowing(true);
-                    double relativeDistance = session.relativeDistance(note, songTime);
+                    if (session.shouldHide(note)) { session.recycle(display); iterator.remove(); continue; }
+                    double relativeDistance = session.relativeDistance(note, false);
                     if (!session.visible(note, songTime, relativeDistance)) {
-                        session.recycle(note, display); iterator.remove(); continue;
+                        session.recycle(display); iterator.remove(); continue;
                     }
                     if (updateDisplayPositions) {
-                        session.applyNotePose(display, note, displaySongTime, session.relativeDistance(note, displaySongTime), false);
+                        session.applyNotePose(display, note, displaySongTime, session.relativeDistance(note, true), false);
                     }
                 }
                 session.restoreVisibleNotes(songTime);
@@ -5200,15 +5241,15 @@ private static void showSceneBoundary(MinecraftServer server) {
         if (session == null) return;
         session.cancelHoldPlayback();
         cancelPlaybackSceneImports(session);
-        cleanupPlaybackDisplayEntities(session.world, player.getUuid(), session.chart.id);
         try {
             session.resetClientTime(player);
             session.resetWorldTime(player);
             session.resetWorldWeather();
             session.clearGlowTeam();
-            for (DisplayEntity.BlockDisplayEntity display : session.displays.values()) display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED);
+            for (var display : session.displays.values()) session.recycle(display);
             session.clearHoldDisplays();
-            session.clearDisplayPools();
+            if (session.borrowedReserve) session.notePool.trim(); else session.notePool.close();
+            cleanupPlaybackDisplayEntities(session.world, player.getUuid(), session.chart.id);
             session.clearTextDisplays();
             session.displays.clear();
             session.clearHiddenNoteFilter();
@@ -5367,7 +5408,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         for (DisplayEntity.BlockDisplayEntity display : world.getEntitiesByType(EntityType.BLOCK_DISPLAY,
                 entity -> entity.getCommandTags().contains("rhythmc_preview"))) {
             boolean active = PLAYBACK_SESSIONS.values().stream().anyMatch(session -> session.world == world
-                    && (session.displays.containsValue(display) || session.displayPools.values().stream().anyMatch(pool -> pool.contains(display))));
+                    && (session.displays.containsValue(display) || session.holdDisplays.values().stream().anyMatch(path -> path.contains(display))));
             if (!active) display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED);
         }
         for (DisplayEntity.TextDisplayEntity display : world.getEntitiesByType(EntityType.TEXT_DISPLAY,
@@ -5377,7 +5418,12 @@ private static void showSceneBoundary(MinecraftServer server) {
             if (!active) display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED);
         }
     }
-    private record HiddenNoteKey(int trackId, int noteType) {}
+    private static void parkStageNote(DisplayEntity.BlockDisplayEntity display) {
+        display.setBlockState(Blocks.AIR.getDefaultState());
+        display.setGlowing(false); display.setInvisible(true);
+        display.setTeleportDuration(0); display.setInterpolationDuration(0);
+        display.setPosition(PLAYBACK_PLATFORM_X + .5, PLAYBACK_PLATFORM_Y - 4, PLAYBACK_PLATFORM_Z + .5);
+    }
     private static final class PlaybackTextDisplayEntity extends DisplayEntity.TextDisplayEntity {
         private PlaybackTextDisplayEntity(ServerWorld world) {
             super(EntityType.TEXT_DISPLAY, world);
@@ -5409,7 +5455,6 @@ private static void showSceneBoundary(MinecraftServer server) {
         private final float returnYaw, returnPitch;
         private final ChartManifest chart;
         private final PlaybackScore score;
-        private final PlaybackDemandProfile demandProfile;
         private final PlaybackDiagnostics diagnostics = new PlaybackDiagnostics();
         private boolean sceneChanged;
         private String activeSceneId = "";
@@ -5433,7 +5478,12 @@ private static void showSceneBoundary(MinecraftServer server) {
         private final java.util.List<String> effectTypes;
         private final Set<Integer> hiddenNoteTypes = new java.util.HashSet<>();
         private final Set<Integer> hiddenNoteTracks = new java.util.HashSet<>();
-        private final Map<HiddenNoteKey, java.util.ArrayDeque<DisplayEntity.BlockDisplayEntity>> displayPools = new java.util.HashMap<>();
+        private final StageNotePool notePool;
+        private final boolean borrowedReserve;
+        private final Map<Integer, TrackPlayback.Pose> frameTracks = new java.util.HashMap<>();
+        private final Map<String, Double> notePositions = new java.util.HashMap<>();
+        private final Map<Integer, Double> sourceTrackPositions = new java.util.HashMap<>(), visualTrackPositions = new java.util.HashMap<>();
+        private double frameBeat;
         private final Map<Integer, Team> glowTeams = new java.util.HashMap<>();
         private Formatting observerGlowColor = Formatting.WHITE;
         private String judgeFrameColor = SceneManifest.DEFAULT_FRAME_COLOR;
@@ -5482,10 +5532,9 @@ private static void showSceneBoundary(MinecraftServer server) {
             currentPlaybackBeat = score.beatAt(corrected);
             long rebuildStarted = System.nanoTime();
             cancelPlaybackSceneImports(this);
-            for (DisplayEntity.BlockDisplayEntity display : displays.values()) display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED);
+            for (var display : displays.values()) recycle(display);
             displays.clear();
             clearHoldDisplays();
-            clearDisplayPools();
             String ownerDisplayTag = "rhythmc_preview:" + ownerId;
             for (DisplayEntity.BlockDisplayEntity display : world.getEntitiesByType(EntityType.BLOCK_DISPLAY,
                     entity -> entity.getCommandTags().contains(ownerDisplayTag))) {
@@ -5591,7 +5640,11 @@ private static void showSceneBoundary(MinecraftServer server) {
             this.originalWorldTimeOfDay = world.getTimeOfDay();
             captureOriginalWorldWeather();
             this.score = new PlaybackScore(chart, config.playerSpeed);
-            this.demandProfile = PlaybackDemandProfile.from(chart);
+            var reserve = STAGE_RESERVES.get(ownerId);
+            borrowedReserve = reserve != null && reserve.world == world && chart.id.equals(reserve.chartId);
+            // Entry estimates size pools only; timing and notes still come from the current chart.
+            var demandProfile = borrowedReserve ? reserve.profile : PlaybackDemandProfile.from(chart);
+            notePool = borrowedReserve ? reserve.pool : new StageNotePool(demandProfile.maxVisibleNotes());
             this.textDisplayPool = new java.util.ArrayDeque<>(demandProfile.recommendedTextPoolCapacity());
 
             this.formal = !"scroll".equalsIgnoreCase(mode);
@@ -5682,7 +5735,7 @@ private static void showSceneBoundary(MinecraftServer server) {
                 var head = interval.members().getFirst();
                 // A farther head on another track must not stall visible intervals behind it.
                 if (!shouldHide(head) && score.inDemandWindow(head, currentPlaybackBeat, ordinaryLastBeat)
-                        && visible(head, songTime, relativeDistance(head, songTime)))
+                        && visible(head, songTime, relativeDistance(head, false)))
                     createHoldDisplays(interval);
             }
             for (String intervalId : activeHoldIntervalIds) {
@@ -5704,13 +5757,13 @@ private static void showSceneBoundary(MinecraftServer server) {
                     DisplayEntity.BlockDisplayEntity display = displays.get(index);
                     var sample = visualNotes.get(index);
                     ChartManifest.Note visualNote = sample.note();
-                    double distance = sample.distance() - score.position(interval.trackId(), score.beatAt(songTime));
+                    double distance = sample.distance() - framePosition(interval.trackId(), false);
                     if (!visible(visualNote, songTime, distance)) {
-                        if (display != null) { recycle(visualNote, display); displays.set(index, null); }
+                        if (display != null) { recycle(display); displays.set(index, null); }
                     } else if (display == null) {
                         displays.set(index, spawnHoldSample(player, visualNote, songTime, distance));
                     } else if (updatePositions) {
-                        applyNotePose(display, visualNote, displaySeconds, sample.distance() - score.position(interval.trackId(), score.beatAt(displaySeconds)), false);
+                        applyNotePose(display, visualNote, displaySeconds, sample.distance() - framePosition(interval.trackId(), true), false);
                     }
                 }
                 if (displays.stream().allMatch(java.util.Objects::isNull)) iterator.remove();
@@ -5725,9 +5778,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             var display = acquire(note, seconds, distance);
             display.addCommandTag("rhythmc_preview:" + player.getUuid());
             display.setGlowing(true);
-            Team team = glowTeams.computeIfAbsent(note.type, this::createGlowTeam);
-            if (world.getScoreboard().getScoreHolderTeam(display.getNameForScoreboard()) != team)
-                world.getScoreboard().addScoreHolderToTeam(display.getNameForScoreboard(), team);
+            assignGlowTeam(display, note.type);
             return display;
         }
         private void clearHoldDisplays() {
@@ -5745,7 +5796,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             for (DisplayEntity.BlockDisplayEntity display : displays) {
                 if (display == null) continue;
                 if (interval == null) display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED);
-                else recycle(interval.members().getFirst(), display);
+                else recycle(display);
             }
         }
         private void applyVisualState() {
@@ -5760,7 +5811,7 @@ private static void showSceneBoundary(MinecraftServer server) {
                 var entry = iterator.next();
                 ChartManifest.Note note = notesById.get(entry.getKey());
                 if (note != null && shouldHide(note)) {
-                    recycle(note, entry.getValue());
+                    recycle(entry.getValue());
                     iterator.remove();
                 }
             }
@@ -5791,7 +5842,7 @@ private static void showSceneBoundary(MinecraftServer server) {
                 if (note.beat > lastBeat || restored >= PLAYBACK_MAX_PRELOADS_PER_TICK || displays.size() >= PLAYBACK_MAX_ACTIVE_DISPLAYS) break;
                 if (shouldHide(note) || isGroupedHoldNote(note) || displays.containsKey(note.id)
                         || !score.inDemandWindow(note, currentPlaybackBeat, ordinaryLastBeat)) continue;
-                double distance = relativeDistance(note, songTime);
+                double distance = relativeDistance(note, false);
                 if (visible(note, songTime, distance) && spawnNote(note, songTime, distance)) restored++;
             }
         }
@@ -5804,7 +5855,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             display.addCommandTag("rhythmc_preview:" + ownerId);
             display.setGlowing(true);
             displays.put(note.id, display);
-            updateGlowTeam();
+            assignGlowTeam(display, note.type);
             return true;
         }
         private boolean shouldHide(ChartManifest.Note note) {
@@ -5856,26 +5907,21 @@ private static void showSceneBoundary(MinecraftServer server) {
             if (value == null || !value.isJsonPrimitive()) return;
             try { selectedTracks.add(value.getAsInt()); } catch (RuntimeException ignored) { }
         }
-        private HiddenNoteKey hiddenNoteKey(ChartManifest.Note note) { return new HiddenNoteKey(note.trackId, note.type); }
-        private void clearDisplayPools() {
-            for (java.util.ArrayDeque<DisplayEntity.BlockDisplayEntity> pool : displayPools.values())
-                for (DisplayEntity.BlockDisplayEntity display : pool) display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED);
-            displayPools.clear();
-        }
         private void clearHiddenNotesForArenaSwitch() {
             clearHiddenNoteFilter();
-            clearDisplayPools();
             applyVisualState();
+        }
+        private void assignGlowTeam(DisplayEntity.BlockDisplayEntity display, int type) {
+            Team team = glowTeams.computeIfAbsent(type, this::createGlowTeam);
+            if (world.getScoreboard().getScoreHolderTeam(display.getNameForScoreboard()) != team)
+                world.getScoreboard().addScoreHolderToTeam(display.getNameForScoreboard(), team);
         }
         private void updateGlowTeam() {
             for (var entry : displays.entrySet()) {
                 DisplayEntity.BlockDisplayEntity display = entry.getValue();
                 ChartManifest.Note note = notesById.get(entry.getKey());
-                Team team = glowTeams.computeIfAbsent(note == null ? 0 : note.type, this::createGlowTeam);
                 display.setGlowing(true);
-                if (world.getScoreboard().getScoreHolderTeam(display.getNameForScoreboard()) != team) {
-                    world.getScoreboard().addScoreHolderToTeam(display.getNameForScoreboard(), team);
-                }
+                assignGlowTeam(display, note == null ? 0 : note.type);
             }
         }
         private Team createGlowTeam(int type) {
@@ -6292,14 +6338,20 @@ private static void showSceneBoundary(MinecraftServer server) {
             }
         }
 
-        private double relativeDistance(ChartManifest.Note note, double songTime) {
-            double beat = score.beatAt(songTime);
-            return score.travel(note.trackId, beat, note.beat);
+        private double framePosition(int track, boolean visual) {
+            var positions = visual ? visualTrackPositions : sourceTrackPositions;
+            return positions.computeIfAbsent(track, id -> score.position(id, visual ? frameBeat : currentPlaybackBeat));
+        }
+        private double relativeDistance(ChartManifest.Note note, boolean visual) {
+            return notePositions.computeIfAbsent(note.id, id -> score.position(note.trackId, note.beat)) - framePosition(note.trackId, visual);
         }
         private void applyNotePose(DisplayEntity.BlockDisplayEntity display, ChartManifest.Note note, double seconds, double travel, boolean firstFrame) {
             var entity = (PlaybackBlockDisplayEntity) display;
-            entity.lastPose = cn.qingtianxiaoyu.rhythmcmaker.chart.playback.StageNoteFrame.apply(display, score, note, seconds, travel,
-                    judgeCenter, firstFrame ? null : entity.lastPose);
+            double beat = firstFrame ? score.beatAt(seconds) : frameBeat;
+            var track = firstFrame ? score.track(note.trackId).poseAt(beat)
+                    : frameTracks.computeIfAbsent(note.trackId, id -> score.track(id).poseAt(beat));
+            entity.lastPose = StageNoteFrame.apply(display, score, note, beat, travel, judgeCenter,
+                    firstFrame ? null : entity.lastPose, track, StageNoteFrame.MOVEMENT_TICKS);
         }
         private void clearTextDisplays() {
             for (DisplayEntity.TextDisplayEntity display : textDisplays.values()) display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED);
@@ -6634,12 +6686,12 @@ private static void showSceneBoundary(MinecraftServer server) {
             return true;
         }
         private DisplayEntity.BlockDisplayEntity acquire(ChartManifest.Note note, double seconds, double distance) {
-            java.util.ArrayDeque<DisplayEntity.BlockDisplayEntity> pool = displayPools.computeIfAbsent(hiddenNoteKey(note), ignored -> new java.util.ArrayDeque<>());
-            DisplayEntity.BlockDisplayEntity display = pool.pollFirst();
+            DisplayEntity.BlockDisplayEntity display = notePool.take();
             boolean fresh = display == null || display.isRemoved();
             if (fresh) {
+                diagnostics.recordPoolMiss();
                 display = new PlaybackBlockDisplayEntity(world);
-            }
+            } else diagnostics.recordPoolHit();
             display.setNoGravity(true);
             display.setInvulnerable(true);
             display.setInvisible(true);
@@ -6647,23 +6699,24 @@ private static void showSceneBoundary(MinecraftServer server) {
             display.setTeleportDuration(0);
             display.setInterpolationDuration(0);
             applyNotePose(display, note, seconds, distance, true);
-            if (fresh) {
-                display.addCommandTag("rhythmc_preview");
-                ensureEffectPreviewDisplayRange(display);
-                world.spawnEntity(display);
-            }
+            display.addCommandTag("rhythmc_preview");
             ensureEffectPreviewDisplayRange(display);
+            if (fresh) {
+                if (!world.spawnEntity(display)) throw new IllegalStateException("播放音符实体生成失败");
+                diagnostics.recordGeneratedEntity();
+            }
             // Spawn at the final position before revealing the entity to prevent origin flashes.
             display.setInvisible(false);
             return display;
         }
-        private void recycle(ChartManifest.Note note, DisplayEntity.BlockDisplayEntity display) {
+        private void recycle(DisplayEntity.BlockDisplayEntity display) {
             if (display.isRemoved()) return;
-            display.setInvisible(true);
-            display.setTeleportDuration(0);
-            display.setInterpolationDuration(0);
-            display.setPosition(PLAYBACK_PLATFORM_X, -64.0, PLAYBACK_PLATFORM_Z);
-            displayPools.computeIfAbsent(hiddenNoteKey(note), ignored -> new java.util.ArrayDeque<>()).addLast(display);
+            world.getScoreboard().clearTeam(display.getNameForScoreboard());
+            display.removeCommandTag("rhythmc_preview:" + ownerId);
+            display.removeCommandTag("rhythmc_preview");
+            parkStageNote(display);
+            notePool.release(display);
+            diagnostics.recordRecycledEntity();
         }
     }
     public static ItemStack createNoteEditTool() {
