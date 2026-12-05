@@ -34,6 +34,8 @@ final class RhythmcAccountUi {
     private static final Identifier AVATAR = Identifier.of("rhythmc_maker", "net/account_avatar");
     private static final int AVATAR_PIXELS = 96;
     private static final int CARD_HEIGHT = 82;
+    private static final boolean NET_LOGIN_ENABLED = false;
+    private static final String NET_UNAVAILABLE = "RhythMC Net 暂未接入";
     private static final Text TITLE = Text.literal("RhythMC 账户");
     private static Attempt attempt;
     private static RhythmcAccountOAuth.Login login;
@@ -87,6 +89,13 @@ final class RhythmcAccountUi {
     static String detail() { return login != null ? "ID: " + login.profile().id() : "离线模式"; }
 
     static void renderPanel(MinecraftClient client) {
+        if (!NET_LOGIN_ENABLED) {
+            ImGui.textWrapped(NET_UNAVAILABLE + "，当前可继续使用离线模式。");
+            ImGui.beginDisabled();
+            ImGui.button("登录##rhythmc-account-login");
+            ImGui.endDisabled();
+            return;
+        }
         if (login != null) {
             ImGui.textUnformatted(name(client));
             ImGui.textDisabled(detail());
@@ -128,7 +137,7 @@ final class RhythmcAccountUi {
     }
 
     private static void start(MinecraftClient client) {
-        if (attempt != null || login != null) return;
+        if (!NET_LOGIN_ENABLED || attempt != null || login != null) return;
         Attempt current = new Attempt();
         attempt = current;
         status = "正在等待浏览器授权…";
@@ -235,8 +244,8 @@ final class RhythmcAccountUi {
         @Override protected void renderWidget(DrawContext context, int mouseX, int mouseY, float delta) {
             int x = getX(), y = getY(), w = getWidth(), h = getHeight();
             String name = name(client);
-            String action = login == null ? "登录 RhythMC" : detail();
-            String nextTooltip = name + "\n" + action;
+            String action = !NET_LOGIN_ENABLED ? "Net 暂未接入" : login == null ? "登录 RhythMC" : detail();
+            String nextTooltip = name + "\n" + (NET_LOGIN_ENABLED ? action : NET_UNAVAILABLE);
             if (!nextTooltip.equals(tooltip)) {
                 tooltip = nextTooltip;
                 setTooltip(Tooltip.of(Text.literal(tooltip)));
@@ -250,7 +259,7 @@ final class RhythmcAccountUi {
             context.fill(x + 2, y + 1, x + w - 2, y + h - 1, surface);
             context.fill(x + 1, y + 2, x + w - 1, y + h - 2, surface);
             if (h < CARD_HEIGHT) {
-                line(context, "RhythMC 账户", x + 6, y + (h - client.textRenderer.fontHeight) / 2, w - 12, 0xFFF1F6FF);
+                line(context, NET_LOGIN_ENABLED ? "RhythMC 账户" : action, x + 6, y + (h - client.textRenderer.fontHeight) / 2, w - 12, 0xFFF1F6FF);
                 return;
             }
 
@@ -267,7 +276,7 @@ final class RhythmcAccountUi {
             line(context, "RhythMC", ax + size + 6, ay + (size - client.textRenderer.fontHeight) / 2, w - 42, 0xFFBBD3ED);
             context.fill(x + 8, y + 37, x + w - 8, y + 38, 0xFF34475B);
             line(context, name, x + 8, y + 45, w - 16, 0xFFF5F8FF);
-            line(context, action, x + 8, y + 61, w - 16, login == null ? 0xFFA9D6FF : 0xFFB7C6D9);
+            line(context, action, x + 8, y + 61, w - 16, NET_LOGIN_ENABLED && login == null ? 0xFFA9D6FF : 0xFFB7C6D9);
         }
 
         private void line(DrawContext context, String value, int x, int y, int width, int color) {

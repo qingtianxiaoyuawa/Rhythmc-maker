@@ -9,7 +9,9 @@
 
 All in-game menus and editor screens use the project's Dear ImGui integration; the WebGUI-powered HUD remains a separate web UI. The project does not require owo-lib. Chart workspace/import, scene editing, settings, About, and support QR screens are implemented in the native ImGui screen flow.
 
-## RhythMC Net account
+## RhythMC Net account (not yet available)
+
+RhythMC Net is not available in this release. The title-screen account card and **关于 → 账户** remain visible in offline mode; the login button is disabled and does not open the browser. The following describes the preserved integration for a future release.
 
 Open the account card on the right of Minecraft's title screen or **关于 → 账户**. Sign in through the RhythMC website in the system browser. Maker requests the same OAuth scopes as Charter. This version only reads your account profile after login; it does not list, publish, or manage works, and it does not store refresh tokens. The session is kept in memory and ends when you log out, quit Minecraft, or the access token expires. Minecraft credentials are not used.
 
