@@ -1,5 +1,10 @@
 # Rhythmc maker
 
+## Project structure
+
+- Main Java sources and tests: `cn.qingtianxiaoyu.rhythmcmaker`. The Fabric mod ID and resource namespace remain `rhythmc_maker`.
+- See [the directory and package index](docs/PROJECT_STRUCTURE.md) and [the upstream reference setup](examples/README.md).
+
 ## UI and runtime dependencies
 
 All in-game menus and editor screens use the project's Dear ImGui integration; the WebGUI-powered HUD remains a separate web UI. The project does not require owo-lib. Chart workspace/import, scene editing, settings, About, and support QR screens are implemented in the native ImGui screen flow.

@@ -1,6 +1,0 @@
-package cn.frkovo.rhythmcmaker.common.effect.parameter;
-
-public enum EffectParameterControl {
-    TEXT, MULTILINE_TEXT, INTEGER, LONG, DECIMAL, BOOLEAN, ENUM,
-    STRING_LIST, INTEGER_LIST, NOTE_TYPES, VECTOR, VECTOR_LIST, RGB_LIST, RGBA
-}

@@ -1,0 +1,112 @@
+package cn.qingtianxiaoyu.rhythmcmaker.client.render;
+
+import com.google.gson.Gson;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.Objects;
+import land.webgui.browser.WebBrowser;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gl.RenderPipelines;
+import net.minecraft.client.gui.DrawContext;
+
+public final class WebSidebarHud {
+    private static final Gson JSON = new Gson();
+    private static final String RESOURCE = "/assets/rhythmc_maker/textures/gui/sidebar.html";
+    private static final String DATA_PREFIX = "data:text/html;base64,";
+    private WebBrowser browser;
+    private boolean loaded;
+    private int pixelWidth;
+    private int pixelHeight;
+    private Content sentContent;
+    private String sentIdentity;
+
+    public record Content(String status, String currentTime, String totalTime,
+                          double progress, String[] details, boolean hubContent) {
+        public Content {
+            progress = Double.isFinite(progress) ? Math.clamp(progress, 0.0, 1.0) : 0.0;
+        }
+    }
+
+    public void register() {
+        WebBrowser.addListener(new WebBrowser.Listener() {
+            @Override
+            public void onLoadEnd(WebBrowser source, String url, int status) {
+                MinecraftClient.getInstance().execute(() -> {
+                    if (source == browser && url.startsWith(DATA_PREFIX)) {
+                        sentContent = null;
+                        loaded = true;
+                    }
+                });
+            }
+        });
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(this::close));
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> close());
+    }
+
+    public void render(DrawContext context, String identity, Content content) {
+        int screenWidth = context.getScaledWindowWidth();
+        int screenHeight = context.getScaledWindowHeight();
+        if (screenWidth < 72 || screenHeight < 48 || !WebBrowser.ready()) return;
+
+        int scale = Math.max(1, (int) MinecraftClient.getInstance().getWindow().getScaleFactor());
+        int margin = Math.max(2, 10 / scale);
+        int width = width(screenWidth, scale, margin);
+        int height = Math.min(screenHeight - 2 * margin, viewportHeight(content.hubContent(), scale));
+        if (browser == null) browser = WebBrowser.create(pageUrl(), true);
+
+        if (pixelWidth != width * scale || pixelHeight != height * scale) {
+            pixelWidth = width * scale;
+            pixelHeight = height * scale;
+            browser.resize(pixelWidth, pixelHeight);
+        }
+        if (!loaded || !browser.isTextureReady()) return;
+        if (!Objects.equals(identity, sentIdentity) || !sameContent(content, sentContent)) {
+            String state = JSON.toJson(content) + "," + JSON.toJson(identity);
+            browser.executeJavaScript("window.rhythmcHud?.(" + state + ");", "rhythmc-sidebar.js", 1);
+            sentContent = content;
+            sentIdentity = identity;
+        }
+        var image = browser.getTextureIdentifier();
+        if (image != null) {
+            // WebGUI uploads Chromium's physical pixels; DrawContext places the quad in GUI units.
+            context.drawTexture(RenderPipelines.GUI_TEXTURED, image, screenWidth - width - margin, margin,
+                    0, 0, width, height, width, height);
+        }
+    }
+
+    static int width(int screenWidth, int scale, int margin) {
+        return Math.min(screenWidth - 2 * margin, Math.min(360 / scale, Math.max(180 / scale, screenWidth * 2 / 5)));
+    }
+
+    public static int viewportHeight(boolean hubContent, int scale) {
+        return (hubContent ? 200 : 126) / scale;
+    }
+
+    private static boolean sameContent(Content a, Content b) {
+        return b != null && a.progress() == b.progress() && a.hubContent() == b.hubContent()
+                && a.status().equals(b.status()) && a.currentTime().equals(b.currentTime())
+                && a.totalTime().equals(b.totalTime()) && Arrays.equals(a.details(), b.details());
+    }
+
+    private void close() {
+        if (browser != null) browser.close();
+        browser = null;
+        loaded = false;
+        pixelWidth = 0;
+        pixelHeight = 0;
+        sentContent = null;
+    }
+
+    private static String pageUrl() {
+        try (var page = WebSidebarHud.class.getResourceAsStream(RESOURCE)) {
+            if (page == null) throw new IOException("Missing " + RESOURCE);
+            return DATA_PREFIX + Base64.getEncoder().encodeToString(page.readAllBytes());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+}

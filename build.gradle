@@ -121,7 +121,7 @@ tasks.register("holdPlaybackRegression", JavaExec) {
     group = "verification"
     description = "Runs deterministic Hold interval and playback-state regression checks."
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = "cn.frkovo.rhythmcmaker.chart.HoldPlaybackRegression"
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.HoldPlaybackRegression"
     dependsOn tasks.named("testClasses")
 }
 
@@ -129,7 +129,7 @@ tasks.register("playbackDisplayInterpolationRegression", JavaExec) {
     group = "verification"
     description = "Runs deterministic playback display interpolation regression checks."
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = "cn.frkovo.rhythmcmaker.chart.PlaybackDisplayInterpolationRegression"
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.PlaybackDisplayInterpolationRegression"
     dependsOn tasks.named("testClasses")
 }
 
@@ -137,7 +137,7 @@ tasks.register("textDisplayPlaybackRegression", JavaExec) {
     group = "verification"
     description = "Runs persistent TextDisplay seek reconstruction regression checks."
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = "cn.frkovo.rhythmcmaker.chart.TextDisplayPlaybackRegression"
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.TextDisplayPlaybackRegression"
     dependsOn tasks.named("testClasses")
 }
 
@@ -145,7 +145,7 @@ tasks.register("audioFormatSupportRegression", JavaExec) {
     group = "verification"
     description = "Verifies bundled FLAC, Vorbis, and MP3 decode providers."
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = "cn.frkovo.rhythmcmaker.client.playback.AudioFormatSupportRegression"
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.playback.AudioFormatSupportRegression"
     dependsOn tasks.named("testClasses")
     outputs.upToDateWhen { false }
     if (project.hasProperty("regressionMp3")) args project.property("regressionMp3")
@@ -154,7 +154,7 @@ tasks.register("audioPlaybackSyncRegression", JavaExec) {
     group = "verification"
     description = "Runs deterministic internal audio timing and settle regression checks."
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = "cn.frkovo.rhythmcmaker.client.AudioPlaybackSyncRegression"
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.AudioPlaybackSyncRegression"
     dependsOn tasks.named("testClasses")
     if (project.hasProperty("regressionAudio")) args project.property("regressionAudio")
 }
@@ -163,7 +163,7 @@ tasks.register("playbackWeatherTimeRegression", JavaExec) {
     group = "verification"
     description = "Runs seek audio clock, weather option, and chart-time policy regression checks."
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = "cn.frkovo.rhythmcmaker.chart.PlaybackWeatherTimeRegression"
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.PlaybackWeatherTimeRegression"
     dependsOn tasks.named("testClasses")
 }
 
@@ -171,7 +171,7 @@ tasks.register("timeFadeRegression", JavaExec) {
     group = "verification"
     description = "Runs deterministic time-of-day fade regression checks."
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = "cn.frkovo.rhythmcmaker.chart.TimeFadeRegression"
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.TimeFadeRegression"
     dependsOn tasks.named("testClasses")
 }
 
@@ -179,7 +179,7 @@ tasks.register("noteEditingRegression", JavaExec) {
     group = "verification"
     description = "Runs note editing, legacy Hold import, geometry and layout regressions."
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = "cn.frkovo.rhythmcmaker.chart.NoteEditingRegression"
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.NoteEditingRegression"
     dependsOn tasks.named("testClasses")
     if (project.hasProperty("regressionChart")) args project.property("regressionChart")
 }
@@ -188,7 +188,7 @@ tasks.register("itemSearchRegression", JavaExec) {
     group = "verification"
     description = "Runs item registry ID, Chinese name, and pinyin search regression checks."
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = "cn.frkovo.rhythmcmaker.client.ItemSearchIndexRegression"
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.ItemSearchIndexRegression"
     dependsOn tasks.named("testClasses")
 }
 
@@ -196,7 +196,7 @@ tasks.register("chartImportRegression", JavaExec) {
     group = "verification"
     description = "Runs 2.0 scene name mapping and import progress regression checks."
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = "cn.frkovo.rhythmcmaker.chart.ChartImportRegression"
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.ChartImportRegression"
     dependsOn tasks.named("testClasses")
     if (project.hasProperty("importChart")) args project.property("importChart")
 }
@@ -205,7 +205,7 @@ tasks.register("noteEditingPerformanceRegression", JavaExec) {
     group = "verification"
     description = "Runs large-chart note target resolution and snapshot regression checks."
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = "cn.frkovo.rhythmcmaker.chart.NoteEditingPerformanceRegression"
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.NoteEditingPerformanceRegression"
     dependsOn tasks.named("testClasses")
 }
 
@@ -213,14 +213,14 @@ tasks.register("playbackHotbarRegression", JavaExec) {
     group = "verification"
     description = "Verifies playback hotbar control slot assignments and snapshot behavior."
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = "cn.frkovo.rhythmcmaker.client.PlaybackHotbarRegression"
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.PlaybackHotbarRegression"
     dependsOn tasks.named("testClasses")
 }
 tasks.register("noteTargetBindingRegression", JavaExec) {
     group = "verification"
     description = "Runs block/display note target binding regression checks."
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = "cn.frkovo.rhythmcmaker.client.NoteTargetBindingRegression"
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.NoteTargetBindingRegression"
     dependsOn tasks.named("testClasses")
 }
 
@@ -228,7 +228,7 @@ tasks.register("editorTrackBuildRegression", JavaExec) {
     group = "verification"
     description = "Runs large editor-track generation budget checks."
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = "cn.frkovo.rhythmcmaker.chart.EditorTrackBuildRegression"
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.EditorTrackBuildRegression"
     dependsOn tasks.named("testClasses")
 }
 
@@ -236,7 +236,7 @@ tasks.register("noteEditorInputRegression", JavaExec) {
     group = "verification"
     description = "Verifies that note editor right-click input is handled once per click."
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = "cn.frkovo.rhythmcmaker.client.NoteEditorInputRegression"
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.NoteEditorInputRegression"
     dependsOn tasks.named("testClasses")
 }
 
@@ -244,7 +244,7 @@ tasks.register("hudEventQueueRegression", JavaExec) {
     group = "verification"
     description = "Validates HUD event stacking, progress completion, expiry, and queue limits."
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = "cn.frkovo.rhythmcmaker.client.render.HudEventQueueRegression"
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.render.HudEventQueueRegression"
     dependsOn tasks.named("testClasses")
 }
 
@@ -252,7 +252,7 @@ tasks.register("scenePackageRegression", JavaExec) {
     group = "verification"
     description = "Validates RMA v2 package, crop, draft, and strict-format regression checks."
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = "cn.frkovo.rhythmcmaker.common.scene.ScenePackageRegression"
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.common.scene.ScenePackageRegression"
     dependsOn tasks.named("testClasses")
 }
 
@@ -260,7 +260,7 @@ tasks.register("chartEntryHandshakeRegression", JavaExec) {
     group = "verification"
     description = "Verifies remote chart-entry stage gating and acknowledgements."
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = "cn.frkovo.rhythmcmaker.chart.ChartEntryHandshakeRegression"
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.ChartEntryHandshakeRegression"
     dependsOn tasks.named("testClasses")
 }
 
@@ -268,7 +268,7 @@ tasks.register("effectEditorPresentationRegression", JavaExec) {
     group = "verification"
     description = "Verifies preview layering, camera ownership, and scene metadata isolation."
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = "cn.frkovo.rhythmcmaker.client.render.EffectEditorPresentationRegression"
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.render.EffectEditorPresentationRegression"
     dependsOn tasks.named("testClasses")
 }
 

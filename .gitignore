@@ -25,7 +25,6 @@ hs_err_pid*
 !gradle/wrapper/gradle-wrapper.jar
 
 # Machine-local and agent context; keep these out of source publishing.
-/AGENTS.md
 /CONTEXT.md
 /_ref137-client-bytecode.txt
 /compile-errors.txt
@@ -33,3 +32,8 @@ hs_err_pid*
 
 .example_charts
 .ai_generated_util_file/
+/.local-workspace/
+/deploy-tools/
+/logs/
+/examples/RhythMC-Charter-V2/*
+!/examples/RhythMC-Charter-V2/README.md

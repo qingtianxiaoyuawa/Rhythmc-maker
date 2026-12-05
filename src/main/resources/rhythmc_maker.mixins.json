@@ -1,6 +1,6 @@
 {
   "required": true,
-  "package": "cn.frkovo.rhythmcmaker.mixin.client",
+  "package": "cn.qingtianxiaoyu.rhythmcmaker.mixin.client",
   "compatibilityLevel": "JAVA_21",
   "mixins": ["CommandManagerMixin"],
   "injectors": { "defaultRequire": 1 }

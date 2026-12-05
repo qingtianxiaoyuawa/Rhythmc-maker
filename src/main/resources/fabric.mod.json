@@ -13,10 +13,10 @@
   "environment": "*",
   "entrypoints": {
     "main": [
-      "cn.frkovo.rhythmcmaker.RhythmcMaker"
+      "cn.qingtianxiaoyu.rhythmcmaker.RhythmcMaker"
     ],
     "client": [
-      "cn.frkovo.rhythmcmaker.client.RhythmcMakerClient"
+      "cn.qingtianxiaoyu.rhythmcmaker.client.RhythmcMakerClient"
     ]
   },
   "mixins": [

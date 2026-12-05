@@ -1,0 +1,49 @@
+package cn.qingtianxiaoyu.rhythmcmaker.chart;
+
+import java.util.HashMap;
+import java.util.Map;
+
+/** Per-session score: beats locate events, source seconds drive playback, tracks locate displays. */
+public final class PlaybackScore {
+    private final ChartTiming.Prepared timing;
+    private final double offset;
+    private final Map<Integer, TrackPlayback.Prepared> tracks = new HashMap<>();
+    private final double blocksPerSecond;
+
+    public PlaybackScore(ChartManifest chart, double speedMultiplier) {
+        timing = ChartTiming.prepare(chart);
+        offset = chart.offsetMillis / 1000.0;
+        blocksPerSecond = 20.0 * speedMultiplier;
+        if (chart.tracks != null) for (var t : chart.tracks) {
+            if (t != null) tracks.put(t.id, new TrackPlayback.Prepared(t, chart.speedEvents, timing));
+        }
+        tracks.computeIfAbsent(0, id -> new TrackPlayback.Prepared(null, chart.speedEvents, timing));
+    }
+
+    public double secondsAt(double beat) { return timing.beatToSeconds(beat) + offset; }
+    public double beatAt(double seconds) { return timing.secondsToBeat(seconds - offset); }
+    public double endSeconds(double start, double durationBeats, double durationMillis) {
+        if (durationBeats > 0) return secondsAt(beatAt(start) + durationBeats);
+        return durationMillis > 0 ? start + durationMillis / 1000.0 : Double.POSITIVE_INFINITY;
+    }
+    public TrackPlayback.Prepared track(int id) { return tracks.getOrDefault(id, tracks.get(0)); }
+
+    public double position(int trackId, double beat) { return track(trackId).distanceAt(beat) * blocksPerSecond; }
+
+    public double travel(int trackId, double fromBeat, double toBeat) {
+        var track = track(trackId);
+        return (track.distanceAt(toBeat) - track.distanceAt(fromBeat)) * blocksPerSecond;
+    }
+
+    public double depth(ChartManifest.Note note, double seconds, double travel) {
+        if (note.sourceZ == null || note.sourceZ == 0) return travel;
+        return travel + note.sourceZ * track(note.trackId).scaleZAt(beatAt(seconds));
+    }
+
+    public boolean visible(ChartManifest.Note note, double seconds, double travel, double far) {
+        if (seconds - secondsAt(note.beat) > 0.220) return false;
+        double near = switch (note.type) { case 2 -> 1; case 3 -> -2; default -> 0; };
+        double depth = depth(note, seconds, travel);
+        return depth >= near && depth < far;
+    }
+}
