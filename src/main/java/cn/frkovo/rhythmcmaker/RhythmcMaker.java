@@ -2526,14 +2526,16 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
     }
     public static void saveSceneEditor(MinecraftServer server, String chartId, SceneEditStorage.Scene scene) throws IOException {
         java.util.List<SceneEditStorage.Scene> scenes = SceneEditStorage.list(server, chartId);
-        SceneEditStorage.Scene previous = scenes.stream().filter(value -> value.index == scene.index).findFirst().orElse(null);
-        for (int index = 0; index < scenes.size(); index++) if (scenes.get(index).index == scene.index) scenes.set(index, scene);
+        SceneEditStorage.Scene current = scenes.stream().filter(value -> value.sceneId.equals(scene.sceneId)).findFirst()
+                .orElseThrow(() -> new IOException("场景不存在，请刷新后重试"));
+        String previousDisplayName = current.displayName;
+        current.updateMetadataFrom(scene);
         SceneEditStorage.save(server, chartId, scenes);
         ChartManifest chart = cachedChart(server, chartId);
         if (chart != null) {
             if (chart.arenaBindings == null) chart.arenaBindings = new java.util.LinkedHashMap<>();
-            if (previous != null && previous.displayName != null) chart.arenaBindings.remove(previous.displayName, scene.sceneId);
-            if (scene.displayName != null && !scene.displayName.isBlank()) chart.arenaBindings.put(scene.displayName, scene.sceneId);
+            if (previousDisplayName != null) chart.arenaBindings.remove(previousDisplayName, current.sceneId);
+            if (current.displayName != null && !current.displayName.isBlank()) chart.arenaBindings.put(current.displayName, current.sceneId);
             canonicalizeSceneReferences(chart);
             saveChart(server, chart);
         }

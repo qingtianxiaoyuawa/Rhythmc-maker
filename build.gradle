@@ -266,7 +266,16 @@ tasks.register("chartEntryHandshakeRegression", JavaExec) {
     dependsOn tasks.named("testClasses")
 }
 
+tasks.register("effectEditorPresentationRegression", JavaExec) {
+    group = "verification"
+    description = "Verifies preview layering, camera ownership, and scene metadata isolation."
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.frkovo.rhythmcmaker.client.render.EffectEditorPresentationRegression"
+    dependsOn tasks.named("testClasses")
+}
+
 tasks.named("check") {
+    dependsOn tasks.named("effectEditorPresentationRegression")
     dependsOn tasks.named("hudEventQueueRegression")
     dependsOn tasks.named("noteEditorInputRegression")
     dependsOn tasks.named("chartEntryHandshakeRegression")

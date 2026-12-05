@@ -16,9 +16,7 @@ import net.minecraft.text.Text;
 public final class EffectTrackScreen extends Screen {
     private final ChartManifest chart;
     private final EffectEditorImGuiView editor;
-    private boolean firstFrameLogged;
     private boolean previewInitialized;
-    private boolean closeConfirmationPending;
     private boolean disposed;
     private java.util.concurrent.CompletableFuture<Boolean> layoutRequest;
     private java.util.concurrent.CompletableFuture<Boolean> layoutPoll;
@@ -43,6 +41,7 @@ public final class EffectTrackScreen extends Screen {
     protected void init() {
         super.init();
         if (!previewInitialized) {
+            RhythmcMakerClient.openEffectEditorCamera();
             RhythmcMakerClient.seekEffectEditorPreview(editor.playheadBeat());
             RhythmcMakerClient.prepareEffectEditorPreview();
             previewInitialized = true;
@@ -54,10 +53,10 @@ public final class EffectTrackScreen extends Screen {
         MinecraftClient client = MinecraftClient.getInstance();
         if (!ImGuiRuntime.beginFrame(client)) return;
         try {
-            firstFrameLogged = true;
             editor.render(client);
         } finally {
             ImGuiRuntime.endFrame();
+            if (client.currentScreen != this) ImGuiRuntime.discardPendingDrawData();
         }
     }
 
@@ -80,10 +79,10 @@ public final class EffectTrackScreen extends Screen {
 
     @Override
     public void removed() {
-        if (!closeConfirmationPending) {
-            RhythmcMakerClient.stopEffectEditorPreview();
-            disposeEditor();
-        }
+        RhythmcMakerClient.stopEffectEditorPreview();
+        RhythmcMakerClient.closeEffectEditorCamera();
+        ImGuiRuntime.discardPendingDrawData();
+        disposeEditor();
         super.removed();
     }
 
@@ -234,9 +233,6 @@ public final class EffectTrackScreen extends Screen {
     }
 
     private void closeConfirmed() {
-        closeConfirmationPending = false;
-        RhythmcMakerClient.stopEffectEditorPreview();
-        disposeEditor();
         MinecraftClient.getInstance().setScreen(null);
     }
 

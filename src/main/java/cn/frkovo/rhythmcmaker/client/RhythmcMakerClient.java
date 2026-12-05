@@ -293,11 +293,13 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             if (CHART_ENTRY_TRANSFER.isLoading()) return;
             CHART_ENTRY_TRANSFER.clearOutsideEditor(client);
             ScenePreviewCapture.tick(client);
-            if ((effectEditorPreviewPrepared || playbackAudioRequested) && !isEditorDimension(client)) {
-                stopEffectEditorPreview();
+            if (!inEditorDimension) {
+                if (effectEditorPreviewPrepared) stopEffectEditorPreview();
+                else if (playbackAudioRequested) finishPlayback(client, false);
+                closeEffectEditorCamera();
             }
             processEffectEditorSeek(client);
-            if (effectEditorPreviewPrepared) applyEffectEditorPerspective();
+            if (isEffectEditorCameraLocked()) applyEffectEditorPerspective();
             if (client.player != null && client.world != null && client.world.getTime() % 5L == 0L
                     && ClientChartAccess.refreshActiveChartIfChanged()) {
                 sidebarRefreshRequested = true;
@@ -409,27 +411,13 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     static void prepareEffectEditorPreview() {
         MinecraftClient client = MinecraftClient.getInstance();
         ChartManifest chart = ClientChartAccess.resolveActiveChart();
-        if (client.player == null || chart == null || chart.bpm <= 0) return;
-        if (effectEditorPreviewPrepared) return;
-        EffectEditorCameraState cameraState;
-        try {
-            cameraState = EffectEditorCameraPreferences.getInstance().load();
-        } catch (java.io.IOException exception) {
-            throw new java.io.UncheckedIOException("无法读取特效编辑器摄像头位置", exception);
-        }
+        if (!isEffectEditorCameraLocked() || chart == null || chart.bpm <= 0 || effectEditorPreviewPrepared) return;
         if (playbackAudioRequested || audioEngine.isPlaying()) finishPlayback(client, true);
         syncPlaybackPreference();
         playbackMode = "scroll";
         effectEditorPreviewPrepared = true;
         effectEditorPlaybackRequested = false;
         effectEditorPlaybackPaused = false;
-        effectEditorCameraLocked = true;
-        effectEditorCameraX = cameraState.horizontalOffset();
-        effectEditorCameraHeight = cameraState.height();
-        effectEditorCameraZOffset = cameraState.timelineOffset();
-        effectEditorPreviousPerspective = client.options.getPerspective();
-        applyEffectEditorPerspective();
-        effectEditorFov = client.options.getFov().getValue().floatValue();
         effectEditorPlayheadBeat = Math.max(0.0, Math.min(Math.max(0.0, chart.totalBeats), effectEditorPlayheadBeat));
         playbackStartBeat = effectEditorPlayheadBeat;
         playbackTimingProfile = ChartTiming.prepare(chart);
@@ -453,6 +441,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         if (client.player == null || chart == null || chart.bpm <= 0
                 || effectEditorPlaybackRequested && playbackAudioRequested) return;
         if (!effectEditorPreviewPrepared) prepareEffectEditorPreview();
+        if (!effectEditorPreviewPrepared) return;
         boolean resuming = effectEditorPlaybackPaused;
         flushEffectEditorPreviewSeek();
         startEffectEditorPlayback(effectEditorPlayheadBeat);
@@ -542,7 +531,6 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         audioAttempted = true;
         playbackAudioDelayTicks = 0;
         pendingPlaybackCommand = "rhythmc_effect_preview_resume";
-        effectEditorCameraLocked = true;
     }
 
     private static void startEffectEditorPlayback(double beat) {
@@ -566,7 +554,6 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         effectEditorPlaybackPaused = false;
         playbackAudioRequested = true;
         effectEditorPlaybackRequested = true;
-        effectEditorCameraLocked = true;
         playbackStopRequested = false;
         audioAttempted = false;
         playbackAudioDelayTicks = 0;
@@ -576,33 +563,55 @@ public final class RhythmcMakerClient implements ClientModInitializer {
 
     static void stopEffectEditorPreview() {
         MinecraftClient client = MinecraftClient.getInstance();
-        boolean previewActive = effectEditorPreviewPrepared;
-        if (previewActive) {
-            try {
-                EffectEditorCameraPreferences.getInstance().save(new EffectEditorCameraState(
-                        effectEditorCameraX, effectEditorCameraHeight, effectEditorCameraZOffset));
-            } catch (java.io.IOException exception) {
-                org.slf4j.LoggerFactory.getLogger("rhythmc_maker").error("无法保存特效编辑器摄像头位置", exception);
-                ClientChartAccess.status("摄像头位置保存失败，请检查日志");
-            }
-        }
-        boolean active = effectEditorPreviewPrepared || effectEditorPlaybackRequested || playbackAudioRequested || audioEngine.isPlaying();
+        pendingEffectEditorSeek = false;
+        if (!effectEditorPreviewPrepared) return;
+        effectEditorPlayheadBeat = effectEditorCurrentBeat();
         effectEditorPreviewPrepared = false;
         effectEditorPlaybackRequested = false;
         effectEditorPlaybackPaused = false;
+        pendingPlaybackCommand = null;
+        stopAudio();
+        playbackAudioRequested = false;
+        sendCommand(client, "rhythmc_effect_preview_close");
+    }
+
+    static void openEffectEditorCamera() {
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (effectEditorCameraLocked || !isEditorDimension(client)) return;
+        EffectEditorCameraState cameraState;
+        try {
+            cameraState = EffectEditorCameraPreferences.getInstance().load();
+        } catch (java.io.IOException | com.google.gson.JsonParseException | IllegalArgumentException | NullPointerException exception) {
+            org.slf4j.LoggerFactory.getLogger("rhythmc_maker").error("无法读取特效编辑器摄像头位置", exception);
+            ClientChartAccess.status("摄像头位置读取失败，请检查配置文件");
+            return;
+        }
+        effectEditorCameraX = cameraState.horizontalOffset();
+        effectEditorCameraHeight = cameraState.height();
+        effectEditorCameraZOffset = cameraState.timelineOffset();
+        effectEditorPreviousPerspective = client.options.getPerspective();
+        effectEditorFov = client.options.getFov().getValue().floatValue();
+        effectEditorCameraLocked = true;
+        applyEffectEditorPerspective();
+    }
+
+    static void closeEffectEditorCamera() {
+        if (!effectEditorCameraLocked) return;
         effectEditorCameraLocked = false;
         effectEditorFov = -1.0f;
         restoreEffectEditorPerspective();
-        pendingPlaybackCommand = null;
-        if (active) stopAudio();
-        pendingEffectEditorSeek = false;
-        playbackAudioRequested = false;
-        if (active) sendCommand(client, previewActive ? "rhythmc_effect_preview_close" : "rhythmc_stop_playback");
+        try {
+            EffectEditorCameraPreferences.getInstance().save(new EffectEditorCameraState(
+                    effectEditorCameraX, effectEditorCameraHeight, effectEditorCameraZOffset));
+        } catch (java.io.IOException exception) {
+            org.slf4j.LoggerFactory.getLogger("rhythmc_maker").error("无法保存特效编辑器摄像头位置", exception);
+            ClientChartAccess.status("摄像头位置保存失败，请检查日志");
+        }
     }
 
     private static void applyEffectEditorPerspective() {
         MinecraftClient client = MinecraftClient.getInstance();
-        if (effectEditorPreviewPrepared && client.options.getPerspective() != Perspective.FIRST_PERSON) {
+        if (client.options.getPerspective() != Perspective.FIRST_PERSON) {
             client.options.setPerspective(Perspective.FIRST_PERSON);
         }
     }
@@ -617,7 +626,8 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     }
 
     public static boolean isEffectEditorCameraLocked() {
-        return effectEditorPreviewPrepared && effectEditorCameraLocked;
+        MinecraftClient client = MinecraftClient.getInstance();
+        return effectEditorCameraLocked && client.currentScreen instanceof EffectTrackScreen && isEditorDimension(client);
     }
 
     public static Vec3d effectEditorCameraPosition() {
@@ -630,15 +640,14 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     }
 
     public static void adjustEffectEditorCamera(double mouseDeltaX, double mouseDeltaY) {
-        if (!effectEditorPreviewPrepared || !Double.isFinite(mouseDeltaX) || !Double.isFinite(mouseDeltaY)) return;
-        effectEditorCameraLocked = true;
+        if (!effectEditorPreviewPrepared || !isEffectEditorCameraLocked()
+                || !Double.isFinite(mouseDeltaX) || !Double.isFinite(mouseDeltaY)) return;
         effectEditorCameraZOffset += mouseDeltaX * EFFECT_EDITOR_CAMERA_DRAG_SCALE * 0.5;
         effectEditorCameraX -= mouseDeltaY * EFFECT_EDITOR_CAMERA_DRAG_SCALE * 0.5;
     }
 
     public static void adjustEffectEditorCameraHeight(double wheelDelta) {
-        if (!effectEditorPreviewPrepared || !Double.isFinite(wheelDelta)) return;
-        effectEditorCameraLocked = true;
+        if (!effectEditorPreviewPrepared || !isEffectEditorCameraLocked() || !Double.isFinite(wheelDelta)) return;
         effectEditorCameraHeight = Math.max(EFFECT_EDITOR_CAMERA_MIN_HEIGHT,
                 Math.min(EFFECT_EDITOR_CAMERA_MAX_HEIGHT, effectEditorCameraHeight + wheelDelta));
     }
@@ -981,7 +990,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
 
     private static void renderScrollPlaybackBox(WorldRenderContext context) {
         MinecraftClient client = MinecraftClient.getInstance();
-        boolean frozenEditorPreview = isEffectEditorCameraLocked() && !playbackAudioRequested;
+        boolean frozenEditorPreview = effectEditorPreviewPrepared && isEffectEditorCameraLocked() && !playbackAudioRequested;
         if ((!playbackAudioRequested && !frozenEditorPreview) || !"scroll".equals(playbackMode) || client.player == null || !isEditorDimension(client)) return;
         ChartManifest chart = ClientChartAccess.resolveActiveChart();
         if (chart == null) return;

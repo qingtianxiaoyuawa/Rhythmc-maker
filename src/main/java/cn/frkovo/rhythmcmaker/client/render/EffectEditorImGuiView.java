@@ -30,8 +30,6 @@ import imgui.type.ImString;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.input.KeyInput;
 import org.lwjgl.glfw.GLFW;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.ArrayDeque;
@@ -51,7 +49,6 @@ import java.util.function.Consumer;
  * so an unrecognised effect is displayed read-only and survives a save intact.
  */
 public final class EffectEditorImGuiView {
-    private static final Logger LOGGER = LoggerFactory.getLogger(EffectEditorImGuiView.class);
     private static final int PANEL_FLAGS = ImGuiWindowFlags.None;
     private static final int TOOLBAR_FLAGS = ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoSavedSettings;
     private static final int DOCKSPACE_FLAGS = ImGuiWindowFlags.NoDecoration
@@ -123,7 +120,7 @@ public final class EffectEditorImGuiView {
     private String bufferType = "";
     private boolean dirty;
     private String status = "就绪";
-    private boolean cameraDragLogged;
+    private boolean cameraDragging;
     private final Set<Integer> selectedIndices = new LinkedHashSet<>();
     private final Deque<EditorSnapshot> undoHistory = new ArrayDeque<>();
     private final Deque<EditorSnapshot> redoHistory = new ArrayDeque<>();
@@ -253,22 +250,18 @@ public final class EffectEditorImGuiView {
     }
 
     private void handleCameraDrag() {
-            if (!inputLocked && viewport.contains(ImGui.getMousePosX(), ImGui.getMousePosY()) && ImGui.isMouseDragging(2, 0.0f)) {
-                float deltaX = ImGui.getMouseDragDeltaX(2, 0.0f);
-                float deltaY = ImGui.getMouseDragDeltaY(2, 0.0f);
-                if (Float.isFinite(deltaX) && Float.isFinite(deltaY)
-                        && (Math.abs(deltaX) > 0.001f || Math.abs(deltaY) > 0.001f)) {
-                    RhythmcMakerClient.adjustEffectEditorCamera(deltaX, deltaY);
-                    if (!cameraDragLogged) {
-                        cameraDragLogged = true;
-                        LOGGER.info("Effect camera middle drag delta=({}, {}), position={}",
-                                deltaX, deltaY, RhythmcMakerClient.effectEditorCameraPosition());
-                    }
-                    ImGui.resetMouseDragDelta(2);
-                }
-            } else if (ImGui.isMouseReleased(2)) {
-                cameraDragLogged = false;
-            }
+        if (inputLocked || !ImGui.isMouseDown(2)) {
+            cameraDragging = false;
+            return;
+        }
+        if (ImGui.isMouseClicked(2)) {
+            cameraDragging = viewport.contains(ImGui.getMousePosX(), ImGui.getMousePosY());
+            return;
+        }
+        if (cameraDragging) {
+            ImGuiIO io = ImGui.getIO();
+            RhythmcMakerClient.adjustEffectEditorCamera(io.getMouseDeltaX(), io.getMouseDeltaY());
+        }
     }
 
     private void drawDockspace(float width, float height) {
@@ -334,7 +327,7 @@ public final class EffectEditorImGuiView {
 
     public void dispose() {
         viewport.close();
-        cameraDragLogged = false;
+        cameraDragging = false;
         parameterEditor.clear();
     }
 

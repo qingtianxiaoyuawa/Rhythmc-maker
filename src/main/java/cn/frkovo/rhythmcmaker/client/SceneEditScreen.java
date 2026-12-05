@@ -12,7 +12,6 @@ import imgui.ImVec2;
 import imgui.flag.ImGuiCol;
 import imgui.flag.ImGuiCond;
 import imgui.flag.ImGuiWindowFlags;
-import imgui.type.ImDouble;
 import imgui.type.ImString;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
@@ -50,10 +49,6 @@ final class SceneEditScreen extends Screen {
     private final ImString author = new ImString(128);
     private final ImString description = new ImString(4096);
     private final ImString icon = new ImString(256);
-    private final ImDouble spawnX = new ImDouble();
-    private final ImDouble spawnY = new ImDouble();
-    private final ImDouble spawnZ = new ImDouble();
-    private final ImDouble judgeDistance = new ImDouble(3.0);
     private final ImVec2 measuredTextSize = new ImVec2();
     private DrawContext currentDrawContext;
     private final List<ContributorDraft> contributors = new ArrayList<>();
@@ -81,12 +76,6 @@ final class SceneEditScreen extends Screen {
         author.set(selected.author);
         description.set(selected.description);
         icon.set(selected.icon);
-        SceneManifest.Stage stage = selected.stage == null
-                ? cn.frkovo.rhythmcmaker.common.scene.SceneStageCoordinates.makerDefaults() : selected.stage;
-        spawnX.set(stage.spawn().x());
-        spawnY.set(stage.spawn().y());
-        spawnZ.set(stage.spawn().z());
-        judgeDistance.set(Math.max(0.0, stage.spawn().z() - stage.judge().z()));
         contributors.clear();
         for (SceneManifest.Contributor entry : selected.contributors) contributors.add(new ContributorDraft(entry));
     }
@@ -100,10 +89,6 @@ final class SceneEditScreen extends Screen {
         draft.author = MinecraftClient.getInstance().player == null
                 ? "" : MinecraftClient.getInstance().player.getName().getString();
         draft.icon = "minecraft:grass_block";
-        SceneManifest.Stage stage = cn.frkovo.rhythmcmaker.common.scene.SceneStageCoordinates.makerDefaults();
-        draft.stage = stage;
-        spawnX.set(stage.spawn().x()); spawnY.set(stage.spawn().y()); spawnZ.set(stage.spawn().z());
-        judgeDistance.set(3.0);
         selected = draft;
         creatingNewScene = true;
         editing = true;
@@ -429,13 +414,6 @@ final class SceneEditScreen extends Screen {
         field("描述"); ImGui.setNextItemWidth(-1); if (ImGui.inputTextMultiline("##scene-description", description, -1, 70)) dirty = true;
         field("场景尺寸");
         ImGui.textWrapped(sceneSize(selected));
-        section("初始站位与判定面（相对场景锚点）");
-        ImGui.text("初始站位 X / Y / Z");
-        ImGui.setNextItemWidth(110); if (ImGui.inputDouble("##scene-spawn-x", spawnX)) dirty = true;
-        ImGui.sameLine(); ImGui.setNextItemWidth(110); if (ImGui.inputDouble("##scene-spawn-y", spawnY)) dirty = true;
-        ImGui.sameLine(); ImGui.setNextItemWidth(110); if (ImGui.inputDouble("##scene-spawn-z", spawnZ)) dirty = true;
-        ImGui.text("判定面距离（沿默认朝向，+Z 反向）");
-        ImGui.setNextItemWidth(-1); if (ImGui.inputDouble("##scene-judge-distance", judgeDistance)) dirty = true;
         section("共创者");
         ImGui.textWrapped("RhythMC 数字账号为身份依据；显示名为快照，负责人无需重复添加。受邀者确认前不会公开显示。");
         for (int index = 0; index < contributors.size(); index++) {
@@ -495,14 +473,6 @@ final class SceneEditScreen extends Screen {
         }
         String cleanIcon = icon.get().trim();
         if (!cleanIcon.matches("[a-z0-9_.-]+:[a-z0-9_./-]+")) { feedback = "保存失败：图标必须是有效物品 ID"; return; }
-        if (!Double.isFinite(spawnX.get()) || !Double.isFinite(spawnY.get()) || !Double.isFinite(spawnZ.get())
-                || !Double.isFinite(judgeDistance.get()) || judgeDistance.get() < 0 || judgeDistance.get() > 128) {
-            feedback = "保存失败：站位必须为有效坐标，判定面距离需在 0 到 128 之间"; return;
-        }
-        selected.stage = new SceneManifest.Stage(
-                new SceneManifest.Spawn(spawnX.get(), spawnY.get(), spawnZ.get(),
-                        selected.stage == null ? 180.0 : selected.stage.spawn().yaw()),
-                new SceneManifest.Point(spawnX.get(), spawnY.get(), spawnZ.get() - judgeDistance.get()));
         selected.displayName = cleanName; selected.author = cleanAuthor; selected.description = description.get();
         selected.icon = cleanIcon; selected.contributors = values;
         feedback = "正在保存…";

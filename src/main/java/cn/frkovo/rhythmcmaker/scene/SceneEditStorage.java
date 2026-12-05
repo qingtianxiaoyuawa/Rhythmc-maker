@@ -492,6 +492,14 @@ public final class SceneEditStorage {
         public SceneManifest.Colors colors = SceneManifest.Colors.defaults();
         public int settingsRevision;
 
+        public void updateMetadataFrom(Scene draft) {
+            displayName = draft.displayName;
+            icon = draft.icon;
+            author = draft.author;
+            description = draft.description;
+            contributors = new ArrayList<>(draft.contributors);
+        }
+
         public Scene() {}
         public Scene(int index) {
             this.index = index; this.sceneId = SceneManifest.newId(); this.name = sceneId;

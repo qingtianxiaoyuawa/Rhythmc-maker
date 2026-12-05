@@ -32,7 +32,10 @@ public final class EffectPreviewViewport {
     }
 
     public void drawPreview(ImDrawList drawList) {
-        if (colorTexture == 0 || width <= 0 || height <= 0 || sourceWidth <= 0 || sourceHeight <= 0) return;
+        if (width <= 0 || height <= 0) return;
+        // The dock host is passthrough: mask the original world, including the letterbox margins.
+        drawList.addRectFilled(left, top, left + width, top + height, 0xFF171D26);
+        if (colorTexture == 0 || sourceWidth <= 0 || sourceHeight <= 0) return;
 
         float fit = Math.min(width / sourceWidth, height / sourceHeight);
         float imageWidth = sourceWidth * fit;
@@ -67,8 +70,8 @@ public final class EffectPreviewViewport {
 
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, colorTexture);
             if (sourceWidth != fullWidth || sourceHeight != fullHeight) {
-                GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, fullWidth, fullHeight, 0,
-                        GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, (java.nio.ByteBuffer) null);
+                GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGB8, fullWidth, fullHeight, 0,
+                        GL11.GL_RGB, GL11.GL_UNSIGNED_BYTE, (java.nio.ByteBuffer) null);
                 GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
                 GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
                 GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
