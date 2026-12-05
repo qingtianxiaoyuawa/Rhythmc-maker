@@ -130,6 +130,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     @Override public void onInitializeClient() {
         Runtime.getRuntime().addShutdownHook(new Thread(audioEngine::close, "rhythmc-maker-audio-shutdown"));
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> cn.qingtianxiaoyu.rhythmcmaker.client.render.ImGuiRuntime.dispose());
+        RhythmcAccountUi.register();
         WEB_SIDEBAR.register();
         HudEventOverlay.getInstance().register();
         ClientPlayNetworking.registerGlobalReceiver(SceneSettings.Open.ID, (packet, context) ->

@@ -1,0 +1,266 @@
+package cn.qingtianxiaoyu.rhythmcmaker.client;
+
+import imgui.ImGui;
+import imgui.ImVec2;
+import imgui.flag.ImGuiCol;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+import net.fabricmc.fabric.api.client.screen.v1.Screens;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gl.RenderPipelines;
+import net.minecraft.client.gui.Click;
+import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.gui.screen.TitleScreen;
+import net.minecraft.client.gui.screen.narration.NarrationMessageBuilder;
+import net.minecraft.client.gui.widget.ClickableWidget;
+import net.minecraft.client.input.KeyInput;
+import net.minecraft.client.texture.GlTexture;
+import net.minecraft.client.texture.NativeImage;
+import net.minecraft.client.texture.NativeImageBackedTexture;
+import net.minecraft.text.Text;
+import net.minecraft.util.Identifier;
+import net.minecraft.util.Util;
+
+import javax.imageio.ImageIO;
+import javax.imageio.stream.MemoryCacheImageInputStream;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+
+/** One in-memory account shared by the title screen and About. All UI and texture state is client-thread only. */
+final class RhythmcAccountUi {
+    private static final Identifier AVATAR = Identifier.of("rhythmc_maker", "net/account_avatar");
+    private static final int AVATAR_PIXELS = 96;
+    private static final Text TITLE = Text.literal("RhythMC 账户");
+    private static Attempt attempt;
+    private static RhythmcAccountOAuth.Login login;
+    private static NativeImageBackedTexture avatar;
+    private static String status = "";
+
+    private static final class Attempt { volatile boolean cancelled; }
+    record CardBounds(int x, int y, int width, int height) { }
+
+    static void register() {
+        ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
+            if (!(screen instanceof TitleScreen)) return;
+            var buttons = Screens.getButtons(screen);
+            buttons.removeIf(AccountCard.class::isInstance);
+            int right = width / 2 + 124, top = height / 4 + 48;
+            for (var widget : buttons) {
+                if (widget.visible && widget.getX() < width / 2 + 112 && widget.getRight() > width / 2 - 108
+                        && widget.getY() >= height / 4 && widget.getY() <= top + 132) {
+                    right = Math.max(right, widget.getRight());
+                }
+            }
+            CardBounds bounds = bounds(width, height, right, top);
+            buttons.add(new AccountCard(client, screen, bounds));
+        });
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            if (login != null && System.nanoTime() - login.expiresAtNanos() >= 0) {
+                clear(client);
+                status = "登录已过期，请重新登录。";
+            }
+        });
+    }
+
+    static CardBounds bounds(int width, int height, int menuRight, int menuTop) {
+        int x = menuRight + 14;
+        int space = width - x - 8;
+        if (space >= 45 && height - menuTop >= 70) {
+            int w = Math.min(104, space), h = Math.min(w + 27, height - menuTop - 8);
+            return new CardBounds(x + Math.max(0, (space - w) / 2), menuTop, w, h);
+        }
+        // Narrow or high-GUI-scale windows still get a focusable title-screen entry above the menu.
+        int w = Math.min(100, Math.max(1, width - 12));
+        return new CardBounds(Math.max(0, width - w - 6), 6, w, 20);
+    }
+
+    static String name(MinecraftClient client) {
+        if (login != null) return login.profile().name();
+        return client.player == null ? client.getSession().getUsername() : client.player.getName().getString();
+    }
+
+    static String detail() { return login != null ? "ID: " + login.profile().id() : "离线模式"; }
+
+    static void renderPanel(MinecraftClient client) {
+        if (login != null) {
+            ImGui.textUnformatted(name(client));
+            ImGui.textDisabled(detail());
+            if (ImGui.button("退出登录##rhythmc-account-logout")) {
+                var previous = login;
+                clear(client);
+                status = "已退出 RhythMC Maker。浏览器的官网登录不受影响。";
+                Thread.startVirtualThread(() -> RhythmcAccountOAuth.revoke(previous));
+            }
+        } else if (attempt != null) {
+            ImGui.textWrapped("请在系统浏览器完成 RhythMC 登录与授权，然后返回游戏。");
+            ImGui.textDisabled("若网页提示客户端未注册，请联系 RhythMC 站点管理员。");
+            if (ImGui.button("取消登录##rhythmc-account-cancel")) {
+                attempt.cancelled = true;
+                attempt = null;
+                status = "已取消登录。";
+            }
+        } else {
+            ImGui.textWrapped("当前为离线模式，请先登录 RhythMC 账户。");
+            if (ImGui.button("登录##rhythmc-account-login")) start(client);
+        }
+        if (!status.isBlank()) ImGui.textWrapped(status);
+    }
+
+    static void renderImGuiAvatar(String name, float size) {
+        if (avatar != null && avatar.getGlTexture() instanceof GlTexture image) {
+            ImGui.image(image.getGlId(), size, size);
+            return;
+        }
+        String initial = AboutScreen.avatarInitial(name);
+        var label = new ImVec2();
+        ImGui.calcTextSize(label, initial);
+        float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY();
+        var draw = ImGui.getWindowDrawList();
+        draw.addRectFilled(x, y, x + size, y + size, ImGui.getColorU32(ImGuiCol.Button), 8.0f);
+        draw.addText(x + (size - label.x) * .5f, y + (size - label.y) * .5f, ImGui.getColorU32(ImGuiCol.Text), initial);
+        ImGui.dummy(size, size);
+    }
+
+    private static void start(MinecraftClient client) {
+        if (attempt != null || login != null) return;
+        Attempt current = new Attempt();
+        attempt = current;
+        status = "正在等待浏览器授权…";
+        Thread.startVirtualThread(() -> {
+            try {
+                var account = RhythmcAccountOAuth.login(uri -> client.execute(() -> {
+                    if (attempt != current) return;
+                    try { Util.getOperatingSystem().open(uri); }
+                    catch (RuntimeException ignored) {
+                        current.cancelled = true;
+                        attempt = null;
+                        status = "无法打开系统浏览器，请检查系统默认浏览器。";
+                    }
+                }), () -> current.cancelled);
+                client.execute(() -> {
+                    if (attempt != current) {
+                        Thread.startVirtualThread(() -> RhythmcAccountOAuth.revoke(account));
+                        return;
+                    }
+                    attempt = null;
+                    login = account;
+                    status = "";
+                    Thread.startVirtualThread(() -> fetchAvatar(client, account));
+                });
+            } catch (IOException | InterruptedException | RuntimeException failure) {
+                client.execute(() -> {
+                    if (attempt != current) return;
+                    attempt = null;
+                    status = failure instanceof RhythmcAccountOAuth.Problem ? failure.getMessage()
+                            : "无法连接 RhythMC 或读取账户，请稍后重试。";
+                });
+            }
+        });
+    }
+
+    private static void fetchAvatar(MinecraftClient client, RhythmcAccountOAuth.Login account) {
+        try {
+            BufferedImage pixels = readAvatar(RhythmcAccountOAuth.avatar(account.profile().avatarUrl()));
+            if (pixels != null) client.execute(() -> {
+                if (login != account) return;
+                NativeImage nativeImage = new NativeImage(AVATAR_PIXELS, AVATAR_PIXELS, false);
+                int side = Math.min(pixels.getWidth(), pixels.getHeight());
+                int ox = (pixels.getWidth() - side) / 2, oy = (pixels.getHeight() - side) / 2;
+                for (int y = 0; y < AVATAR_PIXELS; y++) for (int x = 0; x < AVATAR_PIXELS; x++) {
+                    nativeImage.setColorArgb(x, y, pixels.getRGB(ox + x * side / AVATAR_PIXELS, oy + y * side / AVATAR_PIXELS));
+                }
+                NativeImageBackedTexture image = null;
+                try {
+                    image = new NativeImageBackedTexture(() -> "RhythMC account avatar", nativeImage);
+                    client.getTextureManager().registerTexture(AVATAR, image);
+                    avatar = image;
+                } catch (RuntimeException ignored) {
+                    if (image == null) nativeImage.close(); else image.close();
+                }
+            });
+        } catch (IOException | InterruptedException | RuntimeException ignored) {
+            // Initial remains visible if the profile has no supported public avatar.
+        }
+    }
+
+    static BufferedImage readAvatar(byte[] bytes) throws IOException {
+        if (bytes.length == 0) return null;
+        try (var stream = new MemoryCacheImageInputStream(new ByteArrayInputStream(bytes))) {
+            var readers = ImageIO.getImageReaders(stream);
+            if (!readers.hasNext()) return null;
+            var reader = readers.next();
+            try {
+                reader.setInput(stream, true, true);
+                int width = reader.getWidth(0), height = reader.getHeight(0);
+                return width > 0 && height > 0 && width <= 2048 && height <= 2048 ? reader.read(0) : null;
+            } finally { reader.dispose(); }
+        }
+    }
+
+    private static void clear(MinecraftClient client) {
+        login = null;
+        if (avatar != null) {
+            avatar = null;
+            client.getTextureManager().destroyTexture(AVATAR);
+        }
+    }
+
+    private static final class AccountCard extends ClickableWidget {
+        private final MinecraftClient client;
+        private final Screen parent;
+
+        AccountCard(MinecraftClient client, Screen parent, CardBounds bounds) {
+            super(bounds.x(), bounds.y(), bounds.width(), bounds.height(), TITLE);
+            this.client = client;
+            this.parent = parent;
+        }
+
+        @Override public void onClick(Click click, boolean doubled) { open(); }
+        @Override public boolean keyPressed(KeyInput key) {
+            if (!isFocused() || !key.isEnterOrSpace()) return false;
+            playDownSound(client.getSoundManager());
+            open();
+            return true;
+        }
+        private void open() { client.setScreen(new AboutScreen(parent, true)); }
+        @Override protected void appendClickableNarrations(NarrationMessageBuilder builder) { appendDefaultNarrations(builder); }
+
+        @Override protected void renderWidget(DrawContext context, int mouseX, int mouseY, float delta) {
+            int x = getX(), y = getY(), w = getWidth(), h = getHeight();
+            int border = isHovered() || isFocused() ? 0xFFE2EDFF : 0xFF6B8AB0;
+            context.fill(x, y, x + w, y + h, border);
+            context.fill(x + 1, y + 1, x + w - 1, y + h - 1, 0xDF142433);
+            if (h <= 24) {
+                line(context, "RhythMC 账户", x + 4, y + 6, w - 8, 0xFFFFFFFF);
+                return;
+            }
+            int size = Math.min(w - 12, h - 30), ax = x + (w - size) / 2, ay = y + 6;
+            String name = name(client);
+            if (avatar == null) {
+                context.fill(ax, ay, ax + size, ay + size, 0xFF284F7A);
+                var matrices = context.getMatrices();
+                matrices.pushMatrix();
+                matrices.translate(ax + size / 2.0f, ay + size / 2.0f);
+                float scale = Math.max(1.0f, Math.min(3.0f, size / 18.0f));
+                matrices.scale(scale, scale);
+                String initial = AboutScreen.avatarInitial(name);
+                context.drawTextWithShadow(client.textRenderer, initial, -client.textRenderer.getWidth(initial) / 2, -4, 0xFFFFFFFF);
+                matrices.popMatrix();
+            } else {
+                context.drawTexture(RenderPipelines.GUI_TEXTURED, AVATAR, ax, ay, 0, 0, size, size,
+                        AVATAR_PIXELS, AVATAR_PIXELS, AVATAR_PIXELS, AVATAR_PIXELS);
+            }
+            line(context, name, x + 6, ay + size + 4, w - 12, 0xFFFFFFFF);
+            line(context, login == null ? "登录 RhythMC" : detail(), x + 6, ay + size + 15, w - 12, 0xFFC2D1E5);
+        }
+
+        private void line(DrawContext context, String value, int x, int y, int width, int color) {
+            if (width <= 0) return;
+            var text = client.textRenderer;
+            String shown = text.getWidth(value) <= width ? value : text.trimToWidth(value, Math.max(0, width - text.getWidth("…"))) + "…";
+            context.drawTextWithShadow(text, shown, x, y, color);
+        }
+    }
+}

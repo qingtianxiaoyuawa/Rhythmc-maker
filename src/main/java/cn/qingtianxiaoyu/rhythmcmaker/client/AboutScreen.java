@@ -2,8 +2,6 @@ package cn.qingtianxiaoyu.rhythmcmaker.client;
 
 import cn.qingtianxiaoyu.rhythmcmaker.client.render.ImGuiRuntime;
 import imgui.ImGui;
-import imgui.ImVec2;
-import imgui.flag.ImGuiCol;
 import imgui.flag.ImGuiCond;
 import imgui.flag.ImGuiWindowFlags;
 import imgui.type.ImInt;
@@ -36,12 +34,19 @@ final class AboutScreen extends Screen {
     private final String currentVersion = FabricLoader.getInstance().getModContainer("rhythmc_maker")
             .map(mod -> mod.getMetadata().getVersion().getFriendlyString()).orElse("未知");
     private final ImInt compactPage = new ImInt();
+    private final Screen parent;
     private int page;
     private boolean checking;
     private String latestVersion;
     private String updateStatus = "";
 
-    AboutScreen() { super(Text.literal("关于")); }
+    AboutScreen() { this(null, false); }
+
+    AboutScreen(Screen parent, boolean accountPage) {
+        super(Text.literal(accountPage ? "RhythMC 账户" : "关于"));
+        this.parent = parent;
+        if (accountPage) page = 2;
+    }
 
     @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
         MinecraftClient client = MinecraftClient.getInstance();
@@ -64,7 +69,7 @@ final class AboutScreen extends Screen {
     }
 
     private void renderContent(MinecraftClient client) {
-        String playerName = client.player == null ? client.getSession().getUsername() : client.player.getName().getString();
+        String playerName = RhythmcAccountUi.name(client);
         float availableWidth = ImGui.getContentRegionAvailX();
         boolean narrow = availableWidth < 450.0f || ImGui.getContentRegionAvailY() < 260.0f;
         if (narrow) {
@@ -94,7 +99,7 @@ final class AboutScreen extends Screen {
             switch (page) {
                 case 0 -> renderVersions(client);
                 case 1 -> renderDeveloper();
-                case 2 -> ImGui.textWrapped("当前为离线模式。账户登录、头像与个人资料设置将在后续版本接入。");
+                case 2 -> RhythmcAccountUi.renderPanel(client);
                 default -> { }
             }
         }
@@ -109,22 +114,18 @@ final class AboutScreen extends Screen {
     }
 
     private static void renderProfile(String name, float size, boolean compact) {
-        String initial = avatarInitial(name);
-        var labelSize = new ImVec2();
-        ImGui.calcTextSize(labelSize, initial);
-        float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY();
-        var draw = ImGui.getWindowDrawList();
-        draw.addRectFilled(x, y, x + size, y + size, ImGui.getColorU32(ImGuiCol.Button), 8.0f);
-        draw.addText(x + (size - labelSize.x) * .5f, y + (size - labelSize.y) * .5f, ImGui.getColorU32(ImGuiCol.Text), initial);
-        ImGui.dummy(size, size);
+        RhythmcAccountUi.renderImGuiAvatar(name, size);
         if (compact) ImGui.sameLine();
         if (compact) {
             float width = Math.max(1.0f, ImGui.getContentRegionAvailX() - 74.0f);
-            if (ImGui.beginChild("##about-profile-name", width, size, false, ImGuiWindowFlags.NoScrollbar)) ImGui.textUnformatted(name);
+            if (ImGui.beginChild("##about-profile-name", width, size, false, ImGuiWindowFlags.NoScrollbar)) {
+                ImGui.textUnformatted(name);
+                ImGui.textDisabled(RhythmcAccountUi.detail());
+            }
             ImGui.endChild();
         } else {
             ImGui.textWrapped(name);
-            ImGui.textDisabled("离线模式");
+            ImGui.textDisabled(RhythmcAccountUi.detail());
         }
     }
 
@@ -192,6 +193,7 @@ final class AboutScreen extends Screen {
         if (ImGui.button("点击打开##about-link-" + label)) ConfirmLinkScreen.open(this, uri);
     }
 
+    @Override public void close() { MinecraftClient.getInstance().setScreen(parent); }
     @Override public boolean shouldPause() { return false; }
     @Override public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) { }
     @Override public boolean keyPressed(KeyInput input) {

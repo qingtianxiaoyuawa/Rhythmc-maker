@@ -32,3 +32,9 @@
 - 再次执行同一发布命令：`BUILD SUCCESSFUL`（37 秒），完整 `check` 和新增 `JudgeFrameColorRegression` 通过。`2.4.119` 由发布任务递增；构建产物 28,641,079 字节，SHA-256 `AA6FBCCB82450A2A48B0A28D1955D8219944A82ADFE0F5F527E491A6F9276036`，JAR 文件名、Fabric 元数据和版本文件一致。
 - 部署状态为 `pending replace`：实例日志显示运行 `2.4.118`，旧 JAR 被 Minecraft 占用，已备份并校验。替换任务 `deploy-tools/replace-2.4.119-20261205-143834.ps1`（同名 `.json` 和 `.log`）最多等待两小时；不要把构建通过或提交成功等同于运行实例生效。
 - 本轮只接入正式播放舞台的方块换色，不修改滚动播放或特效编辑器的原世界轨道；游戏内换色、跳拍和异步换场未实机验收。
+
+## 2.4.120 · RhythMC 账户入口与浏览器登录
+
+- 基线：Maker `229642c` / 2.4.119；参考官方 Charter 0.5.3-beta.2 的授权码 + PKCE、本机回环和 `/api/creator/v1/me`。账户卡和关于页共享仅客户端、仅内存的会话，不请求发布或离线访问权限。官网授权预检返回 `invalid_client`，需站方登记 Maker 的公开客户端、回调和 scopes，未借用官方客户端身份。
+- JDK 25 执行 `gradlew.bat deploy --offline --build-cache --console=plain`：`BUILD SUCCESSFUL`（1 分 2 秒），完整 `check` 与新增 OAuth/回环/头像/标题屏布局回归通过，受管理目录集合未变。产物 28,666,938 字节，SHA-256 `212D7F3719850F7BBF44721D8D4983C0CECEEDBAAE56067D145FDD29FF1C42FB`，JAR 与版本文件均为 2.4.120。
+- 复验上一轮 2.4.119 待替换标记为 `done`、目标哈希与版本一致；已备份该版本，替换为 2.4.120 并校验部署目标。未启动游戏实测标题屏渲染或完成真实账户授权；站方登记通过后再联调。

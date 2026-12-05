@@ -287,7 +287,15 @@ tasks.register("judgeFrameColorRegression", JavaExec) {
     mainClass = "cn.qingtianxiaoyu.rhythmcmaker.common.scene.JudgeFrameColorRegression"
 }
 
+tasks.register("rhythmcAccountRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.RhythmcAccountRegression"
+}
+
 tasks.named("check") {
+    dependsOn tasks.named("rhythmcAccountRegression")
     dependsOn tasks.named("judgeFrameColorRegression")
     dependsOn tasks.named("chartBackupRegression")
     dependsOn tasks.named("effectEditorPresentationRegression")
