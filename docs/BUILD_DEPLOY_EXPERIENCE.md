@@ -209,3 +209,12 @@
 - 基线 0e6a9e7 / 2.4.141。依据当前注册命令、世界与编辑器输入处理及 EffectTextFormatter 撰写速查内容。初版 compileJava 通过（24 秒），根据用户明确更正，仅接入已有「设置 → 帮助」，保留原设置输入说明，谱面菜单无改动。
 - settingsHelpRegression 定向通过（15 秒）：逐条比对示例命令名和服务端注册入口；16 个 & 代码与运行时文本解析器一致，验证样式重置例句；原生 ImGui 在 220/720 宽度绘制四个主题。确认 ChartMenuScreen 没有 diff。
 - deploy/check 完整通过（2 分 30 秒）；构建产物 SHA-256 5FEC16F9182620EF5545C6004C2CE368E436CD39F346E86EAFC506DBFF9E3EDF，元数据版本 2.4.142，包含 SettingsHelpPage。2.4.141 已备份并校验；新包部署 done，替换助手 PID 36628，标记 replace-2.4.142-20261206-141554.json。未在用户 PCL 会话实机试用。
+
+## 播放预加载需求统计优化
+
+- 使用独立 worktree，从已发布的 68aa65c / 2.4.142 起步；另一个 worktree 的未提交 2.4.143 时间轴/BPM 性能候选已有独立构建，不能覆盖或直接纳入本次提交。当前没有 Minecraft Modding MCP；使用本地源码、Fabric/Yarn 编译类路径与 JDK 25.0.1。预加载和未借用预生成池的正式播放均调用 PlaybackDemandProfile.from。
+- playbackDemandRegression --offline --build-cache --console=plain，旧版探针红灯：10 万音符＋2 万特效，顺序 10.738ms / 4,416,976B，乱序 72.159ms / 4,996,368B。预热 5 次、9 次取中位数；不等于进谱总时间或 FPS。新 worktree 首次生成 Loom 缓存，WorldEdit 源码映射提示缺少 Nullable，项目编译正常；预期失败来自分配回归。
+- 精确替换预检发现原文件 EOF 无换行，第一次未写入源码，原探针仍红灯（7 秒）；核对原文件行数/方法后重新应用。
+- 替换为有序双游标／乱序原始 double 数组后，playbackDemandRegression + playbackFlowRegression 通过（25 秒）。同一夹具：顺序 7.185ms / 160B，乱序 17.508ms / 960,256B；峰值仍为音符 33、特效 17。150 组随机差分、闭区间边界、ArrayList/LinkedList、无效拍点、原列表不重排以及 64 个实体分 8 次预热均有覆盖。
+- 单独再次验证通过（12 秒），补充只含无效拍点与末尾逆序的退化用例。为避免两个 2.4.143 的不同 JAR，另外在本轮隔离目录复制已核对的 2.4.143 性能源码作组合 QA；没有修改、暂存或提交其原工作区。
+- 组合 QA 构建（2.4.143 → 2.4.144，deploy --offline --build-cache --console=plain）包含 remapJar、check，全通过（2 分 18 秒），产物 SHA-256 687143040D530F1761656C7E93B6E4343DF9E77BA71E8DD757A2B15B7E237896。预加载同夹具顺序 5.914ms / 160B，乱序 15.958ms / 960,256B；已有时间轴/BPM 候选独立复核：2 万长条末段视口 410.93µs/帧，256 BPM 时长查询 1.53µs/次，2048 键与 0 键空闲面板分配都为 10,848B/帧。75 个受管理目录未变。组合包包含原工作区既有未提交源码，未代为发布这些源码或安装组合包；只提交本轮独立实现的预加载代码、用例和记录。

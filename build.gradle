@@ -467,3 +467,11 @@ tasks.register("settingsHelpRegression", JavaExec) {
     mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.render.SettingsHelpRegression"
 }
 tasks.named("check") { dependsOn tasks.named("settingsHelpRegression") }
+
+tasks.register("playbackDemandRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.playback.PlaybackDemandRegression"
+}
+tasks.named("check") { dependsOn tasks.named("playbackDemandRegression") }
