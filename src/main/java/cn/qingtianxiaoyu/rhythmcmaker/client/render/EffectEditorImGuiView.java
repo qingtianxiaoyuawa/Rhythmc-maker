@@ -5,7 +5,6 @@ import cn.qingtianxiaoyu.rhythmcmaker.client.RhythmcMakerClient;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.EffectTypeDefinition;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.EffectTypeRegistry;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.animation.EffectAnimationEvaluator;
-import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectClipFrames;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectClips;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectEditorLayout;
 
@@ -89,6 +88,7 @@ public final class EffectEditorImGuiView {
     private String contextTrackId;
     private double contextBeat, contextKeyBeat;
     private int contextKeyEvent = -1;
+    private final List<Integer> overlappingContext = new ArrayList<>();
     private String pendingDeleteTrack;
     private String deletionNotice;
     private long deletionNoticeUntil;
@@ -149,10 +149,13 @@ public final class EffectEditorImGuiView {
                                boolean groupHeader) {
     }
 
-    private record EditorSnapshot(List<JsonObject> effects, EffectEditorLayout layout,
-                                  List<EffectEditorLayout.KeyframePosition> keyframes, int selectedIndex,
-                                  List<Integer> selectedIndices) {
-    }
+    private record EditorSnapshot(
+            List<JsonObject> effects,
+            EffectEditorLayout layout,
+            List<EffectEditorLayout.KeyframePosition> keyframes,
+            int selectedIndex,
+            List<Integer> selectedIndices,
+            double frameAt) {}
 
     private record DragOrigin(int eventIndex, double beat, String trackId) {
     }
@@ -191,7 +194,7 @@ public final class EffectEditorImGuiView {
         pitchPercentField.set(RhythmcMakerClient.getPlaybackPitchPercent());
         divisionsField.set(chart == null ? 1 : chart.divisionsPerBeat);
         EffectEditorLayout savedLayout = chart == null || chart.effectEditorLayout == null ? null : second ? chart.effectEditorLayout.second : chart.effectEditorLayout;
-        this.layoutModel = new EffectTrackLayoutModel(savedLayout);
+        this.layoutModel = new EffectTrackLayoutModel(savedLayout, second);
         if (chart != null && chart.effects != null) workingEffects.addAll(EffectClips.read(chart,second,true));
         for (int index = 0; index < workingEffects.size(); index++) {
             JsonObject event = workingEffects.get(index);
@@ -200,7 +203,11 @@ public final class EffectEditorImGuiView {
                     ? savedLayout.positions.get(index) : null;
             int denominator = saved != null && saved.denominator >= 1 && saved.denominator <= 32
                     ? saved.denominator : inferDenominator(eventBeat(event));
-            layoutModel.addEvent(eventType(event), eventBeat(event), denominator, saved == null ? null : saved.trackId);
+            layoutModel.restoreEvent(
+                    eventType(event),
+                    eventBeat(event),
+                    denominator,
+                    saved == null ? null : saved.trackId);
         }
         this.selectedIndex = -1;
         if (savedLayout != null && savedLayout.keyframes != null) {
@@ -373,7 +380,13 @@ public final class EffectEditorImGuiView {
             keyframes.add(new EffectEditorLayout.KeyframePosition(position.eventIndex, position.channelIndex,
                     position.keyframeIndex, position.beat, position.denominator));
         }
-        return new EditorSnapshot(effects, layout, keyframes, selectedIndex, List.copyOf(selectedIndices));
+        return new EditorSnapshot(
+                effects,
+                layout,
+                keyframes,
+                selectedIndex,
+                List.copyOf(selectedIndices),
+                clipInspector.focused(selectedEvent()) ? clipInspector.at() : Double.NaN);
     }
 
     private void rememberForUndo() {
@@ -383,6 +396,7 @@ public final class EffectEditorImGuiView {
     }
 
     private void restoreSnapshot(EditorSnapshot snapshot) {
+        clipInspector.blur();
         restoringSnapshot = true;
         try {
             workingEffects.clear();
@@ -396,6 +410,10 @@ public final class EffectEditorImGuiView {
             selectedIndex = snapshot.selectedIndex();
             selectedIndices.clear();
             selectedIndices.addAll(snapshot.selectedIndices());
+            if (selectedEvent() != null && Double.isFinite(snapshot.frameAt())) {
+                var k = ClipInspector.atBeat(selectedEvent(), snapshot.frameAt(), null);
+                if (k != null) clipInspector.focus(selectedEvent(), k);
+            }
             cachedTimelineRows = null;
             bufferIndex = Integer.MIN_VALUE;
             syncBuffers();
@@ -566,9 +584,16 @@ public final class EffectEditorImGuiView {
         for (EffectTypeDefinition definition : registry.definitions()) {
             if (second && !EffectClips.libraryEntry(definition.eventType())) continue;
             ImGui.pushID(definition.eventType());
-            boolean clicked = second
-                    ? EffectLibraryTile.draw(definition.eventType(), displayText(definition.displayName()))
-                    : ImGui.selectable(displayText(definition.displayName()) + "##add", false, ImGuiSelectableFlags.SpanAllColumns);
+            boolean clicked =
+                    second
+                            ? EffectLibraryTile.draw(
+                                    definition.eventType(),
+                                    displayText(definition.displayName()),
+                                    layoutModel.canAddTrack(definition.eventType()))
+                            : ImGui.selectable(
+                                    displayText(definition.displayName()) + "##add",
+                                    false,
+                                    ImGuiSelectableFlags.SpanAllColumns);
             if (clicked) {
                 rememberForUndo();
                 layoutModel.addTrack(definition.eventType());
@@ -651,40 +676,27 @@ public final class EffectEditorImGuiView {
             ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, 8, 7);
             ImGui.pushStyleVar(ImGuiStyleVar.FramePadding, 6, 4);
             try {
-                if (ImGui.beginTabBar("##clip-properties")) {
-                    try {
-                        boolean showKeys = clipInspector.takeKeyTab();
-                        if (ImGui.beginTabItem("属性")) {
-                            try {
-                                parameterChanged =
-                                        parameterEditor.render(event, workingEffects, chart, true);
-                                if (clipInspector.renderBehaviour(event, this::rememberForUndo))
-                                    dirty = true;
-                            } finally {
-                                ImGui.endTabItem();
-                            }
-                        }
-                        if (EffectClips.SPANS.contains(eventType(event))
-                                && ImGui.beginTabItem(
-                                        "关键帧",
-                                        showKeys ? imgui.flag.ImGuiTabItemFlags.SetSelected : 0)) {
-                            try {
-                                double activeBeat =
-                                        RhythmcMakerClient.isEffectEditorPreviewPrepared()
-                                                ? RhythmcMakerClient.editorPreviewFrameBeat()
-                                                : playhead[0];
-                                if (clipInspector.render(
-                                        chart, event, activeBeat, this::rememberForUndo)) {
-                                    dirty = true;
-                                    cachedTimelineRows = null;
-                                }
-                            } finally {
-                                ImGui.endTabItem();
-                            }
-                        }
-                    } finally {
-                        ImGui.endTabBar();
+                if (EffectClips.SPANS.contains(eventType(event))) {
+                    double activeBeat =
+                            RhythmcMakerClient.isEffectEditorPreviewPrepared()
+                                    ? RhythmcMakerClient.editorPreviewFrameBeat()
+                                    : playhead[0];
+                    if (clipInspector.render(chart, event, activeBeat, this::rememberForUndo)) {
+                        dirty = true;
+                        cachedTimelineRows = null;
+                        if (clipInspector.focused(event)) selectedIndices.clear();
+                        else select(selectedIndex);
                     }
+                    if (clipInspector.focused(event) && ImGui.collapsingHeader("起始值与结束方式（作用于整段）")) {
+                        parameterChanged =
+                                parameterEditor.render(event, workingEffects, chart, true);
+                        if (clipInspector.renderBehaviour(event, this::rememberForUndo))
+                            dirty = true;
+                    }
+                } else {
+                    if (eventType(event).equals("HIDE_NOTES"))
+                        ImGui.textWrapped("按本行设置隐藏范围；类型与轨道均留空时，仅复位本行。");
+                    parameterChanged = parameterEditor.render(event, workingEffects, chart, true);
                 }
             } finally {
                 ImGui.popStyleVar(2);
@@ -716,7 +728,8 @@ public final class EffectEditorImGuiView {
                                 }
                             });
         ImGui.separator();
-        if (ImGui.button("删除当前事件##delete-event")) deleteSelected();
+        if ((!second || !EffectClips.SPANS.contains(eventType(event)))
+                && ImGui.button("删除当前事件##delete-event")) deleteSelected();
         ImGui.end();
     }
 
@@ -840,7 +853,13 @@ public final class EffectEditorImGuiView {
         if (io.getWantCaptureKeyboard() || ImGui.isAnyItemActive()) return false;
         if (isTimelineKeyboardTarget()
                 && (input.key() == GLFW.GLFW_KEY_BACKSPACE || input.key() == GLFW.GLFW_KEY_DELETE)
-                && !selectedIndices.isEmpty()) {
+                && (!selectedIndices.isEmpty() || clipInspector.focused(selectedEvent()))) {
+            if (second && clipInspector.removeFrame(selectedEvent(), this::rememberForUndo)) {
+                dirty = true;
+                cachedTimelineRows = null;
+                select(selectedIndex);
+                return true;
+            }
             deleteSelectedEffects();
             return true;
         }
@@ -976,6 +995,16 @@ public final class EffectEditorImGuiView {
                     float endX=timelineBeatToX(marker.beat()+len,minBeat,maxVisibleBeat,timelineLeft,timelineWidth);
                     drawClip(drawList,d,markerX,endX,markerY,marker.beat(),minBeat,maxVisibleBeat,timelineLeft,timelineWidth,selectedIndices.contains(marker.eventIndex()));
                     hits.add(new TimelineHit(markerX, markerY, marker, endX));
+                    drawClipKeys(
+                            drawList,
+                            hits,
+                            marker,
+                            d,
+                            markerY,
+                            minBeat,
+                            maxVisibleBeat,
+                            timelineLeft,
+                            timelineWidth);
                 } else {
                     drawTimelineMarker(drawList, marker, markerX, markerY);
                     hits.add(new TimelineHit(markerX, markerY, marker));
@@ -1014,8 +1043,39 @@ public final class EffectEditorImGuiView {
                 TimelineMarker marker = new TimelineMarker(origin.eventIndex(), -1, -1, position.beat, TimelineMarkerKind.EVENT);
                 float markerX = timelineBeatToX(position.beat, minBeat, maxVisibleBeat, timelineLeft, timelineWidth);
                 var d=workingEffects.get(origin.eventIndex());
-                if(second && EffectClips.span(d)>0){float end=timelineBeatToX(position.beat+EffectClips.span(d),minBeat,maxVisibleBeat,timelineLeft,timelineWidth);drawClip(drawList,d,markerX,end,markerY,position.beat,minBeat,maxVisibleBeat,timelineLeft,timelineWidth,true);hits.add(new TimelineHit(markerX,markerY,marker,end));}
-                else {drawTimelineMarker(drawList,marker,markerX,markerY);hits.add(new TimelineHit(markerX,markerY,marker));}
+                if (second && EffectClips.span(d) > 0) {
+                    float end =
+                            timelineBeatToX(
+                                    position.beat + EffectClips.span(d),
+                                    minBeat,
+                                    maxVisibleBeat,
+                                    timelineLeft,
+                                    timelineWidth);
+                    drawClip(
+                            drawList,
+                            d,
+                            markerX,
+                            end,
+                            markerY,
+                            position.beat,
+                            minBeat,
+                            maxVisibleBeat,
+                            timelineLeft,
+                            timelineWidth,
+                            true);
+                    hits.add(new TimelineHit(markerX, markerY, marker, end));
+                    drawClipKeys(
+                            drawList,
+                            hits,
+                            marker,
+                            d,
+                            markerY,
+                            minBeat,
+                            maxVisibleBeat,
+                            timelineLeft,
+                            timelineWidth);
+                } else {
+                    drawTimelineMarker(drawList,marker,markerX,markerY);hits.add(new TimelineHit(markerX,markerY,marker));}
             }
             rowY = rowBottom;
         }
@@ -1068,6 +1128,7 @@ public final class EffectEditorImGuiView {
                 && (!contentHovered || findTimelineHit(mouseX, mouseY, hits) == null)) clearEffectSelection();
         if (hovered && ImGui.isMouseClicked(1)) {
             contextKeyEvent = -1;
+            overlappingContext.clear();
             List<TimelineRow> rows = buildTimelineRows();
             int rowIndex = timelineRowAt(rows, timelineRowOffset, rowsTop, mouseY);
             if (mouseY >= rowsTop && mouseY < footerTop && rowIndex >= 0 && rowIndex < rows.size()
@@ -1080,6 +1141,13 @@ public final class EffectEditorImGuiView {
                 } else {
                     TimelineHit hit = findTimelineHit(mouseX, mouseY, hits);
                     if (hit != null) {
+                        if (second)
+                            for (var candidate : hits)
+                                if (candidate.marker().kind() == TimelineMarkerKind.EVENT
+                                        && mouseX >= candidate.x() - 2
+                                        && mouseX <= candidate.endX() + 2
+                                        && Math.abs(mouseY - candidate.y()) <= 14)
+                                    overlappingContext.add(candidate.marker().eventIndex());
                         if (second
                                 && hit.marker().kind() == TimelineMarkerKind.EVENT
                                 && hit.endX() > hit.x()) {
@@ -1093,6 +1161,15 @@ public final class EffectEditorImGuiView {
                                             maxVisibleBeat);
                         }
                         if (!selectedIndices.contains(hit.marker().eventIndex())) select(hit.marker().eventIndex());
+                        if (second && hit.marker().kind() == TimelineMarkerKind.KEYFRAME) {
+                            var d = workingEffects.get(hit.marker().eventIndex());
+                            selectedIndices.clear();
+                            clipInspector.focus(
+                                    d,
+                                    d.getAsJsonArray("frames")
+                                            .get(hit.marker().keyframeIndex())
+                                            .getAsJsonObject());
+                        }
                         ImGui.openPopup("特效操作##event-context");
                     } else {
                         ImGui.openPopup("新增特效##create-context");
@@ -1132,7 +1209,9 @@ public final class EffectEditorImGuiView {
                 TimelineHit hit = findTimelineHit(mouseX, mouseY, hits);
                 if (hit != null) {
                     TimelineMarker marker = hit.marker();
-                    timelineControlSelection = isControlPressed();
+                    timelineControlSelection =
+                            isControlPressed()
+                                    && !(second && marker.kind() == TimelineMarkerKind.KEYFRAME);
                     if (timelineControlSelection) {
                         toggleSelection(marker.eventIndex());
                     } else if (marker.kind() == TimelineMarkerKind.KEYFRAME
@@ -1144,6 +1223,7 @@ public final class EffectEditorImGuiView {
                         resizeEdge = hit.endX()>hit.x() && selectedIndices.size()==1 ? (Math.abs(mouseX-hit.endX())<=5?1:Math.abs(mouseX-hit.x())<=5?-1:0) : 0;
                         if (second && marker.kind() == TimelineMarkerKind.KEYFRAME) {
                             var d = workingEffects.get(marker.eventIndex());
+                            selectedIndices.clear();
                             clipInspector.focus(
                                     d,
                                     d.getAsJsonArray("frames")
@@ -1236,7 +1316,10 @@ public final class EffectEditorImGuiView {
         }
         if (ImGui.isMouseReleased(0)) {
             if (timelineDragSnapshot != null) finishTimelineDrag();
-            else if (!timelineControlSelection && timelineDraggedEvent >= 0 && hovered) select(timelineDraggedEvent);
+            else if (!timelineControlSelection
+                    && timelineDraggedEvent >= 0
+                    && hovered
+                    && !(second && timelineDraggedChannel >= 0)) select(timelineDraggedEvent);
             if (selectionDragging) {
                 selectionDragging = false;
                 selectMarkersInRectangle(hits);
@@ -1260,7 +1343,7 @@ public final class EffectEditorImGuiView {
         var tracks = p.getAsJsonArray("tracks");
         boolean allTypes=types==null||types.isEmpty(),allTracks=tracks==null||tracks.isEmpty();
         return allTypes && allTracks
-                ? "恢复全部音符"
+                ? "复位本行隐藏范围"
                 : (allTracks ? "全部轨道" : "轨道 " + tracks)
                         + " · "
                         + (allTypes ? "全部音符" : types.toString().replace("\"", ""));
@@ -1270,7 +1353,7 @@ public final class EffectEditorImGuiView {
         if (w < 1) return;
         String type = eventType(d);
         int accent = ClipStyle.accent(type);
-        float h = 12;
+        float h = 14;
         draw.addRectFilled(x, y - h, end, y + h, ClipStyle.surface(accent), 4);
         draw.addRect(
                 x, y - h, end, y + h, selected ? 0xfff3efe8 : accent, 4, 0, selected ? 1.8f : 1);
@@ -1304,26 +1387,8 @@ public final class EffectEditorImGuiView {
             if (w > 32) {
                 draw.pushClipRect(x + 6, y - h + 1, end - 7, y + h - 2, true);
                 draw.addText(
-                        x + 8, y - ImGui.getTextLineHeight() * .5f - 1, 0xfffaf7f4, clipLabel(d));
+                        x + 8, y - ImGui.getTextLineHeight() * .5f - 4, 0xfffaf7f4, clipLabel(d));
                 draw.popClipRect();
-            }
-            if (selected && w > 24 && d.has("frames")) {
-                var seen = new java.util.BitSet();
-                for (var item : d.getAsJsonArray("frames")) {
-                    float px =
-                            timelineBeatToX(
-                                    beat + item.getAsJsonObject().get("at").getAsDouble(),
-                                    lo,
-                                    hi,
-                                    left,
-                                    width);
-                    if (px <= x + 4 || px >= end - 4) continue;
-                    int cell = (int) ((px - x) / 7);
-                    if (!seen.get(cell)) {
-                        ClipStyle.diamond(draw, px, y + h - 3, 2.4f, accent);
-                        seen.set(cell);
-                    }
-                }
             }
             if (selected && w > 18) {
                 draw.addLine(x + 4, y - 4, x + 4, y + 4, 0xfff3efe8, 1.5f);
@@ -1331,6 +1396,39 @@ public final class EffectEditorImGuiView {
             }
         } finally {
             draw.popClipRect();
+        }
+    }
+
+    private void drawClipKeys(
+            ImDrawList draw,
+            List<TimelineHit> hits,
+            TimelineMarker parent,
+            JsonObject d,
+            float y,
+            double lo,
+            double hi,
+            float left,
+            float width) {
+        var seen = new HashSet<Double>();
+        JsonArray frames = d.getAsJsonArray("frames");
+        for (int i = 0; i < frames.size(); i++) {
+            var k = frames.get(i).getAsJsonObject();
+            double at = k.get("at").getAsDouble(), absolute = parent.beat() + at;
+            if (!seen.add(at) || absolute < lo || absolute > hi) continue;
+            float x = timelineBeatToX(absolute, lo, hi, left, width), cy = y + 6;
+            boolean focus = clipInspector.focused(d) && ClipInspector.same(at, clipInspector.at());
+            ClipStyle.diamond(draw, x, cy, focus ? 7 : 5.7f, focus ? 0xffffffff : 0xff272726);
+            ClipStyle.diamond(draw, x, cy, focus ? 4.7f : 4.1f, ClipStyle.accent(eventType(d)));
+            hits.add(
+                    new TimelineHit(
+                            x,
+                            cy,
+                            new TimelineMarker(
+                                    parent.eventIndex(),
+                                    0,
+                                    i,
+                                    absolute,
+                                    TimelineMarkerKind.KEYFRAME)));
         }
     }
 
@@ -1380,6 +1478,7 @@ public final class EffectEditorImGuiView {
     }
 
     private void clearEffectSelection() {
+        clipInspector.blur();
         if (selectedIndex < 0 && selectedIndices.isEmpty()) return;
         selectedIndex = -1;
         selectedIndices.clear();
@@ -1489,36 +1588,48 @@ public final class EffectEditorImGuiView {
         }
         if (ImGui.beginPopup("特效操作##event-context")) {
             timelineMenuHovered = ImGui.isWindowHovered();
+            if (second && overlappingContext.size() > 1 && ImGui.beginMenu("选择重叠事件")) {
+                for (int i : overlappingContext)
+                    if (i < workingEffects.size()
+                            && ImGui.menuItem(
+                                    clipLabel(workingEffects.get(i))
+                                            + " · "
+                                            + formatBeatPosition(eventBeat(workingEffects.get(i)))
+                                            + "##pick-"
+                                            + i)) select(i);
+                ImGui.endMenu();
+            }
             if (second && contextKeyEvent >= 0 && contextKeyEvent < workingEffects.size()) {
                 var d = workingEffects.get(contextKeyEvent);
-                var channels = EffectClipFrames.channels(eventType(d));
-                if (ImGui.beginMenu(
-                        "在此处新增关键帧",
-                        channels.stream()
-                                .anyMatch(
-                                        ch ->
-                                                ClipInspector.accepts(
-                                                        d, ch, contextKeyBeat, null)))) {
-                    for (String ch : channels) {
-                        ImGui.beginDisabled(!ClipInspector.accepts(d, ch, contextKeyBeat, null));
-                        if (ImGui.menuItem(EffectClipFrames.label(ch))
-                                && clipInspector.insert(
-                                        d, ch, contextKeyBeat, this::rememberForUndo)) {
-                            select(contextKeyEvent);
-                            cachedTimelineRows = null;
-                            dirty = true;
-                        }
-                        ImGui.endDisabled();
+                double start = eventBeat(d);
+                boolean ok =
+                        contextKeyBeat > start + 1e-8
+                                && contextKeyBeat < start + EffectClips.span(d) - 1e-8
+                                && ClipInspector.atBeat(d, contextKeyBeat - start, null) == null;
+                ImGui.beginDisabled(!ok);
+                if (ImGui.menuItem("在此处新增关键帧")) {
+                    select(contextKeyEvent);
+                    if (clipInspector.create(d, contextKeyBeat, this::rememberForUndo)) {
+                        selectedIndices.clear();
+                        cachedTimelineRows = null;
+                        dirty = true;
                     }
-                    ImGui.endMenu();
                 }
+                ImGui.endDisabled();
                 ImGui.separator();
             }
-            if (selectedIndices.size() > 1) {
-                if (ImGui.menuItem("复制选中特效")) copySelectedEffects();
+            if (second && clipInspector.focused(selectedEvent())) {
+                if (ImGui.menuItem("删除此关键帧")
+                        && clipInspector.removeFrame(selectedEvent(), this::rememberForUndo)) {
+                    dirty = true;
+                    cachedTimelineRows = null;
+                    select(selectedIndex);
+                }
+            } else if (selectedIndices.size() > 1) {
+                if (canCopySelection() && ImGui.menuItem("复制选中特效")) copySelectedEffects();
                 if (ImGui.menuItem("删除选中特效")) deleteSelectedEffects();
             } else {
-                if (ImGui.menuItem("复制特效") && selectedEvent() != null) {
+                if (canCopySelection() && ImGui.menuItem("复制特效") && selectedEvent() != null) {
                     rememberForUndo();
                     JsonObject copy =
                             second
@@ -1539,7 +1650,8 @@ public final class EffectEditorImGuiView {
         }
         if (ImGui.beginPopup("轨道操作##track-context")) {
             timelineMenuHovered = ImGui.isWindowHovered();
-            if (ImGui.menuItem("复制轨道")) copyTrack(contextTrackId);
+            if (layoutModel.canCopyTrack(contextTrackId) && ImGui.menuItem("复制轨道"))
+                copyTrack(contextTrackId);
             if (ImGui.menuItem("清空轨道")) {
                 clearTrack(contextTrackId);
                 showDeletionNotice("已清空轨道特效");
@@ -1573,6 +1685,7 @@ public final class EffectEditorImGuiView {
     }
 
     private void copyTrack(String trackId) {
+        if (!layoutModel.canCopyTrack(trackId)) return;
         rememberForUndo();
         for (EffectEditorLayout.Track track : layoutModel.tracks()) {
             if (!track.id.equals(trackId)) continue;
@@ -1670,31 +1783,6 @@ public final class EffectEditorImGuiView {
                             + " · "
                             + (definition == null ? track.type : definition.displayName());
             rows.add(new TimelineRow(track.id, label, firstEvent, List.copyOf(markers), false));
-            if(second && selectedIndices.size()==1 && selectedIndex>=0 && selectedIndex<workingEffects.size() && layoutModel.position(selectedIndex).trackId.equals(track.id)) {
-                var d=workingEffects.get(selectedIndex);
-                if (d.has("frames"))
-                    for (var channel : EffectClipFrames.channels(eventType(d))) {
-                        List<TimelineMarker> keys=new ArrayList<>();
-                        var frames = d.getAsJsonArray("frames");
-                        for(int i=0;i<frames.size();i++){var k=frames.get(i).getAsJsonObject();
-                            if (k.get("channel").getAsString().equals(channel))
-                                keys.add(
-                                        new TimelineMarker(
-                                                selectedIndex,
-                                                0,
-                                                i,
-                                                eventBeat(d) + k.get("at").getAsDouble(),
-                                                TimelineMarkerKind.KEYFRAME));
-                        }if(!keys.isEmpty()){keys.sort(Comparator.comparingDouble(TimelineMarker::beat));
-                            rows.add(
-                                    new TimelineRow(
-                                            track.id,
-                                            "  ↳ " + EffectClipFrames.label(channel),
-                                            selectedIndex,
-                                            List.copyOf(keys),
-                                            false));
-                        }}
-            }
             for (TimelineMarker marker : markers) cachedTimelineMaxBeat = Math.max(cachedTimelineMaxBeat, marker.beat());
         }
         if(second)for(JsonObject event:workingEffects)cachedTimelineMaxBeat=Math.max(cachedTimelineMaxBeat,eventBeat(event)+EffectClips.span(event));
@@ -1722,7 +1810,7 @@ public final class EffectEditorImGuiView {
     private void appendTimelineMarkers(List<TimelineMarker> markers, int eventIndex, JsonObject event) {
         double alignedBeat = layoutModel.position(eventIndex).beat;
         markers.add(new TimelineMarker(eventIndex, -1, -1, alignedBeat, TimelineMarkerKind.EVENT));
-        if (!event.has("animation") || !event.get("animation").isJsonObject()) return;
+        if (second || !event.has("animation") || !event.get("animation").isJsonObject()) return;
         JsonObject animation = event.getAsJsonObject("animation");
         if (!animation.has("channels") || !animation.get("channels").isJsonArray()) return;
         JsonArray channels = animation.getAsJsonArray("channels");
@@ -1807,6 +1895,7 @@ public final class EffectEditorImGuiView {
     }
 
     private void selectAllEffects() {
+        clipInspector.blur();
         selectedIndices.clear();
         for (int index = 0; index < workingEffects.size(); index++) selectedIndices.add(index);
         selectedIndex = workingEffects.isEmpty() ? -1 : 0;
@@ -1827,6 +1916,7 @@ public final class EffectEditorImGuiView {
     }
 
     private void selectMarkersInRectangle(List<TimelineHit> hits) {
+        clipInspector.blur();
         float selectionLeft = Math.min(selectionStartX, selectionEndX);
         float selectionTop = Math.min(selectionStartY, selectionEndY);
         float selectionRight = Math.max(selectionStartX, selectionEndX);
@@ -1949,7 +2039,18 @@ public final class EffectEditorImGuiView {
         timelineZoomMax = timelineZoomMin + span;
     }
 
-    private static TimelineHit findTimelineHit(float mouseX, float mouseY, List<TimelineHit> hits) {
+    private TimelineHit findTimelineHit(float mouseX, float mouseY, List<TimelineHit> hits) {
+        TimelineHit key = null;
+        float nearest = 7.5f;
+        for (var h : hits)
+            if (second && h.marker().kind() == TimelineMarkerKind.KEYFRAME) {
+                float delta = (float) Math.hypot(mouseX - h.x(), mouseY - h.y());
+                if (delta < nearest) {
+                    nearest = delta;
+                    key = h;
+                }
+            }
+        if (key != null) return key;
         TimelineHit closest = null;
         float closestDistance = 11.0f;
         for (TimelineHit hit : hits) {
@@ -1995,6 +2096,10 @@ public final class EffectEditorImGuiView {
     }
 
     private void addEffect(EffectTypeDefinition definition) {
+        if (!layoutModel.canPlaceNew(definition.eventType(), Math.max(0, contextBeat))) {
+            status = "此类型只有一条轨道，当前拍点已有事件或轨道尚未创建";
+            return;
+        }
         rememberForUndo();
         JsonObject event = new JsonObject();
         event.addProperty("eventType", definition.eventType());
@@ -2049,7 +2154,13 @@ public final class EffectEditorImGuiView {
         showDeletionNotice("已删除特效：" + registry.find(eventType(event)).displayName());
     }
 
+    private boolean canCopySelection() {
+        return selectedIndices.stream()
+                .noneMatch(i -> layoutModel.singleton(eventType(workingEffects.get(i))));
+    }
+
     private void copySelectedEffects() {
+        if (!canCopySelection()) return;
         if (selectedIndices.isEmpty()) return;
         rememberForUndo();
         List<Integer> sourceIndices = new ArrayList<>(selectedIndices);
@@ -2092,6 +2203,7 @@ public final class EffectEditorImGuiView {
     }
 
     private void select(int index) {
+        clipInspector.blur();
         if (chart == null || index < 0 || index >= workingEffects.size()) return;
         if(second && selectedIndex!=index)cachedTimelineRows=null;
         selectedIndex = index;
@@ -2112,6 +2224,7 @@ public final class EffectEditorImGuiView {
     }
 
     private void toggleSelection(int index) {
+        clipInspector.blur();
         if (chart == null || index < 0 || index >= workingEffects.size()) return;
         if (selectedIndices.contains(index)) {
             selectedIndices.remove(index);

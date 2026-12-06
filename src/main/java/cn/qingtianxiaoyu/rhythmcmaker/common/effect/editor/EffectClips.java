@@ -13,7 +13,11 @@ import java.util.*;
 public final class EffectClips {
     private EffectClips() {}
 
-    public record Group(int first, JsonObject draft, List<JsonObject> events) {}
+    public record Group(int first, JsonObject draft, List<JsonObject> events, String bundle) {
+        public Group(int first, JsonObject draft, List<JsonObject> events) {
+            this(first, draft, events, null);
+        }
+    }
 
     public static final Set<String> SPANS =
             Set.of("TITLE", "HOLOGRAM", "TIME", "EFFECT", "TEXT_DISPLAY");
@@ -118,34 +122,60 @@ public final class EffectClips {
         if (chart.effectEditorLayout == null || chart.effectEditorLayout.groups == null)
             return List.of();
         List<Group> good = new ArrayList<>();
+        Map<String, List<Group>> bundles = new LinkedHashMap<>();
+        Set<String> invalid = new HashSet<>();
         int end = 0;
         for (Group g : chart.effectEditorLayout.groups) {
+            if (g == null) continue;
             try {
-                if (g == null
-                        || g.first < end
+                if (g.first < end
+                        || g.events == null
                         || g.events.isEmpty()
-                        || g.first > chart.effects.size() - g.events.size()) continue;
-                List<JsonObject> expanded = compile(chart, g.draft);
-                if (expanded.size() != g.events.size()) continue;
-                boolean matches = true;
-                for (int i = 0; i < expanded.size(); i++) {
-                    JsonObject expected = g.events.get(i);
-                    if (!matchesCompiledPart(chart, g.draft, expanded.get(i), expected)
-                            || !expected.equals(
+                        || g.first > chart.effects.size() - g.events.size())
+                    throw new IllegalArgumentException();
+                for (int i = 0; i < g.events.size(); i++)
+                    if (!g.events
+                            .get(i)
+                            .equals(
                                     Rhythmc3EffectCodec.exportEffect(
-                                            chart.effects.get(g.first + i)))) {
-                        matches = false;
+                                            chart.effects.get(g.first + i))))
+                        throw new IllegalArgumentException();
+                List<JsonObject> base = compile(chart, g.draft);
+                if (g.bundle == null) {
+                    if (base.size() != g.events.size()) continue;
+                    boolean equal = true;
+                    for (int i = 0; i < base.size(); i++)
+                        equal &= matchesCompiledPart(chart, g.draft, base.get(i), g.events.get(i));
+                    if (!equal) continue;
+                } else bundles.computeIfAbsent(g.bundle, k -> new ArrayList<>()).add(g);
+                good.add(g);
+                end = g.first + g.events.size();
+            } catch (RuntimeException malformed) {
+                if (g.bundle != null) invalid.add(g.bundle);
+            }
+        }
+        for (var bundle : bundles.entrySet()) {
+            if (invalid.contains(bundle.getKey())) continue;
+            try {
+                var parts =
+                        SharedEffectClips.plan(
+                                chart, bundle.getValue().stream().map(Group::draft).toList());
+                for (var g : bundle.getValue()) {
+                    var part = parts.get(g.draft);
+                    if (part == null
+                            || !g.events.equals(
+                                    part.events().stream()
+                                            .map(Rhythmc3EffectCodec::exportEffect)
+                                            .toList())) {
+                        invalid.add(bundle.getKey());
                         break;
                     }
                 }
-                if (matches) {
-                    good.add(g);
-                    end = g.first + g.events.size();
-                }
             } catch (RuntimeException malformed) {
-                /* Never reconstruct an edited or unrecognised group from layout alone. */
+                invalid.add(bundle.getKey());
             }
         }
+        good.removeIf(g -> g.bundle != null && invalid.contains(g.bundle));
         return good;
     }
 
@@ -182,6 +212,15 @@ public final class EffectClips {
             boolean second,
             List<JsonObject> edits,
             EffectEditorLayout layout) {
+        save(chart, second, edits, layout, true);
+    }
+
+    private static void save(
+            ChartManifest chart,
+            boolean second,
+            List<JsonObject> edits,
+            EffectEditorLayout layout,
+            boolean validateManual) {
         List<Group> existing = groups(chart);
         List<Packet> packets = new ArrayList<>();
         Set<Integer> editableSlots = new HashSet<>();
@@ -196,6 +235,14 @@ public final class EffectClips {
         List<JsonObject> editedCopies = new ArrayList<>();
         for (JsonObject edit : edits) {
             JsonObject d = edit.deepCopy();
+            if (second
+                    && type(d).equals("HIDE_NOTES")
+                    && layout != null
+                    && layout.positions != null
+                    && editedCopies.size() < layout.positions.size()) {
+                String lane = layout.positions.get(editedCopies.size()).trackId;
+                if (lane != null) d.addProperty("hideLane", lane);
+            }
             editedCopies.add(d);
             JsonElement original = d.remove(SLOT);
             int slot = original == null ? Integer.MAX_VALUE : original.getAsInt();
@@ -220,6 +267,16 @@ public final class EffectClips {
                     new Packet(slot, second ? d : null, second ? compile(chart, d) : List.of(d)));
         }
         packets.sort(Comparator.comparingInt(Packet::slot));
+        var drafts = packets.stream().map(Packet::draft).filter(Objects::nonNull).toList();
+        if (validateManual)
+            SharedEffectClips.protectManualTargets(
+                    chart,
+                    drafts,
+                    packets.stream()
+                            .filter(p -> p.draft == null || type(p.draft).equals("CLEAR_EFFECT"))
+                            .map(p -> p.parts.getFirst())
+                            .toList());
+        var planned = SharedEffectClips.plan(chart, drafts);
         List<Group> next = new ArrayList<>();
         List<JsonObject> flat = new ArrayList<>();
         Set<String> reserved = new HashSet<>();
@@ -231,6 +288,8 @@ public final class EffectClips {
             }
         IdentityHashMap<JsonObject, Integer> newSlots = new IdentityHashMap<>();
         for (Packet packet : packets) {
+            var shared = planned.get(packet.draft);
+            var parts = shared == null ? packet.parts : shared.events();
             newSlots.put(
                     packet.draft == null ? packet.parts.getFirst() : packet.draft, flat.size());
             if (packet.draft != null)
@@ -238,9 +297,8 @@ public final class EffectClips {
                         new Group(
                                 flat.size(),
                                 packet.draft.deepCopy(),
-                                packet.parts.stream()
-                                        .map(Rhythmc3EffectCodec::exportEffect)
-                                        .toList()));
+                                parts.stream().map(Rhythmc3EffectCodec::exportEffect).toList(),
+                                shared == null ? null : shared.bundle()));
             else {
                 var e = packet.parts.getFirst();
                 String t = EffectParameterCodec.getInstance().type(e);
@@ -250,7 +308,7 @@ public final class EffectClips {
                         && reserved.contains(id.getAsString()))
                     throw new IllegalArgumentException("1.0 事件与 2.0 对象引用了相同编号：" + id.getAsString());
             }
-            flat.addAll(packet.parts);
+            flat.addAll(parts);
         }
         EffectEditorLayout outer =
                 second
@@ -270,6 +328,39 @@ public final class EffectClips {
         for (int i = 0; i < edits.size(); i++)
             if (edits.get(i).has(SLOT))
                 edits.get(i).addProperty(SLOT, newSlots.get(editedCopies.get(i)));
+    }
+
+    /**
+     * Upgrade only verified old editor groups in the in-memory chart; never reconstruct from bare
+     * official events.
+     */
+    public static void upgradeSharedTargets(ChartManifest chart) {
+        if (chart.effectEditorLayout == null
+                || chart.effectEditorLayout.groups == null
+                || chart.effectEditorLayout.groups.stream()
+                        .noneMatch(g -> g != null && g.bundle == null)) return;
+        var valid = groups(chart);
+        if (valid.size() != chart.effectEditorLayout.groups.size()) return;
+        try {
+            var planned = SharedEffectClips.plan(chart, valid.stream().map(Group::draft).toList());
+            boolean oldHideRows =
+                    valid.stream()
+                                    .filter(
+                                            g ->
+                                                    g.bundle == null
+                                                            && type(g.draft).equals("HIDE_NOTES")
+                                                            && !g.draft.has("hideLane"))
+                                    .limit(2)
+                                    .count()
+                            == 2;
+            if (!oldHideRows
+                    && valid.stream()
+                            .noneMatch(g -> g.bundle == null && planned.containsKey(g.draft)))
+                return;
+            save(chart, true, read(chart, true, true), chart.effectEditorLayout.second, true);
+        } catch (IllegalArgumentException conflict) {
+            /* Preserve official source when it conflicts with hand-authored records. Reject on the next editor save. */
+        }
     }
 
     static JsonObject withId(JsonObject p) {

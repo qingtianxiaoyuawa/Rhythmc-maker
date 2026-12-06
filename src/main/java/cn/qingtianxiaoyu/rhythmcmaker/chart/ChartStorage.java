@@ -1,13 +1,16 @@
 package cn.qingtianxiaoyu.rhythmcmaker.chart;
 
+import cn.qingtianxiaoyu.rhythmcmaker.RhythmcMaker;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.EditorTrackLayout;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.EditorTrackLayoutFile;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.HoldGroupRules;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.playback.PlaybackCoordinates;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.playback.TrackEventChannel;
-
+import cn.qingtianxiaoyu.rhythmcmaker.common.chart.Rhythmc3EffectCodec;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.parameter.EffectParameterMigration;
+import cn.qingtianxiaoyu.rhythmcmaker.scene.SceneEditStorage;
 
+import com.github.luben.zstd.ZstdInputStream;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
@@ -15,27 +18,25 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.reflect.TypeToken;
-import com.github.luben.zstd.ZstdInputStream;
-import org.yaml.snakeyaml.Yaml;
+
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.WorldSavePath;
-import cn.qingtianxiaoyu.rhythmcmaker.RhythmcMaker;
-import cn.qingtianxiaoyu.rhythmcmaker.common.chart.Rhythmc3EffectCodec;
-import cn.qingtianxiaoyu.rhythmcmaker.scene.SceneEditStorage;
+
+import org.yaml.snakeyaml.Yaml;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.UUID;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 public final class ChartStorage {
@@ -57,18 +58,37 @@ public final class ChartStorage {
         Path root = root(server);
         try (var entries = Files.list(root)) {
             entries.filter(Files::isDirectory)
-                    .filter(path -> !java.util.Set.of("setting", "charts", "manifests", "audio", "imports", "exports", "scene-editors", "scenes")
-                            .contains(path.getFileName().toString().toLowerCase(java.util.Locale.ROOT)))
-                    .filter(path -> Files.isRegularFile(path.resolve("chart.rmcc"))
-                            || Files.isRegularFile(path.resolve("manifests.json")))
-                    .forEach(path -> {
-                        try {
-                            Path localManifest = path.resolve("manifests.json");
-                            ChartManifest chart = Files.isRegularFile(localManifest)
-                                    ? parseManifest(localManifest) : find(server, path.getFileName().toString());
-                            if (chart != null) charts.add(chart);
-                        } catch (IOException ignored) { }
-                    });
+                    .filter(
+                            path ->
+                                    !java.util.Set.of(
+                                                    "setting",
+                                                    "charts",
+                                                    "manifests",
+                                                    "audio",
+                                                    "imports",
+                                                    "exports",
+                                                    "scene-editors",
+                                                    "scenes")
+                                            .contains(
+                                                    path.getFileName()
+                                                            .toString()
+                                                            .toLowerCase(java.util.Locale.ROOT)))
+                    .filter(
+                            path ->
+                                    Files.isRegularFile(path.resolve("chart.rmcc"))
+                                            || Files.isRegularFile(path.resolve("manifests.json")))
+                    .forEach(
+                            path -> {
+                                try {
+                                    Path localManifest = path.resolve("manifests.json");
+                                    ChartManifest chart =
+                                            Files.isRegularFile(localManifest)
+                                                    ? parseManifest(localManifest)
+                                                    : find(server, path.getFileName().toString());
+                                    if (chart != null) charts.add(chart);
+                                } catch (IOException ignored) {
+                                }
+                            });
         }
         Path manifests = root.resolve("manifests");
         if (Files.exists(manifests)) try (var files = Files.list(manifests)) {
@@ -80,7 +100,10 @@ public final class ChartStorage {
         deleteDirectoryIfEmpty(root.resolve("manifests"));
         deleteDirectoryIfEmpty(root.resolve("charts"));
         deleteDirectoryIfEmpty(root.resolve("imports"));
-        charts.sort(Comparator.comparing(chart -> chart.title == null ? "" : chart.title, String.CASE_INSENSITIVE_ORDER));
+        charts.sort(
+                Comparator.comparing(
+                        chart -> chart.title == null ? "" : chart.title,
+                        String.CASE_INSENSITIVE_ORDER));
         return charts;
     }
 
@@ -96,8 +119,13 @@ public final class ChartStorage {
 
     public record ImportedScene(Path rma) {
         public boolean isAvailable() {
-            return rma != null && rma.getFileName() != null && Files.isRegularFile(rma)
-                    && rma.getFileName().toString().toLowerCase(java.util.Locale.ROOT).endsWith(".rma");
+            return rma != null
+                    && rma.getFileName() != null
+                    && Files.isRegularFile(rma)
+                    && rma.getFileName()
+                            .toString()
+                            .toLowerCase(java.util.Locale.ROOT)
+                            .endsWith(".rma");
         }
     }
 
@@ -113,7 +141,10 @@ public final class ChartStorage {
 
     public static ChartManifest importRhythmc2Core(MinecraftServer server, Path difficultyFile, Path stagedAudio, double bpm, String difficulty, double level, double audioDuration) throws IOException {
         JsonObject legacyRoot = JsonParser.parseString(readChartText(difficultyFile)).getAsJsonObject();
-        JsonObject meta = legacyRoot.has("meta") && legacyRoot.get("meta").isJsonObject() ? legacyRoot.getAsJsonObject("meta") : new JsonObject();
+        JsonObject meta =
+                legacyRoot.has("meta") && legacyRoot.get("meta").isJsonObject()
+                        ? legacyRoot.getAsJsonObject("meta")
+                        : new JsonObject();
         ChartManifest chart = new ChartManifest();
         chart.id = UUID.randomUUID().toString();
         chart.title = stripExtension(difficultyFile.getFileName().toString());
@@ -127,7 +158,9 @@ public final class ChartStorage {
         chart.offsetMillis = Math.round(jsonNumber(meta, "offset", 0).doubleValue() * 50.0);
         chart.level = level;
         if (meta.has("initial-arena")) {
-            if (!meta.get("initial-arena").isJsonPrimitive() || !meta.getAsJsonPrimitive("initial-arena").isString()) throw new IOException("场景引用无效：initial-arena 必须是字符串");
+            if (!meta.get("initial-arena").isJsonPrimitive()
+                    || !meta.getAsJsonPrimitive("initial-arena").isString())
+                throw new IOException("场景引用无效：initial-arena 必须是字符串");
             chart.initialArena = meta.get("initial-arena").getAsString().trim();
         }
         JsonObject root = convertRhythmc2ToRhythmc3(legacyRoot, chart.charter, chart.level, chart.offsetMillis, chart.initialArena, chart.divisionsPerBeat, bpm);
@@ -195,13 +228,36 @@ public final class ChartStorage {
         if (meta == null) throw new IOException("3.0 难度文件缺少 meta");
         ChartManifest chart = new ChartManifest();
         Map<String, Object> manifest = readYaml(manifestFile);
-        chart.id = UUID.randomUUID().toString(); chart.title = yamlString(manifest, "name", "未命名谱面"); chart.artist = yamlString(manifest, "composer", "Unknown"); chart.charter = yamlString(manifest, "charter", yamlString(manifest, "author", "Unknown")); chart.alias = yamlString(manifest, "alias", ""); chart.description = yamlString(manifest, "description", ""); chart.comments = yamlStringList(manifest, "comments"); chart.coverItemId = coverItemId(yamlString(manifest, "icon", yamlString(manifest, "cover", "minecraft:note_block"))); chart.version = yamlString(manifest, "version", "1.0"); chart.difficulty = difficultyFromFile(difficultyFile);
+        chart.id = UUID.randomUUID().toString();
+        chart.title = yamlString(manifest, "name", "未命名谱面");
+        chart.artist = yamlString(manifest, "composer", "Unknown");
+        chart.charter = yamlString(manifest, "charter", yamlString(manifest, "author", "Unknown"));
+        chart.alias = yamlString(manifest, "alias", "");
+        chart.description = yamlString(manifest, "description", "");
+        chart.comments = yamlStringList(manifest, "comments");
+        chart.coverItemId =
+                coverItemId(
+                        yamlString(
+                                manifest,
+                                "icon",
+                                yamlString(manifest, "cover", "minecraft:note_block")));
+        chart.version = yamlString(manifest, "version", "1.0");
+        chart.difficulty = difficultyFromFile(difficultyFile);
         readEditorTrackLayout(meta, difficultyFile, layoutFile).applyTo(chart);
-        chart.offsetMillis = jsonNumber(meta, "offset", jsonNumber(meta, "offsetMillis", 0)).longValue(); chart.level = jsonNumber(meta, "level", 1).doubleValue();
-        if (meta.has("initial-arena") && meta.get("initial-arena").isJsonPrimitive()) chart.initialArena = meta.get("initial-arena").getAsString();
-        else if (meta.has("initialArena") && meta.get("initialArena").isJsonPrimitive()) chart.initialArena = meta.get("initialArena").getAsString();
-         if ((chart.charter == null || chart.charter.equals("Unknown")) && meta.has("charters") && meta.get("charters").isJsonArray() && meta.getAsJsonArray("charters").size() > 0) chart.charter = meta.getAsJsonArray("charters").get(0).getAsString();
-        if (meta.has("bpms") && meta.get("bpms").isJsonArray()) for (JsonElement valueElement : meta.getAsJsonArray("bpms")) {
+        chart.offsetMillis =
+                jsonNumber(meta, "offset", jsonNumber(meta, "offsetMillis", 0)).longValue();
+        chart.level = jsonNumber(meta, "level", 1).doubleValue();
+        if (meta.has("initial-arena") && meta.get("initial-arena").isJsonPrimitive())
+            chart.initialArena = meta.get("initial-arena").getAsString();
+        else if (meta.has("initialArena") && meta.get("initialArena").isJsonPrimitive())
+            chart.initialArena = meta.get("initialArena").getAsString();
+        if ((chart.charter == null || chart.charter.equals("Unknown"))
+                && meta.has("charters")
+                && meta.get("charters").isJsonArray()
+                && meta.getAsJsonArray("charters").size() > 0)
+            chart.charter = meta.getAsJsonArray("charters").get(0).getAsString();
+        if (meta.has("bpms") && meta.get("bpms").isJsonArray())
+            for (JsonElement valueElement : meta.getAsJsonArray("bpms")) {
             if (!valueElement.isJsonObject()) continue;
             JsonObject value = valueElement.getAsJsonObject();
             double beat = jsonNumber(value, "beat", 0).doubleValue();
@@ -212,14 +268,18 @@ public final class ChartStorage {
         chart.bpm = chart.bpms.get(0).bpm;
         ChartTiming.Prepared timing = ChartTiming.prepare(chart);
         NoteEntranceAnimation.readDefinitions(chart, root);
-        if (root.has("tracks") && root.get("tracks").isJsonArray()) for (JsonElement trackElement : root.getAsJsonArray("tracks")) {
+        if (root.has("tracks") && root.get("tracks").isJsonArray())
+            for (JsonElement trackElement : root.getAsJsonArray("tracks")) {
             if (!trackElement.isJsonObject()) continue;
             importRhythmc3Track(chart, timing, trackElement.getAsJsonObject());
         }
         if (chart.tracks.isEmpty()) chart.tracks.add(new ChartManifest.Track(0));
         ChartManifest.Track primary = chart.tracks.stream().filter(track -> track.id == 0).findFirst().orElse(chart.tracks.get(0));
         chart.speedEvents = primary.speedEvents.stream().map(event -> new ChartManifest.SpeedEvent(event.startBeat, event.endBeat, event.startValue, event.endValue, event.easingType)).collect(java.util.stream.Collectors.toCollection(ArrayList::new));
-        if (root.has("effects") && root.get("effects").isJsonArray()) for (JsonElement effect : root.getAsJsonArray("effects")) if (effect.isJsonObject()) chart.effects.add(Rhythmc3EffectCodec.importEffect(effect.getAsJsonObject()));
+        if (root.has("effects") && root.get("effects").isJsonArray())
+            for (JsonElement effect : root.getAsJsonArray("effects"))
+                if (effect.isJsonObject())
+                    chart.effects.add(Rhythmc3EffectCodec.importEffect(effect.getAsJsonObject()));
         EditorTrackLayoutFile.restoreEffects(layoutFile != null ? layoutFile : difficultyFile.resolveSibling(EditorTrackLayoutFile.FILE_NAME), chart);
         create(server, chart, stagedAudio, audioDuration, null, ensureReferencedScenes);
         return chart;
@@ -227,11 +287,17 @@ public final class ChartStorage {
     static void importRhythmc3Document(ChartManifest chart, JsonObject root) throws IOException {
         JsonObject meta = root.getAsJsonObject("meta");
         if (meta == null) throw new IOException("3.0 难度文件缺少 meta");
-        if (meta.has("offset") || meta.has("offsetMillis")) chart.offsetMillis = jsonNumber(meta, "offset", jsonNumber(meta, "offsetMillis", chart.offsetMillis)).longValue();
+        if (meta.has("offset") || meta.has("offsetMillis"))
+            chart.offsetMillis =
+                    jsonNumber(meta, "offset", jsonNumber(meta, "offsetMillis", chart.offsetMillis))
+                            .longValue();
         if (meta.has("level")) chart.level = jsonNumber(meta, "level", chart.level).doubleValue();
-        if (meta.has("initial-arena") && meta.get("initial-arena").isJsonPrimitive()) chart.initialArena = meta.get("initial-arena").getAsString();
-        else if (meta.has("initialArena") && meta.get("initialArena").isJsonPrimitive()) chart.initialArena = meta.get("initialArena").getAsString();
-        if (meta.has("bpms") && meta.get("bpms").isJsonArray()) for (JsonElement valueElement : meta.getAsJsonArray("bpms")) {
+        if (meta.has("initial-arena") && meta.get("initial-arena").isJsonPrimitive())
+            chart.initialArena = meta.get("initial-arena").getAsString();
+        else if (meta.has("initialArena") && meta.get("initialArena").isJsonPrimitive())
+            chart.initialArena = meta.get("initialArena").getAsString();
+        if (meta.has("bpms") && meta.get("bpms").isJsonArray())
+            for (JsonElement valueElement : meta.getAsJsonArray("bpms")) {
             if (!valueElement.isJsonObject()) continue;
             JsonObject value = valueElement.getAsJsonObject();
             double beat = jsonNumber(value, "beat", 0).doubleValue();
@@ -242,24 +308,43 @@ public final class ChartStorage {
         chart.bpm = chart.bpms.get(0).bpm;
         ChartTiming.Prepared timing = ChartTiming.prepare(chart);
         NoteEntranceAnimation.readDefinitions(chart, root);
-        if (root.has("tracks") && root.get("tracks").isJsonArray()) for (JsonElement trackElement : root.getAsJsonArray("tracks")) {
+        if (root.has("tracks") && root.get("tracks").isJsonArray())
+            for (JsonElement trackElement : root.getAsJsonArray("tracks")) {
             if (trackElement.isJsonObject()) importRhythmc3Track(chart, timing, trackElement.getAsJsonObject());
         }
         if (chart.tracks.isEmpty()) chart.tracks.add(new ChartManifest.Track(0));
         ChartManifest.Track primary = chart.tracks.stream().filter(track -> track.id == 0).findFirst().orElse(chart.tracks.get(0));
         chart.speedEvents = primary.speedEvents.stream().map(event -> new ChartManifest.SpeedEvent(event.startBeat, event.endBeat, event.startValue, event.endValue, event.easingType)).collect(java.util.stream.Collectors.toCollection(ArrayList::new));
-        if (root.has("effects") && root.get("effects").isJsonArray()) for (JsonElement effect : root.getAsJsonArray("effects")) if (effect.isJsonObject()) chart.effects.add(Rhythmc3EffectCodec.importEffect(effect.getAsJsonObject()));
+        if (root.has("effects") && root.get("effects").isJsonArray())
+            for (JsonElement effect : root.getAsJsonArray("effects"))
+                if (effect.isJsonObject())
+                    chart.effects.add(Rhythmc3EffectCodec.importEffect(effect.getAsJsonObject()));
         // Each occurrence is an event, including identical effects at the same beat.
 
     }
     private static EditorTrackLayout readEditorTrackLayout(JsonObject meta, Path difficultyFile, Path selectedLayoutFile) throws IOException {
         if (selectedLayoutFile != null) {
-            if (!Files.isRegularFile(selectedLayoutFile)) throw new IOException("制谱器布局文件不存在：" + selectedLayoutFile.getFileName());
+            if (!Files.isRegularFile(selectedLayoutFile))
+                throw new IOException("制谱器布局文件不存在：" + selectedLayoutFile.getFileName());
             return EditorTrackLayoutFile.read(selectedLayoutFile);
         }
         Path siblingLayoutFile = difficultyFile.resolveSibling(EditorTrackLayoutFile.FILE_NAME);
         if (Files.isRegularFile(siblingLayoutFile)) return EditorTrackLayoutFile.read(siblingLayoutFile);
-        int divisionsPerBeat = jsonNumber(meta, "divisionsPerBeat", jsonNumber(meta, "divisionsPerChunk", jsonNumber(meta, "beatsPerChunk", jsonNumber(meta, "divisions", RhythmcMaker.defaultDivisionsPerBeat())))).intValue();
+        int divisionsPerBeat =
+                jsonNumber(
+                                meta,
+                                "divisionsPerBeat",
+                                jsonNumber(
+                                        meta,
+                                        "divisionsPerChunk",
+                                        jsonNumber(
+                                                meta,
+                                                "beatsPerChunk",
+                                                jsonNumber(
+                                                        meta,
+                                                        "divisions",
+                                                        RhythmcMaker.defaultDivisionsPerBeat()))))
+                        .intValue();
         return EditorTrackLayout.of(EditorTrackLayout.DEFAULT_LANE_COUNT, divisionsPerBeat);
     }
     static void importRhythmc3Track(ChartManifest chart, ChartTiming.Prepared timing, JsonObject source) {
@@ -277,8 +362,10 @@ public final class ChartStorage {
             if (!Double.isFinite(beat)) continue;
             beat = Math.max(0.0, beat);
             ChartManifest.Note note = new ChartManifest.Note();
-            note.id = UUID.randomUUID().toString(); note.trackId = track.id; note.type = jsonNumber(noteSource, "noteType", 0).intValue();
-            note.beat = beat; note.time = timing.beatToSeconds(beat); note.holdGroup = jsonNumber(noteSource, "holdGroup", -1).intValue();
+            note.id = UUID.randomUUID().toString(); note.trackId = track.id;
+            note.type = jsonNumber(noteSource, "noteType", 0).intValue();
+            note.beat = beat; note.time = timing.beatToSeconds(beat);
+            note.holdGroup = jsonNumber(noteSource, "holdGroup", -1).intValue();
             NoteEntranceAnimation.readOverride(note, noteSource);
             readVector(noteSource, "pos", values -> {
                 note.sourceX = values[0];
@@ -287,8 +374,22 @@ public final class ChartStorage {
                 note.x = values[0];
                 note.y = values[1] + noteHeightBase(note.type);
             });
-            readVector(noteSource, "scale", values -> { note.scaleX = values[0]; note.scaleY = values[1]; note.scaleZ = values[2]; });
-            readVector(noteSource, "rotation", values -> { note.rotationX = values[0]; note.rotationY = values[1]; note.rotationZ = values[2]; });
+            readVector(
+                    noteSource,
+                    "scale",
+                    values -> {
+                        note.scaleX = values[0];
+                        note.scaleY = values[1];
+                        note.scaleZ = values[2];
+                    });
+            readVector(
+                    noteSource,
+                    "rotation",
+                    values -> {
+                        note.rotationX = values[0];
+                        note.rotationY = values[1];
+                        note.rotationZ = values[2];
+                    });
             note.z = PlaybackCoordinates.editorWorldZAtBeat(chart, note.beat) - 0.5; chart.notes.add(note); chart.totalBeats = Math.max(chart.totalBeats, note.beat);
         }
         cn.qingtianxiaoyu.rhythmcmaker.common.note.HoldGroupModel.getInstance().initializeRoles(chart);
@@ -303,63 +404,152 @@ public final class ChartStorage {
     }
     private static List<ChartManifest.NumEvent> readNumEvents(JsonObject source, String key) {
         List<ChartManifest.NumEvent> result = new ArrayList<>(); if (!source.has(key) || !source.get(key).isJsonArray()) return result;
-        for (JsonElement element : source.getAsJsonArray(key)) if (element.isJsonObject()) { JsonObject event = element.getAsJsonObject(); double start = jsonNumber(event, "startBeat", 0).doubleValue(), end = jsonNumber(event, "endBeat", start).doubleValue(), startValue = jsonNumber(event, "startValue", 0).doubleValue(), endValue = jsonNumber(event, "endValue", startValue).doubleValue(); if (Double.isFinite(start) && Double.isFinite(end) && Double.isFinite(startValue) && Double.isFinite(endValue)) result.add(new ChartManifest.NumEvent(start, end, startValue, endValue, jsonNumber(event, "easingType", jsonNumber(event, "easing", 0)).intValue())); }
+        for (JsonElement element : source.getAsJsonArray(key)) if (element.isJsonObject()) { JsonObject event = element.getAsJsonObject();
+                double start = jsonNumber(event, "startBeat", 0).doubleValue(),
+                        end = jsonNumber(event, "endBeat", start).doubleValue(),
+                        startValue = jsonNumber(event, "startValue", 0).doubleValue(),
+                        endValue = jsonNumber(event, "endValue", startValue).doubleValue();
+                if (Double.isFinite(start)
+                        && Double.isFinite(end)
+                        && Double.isFinite(startValue)
+                        && Double.isFinite(endValue))
+                    result.add(
+                            new ChartManifest.NumEvent(
+                                    start,
+                                    end,
+                                    startValue,
+                                    endValue,
+                                    jsonNumber(event, "easingType", jsonNumber(event, "easing", 0))
+                                            .intValue()));
+            }
         return result;
     }
     static JsonObject convertRhythmc2ToRhythmc3(JsonObject legacyRoot, String charter, double level, long offsetMillis, String initialArena, int divisionsPerBeat, double bpm) {
         JsonObject root = new JsonObject();
         JsonObject meta = new JsonObject();
-        JsonArray charters = new JsonArray(); charters.add(charter == null || charter.isBlank() ? "Unknown" : charter); meta.add("charters", charters);
-        meta.addProperty("level", level); meta.addProperty("offset", offsetMillis); meta.addProperty("flow-speed", 1.0); meta.addProperty("bpm", bpm);
-        meta.addProperty("initialArena", initialArena == null ? "" : initialArena); meta.addProperty("divisionsPerBeat", divisionsPerBeat);
-        JsonArray bpms = new JsonArray(); JsonObject bpmEvent = new JsonObject(); bpmEvent.addProperty("beat", 0.0); bpmEvent.addProperty("bpm", bpm); bpms.add(bpmEvent); meta.add("bpms", bpms); root.add("meta", meta);
+        JsonArray charters = new JsonArray();
+        charters.add(charter == null || charter.isBlank() ? "Unknown" : charter);
+        meta.add("charters", charters);
+        meta.addProperty("level", level);
+        meta.addProperty("offset", offsetMillis);
+        meta.addProperty("flow-speed", 1.0);
+        meta.addProperty("bpm", bpm);
+        meta.addProperty("initialArena", initialArena == null ? "" : initialArena);
+        meta.addProperty("divisionsPerBeat", divisionsPerBeat);
+        JsonArray bpms = new JsonArray(); JsonObject bpmEvent = new JsonObject();
+        bpmEvent.addProperty("beat", 0.0);
+        bpmEvent.addProperty("bpm", bpm);
+        bpms.add(bpmEvent);
+        meta.add("bpms", bpms);
+        root.add("meta", meta);
         JsonObject track = new JsonObject(); track.addProperty("id", 0);
         for (TrackEventChannel channel : TrackEventChannel.values()) track.add(channel.jsonKey(), new JsonArray());
         JsonArray notes = new JsonArray(); int holdGroup = 0;
-        if (legacyRoot.has("frames") && legacyRoot.get("frames").isJsonArray()) for (JsonElement frameElement : legacyRoot.getAsJsonArray("frames")) {
+        if (legacyRoot.has("frames") && legacyRoot.get("frames").isJsonArray())
+            for (JsonElement frameElement : legacyRoot.getAsJsonArray("frames")) {
             if (!frameElement.isJsonObject()) continue;
-            JsonObject frame = frameElement.getAsJsonObject(); double judgeTick = jsonNumber(frame, "judge-tick", 0).doubleValue();
-            if (!Double.isFinite(judgeTick) || !frame.has("notes") || !frame.get("notes").isJsonArray()) continue;
+            JsonObject frame = frameElement.getAsJsonObject();
+                double judgeTick = jsonNumber(frame, "judge-tick", 0).doubleValue();
+                if (!Double.isFinite(judgeTick)
+                        || !frame.has("notes")
+                        || !frame.get("notes").isJsonArray()) continue;
             for (JsonElement noteElement : frame.getAsJsonArray("notes")) {
                 if (!noteElement.isJsonObject()) continue;
-                JsonObject source = noteElement.getAsJsonObject(); int type = oldNoteType(source.has("type") ? source.get("type").getAsString() : "NOTE_CLICK");
-                int length = Math.max(1, jsonNumber(source, "length", 1).intValue()); int group = type == 2 && length > 1 ? holdGroup++ : -1;
+                JsonObject source = noteElement.getAsJsonObject();
+                    int type =
+                            oldNoteType(
+                                    source.has("type")
+                                            ? source.get("type").getAsString()
+                                            : "NOTE_CLICK");
+                    int length = Math.max(1, jsonNumber(source, "length", 1).intValue());
+                    int group = type == 2 && length > 1 ? holdGroup++ : -1;
                 for (int index = 0; index < (type == 2 ? length : 1); index++) {
-                    JsonObject note = new JsonObject(); note.addProperty("noteType", type); note.addProperty("beat", snapImportedBeat(Math.max(0.0, (judgeTick + index) * bpm / 1200.0)));
+                    JsonObject note = new JsonObject();
+                        note.addProperty("noteType", type);
+                        note.addProperty(
+                                "beat",
+                                snapImportedBeat(
+                                        Math.max(0.0, (judgeTick + index) * bpm / 1200.0)));
                     JsonArray position = new JsonArray();
                     if (source.has("pos") && source.get("pos").isJsonArray()) {
                         JsonArray pos = source.getAsJsonArray("pos");
                         position.add(pos.size() > 0 ? pos.get(0).deepCopy() : new com.google.gson.JsonPrimitive(0.0));
                         position.add(pos.size() > 1 ? pos.get(1).deepCopy() : new com.google.gson.JsonPrimitive(0.0));
-                    } else if (source.has("pos") && source.get("pos").isJsonPrimitive()) { position.add(source.get("pos")); position.add(0.0); }
+                        } else if (source.has("pos") && source.get("pos").isJsonPrimitive()) {
+                            position.add(source.get("pos"));
+                            position.add(0.0); }
                     else { position.add(0.0); position.add(0.0); }
-                    position.add(0.0); note.add("pos", position); if (group >= 0) note.addProperty("holdGroup", group); notes.add(note);
+                    position.add(0.0);
+                        note.add("pos", position);
+                        if (group >= 0) note.addProperty("holdGroup", group);
+                        notes.add(note);
                 }
             }
         }
-        track.add("notes", notes); JsonArray tracks = new JsonArray(); tracks.add(track); root.add("tracks", tracks);
+        track.add("notes", notes);
+        JsonArray tracks = new JsonArray(); tracks.add(track);
+        root.add("tracks", tracks);
         JsonArray effects = new JsonArray();
-        if (legacyRoot.has("effects") && legacyRoot.get("effects").isJsonArray()) for (JsonElement effect : legacyRoot.getAsJsonArray("effects")) if (effect.isJsonObject()) {
+        if (legacyRoot.has("effects") && legacyRoot.get("effects").isJsonArray())
+            for (JsonElement effect : legacyRoot.getAsJsonArray("effects"))
+                if (effect.isJsonObject()) {
             JsonObject converted = convertRhythmc2Effect(effect.getAsJsonObject(), bpm, divisionsPerBeat); if (converted != null) effects.add(converted);
         }
         root.add("effects", effects); return root;
     }
     private static JsonObject convertRhythmc2Effect(JsonObject old, double bpm, int divisions) {
-        String legacy = firstJsonString(old, "effect-type", "eventType", firstJsonString(old, "effectType", "type", "")).toUpperCase(java.util.Locale.ROOT).replace(" ", "").replace("_", "").replace("-", "");
+        String legacy =
+                firstJsonString(
+                                old,
+                                "effect-type",
+                                "eventType",
+                                firstJsonString(old, "effectType", "type", ""))
+                        .toUpperCase(java.util.Locale.ROOT)
+                        .replace(" ", "")
+                        .replace("_", "")
+                        .replace("-", "");
         if (legacy.equals("SPEED") || legacy.equals("JUDGEDOT")) return null;
-        String type = switch (legacy) { case "REMOVEHOLOGRAM" -> "REMOVE_HOLOGRAM"; case "INVERT", "POTION", "POTIONEFFECT", "STATUSEFFECT" -> "EFFECT"; case "CLREFFECT" -> "CLEAR_EFFECT"; case "COLOR" -> "GLOW_COLOR"; case "VISIBLE" -> "HIDE_NOTES"; case "TEXT" -> "TEXT_DISPLAY"; case "TRANSFORMATIONS" -> "TEXT_DISPLAY_EFFECT"; case "CLIENTTIME", "SETCLIENTTIME", "TIMECLIENT", "WORLDTIME", "SETWORLDTIME", "SETTIME" -> "TIME"; default -> legacy; };
+        String type =
+                switch (legacy) {
+                    case "REMOVEHOLOGRAM" -> "REMOVE_HOLOGRAM";
+                    case "INVERT", "POTION", "POTIONEFFECT", "STATUSEFFECT" -> "EFFECT";
+                    case "CLREFFECT" -> "CLEAR_EFFECT";
+                    case "COLOR" -> "GLOW_COLOR";
+                    case "VISIBLE" -> "HIDE_NOTES";
+                    case "TEXT" -> "TEXT_DISPLAY";
+                    case "TRANSFORMATIONS" -> "TEXT_DISPLAY_EFFECT";
+                    case "CLIENTTIME",
+                            "SETCLIENTTIME",
+                            "TIMECLIENT",
+                            "WORLDTIME",
+                            "SETWORLDTIME",
+                            "SETTIME" ->
+                            "TIME";
+                    default -> legacy;
+                };
         if (type.isBlank()) return null;
         JsonObject converted = new JsonObject(); converted.addProperty("effectType", type);
-        double tick = jsonNumber(old, "start-tick", jsonNumber(old, "beat", 0)).doubleValue(); converted.addProperty("beat", snapImportedBeat(Math.max(0.0, tick * bpm / 1200.0)));
+        double tick = jsonNumber(old, "start-tick", jsonNumber(old, "beat", 0)).doubleValue();
+        converted.addProperty("beat", snapImportedBeat(Math.max(0.0, tick * bpm / 1200.0)));
         JsonObject properties = old.has("properties") && old.get("properties").isJsonObject()
                 ? old.getAsJsonObject("properties").deepCopy() : new JsonObject();
-        for (var entry : old.entrySet()) if (!entry.getKey().equals("properties")) properties.add(entry.getKey(), entry.getValue().deepCopy());
-        properties.remove("effect-type"); properties.remove("start-tick"); properties.remove("beat");
+        for (var entry : old.entrySet())
+            if (!entry.getKey().equals("properties"))
+                properties.add(entry.getKey(), entry.getValue().deepCopy());
+        properties.remove("effect-type");
+        properties.remove("start-tick");
+        properties.remove("beat");
         properties.remove("eventType"); properties.remove("effectType");
         if (type.equals("HOLOGRAM")) convertRhythmc2Hologram(properties, old);
         if (type.equals("TEXT_DISPLAY")) convertRhythmc2TextDisplay(properties, old);
         if (type.equals("TEXT_DISPLAY_EFFECT")) {
-            String transformation = firstJsonString(old, "type", "transformation", firstJsonString(properties, "type", "transformation", "LINEAR_TRANSFORMATION"));
+            String transformation =
+                    firstJsonString(
+                            old,
+                            "type",
+                            "transformation",
+                            firstJsonString(
+                                    properties, "type", "transformation", "LINEAR_TRANSFORMATION"));
             if (transformation.equalsIgnoreCase("REMOVE")) {
                 converted.addProperty("effectType", "TEXT_DISPLAY_REMOVE");
             } else {
@@ -372,35 +562,101 @@ public final class ChartStorage {
             properties.remove("type");
         }
         if (type.equals("EFFECT") && !properties.has("type") && !properties.has("effectId")) {
-            String potion = firstJsonString(old, "effect", "potion", firstJsonString(old, "effect-id", "potion-effect", ""));
-            if (potion.isBlank()) potion = firstJsonString(properties, "effect", "potion", firstJsonString(properties, "effect-id", "potion-effect", "UNKNOWN"));
-            properties.addProperty("effectId", EffectParameterMigration.getInstance().toEffectId(potion));
+            String potion =
+                    firstJsonString(
+                            old,
+                            "effect",
+                            "potion",
+                            firstJsonString(old, "effect-id", "potion-effect", ""));
+            if (potion.isBlank())
+                potion =
+                        firstJsonString(
+                                properties,
+                                "effect",
+                                "potion",
+                                firstJsonString(
+                                        properties, "effect-id", "potion-effect", "UNKNOWN"));
+            properties.addProperty(
+                    "effectId", EffectParameterMigration.getInstance().toEffectId(potion));
         }
         if (type.equals("EFFECT") && properties.has("type")) {
-            properties.addProperty("effectId", EffectParameterMigration.getInstance().toEffectId(properties.get("type").getAsString()));
+            properties.addProperty(
+                    "effectId",
+                    EffectParameterMigration.getInstance()
+                            .toEffectId(properties.get("type").getAsString()));
             properties.remove("type");
         }
-        if (type.equals("EFFECT") && properties.has("effectId") && properties.get("effectId").isJsonPrimitive() && properties.get("effectId").getAsJsonPrimitive().isString()) {
-            properties.addProperty("effectId", EffectParameterMigration.getInstance().toEffectId(properties.get("effectId").getAsString()));
+        if (type.equals("EFFECT")
+                && properties.has("effectId")
+                && properties.get("effectId").isJsonPrimitive()
+                && properties.get("effectId").getAsJsonPrimitive().isString()) {
+            properties.addProperty(
+                    "effectId",
+                    EffectParameterMigration.getInstance()
+                            .toEffectId(properties.get("effectId").getAsString()));
         }
         if (type.equals("EFFECT")) {
-            JsonElement duration = properties.has("durationTicks") ? properties.get("durationTicks") : properties.get("duration");
-            if (duration != null && !duration.isJsonNull()) properties.addProperty("duration", Math.max(0L, Math.round(jsonNumber(properties, properties.has("durationTicks") ? "durationTicks" : "duration", 0).doubleValue() * 50.0)));
+            JsonElement duration =
+                    properties.has("durationTicks")
+                            ? properties.get("durationTicks")
+                            : properties.get("duration");
+            if (duration != null && !duration.isJsonNull())
+                properties.addProperty(
+                        "duration",
+                        Math.max(
+                                0L,
+                                Math.round(
+                                        jsonNumber(
+                                                                properties,
+                                                                properties.has("durationTicks")
+                                                                        ? "durationTicks"
+                                                                        : "duration",
+                                                                0)
+                                                        .doubleValue()
+                                                * 50.0)));
             properties.remove("durationTicks");
-            properties.remove("effect-id"); properties.remove("potion-effect"); properties.remove("potion"); properties.remove("effect");
+            properties.remove("effect-id");
+            properties.remove("potion-effect");
+            properties.remove("potion");
+            properties.remove("effect");
         }
         if (type.equals("CLEAR_EFFECT")) {
-            String effectId = firstJsonString(old, "effect-id", "effect", firstJsonString(properties, "effect-id", "effect", ""));
+            String effectId =
+                    firstJsonString(
+                            old,
+                            "effect-id",
+                            "effect",
+                            firstJsonString(properties, "effect-id", "effect", ""));
             properties.remove("effect-id"); properties.remove("effect");
-            if (!effectId.isBlank()) { JsonArray effects = new JsonArray(); effects.add(EffectParameterMigration.getInstance().toEffectId(effectId)); properties.add("effects", effects); }
+            if (!effectId.isBlank()) { JsonArray effects = new JsonArray(); effects.add(EffectParameterMigration.getInstance().toEffectId(effectId));
+                properties.add("effects", effects);
+            }
             properties.remove("type");
         }
-        if (type.equals("TIME") && (legacy.contains("CLIENTTIME") || legacy.contains("TIMECLIENT"))) properties.addProperty("client", true);
-        if (type.equals("TIME") && (legacy.contains("WORLDTIME") || legacy.equals("SETTIME"))) properties.addProperty("client", false);
-        if (type.equals("TIME") && properties.has("duration") && !properties.get("duration").isJsonNull())
-            properties.addProperty("duration", jsonNumber(properties, "duration", 0).doubleValue() * 50.0);
+        if (type.equals("TIME") && (legacy.contains("CLIENTTIME") || legacy.contains("TIMECLIENT")))
+            properties.addProperty("client", true);
+        if (type.equals("TIME") && (legacy.contains("WORLDTIME") || legacy.equals("SETTIME")))
+            properties.addProperty("client", false);
+        if (type.equals("TIME")
+                && properties.has("duration")
+                && !properties.get("duration").isJsonNull())
+            properties.addProperty(
+                    "duration", jsonNumber(properties, "duration", 0).doubleValue() * 50.0);
         if (type.equals("TIME") && !properties.has("time")) {
-            Number time = jsonNumber(properties, "time-of-day", jsonNumber(properties, "world-time", jsonNumber(properties, "client-time", jsonNumber(properties, "clientTime", jsonNumber(properties, "value", 1000)))));
+            Number time =
+                    jsonNumber(
+                            properties,
+                            "time-of-day",
+                            jsonNumber(
+                                    properties,
+                                    "world-time",
+                                    jsonNumber(
+                                            properties,
+                                            "client-time",
+                                            jsonNumber(
+                                                    properties,
+                                                    "clientTime",
+                                                    jsonNumber(properties, "value", 1000)))));
             properties.addProperty("time", time);
         }
         if (legacy.equals("VISIBLE")) {
@@ -412,14 +668,27 @@ public final class ChartStorage {
             if (legacyTypes != null) {
                 if (legacyTypes.isJsonArray()) for (JsonElement noteType : legacyTypes.getAsJsonArray()) {
                     int value = noteType.isJsonPrimitive() && noteType.getAsJsonPrimitive().isNumber() ? noteType.getAsInt() : oldNoteType(noteType.getAsString());
-                    noteTypes.add(switch (value) { case 1 -> "LOOK"; case 2 -> "HOLD"; case 3 -> "DODGE"; default -> "TAP"; });
+                        noteTypes.add(
+                                switch (value) {
+                                    case 1 -> "LOOK";
+                                    case 2 -> "HOLD";
+                                    case 3 -> "DODGE";
+                                    default -> "TAP";
+                                });
                 } else if (legacyTypes.isJsonPrimitive()) {
                     int value = legacyTypes.getAsJsonPrimitive().isNumber() ? legacyTypes.getAsInt() : oldNoteType(legacyTypes.getAsString());
-                    noteTypes.add(switch (value) { case 1 -> "LOOK"; case 2 -> "HOLD"; case 3 -> "DODGE"; default -> "TAP"; });
+                    noteTypes.add(
+                            switch (value) {
+                                case 1 -> "LOOK";
+                                case 2 -> "HOLD";
+                                case 3 -> "DODGE";
+                                default -> "TAP";
+                            });
                 }
             }
             properties.add("noteTypes", noteTypes);
-            JsonElement legacyTracks = firstJsonElement(old, properties, "tracks", "track-ids", "trackIds", "track");
+            JsonElement legacyTracks =
+                    firstJsonElement(old, properties, "tracks", "track-ids", "trackIds", "track");
             JsonArray tracks = new JsonArray();
             if (legacyTracks != null) {
                 if (legacyTracks.isJsonArray()) for (JsonElement track : legacyTracks.getAsJsonArray()) if (track.isJsonPrimitive()) {
@@ -434,36 +703,91 @@ public final class ChartStorage {
             properties.remove("trackIds");
             properties.remove("track");
         }
-        for (String legacyKey : List.of("effect-type", "eventType", "effectType", "start-tick", "visible", "note-types", "track-ids", "trackIds", "track", "hologram-loc", "hologram-contents", "displayId", "content", "loc", "durationTicks", "effect-id", "potion-effect", "potion", "effect", "time-of-day", "world-time", "client-time", "clientTime", "value")) properties.remove(legacyKey);
+        for (String legacyKey :
+                List.of(
+                        "effect-type",
+                        "eventType",
+                        "effectType",
+                        "start-tick",
+                        "visible",
+                        "note-types",
+                        "track-ids",
+                        "trackIds",
+                        "track",
+                        "hologram-loc",
+                        "hologram-contents",
+                        "displayId",
+                        "content",
+                        "loc",
+                        "durationTicks",
+                        "effect-id",
+                        "potion-effect",
+                        "potion",
+                        "effect",
+                        "time-of-day",
+                        "world-time",
+                        "client-time",
+                        "clientTime",
+                        "value")) properties.remove(legacyKey);
         converted.add("properties", properties); return converted;
     }
     private static void convertRhythmc2Hologram(JsonObject properties, JsonObject old) {
         JsonElement legacyLocation = firstJsonElement(old, properties, "hologram-loc");
-        JsonElement sourceLocation = legacyLocation != null ? legacyLocation : firstJsonElement(old, properties, "location", "loc", "position");
+        JsonElement sourceLocation =
+                legacyLocation != null
+                        ? legacyLocation
+                        : firstJsonElement(old, properties, "location", "loc", "position");
         JsonArray location = vectorArray(sourceLocation, 0.0, 1.5, 0.0);
         if (legacyLocation != null) location.set(1, new com.google.gson.JsonPrimitive(location.get(1).getAsDouble() + 0.5));
         properties.add("location", location);
-        String id = firstJsonString(old, "id", "displayId", firstJsonString(properties, "id", "displayId", ""));
-        properties.addProperty("id", id.isBlank() ? "RhyMCGameHologram_" + UUID.randomUUID().toString().replace("-", "") : id);
-        JsonElement sourceContents = firstJsonElement(old, properties, "hologram-contents", "contents");
+        String id =
+                firstJsonString(
+                        old, "id", "displayId", firstJsonString(properties, "id", "displayId", ""));
+        properties.addProperty(
+                "id",
+                id.isBlank()
+                        ? "RhyMCGameHologram_" + UUID.randomUUID().toString().replace("-", "")
+                        : id);
+        JsonElement sourceContents =
+                firstJsonElement(old, properties, "hologram-contents", "contents");
         properties.add("contents", stringArray(sourceContents));
-        double durationTicks = jsonNumber(old, "duration", jsonNumber(properties, "duration", 0)).doubleValue();
-        properties.addProperty("duration", durationTicks > 0.0 ? durationTicks * 50.0 : 31_536_000_000L);
+        double durationTicks =
+                jsonNumber(old, "duration", jsonNumber(properties, "duration", 0)).doubleValue();
+        properties.addProperty(
+                "duration", durationTicks > 0.0 ? durationTicks * 50.0 : 31_536_000_000L);
     }
     private static void convertRhythmc2TextDisplay(JsonObject properties, JsonObject old) {
-        String id = firstJsonString(old, "id", "displayId", firstJsonString(properties, "id", "displayId", ""));
-        properties.addProperty("id", id.isBlank() ? "text_" + UUID.randomUUID().toString().replace("-", "") : id);
+        String id =
+                firstJsonString(
+                        old, "id", "displayId", firstJsonString(properties, "id", "displayId", ""));
+        properties.addProperty(
+                "id", id.isBlank() ? "text_" + UUID.randomUUID().toString().replace("-", "") : id);
         JsonElement text = firstJsonElement(old, properties, "text", "content");
         applyLegacyText(properties, text == null ? "" : text.getAsString());
-        properties.add("position", vectorArray(firstJsonElement(old, properties, "position", "loc", "location"), 0.0, 1.5, 0.0));
-        properties.add("rotation", vectorArray(firstJsonElement(old, properties, "rotation"), 0.0, 0.0, 0.0));
-        properties.add("scale", vectorArray(firstJsonElement(old, properties, "scale"), 1.0, 1.0, 1.0));
-        if (!properties.has("color") || properties.get("color").isJsonNull()) properties.addProperty("color", "WHITE");
+        properties.add(
+                "position",
+                vectorArray(
+                        firstJsonElement(old, properties, "position", "loc", "location"),
+                        0.0,
+                        1.5,
+                        0.0));
+        properties.add(
+                "rotation",
+                vectorArray(firstJsonElement(old, properties, "rotation"), 0.0, 0.0, 0.0));
+        properties.add(
+                "scale", vectorArray(firstJsonElement(old, properties, "scale"), 1.0, 1.0, 1.0));
+        if (!properties.has("color") || properties.get("color").isJsonNull())
+            properties.addProperty("color", "WHITE");
     }
     private static void convertRhythmc2TextDisplayTransformation(JsonObject properties, JsonObject old, String transformation) {
-        String id = firstJsonString(old, "id", "displayId", firstJsonString(properties, "id", "displayId", ""));
+        String id =
+                firstJsonString(
+                        old, "id", "displayId", firstJsonString(properties, "id", "displayId", ""));
         properties.addProperty("id", id);
-        String normalized = transformation == null || transformation.isBlank() ? "LINEAR_TRANSFORMATION" : transformation.toUpperCase(java.util.Locale.ROOT);
+        String normalized =
+                transformation == null || transformation.isBlank()
+                        ? "LINEAR_TRANSFORMATION"
+                        : transformation.toUpperCase(java.util.Locale.ROOT);
         if (normalized.equals("TRANSFORMATION")) normalized = "LINEAR_TRANSFORMATION";
         properties.addProperty("type", normalized);
         switch (normalized) {
@@ -471,26 +795,45 @@ public final class ChartStorage {
                 JsonElement color = firstJsonElement(old, properties, "color", "backgroundColor");
                 if (color != null) properties.add("color", color.deepCopy());
             }
-            case "SHADOW" -> properties.addProperty("shadowed", jsonBoolean(old, properties, "shadowed", "shadow", true));
-            case "GLOWING" -> properties.addProperty("glowing", jsonBoolean(old, properties, "glowing", "glow", true));
+            case "SHADOW" ->
+                    properties.addProperty(
+                            "shadowed", jsonBoolean(old, properties, "shadowed", "shadow", true));
+            case "GLOWING" ->
+                    properties.addProperty(
+                            "glowing", jsonBoolean(old, properties, "glowing", "glow", true));
             case "TEXT" -> {
                 JsonElement text = firstJsonElement(old, properties, "text", "content");
                 if (text != null) applyLegacyText(properties, text.getAsString());
-                if (!properties.has("color") || properties.get("color").isJsonNull()) properties.addProperty("color", "WHITE");
+                if (!properties.has("color") || properties.get("color").isJsonNull())
+                    properties.addProperty("color", "WHITE");
             }
             case "OPACITY" -> {
                 JsonElement opacity = firstJsonElement(old, properties, "targetOpacity", "opacity");
-                if (opacity == null) opacity = firstArrayElement(firstJsonElement(old, properties, "to"), 0);
+                if (opacity == null)
+                    opacity = firstArrayElement(firstJsonElement(old, properties, "to"), 0);
                 if (opacity != null) properties.add("targetOpacity", opacity.deepCopy());
             }
             case "LINEAR_TRANSFORMATION" -> {
-                properties.add("position", vectorArray(firstJsonElement(old, properties, "position", "to"), 0.0, 0.0, 0.0));
-                properties.add("rotation", rotationArray(firstJsonElement(old, properties, "rotation"), firstJsonElement(old, properties, "rotate")));
-                properties.add("scale", vectorArray(firstJsonElement(old, properties, "scale"), 1.0, 1.0, 1.0));
+                properties.add(
+                        "position",
+                        vectorArray(
+                                firstJsonElement(old, properties, "position", "to"),
+                                0.0,
+                                0.0,
+                                0.0));
+                properties.add(
+                        "rotation",
+                        rotationArray(
+                                firstJsonElement(old, properties, "rotation"),
+                                firstJsonElement(old, properties, "rotate")));
+                properties.add(
+                        "scale",
+                        vectorArray(firstJsonElement(old, properties, "scale"), 1.0, 1.0, 1.0));
             }
             default -> properties.addProperty("type", "LINEAR_TRANSFORMATION");
         }
-        double durationTicks = jsonNumber(old, "duration", jsonNumber(properties, "duration", 0)).doubleValue();
+        double durationTicks =
+                jsonNumber(old, "duration", jsonNumber(properties, "duration", 0)).doubleValue();
         if (durationTicks > 0.0) properties.addProperty("duration", durationTicks * 50.0);
     }
     private static JsonElement firstJsonElement(JsonObject first, JsonObject second, String... keys) {
@@ -531,7 +874,13 @@ public final class ChartStorage {
         try { return value != null ? value.getAsBoolean() : fallback; } catch (RuntimeException ignored) { return fallback; }
     }
     private static String normalizeWeather(String value) {
-        String normalized = value == null ? "CLEAR" : value.trim().toUpperCase(java.util.Locale.ROOT).replace('-', '_').replace(' ', '_');
+        String normalized =
+                value == null
+                        ? "CLEAR"
+                        : value.trim()
+                                .toUpperCase(java.util.Locale.ROOT)
+                                .replace('-', '_')
+                                .replace(' ', '_');
         return switch (normalized) {
             case "", "不设置", "UNSET" -> "UNSET";
             case "CLEAR", "SUNNY" -> "CLEAR";
@@ -572,15 +921,23 @@ public final class ChartStorage {
         try (InputStream input = Files.newInputStream(file)) {
             Object value = new Yaml().load(input);
             return value instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
-        } catch (RuntimeException exception) { throw new IOException("无法解析 YAML：" + file.getFileName(), exception); }
+        } catch (RuntimeException exception) {
+            throw new IOException("无法解析 YAML：" + file.getFileName(), exception);
+        }
     }
     private static String yamlString(Map<String, Object> values, String key, String fallback) { Object value = values.get(key); return value == null || value.toString().isBlank() ? fallback : value.toString(); }
     private static List<String> yamlStringList(Map<String, Object> values, String key) { Object value = values.get(key); if (!(value instanceof List<?> list)) return new ArrayList<>(); return list.stream().filter(java.util.Objects::nonNull).map(Object::toString).map(String::trim).filter(item -> !item.isBlank()).collect(java.util.stream.Collectors.toCollection(ArrayList::new)); }
     private static String sceneKey(Path file, String fallback) {
-        try { return yamlString(readYaml(file), "name", fallback); } catch (IOException ignored) { return fallback; }
+        try {
+            return yamlString(readYaml(file), "name", fallback);
+        } catch (IOException ignored) { return fallback; }
     }
     private static Number jsonNumber(JsonObject object, String key, Number fallback) { try { return object.has(key) ? object.get(key).getAsDouble() : fallback; } catch (RuntimeException ignored) { return fallback; } }
-    static String difficultyFromFile(Path file) { String name = file.getFileName().toString().toLowerCase(); return name.startsWith("nether") ? "NR" : name.startsWith("end") ? "ED" : name.startsWith("void") ? "VD" : "WD"; }
+    static String difficultyFromFile(Path file) { String name = file.getFileName().toString().toLowerCase();
+        return name.startsWith("nether")
+                ? "NR"
+                : name.startsWith("end") ? "ED" : name.startsWith("void") ? "VD" : "WD";
+    }
     private static double snapImportedBeat(double beat) {
         if (!Double.isFinite(beat)) return 0.0;
         double target = Math.max(0.0, beat);
@@ -605,12 +962,19 @@ public final class ChartStorage {
                 .max()
                 .orElse(0.0);
         if (chart.effects != null) {
-            contentBeats = Math.max(contentBeats, chart.effects.stream()
-                    .filter(java.util.Objects::nonNull)
-                    .mapToDouble(effect -> effect.has("beat") ? effect.get("beat").getAsDouble() : 0.0)
-                    .filter(Double::isFinite)
-                    .max()
-                    .orElse(0.0));
+            contentBeats =
+                    Math.max(
+                            contentBeats,
+                            chart.effects.stream()
+                                    .filter(java.util.Objects::nonNull)
+                                    .mapToDouble(
+                                            effect ->
+                                                    effect.has("beat")
+                                                            ? effect.get("beat").getAsDouble()
+                                                            : 0.0)
+                                    .filter(Double::isFinite)
+                                    .max()
+                                    .orElse(0.0));
         }
         double durationBeats = chart.durationSeconds > 0 && chart.bpm > 0
                 ? ChartTiming.secondsToBeat(chart, chart.durationSeconds) : 0.0;
@@ -644,14 +1008,29 @@ public final class ChartStorage {
     private static void applyLegacyText(JsonObject properties, String source) {
         String value = source == null ? "" : source;
         String color = null;
-        java.util.regex.Matcher colorMatcher = java.util.regex.Pattern.compile("&([0-9a-fA-F])").matcher(value);
-        if (colorMatcher.find()) color = switch (Character.toLowerCase(colorMatcher.group(1).charAt(0))) {
-            case '0' -> "BLACK"; case '1' -> "DARK_BLUE"; case '2' -> "DARK_GREEN"; case '3' -> "DARK_AQUA";
-            case '4' -> "DARK_RED"; case '5' -> "DARK_PURPLE"; case '6' -> "GOLD"; case '7' -> "GRAY";
-            case '8' -> "DARK_GRAY"; case '9' -> "BLUE"; case 'a' -> "GREEN"; case 'b' -> "AQUA";
-            case 'c' -> "RED"; case 'd' -> "LIGHT_PURPLE"; case 'e' -> "YELLOW"; case 'f' -> "WHITE";
-            default -> null;
-        };
+        java.util.regex.Matcher colorMatcher =
+                java.util.regex.Pattern.compile("&([0-9a-fA-F])").matcher(value);
+        if (colorMatcher.find())
+            color =
+                    switch (Character.toLowerCase(colorMatcher.group(1).charAt(0))) {
+                        case '0' -> "BLACK";
+                        case '1' -> "DARK_BLUE";
+                        case '2' -> "DARK_GREEN";
+                        case '3' -> "DARK_AQUA";
+                        case '4' -> "DARK_RED";
+                        case '5' -> "DARK_PURPLE";
+                        case '6' -> "GOLD";
+                        case '7' -> "GRAY";
+                        case '8' -> "DARK_GRAY";
+                        case '9' -> "BLUE";
+                        case 'a' -> "GREEN";
+                        case 'b' -> "AQUA";
+                        case 'c' -> "RED";
+                        case 'd' -> "LIGHT_PURPLE";
+                        case 'e' -> "YELLOW";
+                        case 'f' -> "WHITE";
+                        default -> null;
+                    };
         value = value.replaceAll("&[0-9a-fA-Fk-oK-ORr]", "");
         value = value.replaceAll("<[^>]*>", "");
         properties.addProperty("text", value);
@@ -676,7 +1055,8 @@ public final class ChartStorage {
         if (chart.id == null || chart.id.isBlank()) chart.id = UUID.randomUUID().toString();
         if (chart.title == null || chart.title.isBlank()) throw new IOException("歌曲名称不能为空");
         if (chart.version == null || chart.version.isBlank()) chart.version = "1.0";
-        if (chart.coverItemId == null || chart.coverItemId.isBlank()) throw new IOException("必须选择曲绘物品");
+        if (chart.coverItemId == null || chart.coverItemId.isBlank())
+            throw new IOException("必须选择曲绘物品");
         if (chart.difficulty == null || chart.difficulty.isBlank()) throw new IOException("必须选择难度");
         if (chart.bpm <= 0) throw new IOException("BPM 必须大于 0");
         if (chart.level < 0) throw new IOException("定数不能小于 0");
@@ -711,7 +1091,8 @@ public final class ChartStorage {
 
     public static Path effectScenesDirectory(MinecraftServer server, String chartId) throws IOException {
         if (chartId == null || chartId.isBlank()) throw new IOException("谱面编号无效");
-        Path rootDirectory = chartDirectory(server, chartId).resolve("scene").toAbsolutePath().normalize();
+        Path rootDirectory =
+                chartDirectory(server, chartId).resolve("scene").toAbsolutePath().normalize();
         Path directory = rootDirectory.normalize();
         if (!directory.startsWith(rootDirectory)) throw new IOException("特效场景目录无效");
         Files.createDirectories(directory);
@@ -719,8 +1100,18 @@ public final class ChartStorage {
     }
     private static double readAudioDuration(Path audio) throws IOException {
         Path executable = extractFfprobe();
-        Process process = new ProcessBuilder(executable.toString(), "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", audio.toAbsolutePath().toString())
-                .redirectErrorStream(true).start();
+        Process process =
+                new ProcessBuilder(
+                                executable.toString(),
+                                "-v",
+                                "error",
+                                "-show_entries",
+                                "format=duration",
+                                "-of",
+                                "default=noprint_wrappers=1:nokey=1",
+                                audio.toAbsolutePath().toString())
+                        .redirectErrorStream(true)
+                        .start();
         String output;
         try (var reader = new java.io.BufferedReader(new java.io.InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
             output = reader.lines().reduce("", (left, right) -> left + right + "\n");
@@ -770,7 +1161,10 @@ public final class ChartStorage {
         return executable;
     }
     public static void update(MinecraftServer server, ChartManifest chart) throws IOException {
-        if (chart == null || chart.id == null || chart.id.isBlank() || !chart.id.matches("[a-zA-Z0-9_-]+")) {
+        if (chart == null
+                || chart.id == null
+                || chart.id.isBlank()
+                || !chart.id.matches("[a-zA-Z0-9_-]+")) {
             throw new IOException("谱面编号无效");
         }
         migrateLegacyChart(server, chart.id);
@@ -779,7 +1173,10 @@ public final class ChartStorage {
     }
 
     public static void updateMetadata(MinecraftServer server, ChartManifest metadata) throws IOException {
-        if (metadata == null || metadata.id == null || metadata.id.isBlank() || !metadata.id.matches("[a-zA-Z0-9_-]+")) {
+        if (metadata == null
+                || metadata.id == null
+                || metadata.id.isBlank()
+                || !metadata.id.matches("[a-zA-Z0-9_-]+")) {
             throw new IOException("谱面编号无效");
         }
         migrateLegacyChart(server, metadata.id);
@@ -886,7 +1283,10 @@ public final class ChartStorage {
     }
 
     public static void delete(MinecraftServer server, ChartManifest chart) throws IOException {
-        if (chart == null || chart.id == null || chart.id.isBlank() || !chart.id.matches("[a-zA-Z0-9_-]+")) {
+        if (chart == null
+                || chart.id == null
+                || chart.id.isBlank()
+                || !chart.id.matches("[a-zA-Z0-9_-]+")) {
             throw new IOException("谱面编号无效");
         }
         deleteTree(chartDirectory(server, chart.id));
@@ -900,7 +1300,8 @@ public final class ChartStorage {
     }
 
     public static ChartManifest duplicate(MinecraftServer server, ChartManifest source) throws IOException {
-        if (source == null || source.id == null || source.id.isBlank()) throw new IOException("原谱面无效");
+        if (source == null || source.id == null || source.id.isBlank())
+            throw new IOException("原谱面无效");
         ChartManifest original = find(server, source.id);
         if (original == null) throw new IOException("原谱面不存在");
         ChartManifest copy = GSON.fromJson(GSON.toJson(original), CHART_TYPE);
@@ -917,7 +1318,8 @@ public final class ChartStorage {
         try (var paths = Files.walk(sourceDirectory)) {
             for (Path path : paths.toList()) {
                 Path target = targetDirectory.resolve(sourceDirectory.relativize(path)).normalize();
-                if (!target.startsWith(targetDirectory.normalize())) throw new IOException("复制路径无效");
+                if (!target.startsWith(targetDirectory.normalize()))
+                    throw new IOException("复制路径无效");
                 if (Files.isDirectory(path)) Files.createDirectories(target);
                 else Files.copy(path, target, StandardCopyOption.COPY_ATTRIBUTES);
             }
@@ -941,7 +1343,8 @@ public final class ChartStorage {
     }
 
     public static Path audioPath(MinecraftServer server, ChartManifest chart) throws IOException {
-        if (chart == null || chart.audioFile == null || chart.audioFile.isBlank()) throw new IOException("audio missing");
+        if (chart == null || chart.audioFile == null || chart.audioFile.isBlank())
+            throw new IOException("audio missing");
         Path local = chartDirectory(server, chart.id).resolve(chart.audioFile).toAbsolutePath().normalize();
         if (Files.isRegularFile(local)) return local;
         Path audioRoot = audioDirectory(server).toAbsolutePath().normalize();
@@ -1019,7 +1422,9 @@ public static Path temporaryDirectory(MinecraftServer server) throws IOException
 
     private static void writeChartDocument(Path path, ChartManifest chart) throws IOException {
         String document = serializeChartDocument(chart);
-        writeJsonAtomically(path.resolveSibling("editor.rmcd"), cn.qingtianxiaoyu.rhythmcmaker.common.note.NoteEditorDraft.serialize(chart));
+        writeJsonAtomically(
+                path.resolveSibling("editor.rmcd"),
+                cn.qingtianxiaoyu.rhythmcmaker.common.note.NoteEditorDraft.serialize(chart));
         writeJsonAtomically(path, document);
     }
 
@@ -1107,10 +1512,16 @@ public static Path temporaryDirectory(MinecraftServer server) throws IOException
         if (chart.effects == null) return names;
         for (JsonObject effect : chart.effects) {
             if (effect == null) continue;
-            JsonObject properties = effect.has("properties") && effect.get("properties").isJsonObject() ? effect.getAsJsonObject("properties") : effect;
+            JsonObject properties =
+                    effect.has("properties") && effect.get("properties").isJsonObject()
+                            ? effect.getAsJsonObject("properties")
+                            : effect;
             String eventType = firstJsonString(effect, "effectType", "eventType", "");
-            if (!eventType.equalsIgnoreCase("ARENA") && !eventType.equalsIgnoreCase("CHANGE_ARENA")) continue;
-            if (!properties.has("arena") || !properties.get("arena").isJsonPrimitive() || !properties.getAsJsonPrimitive("arena").isString()) {
+            if (!eventType.equalsIgnoreCase("ARENA") && !eventType.equalsIgnoreCase("CHANGE_ARENA"))
+                continue;
+            if (!properties.has("arena")
+                    || !properties.get("arena").isJsonPrimitive()
+                    || !properties.getAsJsonPrimitive("arena").isString()) {
                 throw new IOException("场景引用无效：ARENA 特效缺少非空字符串 arena");
             }
             String name = properties.get("arena").getAsString().trim();
@@ -1132,23 +1543,47 @@ public static Path temporaryDirectory(MinecraftServer server) throws IOException
 
     static ChartManifest readChartDirectory(Path directory) throws IOException {
         ChartManifest chart = parseManifest(directory.resolve("manifests.json"));
-        JsonObject root = JsonParser.parseString(Files.readString(directory.resolve("chart.rmcc"), StandardCharsets.UTF_8)).getAsJsonObject();
-        if (root.has("meta") && root.get("meta").isJsonObject()) chart = GSON.fromJson(root.get("meta"), CHART_TYPE);
-        if (root.has("tracks") && root.get("tracks").isJsonArray()) chart.tracks = GSON.fromJson(root.get("tracks"), new TypeToken<List<ChartManifest.Track>>() {}.getType());
-        if (root.has("notes") && root.get("notes").isJsonArray()) chart.notes = GSON.fromJson(root.get("notes"), new TypeToken<List<ChartManifest.Note>>() {}.getType());
-        if (root.has("effects") && root.get("effects").isJsonArray()) chart.effects = GSON.fromJson(root.get("effects"), new TypeToken<List<JsonObject>>() {}.getType());
-        if (root.has("speedEvents") && root.get("speedEvents").isJsonArray()) chart.speedEvents = GSON.fromJson(root.get("speedEvents"), new TypeToken<List<ChartManifest.SpeedEvent>>() {}.getType());
+        JsonObject root =
+                JsonParser.parseString(
+                                Files.readString(
+                                        directory.resolve("chart.rmcc"), StandardCharsets.UTF_8))
+                        .getAsJsonObject();
+        if (root.has("meta") && root.get("meta").isJsonObject())
+            chart = GSON.fromJson(root.get("meta"), CHART_TYPE);
+        if (root.has("tracks") && root.get("tracks").isJsonArray())
+            chart.tracks =
+                    GSON.fromJson(
+                            root.get("tracks"),
+                            new TypeToken<List<ChartManifest.Track>>() {}.getType());
+        if (root.has("notes") && root.get("notes").isJsonArray())
+            chart.notes =
+                    GSON.fromJson(
+                            root.get("notes"),
+                            new TypeToken<List<ChartManifest.Note>>() {}.getType());
+        if (root.has("effects") && root.get("effects").isJsonArray())
+            chart.effects =
+                    GSON.fromJson(
+                            root.get("effects"), new TypeToken<List<JsonObject>>() {}.getType());
+        if (root.has("speedEvents") && root.get("speedEvents").isJsonArray())
+            chart.speedEvents =
+                    GSON.fromJson(
+                            root.get("speedEvents"),
+                            new TypeToken<List<ChartManifest.SpeedEvent>>() {}.getType());
         if (root.has("layout") && root.get("layout").isJsonObject()) {
             JsonObject layout = root.getAsJsonObject("layout");
-            if (layout.has("divisionsPerBeat")) chart.divisionsPerBeat = layout.get("divisionsPerBeat").getAsInt();
+            if (layout.has("divisionsPerBeat"))
+                chart.divisionsPerBeat = layout.get("divisionsPerBeat").getAsInt();
             if (layout.has("laneCount")) chart.laneCount = layout.get("laneCount").getAsInt();
             if (layout.has("trackHeight")) chart.trackHeight = layout.get("trackHeight").getAsInt();
-            if (layout.has("beatsPerMeasure")) chart.beatsPerMeasure = layout.get("beatsPerMeasure").getAsInt();
-            if (layout.has("selectedStartBeat")) chart.selectedStartBeat = layout.get("selectedStartBeat").getAsInt();
+            if (layout.has("beatsPerMeasure"))
+                chart.beatsPerMeasure = layout.get("beatsPerMeasure").getAsInt();
+            if (layout.has("selectedStartBeat"))
+                chart.selectedStartBeat = layout.get("selectedStartBeat").getAsInt();
         }
         cn.qingtianxiaoyu.rhythmcmaker.common.note.HoldGroupModel.getInstance().initializeRoles(chart);
         Path draft = directory.resolve("editor.rmcd");
         if (Files.isRegularFile(draft)) cn.qingtianxiaoyu.rhythmcmaker.common.note.NoteEditorDraft.apply(Files.readString(draft, StandardCharsets.UTF_8), chart);
+        cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectClips.upgradeSharedTargets(chart);
         return chart;
     }
 
@@ -1158,15 +1593,21 @@ public static Path temporaryDirectory(MinecraftServer server) throws IOException
         Path oldManifest = manifestPath(server, chartId), oldChart = chartDocumentPath(server, chartId);
         if (!Files.isRegularFile(oldManifest) || !Files.isRegularFile(oldChart)) return;
         ChartManifest chart = GSON.fromJson(Files.readString(oldManifest, StandardCharsets.UTF_8), CHART_TYPE);
-        Path temporary = root(server).resolve(".migration-tmp-" + UUID.randomUUID()).toAbsolutePath().normalize();
+        Path temporary =
+                root(server)
+                        .resolve(".migration-tmp-" + UUID.randomUUID())
+                        .toAbsolutePath()
+                        .normalize();
         try {
             Files.createDirectories(temporary);
             Path oldAudio = null;
             if (chart.audioFile != null && !chart.audioFile.isBlank()) {
                 Path audioRoot = audioDirectory(server).toAbsolutePath().normalize();
                 oldAudio = audioRoot.resolve(chart.audioFile).normalize();
-                if (!oldAudio.startsWith(audioRoot)) throw new IOException("legacy audio path invalid");
-                if (!Files.isRegularFile(oldAudio)) throw new IOException("legacy chart audio missing; migration aborted");
+                if (!oldAudio.startsWith(audioRoot))
+                    throw new IOException("legacy audio path invalid");
+                if (!Files.isRegularFile(oldAudio))
+                    throw new IOException("legacy chart audio missing; migration aborted");
                 chart.audioFile = "audio." + extensionOf(oldAudio.getFileName().toString());
                 Files.copy(oldAudio, temporary.resolve(chart.audioFile));
             }
@@ -1174,12 +1615,20 @@ public static Path temporaryDirectory(MinecraftServer server) throws IOException
             if (chart.audioFile != null && Files.exists(temporary.resolve(chart.audioFile))) Files.move(temporary.resolve(chart.audioFile), local.resolve(chart.audioFile), StandardCopyOption.REPLACE_EXISTING);
             writeChartDocument(localChartPath(server, chartId), chart);
             JsonObject migratedDocument = JsonParser.parseString(Files.readString(localChartPath(server, chartId), StandardCharsets.UTF_8)).getAsJsonObject();
-            if (!migratedDocument.has("meta") || !chartId.equals(migratedDocument.getAsJsonObject("meta").get("id").getAsString())) throw new IOException("migrated chart document validation failed");
-            if (chart.audioFile != null && !Files.isRegularFile(chartDirectory(server, chartId).resolve(chart.audioFile))) throw new IOException("migrated audio validation failed");
-            SceneEditStorage.migrateLegacySceneDirectory(server, chartId, root(server).resolve("scenes").resolve(chartId));
+            if (!migratedDocument.has("meta")
+                    || !chartId.equals(
+                            migratedDocument.getAsJsonObject("meta").get("id").getAsString()))
+                throw new IOException("migrated chart document validation failed");
+            if (chart.audioFile != null
+                    && !Files.isRegularFile(
+                            chartDirectory(server, chartId).resolve(chart.audioFile)))
+                throw new IOException("migrated audio validation failed");
+            SceneEditStorage.migrateLegacySceneDirectory(
+                    server, chartId, root(server).resolve("scenes").resolve(chartId));
             writeLocalMetadata(server, chart);
             ChartManifest migrated = parseLocalChart(server, chartId);
-            if (migrated == null || !chartId.equals(migrated.id)) throw new IOException("migrated chart validation failed");
+            if (migrated == null || !chartId.equals(migrated.id))
+                throw new IOException("migrated chart validation failed");
             Files.deleteIfExists(oldManifest);
             Files.deleteIfExists(oldChart);
             if (oldAudio != null) Files.deleteIfExists(oldAudio);
@@ -1215,7 +1664,8 @@ public static Path temporaryDirectory(MinecraftServer server) throws IOException
         migrateIntegerField(root, "divisionsPerBeat", "divisionsPerChunk");
         migrateIntegerField(root, "beatCount", "chunkCount");
         migrateIntegerField(root, "selectedStartBeat", "selectedStartChunk");
-        if (root.has("meta") && root.get("meta").isJsonObject()) migrateBeatFields(root.getAsJsonObject("meta"));
+        if (root.has("meta") && root.get("meta").isJsonObject())
+            migrateBeatFields(root.getAsJsonObject("meta"));
         if (root.has("charts") && root.get("charts").isJsonArray()) {
             for (com.google.gson.JsonElement chart : root.getAsJsonArray("charts")) {
                 if (chart.isJsonObject()) migrateBeatFields(chart.getAsJsonObject());
@@ -1234,8 +1684,14 @@ public static Path temporaryDirectory(MinecraftServer server) throws IOException
 
     private static IOException chartReadException(Path path, Exception primary, Exception backup) {
         String message = "谱面文件解析失败：" + path;
-        if (primary.getMessage() != null && !primary.getMessage().isBlank()) message += "（" + primary.getMessage() + "）";
-        if (backup != null) message += "；备份也无法恢复：" + (backup.getMessage() == null ? backup.getClass().getSimpleName() : backup.getMessage());
+        if (primary.getMessage() != null && !primary.getMessage().isBlank())
+            message += "（" + primary.getMessage() + "）";
+        if (backup != null)
+            message +=
+                    "；备份也无法恢复："
+                            + (backup.getMessage() == null
+                                    ? backup.getClass().getSimpleName()
+                                    : backup.getMessage());
         return new IOException(message, primary);
     }
 

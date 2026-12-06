@@ -1,6 +1,7 @@
 package cn.qingtianxiaoyu.rhythmcmaker.client.render;
 
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectEditorLayout;
+
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.HashMap;
@@ -21,7 +22,18 @@ public final class EffectTrackLayoutModel {
     private final BitSet occupiedTracksScratch = new BitSet();
     private long revision;
 
+    private final boolean second;
+    private static final java.util.Set<String> SINGLE =
+            java.util.Set.of(
+                    "WEATHER", "TIME", "GLOW_COLOR", "JUDGE_FRAME_COLOR", "ARENA", "TITLE");
+    private final Map<String, String> restoredIds = new HashMap<>();
+
     public EffectTrackLayoutModel(EffectEditorLayout saved) {
+        this(saved, false);
+    }
+
+    public EffectTrackLayoutModel(EffectEditorLayout saved, boolean second) {
+        this.second = second;
         if (saved != null && saved.tracks != null) {
             for (EffectEditorLayout.Track track : saved.tracks) addSavedTrack(track);
         }
@@ -35,7 +47,35 @@ public final class EffectTrackLayoutModel {
         return List.copyOf(tracks);
     }
 
+    boolean singleton(String type) {
+        return second && SINGLE.contains(type);
+    }
+
+    boolean canAddTrack(String type) {
+        return !singleton(type) || tracksByType.getOrDefault(type, List.of()).isEmpty();
+    }
+
+    boolean canCopyTrack(String id) {
+        var t = tracksById.get(id);
+        return t != null && !singleton(t.type);
+    }
+
+    boolean canPlaceNew(String type, double beat) {
+        if (!singleton(type)) return true;
+        var lane = tracksByType.get(type);
+        return lane != null && !lane.isEmpty() && free(lane.getFirst().id, beat, -1);
+    }
+
+    void restoreEvent(String type, double beat, int denominator, String preferred) {
+        if (singleton(type) && canAddTrack(type))
+            addTrack(
+                    type); // recover the one row from an existing imported event, never from a new
+                           // edit
+        addEvent(type, beat, denominator, preferred);
+    }
+
     public EffectEditorLayout.Track addTrack(String type) {
+        if (!canAddTrack(type)) return tracksByType.get(type).getFirst();
         EffectEditorLayout.Track track = addIndexedTrack(type);
         revision++;
         return track;
@@ -66,7 +106,8 @@ public final class EffectTrackLayoutModel {
 
     public void move(int index, String type, double beat) {
         EffectEditorLayout.Position position = positions.get(index);
-        if (!Double.isFinite(beat) || beat < 0.0) throw new IllegalArgumentException("Invalid effect time");
+        if (!Double.isFinite(beat) || beat < 0.0)
+            throw new IllegalArgumentException("Invalid effect time");
         String target = availableTrack(type, beat, position.trackId, index);
         removeBeat(position.trackId, position.beat);
         position.trackId = target;
@@ -84,7 +125,8 @@ public final class EffectTrackLayoutModel {
     public void previewMove(int index, String type, double beat, String trackId, int denominator) {
         validatePosition(beat, denominator);
         EffectEditorLayout.Track track = tracksById.get(trackId);
-        if (track == null || !track.type.equals(type)) throw new IllegalArgumentException("Effect track type mismatch");
+        if (track == null || !track.type.equals(type))
+            throw new IllegalArgumentException("Effect track type mismatch");
         EffectEditorLayout.Position position = positions.get(index);
         removeBeat(position.trackId, position.beat);
         position.trackId = trackId;
@@ -120,6 +162,7 @@ public final class EffectTrackLayoutModel {
         tracks.clear();
         positions.clear();
         tracksByType.clear();
+        restoredIds.clear();
         tracksById.clear();
         beatsByTrack.clear();
         trackIndexesById.clear();
@@ -129,13 +172,21 @@ public final class EffectTrackLayoutModel {
         if (saved.tracks != null) for (EffectEditorLayout.Track track : saved.tracks) addSavedTrack(track);
         if (saved.positions != null) {
             for (EffectEditorLayout.Position position : saved.positions) {
-                positions.add(new EffectEditorLayout.Position(position.trackId, position.beat, position.denominator));
-                addBeat(position.trackId, position.beat);
+                String id = restoredIds.getOrDefault(position.trackId, position.trackId);
+                positions.add(
+                        new EffectEditorLayout.Position(id, position.beat, position.denominator));
+                addBeat(id, position.beat);
             }
         }
     }
 
     private String availableTrack(String type, double beat, String preferred, int excluded) {
+        if (singleton(type)) {
+            var lane = tracksByType.get(type);
+            if (lane == null || lane.isEmpty())
+                throw new IllegalStateException("请先在特效库中创建唯一轨道：" + type);
+            return lane.getFirst().id;
+        }
         EffectEditorLayout.Track preferredTrack = tracksById.get(preferred);
         if (preferredTrack != null && preferredTrack.type.equals(type) && free(preferredTrack.id, beat, excluded)) {
             return preferredTrack.id;
@@ -188,6 +239,10 @@ public final class EffectTrackLayoutModel {
     }
 
     private void addSavedTrack(EffectEditorLayout.Track source) {
+        if (!canAddTrack(source.type)) {
+            restoredIds.put(source.id, tracksByType.get(source.type).getFirst().id);
+            return;
+        }
         EffectEditorLayout.Track track = new EffectEditorLayout.Track(source.id, source.type);
         tracks.add(track);
         tracksByType.computeIfAbsent(track.type, ignored -> new ArrayList<>()).add(track);
@@ -201,16 +256,19 @@ public final class EffectTrackLayoutModel {
         NavigableMap<Double, Integer> beats = beatsByTrack.get(trackId);
         EffectEditorLayout.Track track = tracksById.get(trackId);
         Integer trackIndex = trackIndexesById.get(trackId);
-        if (beats == null || track == null || trackIndex == null) throw new IllegalStateException("Effect track does not exist: " + trackId);
+        if (beats == null || track == null || trackIndex == null)
+            throw new IllegalStateException("Effect track does not exist: " + trackId);
         beats.merge(beat, 1, Integer::sum);
         occupiedTracksByTypeBeat.get(track.type).computeIfAbsent(beat, ignored -> new BitSet()).set(trackIndex);
     }
 
     private void removeBeat(String trackId, double beat) {
         NavigableMap<Double, Integer> beats = beatsByTrack.get(trackId);
-        if (beats == null) throw new IllegalStateException("Effect track does not exist: " + trackId);
+        if (beats == null)
+            throw new IllegalStateException("Effect track does not exist: " + trackId);
         Integer occupancy = beats.get(beat);
-        if (occupancy == null) throw new IllegalStateException("Effect position index is inconsistent");
+        if (occupancy == null)
+            throw new IllegalStateException("Effect position index is inconsistent");
         if (occupancy > 1) {
             beats.put(beat, occupancy - 1);
             return;
@@ -218,7 +276,8 @@ public final class EffectTrackLayoutModel {
         beats.remove(beat);
         EffectEditorLayout.Track track = tracksById.get(trackId);
         Integer trackIndex = trackIndexesById.get(trackId);
-        if (track == null || trackIndex == null) throw new IllegalStateException("Effect track does not exist: " + trackId);
+        if (track == null || trackIndex == null)
+            throw new IllegalStateException("Effect track does not exist: " + trackId);
         NavigableMap<Double, BitSet> occupiedBeats = occupiedTracksByTypeBeat.get(track.type);
         BitSet occupiedTracks = occupiedBeats.get(beat);
         occupiedTracks.clear(trackIndex);

@@ -15,20 +15,53 @@ final class ClipInspector {
     private static final List<String> IDS = List.of("step", "linear", "in", "out", "smooth");
 
     private JsonObject owner, selected;
-    private String channel;
-    private boolean requestKeyTab;
 
     void focus(JsonObject d, JsonObject k) {
         owner = d;
         selected = k;
-        channel = k.get("channel").getAsString();
-        requestKeyTab = true;
     }
 
-    boolean takeKeyTab() {
-        boolean value = requestKeyTab;
-        requestKeyTab = false;
-        return value;
+    void blur() {
+        owner = null;
+        selected = null;
+    }
+
+    boolean focused(JsonObject d) {
+        return d != null && owner == d && selected != null;
+    }
+
+    double at() {
+        return selected.get("at").getAsDouble();
+    }
+
+    static boolean same(double a, double b) {
+        return Math.abs(a - b) < 1e-7;
+    }
+
+    static JsonObject atBeat(JsonObject d, double at, String channel) {
+        for (var value : d.getAsJsonArray("frames")) {
+            var k = value.getAsJsonObject();
+            if (same(k.get("at").getAsDouble(), at)
+                    && (channel == null || k.get("channel").getAsString().equals(channel)))
+                return k;
+        }
+        return null;
+    }
+
+    boolean create(JsonObject d, double beat, Runnable before) {
+        if (atBeat(d, beat - EffectClips.number(d, "beat", 0), null) != null) return false;
+        return insert(d, EffectClipFrames.channels(EffectClips.type(d)).getFirst(), beat, before);
+    }
+
+    boolean removeFrame(JsonObject d, Runnable before) {
+        if (!focused(d)) return false;
+        double t = at();
+        before.run();
+        d.getAsJsonArray("frames")
+                .asList()
+                .removeIf(k -> same(k.getAsJsonObject().get("at").getAsDouble(), t));
+        blur();
+        return true;
     }
 
     static boolean accepts(JsonObject d, String channel, double absolute, JsonObject except) {
@@ -60,8 +93,14 @@ final class ClipInspector {
     }
 
     static boolean move(JsonObject d, JsonObject k, double absolute) {
+        double origin = k.get("at").getAsDouble(),
+                dest = absolute - EffectClips.number(d, "beat", 0);
         if (!accepts(d, k.get("channel").getAsString(), absolute, k)) return false;
-        k.addProperty("at", absolute - EffectClips.number(d, "beat", 0));
+        if (!same(origin, dest) && atBeat(d, dest, null) != null) return false;
+        for (var value : d.getAsJsonArray("frames")) {
+            var entry = value.getAsJsonObject();
+            if (same(entry.get("at").getAsDouble(), origin)) entry.addProperty("at", dest);
+        }
         return true;
     }
 
@@ -127,91 +166,67 @@ final class ClipInspector {
     }
 
     boolean render(ChartManifest chart, JsonObject d, double playhead, Runnable before) {
-        List<String> channels = EffectClipFrames.channels(EffectClips.type(d));
+        var channels = EffectClipFrames.channels(EffectClips.type(d));
         if (channels.isEmpty()) return false;
-        if (owner != d) {
-            owner = d;
-            selected = null;
-            channel = channels.getFirst();
-        }
-        boolean changed = false;
-        ImGui.spacing();
-        ImGui.textDisabled("动画属性");
-        ImGui.setNextItemWidth(Math.max(1, ImGui.getContentRegionAvailX()));
-        if (ImGui.beginCombo("##channel", EffectClipFrames.label(channel))) {
-            for (String ch : channels)
-                if (ImGui.selectable(EffectClipFrames.label(ch), channel.equals(ch))) {
-                    channel = ch;
-                    selected = null;
-                }
-            ImGui.endCombo();
-        }
-        boolean ok = accepts(d, channel, playhead, null);
-        ImGui.beginDisabled(!ok);
-        if (ImGui.button("＋ 在播放头新增关键帧", Math.max(1, ImGui.getContentRegionAvailX()), 0))
-            changed = insert(d, channel, playhead, before);
-        ImGui.endDisabled();
-        if (!ok)
-            ImGui.textWrapped(
-                    playhead <= EffectClips.number(d, "beat", 0)
-                                    || playhead
-                                            >= EffectClips.number(d, "beat", 0)
-                                                    + EffectClips.span(d)
-                            ? "请将播放头移入片段，不含首尾。"
-                            : "此属性在当前拍点已有关键帧。");
-        var keys = d.getAsJsonArray("frames");
-        List<JsonObject> lane = new ArrayList<>();
-        for (var e : keys)
-            if (channel.equals(e.getAsJsonObject().get("channel").getAsString()))
-                lane.add(e.getAsJsonObject());
-        lane.sort(Comparator.comparingDouble(k -> k.get("at").getAsDouble()));
-        if (lane.isEmpty()) {
-            ImGui.textDisabled("此属性尚无关键帧");
-            return changed;
-        }
-        if (selected == null || !lane.contains(selected)) selected = lane.getFirst();
         double start = EffectClips.number(d, "beat", 0);
-        ImGui.spacing();
-        ImGui.separator();
-        ImGui.spacing();
-        ImGui.textDisabled("编辑关键帧");
-        ImGui.setNextItemWidth(Math.max(1, ImGui.getContentRegionAvailX()));
-        if (ImGui.beginCombo("##key", beatLabel(start, selected))) {
-            for (var k : lane)
-                if (ImGui.selectable(beatLabel(start, k) + "##" + lane.indexOf(k), k == selected))
-                    selected = k;
-            ImGui.endCombo();
+        if (!focused(d)) {
+            boolean interior =
+                    playhead > start + 1e-8 && playhead < start + EffectClips.span(d) - 1e-8;
+            boolean available = interior && atBeat(d, playhead - start, null) == null;
+            ImGui.beginDisabled(!available);
+            boolean clicked =
+                    ImGui.button("在播放头新增关键帧", Math.max(1, ImGui.getContentRegionAvailX()), 0);
+            ImGui.endDisabled();
+            ImGui.textWrapped(
+                    !interior
+                            ? "请将播放头移入长条（不含首尾）。"
+                            : !available ? "点击长条上的菱形编辑此拍。" : "也可在长条内右键，在鼠标位置新增关键帧。");
+            return clicked && create(d, playhead, before);
         }
-        ImGui.pushID(channel + "-" + lane.indexOf(selected));
-        try {
-            JsonElement edited = edit(channel, selected.get("value"));
-            if (edited != null) {
-                before.run();
-                selected.add("value", edited);
-                changed = true;
-            }
-            if (EffectClipFrames.numeric(channel)) {
-                ImInt mode = new ImInt(IDS.indexOf(selected.get("curve").getAsString()));
-                if (ImGui.combo("到达曲线", mode, CURVES)) {
+        double relative = at();
+        boolean changed = false;
+        ImGui.textDisabled(String.format(Locale.ROOT, "关键帧 · 第 %.3f 拍", 1 + start + relative));
+        for (String ch : channels) {
+            ImGui.pushID(ch);
+            try {
+                JsonObject k = atBeat(d, relative, ch);
+                ImGui.setNextItemOpen(k != null, imgui.flag.ImGuiCond.Once);
+                if (!ImGui.collapsingHeader(EffectClipFrames.label(ch))) continue;
+                if (k == null) {
+                    if (ImGui.smallButton("在本帧设置此属性")) {
+                        changed |= insert(d, ch, start + relative, before);
+                    }
+                    continue;
+                }
+                JsonElement value = edit(ch, k.get("value"));
+                if (value != null) {
                     before.run();
-                    selected.addProperty("curve", IDS.get(mode.get()));
+                    k.add("value", value);
                     changed = true;
                 }
+                if (EffectClipFrames.numeric(ch)) {
+                    ImInt mode = new ImInt(IDS.indexOf(k.get("curve").getAsString()));
+                    if (ImGui.combo("到达曲线", mode, CURVES)) {
+                        before.run();
+                        k.addProperty("curve", IDS.get(mode.get()));
+                        changed = true;
+                    }
+                }
+                if (ImGui.smallButton("移除此属性")) {
+                    before.run();
+                    d.getAsJsonArray("frames").remove(k);
+                    var remaining = atBeat(d, relative, null);
+                    if (remaining == null) blur();
+                    else focus(d, remaining);
+                    return true;
+                }
+            } finally {
+                ImGui.popID();
             }
-            if (ImGui.smallButton("删除此关键帧")) {
-                before.run();
-                keys.remove(selected);
-                selected = null;
-                changed = true;
-            }
-        } finally {
-            ImGui.popID();
         }
+        ImGui.spacing();
+        if (ImGui.smallButton("删除此关键帧")) return removeFrame(d, before);
         return changed;
-    }
-
-    private static String beatLabel(double start, JsonObject k) {
-        return String.format(Locale.ROOT, "第 %.3f 拍", start + k.get("at").getAsDouble());
     }
 
     private JsonElement edit(String k, JsonElement value) {
@@ -223,7 +238,11 @@ final class ClipInspector {
                 str = String.join("\n", lines);
             } else str = value.getAsString();
             ImString input = new ImString(str, Math.max(4096, str.length() * 4 + 512));
-            if (ImGui.inputTextMultiline("内容", input)) {
+            if (ImGui.inputTextMultiline(
+                    "##内容",
+                    input,
+                    Math.max(1, ImGui.getContentRegionAvailX()),
+                    Math.max(48, ImGui.getTextLineHeight() * 3.5f))) {
                 if (!k.equals("contents")) return new JsonPrimitive(input.get());
                 JsonArray a = new JsonArray();
                 for (String line : input.get().split("\n", -1)) a.add(line);

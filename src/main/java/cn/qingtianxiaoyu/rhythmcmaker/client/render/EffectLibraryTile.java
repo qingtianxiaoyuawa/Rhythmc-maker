@@ -9,13 +9,13 @@ final class EffectLibraryTile {
 
     private EffectLibraryTile() {}
 
-    static boolean draw(String type, String name) {
+    static boolean draw(String type, String name, boolean available) {
         float x = ImGui.getCursorScreenPosX(),
                 y = ImGui.getCursorScreenPosY(),
                 w = Math.max(1, ImGui.getContentRegionAvailX());
         float size = Math.max(27, ImGui.getTextLineHeight() * 1.85f), h = size + 8;
         boolean clicked = ImGui.button("##effect-library-tile", w, h);
-        if (!ImGui.isItemVisible()) return clicked;
+        if (!ImGui.isItemVisible()) return available && clicked;
         boolean hot = ImGui.isItemHovered() || ImGui.isItemFocused();
         int accent = ClipStyle.accent(type);
         ImDrawList d = ImGui.getWindowDrawList();
@@ -26,7 +26,7 @@ final class EffectLibraryTile {
             new Glyph(d, x + 5, y + 4, size / 32f, accent).paint(type);
             float textX = x + size + 14;
             if (x + w - 6 > textX) {
-                d.pushClipRect(textX, y, x + w - 6, y + h, true);
+                d.pushClipRect(textX, y, x + w - (!available && w > 100 ? 36 : 6), y + h, true);
                 d.addText(
                         textX,
                         y + (h - ImGui.getTextLineHeight()) * .5f,
@@ -37,8 +37,11 @@ final class EffectLibraryTile {
         } finally {
             d.popClipRect();
         }
-        if (ImGui.isItemHovered()) ImGui.setTooltip(name + " · 点击新增轨道");
-        return clicked;
+        if (!available && w > 100)
+            d.addText(x + w - 30, y + (h - ImGui.getTextLineHeight()) * .5f, accent, "1/1");
+        if (ImGui.isItemHovered())
+            ImGui.setTooltip(name + (available ? " · 点击新增轨道" : " · 已创建唯一轨道"));
+        return available && clicked;
     }
 
     private record Glyph(ImDrawList d, float x, float y, float s, int a) {

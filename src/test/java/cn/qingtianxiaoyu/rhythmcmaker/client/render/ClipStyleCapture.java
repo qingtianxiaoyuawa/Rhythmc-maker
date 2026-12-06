@@ -50,6 +50,7 @@ final class ClipStyleCapture {
             var title = EffectClipsRegression.clip(c, "TITLE", 2);
             title.addProperty("span", 6);
             EffectClipsRegression.key(title, "title", 2.5, "\"下一句\"", "step");
+            EffectClipsRegression.key(title, "subtitle", 2.5, "\"桥段\"", "step");
             EffectClipsRegression.p(title).addProperty("title", "第一段 · 夏夜");
             EffectClipsRegression.p(title).addProperty("subtitle", "节奏开始");
             var holo = EffectClipsRegression.clip(c, "HOLOGRAM", .5);
@@ -64,7 +65,23 @@ final class ClipStyleCapture {
             var select = EffectEditorImGuiView.class.getDeclaredMethod("select", int.class);
             select.setAccessible(true);
             select.invoke(view, 0);
-            for (int i = 0; i < 5; i++) {
+            for (int i = 0; i < 9; i++) {
+                if (i == 4) {
+                    float
+                            left =
+                                    EffectClipsRegression.field(view, "timelineBoundsLeft")
+                                            .floatValue(),
+                            right =
+                                    EffectClipsRegression.field(view, "timelineBoundsRight")
+                                            .floatValue(),
+                            top =
+                                    EffectClipsRegression.field(view, "timelineBoundsTop")
+                                            .floatValue();
+                    float axis = left + Math.min(240, Math.max(96, (right - left) * .26f));
+                    io.setMousePos(axis + (right - axis) * 4.5f / 12, top + 34 + 34 + 17 + 6);
+                }
+                if (i == 5) io.setMouseDown(0, true);
+                if (i == 6) io.setMouseDown(0, false);
                 ImGui.newFrame();
                 view.render(null);
                 ImGui.render();

@@ -117,6 +117,22 @@ public final class EffectClipsRegression {
                                 + p(e).get("fadeOut").getAsInt()
                         == 1500,
                 "BPM change");
+        SharedTargetRegression.probe();
+        var overlap = chart();
+        var early = clip(overlap, "EFFECT", 2);
+        early.addProperty("span", 4);
+        early.addProperty("clearEnd", true);
+        var late = clip(overlap, "EFFECT", 4);
+        late.addProperty("span", 5);
+        late.addProperty("clearEnd", true);
+        EffectClips.save(overlap, true, List.of(early, late), new EffectEditorLayout());
+        check(
+                overlap.effects.stream()
+                        .filter(x -> EffectClips.type(x).equals("CLEAR_EFFECT"))
+                        .map(x -> x.get("beat").getAsDouble())
+                        .toList()
+                        .equals(List.of(9d)),
+                "same potion was cleared before the last clip ended");
         var potion = clip(c, "EFFECT", 2);
         check(EffectClips.compile(c, potion).size() == 1, "natural end");
         potion.addProperty("clearEnd", true);
@@ -282,8 +298,11 @@ public final class EffectClipsRegression {
                 // Exercise the real right-click hit test: the stored insertion beat must be the
                 // mouse position, not the transport position.
                 var target = chart();
-                EffectClips.save(
-                        target, true, List.of(clip(target, "TITLE", 2)), new EffectEditorLayout());
+                var bundled = clip(target, "TITLE", 2);
+                p(bundled).addProperty("fadeOut", 100);
+                key(bundled, "title", 1.75, "\"changed\"", "step");
+                key(bundled, "subtitle", 1.75, "\"merged\"", "step");
+                EffectClips.save(target, true, List.of(bundled), new EffectEditorLayout());
                 var hitView =
                         new EffectEditorImGuiView(
                                 target, () -> {}, () -> {}, () -> {}, () -> {}, x -> {}, x -> {},
@@ -319,6 +338,39 @@ public final class EffectClipsRegression {
                 frame.run();
                 io.setMouseDown(0, false);
                 frame.run();
+                float keyX = axis + (right - axis) * 3.75f / 20f;
+                io.setMousePos(keyX, top + 34 + 17 + 6);
+                frame.run();
+                io.setMouseDown(0, true);
+                frame.run();
+                io.setMouseDown(0, false);
+                frame.run();
+                var sf = EffectEditorImGuiView.class.getDeclaredField("selectedIndices");
+                sf.setAccessible(true);
+                check(
+                        ((Set<?>) sf.get(hitView)).isEmpty(),
+                        "clicking a diamond also selected its parent");
+                var inspectorField = EffectEditorImGuiView.class.getDeclaredField("clipInspector");
+                inspectorField.setAccessible(true);
+                var ins = (ClipInspector) inspectorField.get(hitView);
+                check(ins.at() == 1.75, "wrong diamond got focus");
+                io.setMouseDown(0, true);
+                frame.run();
+                io.setMousePos(axis + (right - axis) * 3.25f / 20, top + 34 + 17 + 6);
+                frame.run();
+                io.setMouseDown(0, false);
+                frame.run();
+                check(ins.at() == 1.25, "dragged frame not snapped to target");
+                hitView.saveToChart();
+                var saved = EffectClips.read(target, true).getFirst().getAsJsonArray("frames");
+                check(
+                        saved.size() == 2
+                                && saved.asList().stream()
+                                        .allMatch(
+                                                v ->
+                                                        v.getAsJsonObject().get("at").getAsDouble()
+                                                                == 1.25),
+                        "drag separated channels of one keyframe");
                 hitView.dispose();
                 for (int width : new int[] {1280, 920}) {
                     io.setDisplaySize(width, width * 9 / 16);
