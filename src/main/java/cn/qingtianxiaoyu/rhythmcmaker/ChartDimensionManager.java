@@ -48,6 +48,12 @@ public final class ChartDimensionManager {
         return path.startsWith(CHART_PREFIX) && !path.startsWith("chart_slot_");
     }
 
+    /** Some clients see the spoofed charter dimension; its name alone never identifies a chart. */
+    public static boolean matchesEditorView(RegistryKey<World> key, String expected, String confirmed) {
+        if (isChartWorld(key)) return expected == null || key.getValue().getPath().equals(stableDimensionId(expected));
+        return RhythmcMaker.CHARTER_DIMENSION.equals(key) && confirmed != null && (expected == null || expected.equals(confirmed));
+    }
+
     public static ServerWorld getOrCreate(MinecraftServer server, ChartManifest chart) throws IOException {
         RegistryKey<World> dimensionKey = key(chart);
         ServerWorld existing = server.getWorld(dimensionKey);

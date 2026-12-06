@@ -23,6 +23,6 @@ abstract class ClientPlayNetworkHandlerMixin {
 
     @Inject(method = "sendChatCommand(Ljava/lang/String;)V", at = @At("HEAD"), cancellable = true)
     private void rhythmcMaker(String command, CallbackInfo callback) {
-        if (RhythmcMakerClient.isSceneOperationBusy()) callback.cancel();
+        if (!command.equals("rhythmc_effect_preview_close") && RhythmcMakerClient.isSceneOperationBusy()) callback.cancel();
     }
 }

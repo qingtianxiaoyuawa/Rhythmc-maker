@@ -47,6 +47,8 @@ import cn.qingtianxiaoyu.rhythmcmaker.common.importing.ChartImportProgress;
 import cn.qingtianxiaoyu.rhythmcmaker.common.chart.ChartEntryAck;
 import cn.qingtianxiaoyu.rhythmcmaker.common.chart.EditorDeletionNotice;
 import cn.qingtianxiaoyu.rhythmcmaker.common.chart.EditorHudNotice;
+import cn.qingtianxiaoyu.rhythmcmaker.common.chart.EditorStageView;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.StagePreviewDraft;
 import cn.qingtianxiaoyu.rhythmcmaker.common.chart.EditorHudNotice.Kind;
 import cn.qingtianxiaoyu.rhythmcmaker.common.chart.ChartEntryHandshake;
 import cn.qingtianxiaoyu.rhythmcmaker.common.chart.ChartEntryPayload;
@@ -315,6 +317,10 @@ public final class RhythmcMaker implements ModInitializer {
         PayloadTypeRegistry.playS2C().register(NoteWorkspacePackets.Page.ID, NoteWorkspacePackets.Page.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(NoteWorkspacePackets.Request.ID, (packet, context) ->
                 context.server().execute(() -> handleNoteWorkspace(context.player(), packet)));
+        PayloadTypeRegistry.playC2S().register(EditorStageView.Request.ID, EditorStageView.Request.CODEC);
+        PayloadTypeRegistry.playS2C().register(EditorStageView.State.ID, EditorStageView.State.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(EditorStageView.Request.ID, (packet, context) ->
+                context.server().execute(() -> switchEditorStageView(context.player(), packet)));
         PayloadTypeRegistry.playC2S().register(TrackEditorPackets.Request.ID, TrackEditorPackets.Request.CODEC);
         PayloadTypeRegistry.playS2C().register(TrackEditorPackets.State.ID, TrackEditorPackets.State.CODEC);
         PayloadTypeRegistry.playS2C()
@@ -353,6 +359,8 @@ public final class RhythmcMaker implements ModInitializer {
             LOGGER.info("Rhythmc maker dynamic chart dimensions are loaded on demand");
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+            for (var player : server.getPlayerManager().getPlayerList())
+                if (editorStageSession(player) != null) stopPlayback(server, player, false);
             NOTE_HISTORY.clear(); NOTE_SAVE_DUE.clear();
             for (UUID id : List.copyOf(NOTE_SLIDER_DRAGS.keySet())) finishNoteSliderDrag(id);
             List.copyOf(PENDING_EDITOR_ENTRIES.values()).forEach(RhythmcMaker::finishEditorEntry);
@@ -4920,7 +4928,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         cleanupPlaybackDisplayEntities(world, player.getUuid(), chart.id);
         boolean scroll = "scroll".equalsIgnoreCase(requestedMode);
         boolean trackOnly = "track".equalsIgnoreCase(requestedMode);
-        if (!scroll && PLAYBACK_SESSIONS.values().stream().anyMatch(session -> session.world == world && (trackOnly || session.trackOnly))) {
+        if (!scroll && PLAYBACK_SESSIONS.values().stream().anyMatch(session -> session.world == world && (trackOnly || session.trackOnly || session.editorReturnPreview != null))) {
             sendEditorFeedback(player, Text.literal("当前播放场地正在试听其他轨道或谱面"));
             return 0;
         }
@@ -4987,10 +4995,88 @@ private static void showSceneBoundary(MinecraftServer server) {
         return session != null && session.trackPreview;
     }
 
+    private static PlaybackSession editorStageSession(ServerPlayerEntity player) {
+        var session = PLAYBACK_SESSIONS.get(player.getUuid());
+        return session != null && session.editorReturnPreview != null ? session : null;
+    }
+
+    private static void stageViewReply(ServerPlayerEntity player, String chart, int serial, boolean active, String error) {
+        if (ServerPlayNetworking.canSend(player, EditorStageView.State.ID))
+            ServerPlayNetworking.send(player, new EditorStageView.State(chart, serial, active, error.length() <= 256 ? error : "播放区域预览失败"));
+    }
+
+    private static void switchEditorStageView(ServerPlayerEntity player, EditorStageView.Request request) {
+        UUID id = player.getUuid();
+        var stage = editorStageSession(player);
+        var scroll = stage == null ? SCROLL_JUDGEMENT_SESSIONS.get(id) : stage.editorReturnPreview;
+        String error = "";
+        try {
+            if (!(player.getEntityWorld() instanceof ServerWorld world) || !ChartDimensionManager.isChartWorld(world.getRegistryKey())
+                    || !request.chart().equals(activeChart(player)) || scroll == null || !scroll.effectPreview || scroll.world != world
+                    || scroll.trackPreview != request.track() || !request.chart().equals(scroll.chart.id))
+                throw new IllegalArgumentException("当前编辑器预览已关闭或谱面已变化");
+            if (!Double.isFinite(request.beat()) || !Double.isFinite(request.rate()) || request.rate() < .01 || request.rate() > 10)
+                throw new IllegalArgumentException("预览拍点或播放速度无效");
+            double beat = Math.clamp(request.beat(), 0, Math.max(0, scroll.chart.totalBeats));
+            if (!request.stage()) {
+                if (stage != null) {
+                    stopPlayback(world.getServer(), player, false);
+                    returnToEditorView(player, scroll, beat, request.running(), request.rate());
+                }
+            } else {
+                if (TRACK_SAVES.contains(request.chart()) || TRACK_SWITCHES.containsKey(world.getRegistryKey())
+                        || EDITOR_TRACK_REBUILD_TASKS.containsKey(world.getRegistryKey()) || isEnteringChart(id) || isEditorOperationBusy(id)
+                        || (stage == null && isChartImporting(request.chart()))
+                        || PLAYBACK_SESSIONS.values().stream().anyMatch(other -> other.world == world && !other.ownerId.equals(id)))
+                    throw new IllegalArgumentException("播放场地正在使用或重建，请稍后切换");
+                if (request.track() && request.revision() != TRACK_REVISIONS.getOrDefault(request.chart(), 0))
+                    throw new IllegalArgumentException("轨道已变化，等同步后再预览");
+                var source = cachedChart(world.getServer(), request.chart());
+                if (source == null) throw new IllegalArgumentException("谱面不存在");
+                var preview = StagePreviewDraft.prepare(source, request.track(), request.draft());
+                if (stage != null) stopPlayback(world.getServer(), player, false);
+                try {
+                    var original = EFFECT_PREVIEW_PLAYERS.computeIfAbsent(id, k -> new EffectPreviewPlayerState(world, player));
+                    var potions = player.getStatusEffects().stream().map(net.minecraft.entity.effect.StatusEffectInstance::new).toList();
+                    acquirePlaybackChunkTickets(id, world);
+                    var next = new PlaybackSession(id, world, original.returnX, original.returnY, original.returnZ,
+                            original.returnYaw, original.returnPitch, preview, 0, System.nanoTime(), "formal", request.rate(), potions);
+                    next.editorReturnPreview = scroll;
+                    next.editorViewSerial = request.serial();
+                    SCROLL_JUDGEMENT_SESSIONS.remove(id);
+                    PLAYBACK_SESSIONS.put(id, next);
+                    player.changeGameMode(GameMode.SPECTATOR);
+                    next.teleportToOpeningStage(player);
+                    next.seekEditorStage(player, beat);
+                    if (request.running()) next.resumeEditorStage(player, next.score.secondsAt(beat), request.rate());
+                } catch (RuntimeException failure) {
+                    if (editorStageSession(player) != null) stopPlayback(world.getServer(), player, false);
+                    returnToEditorView(player, scroll, beat, request.running(), request.rate());
+                    throw failure;
+                }
+            }
+        } catch (IOException | RuntimeException failure) {
+            error = failure instanceof IllegalArgumentException && failure.getMessage() != null ? failure.getMessage() : "播放区域预览失败，未保存或覆盖草稿";
+            if (!(failure instanceof IllegalArgumentException)) LOGGER.warn("Could not change editor stage view", failure);
+        }
+        var remaining = editorStageSession(player);
+        if (remaining != null && remaining.chart.id.equals(request.chart())) remaining.editorViewSerial = request.serial();
+        stageViewReply(player, request.chart(), request.serial(), remaining != null, error);
+    }
+
+    private static void returnToEditorView(ServerPlayerEntity player, ScrollJudgementSession scroll, double beat, boolean running, double rate) {
+        SCROLL_JUDGEMENT_SESSIONS.put(player.getUuid(), scroll);
+        var anchor = EFFECT_PREVIEW_PLAYERS.computeIfAbsent(player.getUuid(), k -> new EffectPreviewPlayerState(scroll.world, player));
+        anchor.anchorEnabled = true;
+        scroll.seekToBeat(beat, player);
+        if (running) scroll.runtime.resumeAt(scroll.score.secondsAt(beat), System.nanoTime(), rate);
+    }
+
     private static int prepareEffectPreview(net.minecraft.server.command.ServerCommandSource source, boolean trackPreview) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayerEntity player = source.getPlayerOrThrow();
         ChartManifest chart = loadActiveChart(player, source.getServer());
         if (chart == null || !(player.getEntityWorld() instanceof ServerWorld world) || !isEditorWorld(world) || chart.bpm <= 0) return 0;
+        if (editorStageSession(player) != null) return 1;
         if (trackPreview && (rejectEditorTrackAdjustment(player) || EDITOR_TRACK_REBUILD_TASKS.containsKey(world.getRegistryKey()))) return 0;
         ScrollJudgementSession session = SCROLL_JUDGEMENT_SESSIONS.get(player.getUuid());
         if (session == null || !session.effectPreview || session.trackPreview != trackPreview
@@ -5002,7 +5088,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         // Unlike effect preview's original lazy anchor, the track editor also needs chunks for a paused scrub.
         if (trackPreview) {
             EffectPreviewPlayerState state = EFFECT_PREVIEW_PLAYERS.computeIfAbsent(player.getUuid(),
-                    ignored -> new EffectPreviewPlayerState(world, player.getX(), player.getY(), player.getZ(), player.getYaw(), player.getPitch()));
+                    ignored -> new EffectPreviewPlayerState(world, player));
             state.anchorEnabled = true;
         } else ensureEffectPreviewPlayer(player, world, chart, 0.0);
         return 1;
@@ -5013,6 +5099,12 @@ private static void showSceneBoundary(MinecraftServer server) {
         if (chart == null || !(player.getEntityWorld() instanceof ServerWorld world) || !isEditorWorld(world) || chart.bpm <= 0) return 0;
         double beat = Math.max(0.0, Math.min(Math.max(0.0, chart.totalBeats), requestedBeat));
         double rate = playbackPitchRate();
+        var stage = editorStageSession(player);
+        if (stage != null) {
+            stage.seekEditorStage(player, beat);
+            stage.resumeEditorStage(player, stage.score.secondsAt(beat), rate);
+            return 1;
+        }
         ScrollJudgementSession session = SCROLL_JUDGEMENT_SESSIONS.get(player.getUuid());
         if (session == null || !session.effectPreview || session.world != world || !chart.id.equals(session.chart.id)) {
             stopPlayback(source.getServer(), player, false);
@@ -5026,6 +5118,11 @@ private static void showSceneBoundary(MinecraftServer server) {
     private static int seekEffectPreview(net.minecraft.server.command.ServerCommandSource source, double requestedBeat) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayerEntity player = source.getPlayerOrThrow();
         ScrollJudgementSession session = SCROLL_JUDGEMENT_SESSIONS.get(player.getUuid());
+        var stage = editorStageSession(player);
+        if (stage != null && stage.world == player.getEntityWorld() && Double.isFinite(requestedBeat)) {
+            stage.seekEditorStage(player, Math.clamp(requestedBeat, 0, Math.max(0, stage.chart.totalBeats)));
+            return 1;
+        }
         if (session == null || !session.effectPreview || !(player.getEntityWorld() instanceof ServerWorld world)
                 || session.world != world) return 0;
         double beat = Math.max(0.0, Math.min(Math.max(0.0, session.chart.totalBeats), requestedBeat));
@@ -5050,18 +5147,26 @@ private static void showSceneBoundary(MinecraftServer server) {
         return player == null ? 0 : resumeEffectPreview(player);
     }
     private static int pauseEffectPreview(ServerPlayerEntity player) {
+        var stage = editorStageSession(player);
+        if (stage != null) { stage.runtime.pause(System.nanoTime()); return 1; }
         ScrollJudgementSession session = SCROLL_JUDGEMENT_SESSIONS.get(player.getUuid());
         if (session == null || !session.effectPreview || session.world != player.getEntityWorld()) return 0;
         session.pause(System.nanoTime());
         return 1;
     }
     private static int resumeEffectPreview(ServerPlayerEntity player) {
+        var stage = editorStageSession(player);
+        if (stage != null) return stage.resumeEditorStage(player, stage.runtime.currentSeconds(System.nanoTime()), playbackPitchRate()) ? 1 : 0;
         ScrollJudgementSession session = SCROLL_JUDGEMENT_SESSIONS.get(player.getUuid());
         if (session == null || !session.effectPreview || session.world != player.getEntityWorld()) return 0;
         session.resume(System.nanoTime());
         return 1;
     }
     private static int resumeEffectPreviewAt(ServerPlayerEntity player, double seconds, double rate) {
+        var stage = editorStageSession(player);
+        if (stage != null && stage.world == player.getEntityWorld() && Double.isFinite(seconds) && Double.isFinite(rate) && rate >= .01 && rate <= 10) {
+            return stage.resumeEditorStage(player, seconds, rate) ? 1 : 0;
+        }
         ScrollJudgementSession session = SCROLL_JUDGEMENT_SESSIONS.get(player.getUuid());
         if (session == null || !session.effectPreview || session.world != player.getEntityWorld()
                 || !Double.isFinite(seconds) || !Double.isFinite(rate)) return 0;
@@ -5074,7 +5179,7 @@ private static void showSceneBoundary(MinecraftServer server) {
     private static int closeEffectPreview(net.minecraft.server.command.ServerCommandSource source) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayerEntity player = source.getPlayerOrThrow();
         var session = SCROLL_JUDGEMENT_SESSIONS.get(player.getUuid());
-        if (session == null || !session.effectPreview) return 0;
+        if ((session == null || !session.effectPreview) && editorStageSession(player) == null) return 0;
         stopPlayback(source.getServer(), player, false);
         return 1;
     }
@@ -5082,7 +5187,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         UUID playerId = player.getUuid();
         EffectPreviewPlayerState state = EFFECT_PREVIEW_PLAYERS.get(playerId);
         if (state == null || state.world != world) {
-            state = new EffectPreviewPlayerState(world, player.getX(), player.getY(), player.getZ(), player.getYaw(), player.getPitch());
+            state = new EffectPreviewPlayerState(world, player);
             EFFECT_PREVIEW_PLAYERS.put(playerId, state);
         }
         if (!state.anchorEnabled) return;
@@ -5112,7 +5217,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         UUID playerId = player.getUuid();
         EffectPreviewPlayerState state = EFFECT_PREVIEW_PLAYERS.get(playerId);
         if (state == null || state.world != world) {
-            state = new EffectPreviewPlayerState(world, player.getX(), player.getY(), player.getZ(), player.getYaw(), player.getPitch());
+            state = new EffectPreviewPlayerState(world, player);
             EFFECT_PREVIEW_PLAYERS.put(playerId, state);
         }
         state.anchorEnabled = true;
@@ -5123,12 +5228,12 @@ private static void showSceneBoundary(MinecraftServer server) {
         if (state == null) return;
         if (hasTrackPreview(player) && Double.isNaN(state.lastPreviewX)) return;
         if (!(player.getEntityWorld() instanceof ServerWorld world) || world != state.world) {
-            player.teleport(state.world, state.returnX, state.returnY, state.returnZ, Set.of(), state.returnYaw, state.returnPitch, false);
-            player.changeGameMode(GameMode.CREATIVE);
+            if (editorStageSession(player) == null) player.teleport(state.world, state.returnX, state.returnY, state.returnZ, Set.of(), state.returnYaw, state.returnPitch, false);
+            player.changeGameMode(state.returnMode);
             return;
         }
         player.teleport(world, state.returnX, state.returnY, state.returnZ, Set.of(), state.returnYaw, state.returnPitch, false);
-        player.changeGameMode(GameMode.CREATIVE);
+        player.changeGameMode(state.returnMode);
     }
     public static void ensureEffectPreviewDisplayRange(DisplayEntity display) {
         if (display == null || !display.getCommandTags().stream().anyMatch(RhythmcMaker::isEffectPreviewDisplay)) return;
@@ -5245,16 +5350,18 @@ private static void showSceneBoundary(MinecraftServer server) {
             try {
             long nowNanos = System.nanoTime();
             if (!session.runtime.hasStarted(nowNanos)) continue;
-            var runtimeStep = session.runtime.advance(
+            // Scrubbing a frozen stage samples visuals, without consuming or sounding due notes.
+            boolean frozenPreview = session.editorReturnPreview != null && !session.runtime.isRunning();
+            var runtimeStep = frozenPreview ? null : session.runtime.advance(
                     nowNanos, PLAYBACK_MAX_EFFECTS_PER_TICK, PLAYBACK_MAX_NOTE_EVENTS_PER_TICK);
-            double songTime = runtimeStep.sourceSeconds();
-            double displaySongTime = runtimeStep.displaySeconds();
+            double songTime = frozenPreview ? session.runtime.currentSeconds(nowNanos) : runtimeStep.sourceSeconds();
+            double displaySongTime = frozenPreview ? songTime : runtimeStep.displaySeconds();
             boolean updateDisplayPositions = session.shouldUpdateDisplayPositions(server.getTicks());
             session.playedTapSoundThisTick = false;
             session.playedLookSoundThisTick = false;
             session.currentPlaybackBeat = session.score.beatAt(songTime);
             session.emitWeatherParticles(player);
-            if (session.formal) {
+            if (session.formal && !frozenPreview) {
                 PlaybackFrameScheduler.Frame frame = runtimeStep.frame();
                 for (int effectIndex : frame.effectIndexes()) {
                     playTrackEffectSafely(session, player, session.effects.get(effectIndex), songTime, effectIndex);
@@ -5304,7 +5411,10 @@ private static void showSceneBoundary(MinecraftServer server) {
                 }
                 session.restoreVisibleNotes(songTime);
             }
-            if (songTime >= session.endSeconds) stopPlayback(server, player, session.formal);
+            if (songTime >= session.endSeconds) {
+                if (session.editorReturnPreview == null) stopPlayback(server, player, session.formal);
+                else if (session.runtime.isRunning()) session.runtime.seekPaused(session.endSeconds);
+            }
                     } catch (RuntimeException exception) {
                 LOGGER.error("Playback session failed for {}", player.getUuid(), exception);
                 stopPlayback(server, player, session.formal);
@@ -5738,6 +5848,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         session.cancelHoldPlayback();
         cancelPlaybackSceneImports(session);
         try {
+            session.clearEditorFireworks();
             session.resetClientTime(player);
             session.resetWorldTime(player);
             session.resetWorldWeather();
@@ -5768,7 +5879,8 @@ private static void showSceneBoundary(MinecraftServer server) {
                 try { session.applyCurrentJudgeFrameColor(); }
                 catch (RuntimeException exception) { LOGGER.warn("Failed to restore judge frame for chart {}", session.chart.id, exception); }
             }
-            if (returnPlayer && session.formal) {
+            if (session.editorReturnPreview != null) stageViewReply(player, session.chart.id, session.editorViewSerial, false, "播放区域预览已结束");
+            if (returnPlayer && session.formal && session.editorReturnPreview == null) {
                 try {
                     player.teleport(session.world, session.returnX, session.returnY, session.returnZ, Set.of(), session.returnYaw, session.returnPitch, false);
                     sendEditorFeedback(player, Text.literal("播放结束"));
@@ -5779,7 +5891,14 @@ private static void showSceneBoundary(MinecraftServer server) {
         }
     }
     private static void restoreInitialPlaybackScene(MinecraftServer server, PlaybackSession session) {
-        try { queueOpeningStage(server, session.chart); }
+        try {
+            if (session.editorReturnPreview == null) queueOpeningStage(server, session.chart);
+            else {
+                // The ordinary opening-stage callback persists its chart. Never publish a preview snapshot.
+                var original = cachedChart(server, session.chart.id);
+                if (original != null) queueStageTask(stageTask(server, original, openingSceneId(original), null));
+            }
+        }
         catch (IOException | RuntimeException exception) {
             LOGGER.warn("Failed to restore opening stage for chart {}", session.chart.id, exception);
         }
@@ -5799,14 +5918,11 @@ private static void showSceneBoundary(MinecraftServer server) {
         private double lastPreviewY = Double.NaN;
         private double lastPreviewZ = Double.NaN;
 
-        private EffectPreviewPlayerState(ServerWorld world, double returnX, double returnY, double returnZ,
-                                          float returnYaw, float returnPitch) {
+        private final GameMode returnMode;
+        private EffectPreviewPlayerState(ServerWorld world, ServerPlayerEntity player) {
             this.world = world;
-            this.returnX = returnX;
-            this.returnY = returnY;
-            this.returnZ = returnZ;
-            this.returnYaw = returnYaw;
-            this.returnPitch = returnPitch;
+            returnX = player.getX(); returnY = player.getY(); returnZ = player.getZ();
+            returnYaw = player.getYaw(); returnPitch = player.getPitch(); returnMode = player.getGameMode();
         }
 
         private boolean matchesPreviewPosition(ServerPlayerEntity player, double x, double y, double z) {
@@ -5944,6 +6060,40 @@ private static void showSceneBoundary(MinecraftServer server) {
     }
 
     private static final class PlaybackSession {
+        private ScrollJudgementSession editorReturnPreview;
+        private int editorViewSerial;
+        private double editorStartEdge = Double.NaN;
+
+        private boolean resumeEditorStage(ServerPlayerEntity player, double seconds, double rate) {
+            if (!runtime.isPaused()) return false;
+            double target = Math.clamp(seconds, 0, endSeconds);
+            if (Math.abs(runtime.currentSeconds(System.nanoTime()) - target) >= .15) {
+                rebuildAtSongTime(player, target);
+                editorStartEdge = target;
+            }
+            if (!runtime.resumeAt(target, System.nanoTime(), rate)) return false;
+            if (Double.isFinite(editorStartEdge)) {
+                int index = java.util.Collections.binarySearch(effectTimes, editorStartEdge);
+                if (index >= 0) {
+                    while (index > 0 && effectTimes.get(index - 1) == editorStartEdge) index--;
+                    for (; index < effectTimes.size() && effectTimes.get(index) == editorStartEdge; index++) {
+                        if (cn.qingtianxiaoyu.rhythmcmaker.client.playback.PersistentEffectStateFold.seekDisposition(effectTypes.get(index))
+                                == cn.qingtianxiaoyu.rhythmcmaker.client.playback.PersistentEffectStateFold.SeekDisposition.SKIP_HISTORY)
+                            playTrackEffectSafely(this, player, effects.get(index), target, index);
+                    }
+                }
+                editorStartEdge = Double.NaN;
+            }
+            return true;
+        }
+
+        private void seekEditorStage(ServerPlayerEntity player, double beat) {
+            double seconds = Math.clamp(score.secondsAt(beat), 0, endSeconds);
+            runtime.seekPaused(seconds);
+            editorStartEdge = seconds;
+            player.networkHandler.sendPacket(new net.minecraft.network.packet.s2c.play.ClearTitleS2CPacket(true));
+            rebuildAtSongTime(player, seconds);
+        }
         private final UUID ownerId;
         private final UUID sessionId = UUID.randomUUID();
         private final ServerWorld world;
@@ -6028,6 +6178,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         private void rebuildAtSongTime(ServerPlayerEntity player, double corrected) {
             currentPlaybackBeat = score.beatAt(corrected);
             long rebuildStarted = System.nanoTime();
+            clearEditorFireworks();
             cancelPlaybackSceneImports(this);
             for (var display : displays.values()) recycle(display);
             displays.clear();
@@ -7161,12 +7312,28 @@ private static void showSceneBoundary(MinecraftServer server) {
             int power = Math.max(0, Math.min(127, effectInt(effect, "power", 1)));
             int count = Math.max(1, Math.min(16, effectInt(effect, "count", 1)));
             stack.set(DataComponentTypes.FIREWORKS, new FireworksComponent(power, java.util.List.of(explosion)));
-            FireworkRocketEntity rocket = new FireworkRocketEntity(world, x, y, z, stack);
-            world.spawnEntity(rocket);
-            for (int index = 1; index < count; index++) {
-                FireworkRocketEntity extra = new FireworkRocketEntity(world, x + (index * 0.17), y, z + (index * 0.17), stack.copy());
-                world.spawnEntity(extra);
+            for (int index = 0; index < count; index++) {
+                double offset = index * .17;
+                ItemStack item = index == 0 ? stack : stack.copy();
+                FireworkRocketEntity rocket;
+                if (editorReturnPreview == null) rocket = new FireworkRocketEntity(world, x + offset, y, z + offset, item);
+                else {
+                    rocket = new FireworkRocketEntity(world, x + offset, y, z + offset, item) {
+                        @Override public boolean shouldSave() { return false; }
+                    };
+                    if (editorFireworks == null) editorFireworks = new java.util.ArrayList<>();
+                    editorFireworks.removeIf(FireworkRocketEntity::isRemoved);
+                    editorFireworks.add(rocket);
+                }
+                world.spawnEntity(rocket);
             }
+        }
+
+        private List<FireworkRocketEntity> editorFireworks;
+        private void clearEditorFireworks() {
+            if (editorFireworks == null) return;
+            for (var rocket : editorFireworks) if (!rocket.isRemoved()) rocket.discard();
+            editorFireworks.clear();
         }
 
         private boolean shouldUpdateDisplayPositions(long serverTick) {

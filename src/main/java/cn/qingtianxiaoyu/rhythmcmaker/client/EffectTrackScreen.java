@@ -16,6 +16,7 @@ import net.minecraft.text.Text;
 public final class EffectTrackScreen extends Screen {
     private final ChartManifest chart;
     private final EffectEditorImGuiView editor;
+    private final boolean second;
     private boolean previewInitialized;
     private boolean disposed;
     private java.util.concurrent.CompletableFuture<Boolean> layoutRequest;
@@ -30,6 +31,7 @@ public final class EffectTrackScreen extends Screen {
     private EffectTrackScreen(ChartManifest chart, boolean second) {
         super(Text.literal("RhythMC 特效编辑器"));
         this.chart = chart;
+        this.second = second;
         this.editor = new EffectEditorImGuiView(chart, this::save, this::closeEditor,
                 RhythmcMakerClient::toggleEffectEditorPlayback,
                 RhythmcMakerClient::replayEffectEditorPlayback,
@@ -104,6 +106,7 @@ public final class EffectTrackScreen extends Screen {
             closeEditor();
             return true;
         }
+        if (second && EditorStageCamera.press(input, editor.isInputLocked() || editor.blocksStageShortcut())) return true;
         if (editor.isInputLocked()) return true;
         editor.handlePlaybackKey(input);
         return true;
@@ -111,6 +114,7 @@ public final class EffectTrackScreen extends Screen {
 
     @Override
     public boolean keyReleased(KeyInput input) {
+        if (second) EditorStageCamera.release(input.key());
         editor.handlePlaybackKeyRelease(input);
         return true;
     }
@@ -157,6 +161,10 @@ public final class EffectTrackScreen extends Screen {
         }
         editor.requestClose(this::closeConfirmed);
     }
+
+    boolean secondVersion() { return second; }
+    String stageDraft() { return editor.stageDraft(); }
+    void stageMessage(String text) { editor.setStageMessage(text); }
 
     public void presentPreview(MinecraftClient client) {
         editor.presentPreview(client);

@@ -172,6 +172,8 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         }));
         ClientPlayNetworking.registerGlobalReceiver(cn.qingtianxiaoyu.rhythmcmaker.common.chart.NoteWorkspacePackets.Page.ID,
                 (packet, context) -> context.client().execute(() -> { if (context.client().currentScreen instanceof NoteWorkspaceScreen screen) screen.receive(packet); }));
+        ClientPlayNetworking.registerGlobalReceiver(cn.qingtianxiaoyu.rhythmcmaker.common.chart.EditorStageView.State.ID,
+                (packet, context) -> context.client().execute(() -> EditorStageCamera.receive(context.client(), packet)));
         ClientPlayNetworking.registerGlobalReceiver(EditorHudNotice.ID, (packet, context) -> context.client().execute(() -> receiveEditorHud(packet)));
         ClientPlayNetworking.registerGlobalReceiver(
                 cn.qingtianxiaoyu.rhythmcmaker.common.chart.TrackEditorPackets.Tempo.ID,
@@ -183,8 +185,9 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                                                         context.client(), packet)));
         ClientPlayNetworking.registerGlobalReceiver(cn.qingtianxiaoyu.rhythmcmaker.common.chart.TrackEditorPackets.State.ID,
                 (packet, context) -> context.client().execute(() -> TrackEditorClient.receive(context.client(), packet)));
-        ClientSendMessageEvents.ALLOW_COMMAND.register(command -> !CHART_ENTRY_TRANSFER.isLoading() && !TrackEditorClient.busy());
+        ClientSendMessageEvents.ALLOW_COMMAND.register(command -> command.equals("rhythmc_effect_preview_close") || !CHART_ENTRY_TRANSFER.isLoading() && !TrackEditorClient.busy());
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            EditorStageCamera.clear();
             NoteSelectionView.disconnect();
             CHART_ENTRY_TRANSFER.disconnect();
             TrackEditorClient.clear();
@@ -452,7 +455,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         if (client.player == null || chart == null || chart.bpm <= 0
                 || effectEditorPlaybackRequested && playbackAudioRequested) return;
         if (!effectEditorPreviewPrepared) prepareEffectEditorPreview();
-        if (!effectEditorPreviewPrepared) return;
+        if (!effectEditorPreviewPrepared || !EditorStageCamera.beforePlay()) return;
         boolean resuming = effectEditorPlaybackPaused;
         flushEffectEditorPreviewSeek();
         startEffectEditorPlayback(effectEditorPlayheadBeat);
@@ -573,6 +576,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     }
 
     static void stopEffectEditorPreview() {
+        EditorStageCamera.clear();
         MinecraftClient client = MinecraftClient.getInstance();
         pendingEffectEditorSeek = false;
         if (!effectEditorPreviewPrepared) return;
@@ -666,7 +670,10 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         return effectEditorCameraPosition(editorPreviewFrameBeat);
     }
 
-    public static double editorPreviewFrameBeat() { return editorPreviewFrameBeat; }
+    public static double editorPreviewFrameBeat() { return isEditorStageView() ? effectEditorCurrentBeat() : editorPreviewFrameBeat; }
+
+    public static boolean isEditorStageView() { return EditorStageCamera.active(); }
+    static boolean stageAudioRunning() { return isEffectEditorPlaybackRequested() && audioTiming.started(); }
 
     public static float editorCameraFov(float fallback) {
         if (MinecraftClient.getInstance().currentScreen instanceof TrackPreviewScreen editor) {
@@ -684,14 +691,14 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     }
 
     public static void adjustEffectEditorCamera(double mouseDeltaX, double mouseDeltaY) {
-        if (!effectEditorPreviewPrepared || !isEffectEditorCameraLocked()
+        if (EditorStageCamera.requested() || !effectEditorPreviewPrepared || !isEffectEditorCameraLocked()
                 || !Double.isFinite(mouseDeltaX) || !Double.isFinite(mouseDeltaY)) return;
         effectEditorCameraZOffset += mouseDeltaX * EFFECT_EDITOR_CAMERA_DRAG_SCALE * 0.5;
         effectEditorCameraX -= mouseDeltaY * EFFECT_EDITOR_CAMERA_DRAG_SCALE * 0.5;
     }
 
     public static void adjustEffectEditorCameraHeight(double wheelDelta) {
-        if (!effectEditorPreviewPrepared || !isEffectEditorCameraLocked() || !Double.isFinite(wheelDelta)) return;
+        if (EditorStageCamera.requested() || !effectEditorPreviewPrepared || !isEffectEditorCameraLocked() || !Double.isFinite(wheelDelta)) return;
         effectEditorCameraHeight = Math.max(EFFECT_EDITOR_CAMERA_MIN_HEIGHT,
                 Math.min(EFFECT_EDITOR_CAMERA_MAX_HEIGHT, effectEditorCameraHeight + wheelDelta));
     }
@@ -972,9 +979,10 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         return String.format(Locale.ROOT, "%02d:%05.2f", minutes, (totalCentiseconds % 6000) / 100.0);
     }
 
+    static String confirmedEditorChartId() { return CHART_ENTRY_TRANSFER.confirmedChartId(); }
+
     static boolean canEditTracks(MinecraftClient client) {
-        return client.player != null && client.world != null
-                && cn.qingtianxiaoyu.rhythmcmaker.ChartDimensionManager.isChartWorld(client.world.getRegistryKey())
+        return client.player != null && TrackEditorClient.matches(client, null)
                 && !CHART_ENTRY_TRANSFER.isLoading() && !ClientSceneAccess.operationBusy() && !inSceneEditor(client)
                 && !playbackSessionActive && (!effectEditorPreviewPrepared || client.currentScreen instanceof TrackPreviewScreen);
     }
@@ -1082,6 +1090,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     }
 
     private static void renderScrollPlaybackBox(WorldRenderContext context) {
+        if (isEditorStageView()) return;
         MinecraftClient client = MinecraftClient.getInstance();
         boolean frozenEditorPreview = effectEditorPreviewPrepared && (isEffectEditorCameraLocked() || isTrackEditorCameraLocked()) && !playbackAudioRequested;
         if ((!playbackAudioRequested && !frozenEditorPreview) || !"scroll".equals(playbackMode) || client.player == null || !isEditorDimension(client)) return;

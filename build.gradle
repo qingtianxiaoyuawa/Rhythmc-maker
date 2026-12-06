@@ -494,3 +494,14 @@ tasks.register("trackTempoRegression", JavaExec) {
     mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.TrackTempoRegression"
 }
 tasks.named("check") { dependsOn tasks.named("trackTempoRegression") }
+
+tasks.register("editorStageViewRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.EditorStageViewRegression"
+    workingDir layout.buildDirectory.dir("editor-stage-regression").get().asFile
+    doFirst { workingDir.mkdirs() }
+    systemProperty "fabric.remapClasspathFile", file(".gradle/loom-cache/remapClasspath.txt").absolutePath
+}
+tasks.named("check") { dependsOn tasks.named("editorStageViewRegression") }

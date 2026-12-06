@@ -14,6 +14,7 @@ abstract class GameRendererCameraMixin {
     @Inject(method = "getFov", at = @At("RETURN"), cancellable = true)
     private void rhythmcMaker$keepEffectPreviewFov(Camera camera, float tickDelta, boolean changingFov,
                                                    CallbackInfoReturnable<Float> callback) {
+        if (RhythmcMakerClient.isEditorStageView()) return;
         if (RhythmcMakerClient.isEffectEditorCameraLocked() || RhythmcMakerClient.isTrackEditorCameraLocked()) {
             callback.setReturnValue(RhythmcMakerClient.editorCameraFov(callback.getReturnValueF()));
         }

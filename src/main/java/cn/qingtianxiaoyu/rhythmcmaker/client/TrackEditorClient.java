@@ -80,8 +80,8 @@ final class TrackEditorClient {
     }
 
     static boolean matches(MinecraftClient client, String chart) {
-        return client.world != null && client.world.getRegistryKey().getValue().getPath()
-                .equals(ChartDimensionManager.stableDimensionId(chart));
+        return client.world != null && ChartDimensionManager.matchesEditorView(client.world.getRegistryKey(), chart,
+                RhythmcMakerClient.confirmedEditorChartId());
     }
 
     static void tick(MinecraftClient client) {
@@ -167,6 +167,7 @@ final class TrackEditorClient {
         String document = draft == null ? "" : JSON.toJson(draft);
         if (document.length() > TrackEditorPackets.MAX_DOCUMENT)
             throw new IllegalArgumentException("轨道事件数据过大");
+        if (action != TrackEditorPackets.Action.FETCH && EditorStageCamera.requested()) RhythmcMakerClient.stopEffectEditorPreview();
         pendingUntil = System.nanoTime() + (action == TrackEditorPackets.Action.UPDATE ? 30_000_000_000L : 10_000_000_000L);
         ClientPlayNetworking.send(new TrackEditorPackets.Request(action, state.chart(), state.revision(), track, document));
         return true;

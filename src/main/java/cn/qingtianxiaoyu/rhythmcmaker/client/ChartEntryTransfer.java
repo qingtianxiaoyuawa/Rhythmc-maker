@@ -30,6 +30,7 @@ final class ChartEntryTransfer {
     private Path activeAudio;
 
     boolean isLoading() { return token != null; }
+    String confirmedChartId() { return isLoading() ? null : activeChartId; }
 
     Path audioFor(ChartManifest chart) {
         return chart != null && chart.id.equals(activeChartId) ? activeAudio : null;

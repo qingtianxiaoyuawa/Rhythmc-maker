@@ -12,9 +12,30 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(InGameHud.class)
 abstract class InGameHudMixin {
+    @org.spongepowered.asm.mixin.Shadow private int titleRemainTicks;
+    @org.spongepowered.asm.mixin.Shadow private void renderChat(DrawContext context, RenderTickCounter counter) { throw new AssertionError(); }
+    @org.spongepowered.asm.mixin.Shadow private void renderMiscOverlays(DrawContext context, RenderTickCounter counter) { throw new AssertionError(); }
+    @org.spongepowered.asm.mixin.Shadow private void renderStatusEffectOverlay(DrawContext context, RenderTickCounter counter) { throw new AssertionError(); }
+    @org.spongepowered.asm.mixin.Shadow
+    private void renderTitleAndSubtitle(DrawContext context, RenderTickCounter tickCounter) { throw new AssertionError(); }
+
+    @Inject(method = "tick()V", at = @At("HEAD"))
+    private void rhythmcMaker$holdPreviewTitle(CallbackInfo ci) {
+        if (RhythmcMakerClient.isEditorStageView() && !RhythmcMakerClient.isEffectEditorPlaybackRequested()
+                && titleRemainTicks > 0 && titleRemainTicks < Integer.MAX_VALUE) ++titleRemainTicks; // vanilla decrements it once
+    }
+
     @Inject(method = "render", at = @At("HEAD"), cancellable = true)
     private void rhythmcMaker$hideEditorHud(DrawContext context, RenderTickCounter tickCounter, CallbackInfo callback) {
         var screen = MinecraftClient.getInstance().currentScreen;
-        if (RhythmcMakerClient.shouldHideEditorHud(screen)) callback.cancel();
+        if (RhythmcMakerClient.shouldHideEditorHud(screen)) {
+            if (RhythmcMakerClient.isEditorStageView()) {
+                renderMiscOverlays(context, tickCounter);
+                renderStatusEffectOverlay(context, tickCounter);
+                renderTitleAndSubtitle(context, tickCounter);
+                renderChat(context, tickCounter); // MESSAGE effects use vanilla chat, not a Maker toast.
+            }
+            callback.cancel();
+        }
     }
 }

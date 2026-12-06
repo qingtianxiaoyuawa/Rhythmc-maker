@@ -106,6 +106,13 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
 
     public double idleCameraBeat() { return playhead; }
 
+    String stageDraft() {
+        remember();
+        return drafts.isEmpty() ? "" : new com.google.gson.Gson().toJson(drafts.values());
+    }
+
+    void stageMessage(String text) { message = text; }
+
     public net.minecraft.util.math.Vec3d cameraPosition(double beat) {
         var chart = ClientChartAccess.activeChart();
         double z = chart == null ? -3
@@ -310,8 +317,8 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             if (access.hasCentralDockspace(dock)) {
                 var center = access.centralNode(dock);
                 viewport.setBounds(center.getPosX(), center.getPosY(), center.getSizeX(), center.getSizeY());
-                if (!ImGui.isMouseDown(2) || TrackEditorClient.busy() || closeRequested) cameraDrag = false;
-                if (!TrackEditorClient.busy() && !closeRequested && viewport.contains(ImGui.getMousePosX(), ImGui.getMousePosY())
+                if (!ImGui.isMouseDown(2) || EditorStageCamera.requested() || TrackEditorClient.busy() || closeRequested) cameraDrag = false;
+                if (!EditorStageCamera.requested() && !TrackEditorClient.busy() && !closeRequested && viewport.contains(ImGui.getMousePosX(), ImGui.getMousePosY())
                         && !ImGui.getIO().getWantCaptureMouse()) {
                     if (ImGui.isMouseClicked(2)) cameraDrag = true;
                     cameraHeight = Math.clamp(cameraHeight - ImGui.getIO().getMouseWheel(), 72, 98);
@@ -959,6 +966,10 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         if (client == null || client.world == null || !RhythmcMakerClient.isEffectEditorPreviewPrepared()) return false;
         var chart = ClientChartAccess.activeChart();
         if (chart == null) return false;
+        if (EditorStageCamera.active() && client.player != null) {
+            var pos = client.player.getChunkPos();
+            return client.world.getChunkManager().isChunkLoaded(pos.x, pos.z);
+        }
         double z = cn.qingtianxiaoyu.rhythmcmaker.chart.playback.PlaybackCoordinates.editorWorldZAtBeat(chart, playhead);
         return client.world.getChunkManager().isChunkLoaded(0, Math.floorDiv((int)Math.floor(z), 16));
     }
@@ -1041,7 +1052,9 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
 
     @Override public boolean keyPressed(KeyInput input) {
         if (input.isEscape()) { close(); return true; }
-        if (!ImGuiRuntime.isInitialized() || TrackEditorClient.busy() || stale || closeRequested || draft == null) return true;
+        boolean locked = TrackEditorClient.busy() || stale || closeRequested || draft == null;
+        if (EditorStageCamera.press(input, locked)) return true;
+        if (!ImGuiRuntime.isInitialized() || locked) return true;
         var io = ImGui.getIO();
         if (io.getWantTextInput() || ImGui.isAnyItemActive()) return true;
         int key = input.key(), mods = input.modifiers();
@@ -1058,7 +1071,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         }
         return true;
     }
-    @Override public boolean keyReleased(KeyInput input) { if (input.key() == GLFW.GLFW_KEY_SPACE) spaceDown = false; return true; }
+    @Override public boolean keyReleased(KeyInput input) { EditorStageCamera.release(input.key()); if (input.key() == GLFW.GLFW_KEY_SPACE) spaceDown = false; return true; }
     @Override public boolean charTyped(net.minecraft.client.input.CharInput input) { return true; }
     @Override public boolean shouldPause() { return false; }
     @Override public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {}

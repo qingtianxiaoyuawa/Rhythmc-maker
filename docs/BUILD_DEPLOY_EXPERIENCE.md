@@ -246,3 +246,15 @@
 - 完整发布任务 `gradlew.bat deploy --offline --build-cache --console=plain`：BUILD SUCCESSFUL in 2m 8s，全量 check 与 remapJar 通过，2.4.146 → 2.4.147。75 个受管目录不变。构建包 28981971 字节，SHA-256 `D7688C3EB38ED9A4302591D05F76527DF6B8F41865AF7D2FA0E37B88F3380042`。
 - 2.4.146 旧包未占用，已备份并校验；实例 mods 内按 Fabric ID 扫描只发现 2.4.147，安装包 SHA-256 与上方构建产物相同。旧包的 504 个文件条目全部保留，20 个嵌套依赖内容未变。对照 2.4.144 组合 QA：5 个类族共 18 个 class 文件逐字节一致；另用 javap 核对 EffectClips.millis 和调用链，并确认 2.4.146 的全谱 BPM / 速度修复保留。
 - 以实例 JAR 为唯一 Maker 生产类路径（不含 build/classes/java/main），实跑 BPM 失效、长条跨视口、预加载差分与分配回归通过。原生 ImGui 性能是自动化夹具，不等于 PCL 游戏 FPS。
+
+## 2.4.148 · 特效 2.0／轨道编辑器播放区域视角
+
+- 基线 f2c9947 / 2.4.147，保留原俯视预览、播放区域正式音符/特效管线和原编辑器布局。Minecraft Modding MCP 不可用，以 Fabric 1.21.11、Yarn build.6 本地源码和 JAR 核对相机及 HUD；InGameHud 的 renderTitleAndSubtitle 签名已 javap 核对。JDK 25.0.1 定向 compileJava 通过（8 秒），版本未递增。
+- 基于 Knot 的 editorStageViewRegression、stageEntranceRegression、effectEditorPresentationRegression 通过（35 秒）：完整轨道与 1.0/2.0 草稿快照、隔离失败、分数拍及回执编解码、显示实体姿态和原始预览窗口门禁。临时 Gradle 启动配置起初在 projectsEvaluated 才注册任务而找不到，改为 beforeProject / withPlugin 后可取得已缓存的 Fabric Client GameTest 类路径。
+- 首次隔离 Fabric Client GameTest 启动成功，虚拟世界/谱面已创建，但等待进入完整编辑器的前置谓词超时，尚未验证 B。第二次探针分别记录客户端维度、服务端活动谱面与预览准备状态，缩小超时范围。
+- 第二次 GameTest 证实：Arcade 在客户端报告共享 charter 维度，服务端处于真正的 chart_<id>，握手已完成，但旧的仅查动态维度名的门禁拒绝轨道状态和播放视角回执。共用匹配逻辑现在仅在共享维度且 COMPLETE 握手确认同一谱面时放行；普通世界／旧谱包不放行。
+- 隔离的 Fabric Client GameTest 已实际按 B／空格：特效 1.0 忽略 B；2.0 在 4.25 拍暂停切换，中央第一人称站位与标题、全息文字、音符实体均可用，播放中再按 B 不停音频；轨道编辑器 5.5 拍切换、拖到 2.5 拍再切回，长按不连跳，关闭后角色位置和临时文字均恢复。测试使用新建临时世界，未触碰 PCL 用户存档。
+- 第二套成功实机夹具（1 分 8 秒）：导入带自定义初始站位的 RMA，等待客户端区块/实体可见，核对玩家站位与方块、标题草稿 B-DRAFT 和全息文字，轨道位移草稿只出现在正式预览快照，落盘仍为原谱。再次验证切回、停止与关闭清理；实机截图保存在隔离构建目录，不进入运行 JAR。
+- 补齐共享/真实/失效维度回归后，editorStageViewRegression、effectClipsRegression、trackTempoRegression、settingsHelpRegression 全部通过（BUILD SUCCESSFUL in 45s）；既有时间轴/面板性能门禁和全谱 BPM 回归保持不变。
+- 完整发布任务 `gradlew.bat deploy --offline --build-cache --console=plain`：BUILD SUCCESSFUL in 2m 43s，全量 check 与 remapJar 通过，2.4.147 → 2.4.148；75 个受管目录不变，JAR 28998786 字节，SHA-256 `2B2856671B888D6436381967288C6557FD6C4A51C24525470BF3585D88C56844`。
+- 2.4.147 已备份并校验，2.4.148 已安装到 PCL 示例实例；安装 JAR 的 SHA-256、大小、Fabric 模组 ID / 版本与构建产物一致，新摄像机/请求处理类存在，旧包所有文件条目与 20 个嵌套依赖保留。只在独立的 Minecraft 客户端世界做实机回归，未进入用户实际存档或多人场地。

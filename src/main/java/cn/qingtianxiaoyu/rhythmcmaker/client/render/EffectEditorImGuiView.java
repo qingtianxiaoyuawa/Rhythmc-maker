@@ -94,7 +94,7 @@ public final class EffectEditorImGuiView {
     private String pendingDeleteTrack;
     private String deletionNotice;
     private long deletionNoticeUntil;
-    private boolean closeRequested;
+    private boolean closeRequested, stagePopupOpen;
     private Runnable confirmedCloseAction;
     private final ImDouble beatField = new ImDouble();
     private final float[] playhead = new float[1];
@@ -276,6 +276,7 @@ public final class EffectEditorImGuiView {
             ImGui.text(status);
             ImGui.endPopup();
         }
+        if (second) stagePopupOpen = ImGui.isPopupOpen("关闭特效编辑器") || timelinePopupOpen();
         applyDefaultDockLayout = false;
     }
 
@@ -366,6 +367,27 @@ public final class EffectEditorImGuiView {
     public void applyPendingEdits() {
         if (chart == null) return;
         syncEventFromBuffers();
+    }
+
+    public boolean blocksStageShortcut() {
+        return closeRequested || stagePopupOpen;
+    }
+
+    public void setStageMessage(String message) { status = message; }
+
+    public String stageDraft() {
+        if (!dirty) return "";
+        if (!validateParameters()) throw new IllegalArgumentException(status);
+        var edits = new com.google.gson.JsonArray();
+        for (int i = 0; i < workingEffects.size(); i++) {
+            var d = workingEffects.get(i);
+            if (eventType(d).equals("HIDE_NOTES")) {
+                d = d.deepCopy();
+                d.addProperty("hideLane", layoutModel.position(i).trackId);
+            }
+            edits.add(d);
+        }
+        return edits.toString();
     }
 
     public void saveToChart() {
