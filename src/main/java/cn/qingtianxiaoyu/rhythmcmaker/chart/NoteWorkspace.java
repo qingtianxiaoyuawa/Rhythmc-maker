@@ -9,7 +9,9 @@ import java.util.*;
 /** Selected ids always refer to real notes; a Hold group is one timeline item. */
 public final class NoteWorkspace {
     private NoteWorkspace() {}
-    public enum Action { FETCH, SET, TRANSFORM, SHIFT, DELETE, ADJUST, LIVE_SET, LIVE_SHIFT, LIVE_DELETE, UNDO, REDO }
+    public enum Action { FETCH, SET, TRANSFORM, SHIFT, DELETE, ADJUST, LIVE_SET, LIVE_SHIFT, LIVE_DELETE, UNDO, REDO, ENTRANCE_DELAY_TO, ENTRANCE_DISABLED_TO;
+        public boolean entranceTo() { return this == ENTRANCE_DELAY_TO || this == ENTRANCE_DISABLED_TO; }
+    }
     public record Edit(List<String> ids, int type, double x, double y, double z, double shift,
                        EditorBeat beat, double[] transform, double delay, boolean disabled) {}
     public record Item(Note head, Note tail, NoteKind kind) {
@@ -79,6 +81,18 @@ public final class NoteWorkspace {
             group.notes.add(n);
         }
         for (var g : groupCharts.values()) require(HoldGroupRules.isValidGroup(g,g.notes.getFirst()),"Hold 组首尾无效，不能修改");
+        // A To edit replaces only the requested field. Do not copy the other override from the first item.
+        if (action.entranceTo()) {
+            if (action == Action.ENTRANCE_DELAY_TO) require(Double.isFinite(edit.delay) && edit.delay >= 0, "入场延迟须为有限非负数");
+            var after = new LinkedHashMap<String,Note>();
+            for (var n : before.values()) {
+                var copy = copy(n);
+                if (action == Action.ENTRANCE_DELAY_TO) copy.animationDelayBeats = edit.delay;
+                else copy.animationDisabled = edit.disabled;
+                after.put(copy.id, copy);
+            }
+            return new Plan(before, after);
+        }
         if (action == Action.SET) {
             require(ids.size()==1,"请选择一个音符"); var n=work.notes.stream().filter(t -> ids.contains(t.id)).findFirst().orElseThrow();
             var model=NoteEditingModel.getInstance(); require(model.canEdit(work,n),"只能编辑 Hold 组首尾");

@@ -4,6 +4,8 @@ import cn.qingtianxiaoyu.rhythmcmaker.chart.NoteWorkspace.Item;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.EditorTrackLayout;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.NoteEditRules;
 import cn.qingtianxiaoyu.rhythmcmaker.common.note.NoteKind;
+import cn.qingtianxiaoyu.rhythmcmaker.common.note.EditorBeat;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest.Note;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.TimelineRange;
 import cn.qingtianxiaoyu.rhythmcmaker.client.render.EditorTimelineControls;
 import imgui.ImGui;
@@ -21,6 +23,14 @@ final class NoteLaneTimeline {
     private final int[] levels=new int[5];
     private List<Item> choices=List.of();
     Map<String,cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest.Note> overlay=Map.of();
+    @FunctionalInterface interface HoldResize {
+        void update(Note endpoint, EditorBeat beat, boolean commit);
+    }
+    private Item sizing;
+    private boolean headEdge;
+    private EditorBeat stretchBeat;
+    private float stretchUnit;
+    private int stretchDiv;
     private boolean box,drag,ruler,pan,moved; private float anchorX,anchorY; private double delta,grab;
     private EditorTrackLayout layout;
     private float scroll;
@@ -53,10 +63,13 @@ final class NoteLaneTimeline {
         if(kind==NoteKind.HOLD_GROUP)return "HOLD 组 · "+(n+1);
         return "X="+(n%layout.laneCount()-layout.halfWidth())+(kind==NoteKind.HOLD?"":"  Y="+(n/layout.laneCount()));
     }
-    boolean interacting(){return drag || box || pan || ruler;}
-    void cancel(){box=drag=ruler=pan=moved=scrollDrag=false;delta=0;}
+    boolean interacting(){return drag || box || pan || ruler || sizing!=null;}
+    void cancel(){box=drag=ruler=pan=moved=scrollDrag=false;delta=0;sizing=null;stretchBeat=null;}
     void draw(double total,int div,double head,Set<String> selected,boolean editable,DoubleConsumer seek,DoubleConsumer shift){
-        if(!editable)cancel();
+        draw(total,div,head,selected,editable,seek,shift,null);
+    }
+    void draw(double total,int div,double head,Set<String> selected,boolean editable,DoubleConsumer seek,DoubleConsumer shift,HoldResize resize){
+        if(!editable){if(sizing!=null && resize!=null)resize.update(headEdge?sizing.head():sizing.tail(),null,false);cancel();}
         float left=ImGui.getCursorScreenPosX(),top=ImGui.getCursorScreenPosY(),width=Math.max(1,ImGui.getContentRegionAvailX());
         boolean spatial=layout!=null; float axis=left+Math.min(width*.24f,spatial?240:138),right=left+width-(spatial?12:0),header=spatial?34:30,footer=20,rowsTop=top+header;
         float bottom=spatial?Math.max(rowsTop+1,top+ImGui.getContentRegionAvailY()-footer):rowsTop;
@@ -70,7 +83,13 @@ final class NoteLaneTimeline {
         boolean hover=ImGui.isItemHovered();var draw=ImGui.getWindowDrawList();float mx=ImGui.getMousePosX(),my=ImGui.getMousePosY();
         var io=ImGui.getIO();
         if(drag && ImGui.isMouseDown(0) && ImGui.isMouseDragging(0)){delta=Math.rint((mx-anchorX)/unit*div)/div;moved=true;}
-        if(hover && spatial && !io.getKeyCtrl() && !drag && !box && io.getMouseWheel()!=0){scroll=Math.clamp(scroll-io.getMouseWheel()*72,0,limit);io.setMouseWheel(0);}
+        if(sizing!=null && resize!=null && (ImGui.isMouseDragging(0) || moved && ImGui.isMouseReleased(0))){
+            moved=true;
+            var endpoint=headEdge?sizing.head():sizing.tail();
+            var target=stretchTarget(sizing,headEdge,(mx-anchorX)/stretchUnit,stretchDiv);
+            if(!Objects.equals(stretchBeat,target)){stretchBeat=target;resize.update(endpoint,target,false);}
+        }
+        if(hover && spatial && !io.getKeyCtrl() && sizing==null && !drag && !box && io.getMouseWheel()!=0){scroll=Math.clamp(scroll-io.getMouseWheel()*72,0,limit);io.setMouseWheel(0);}
         draw.addRectFilled(left,top,left+width,bottom,0xFF0D1117);draw.addRectFilled(left,top,right,rowsTop,0xFF171D26);
         draw.pushClipRect(left,rowsTop,right,bottom,true);
         for(var kind:NoteKind.values()){int i=kind.ordinal();row[i]+=rowsTop-scroll;float y=row[i];
@@ -100,7 +119,8 @@ final class NoteLaneTimeline {
             int k=item.kind().ordinal(),color=COLOR[k]; float y=row[k]+12+(spatial?24:13)*level; if(y+7<rowsTop||y-7>bottom)continue;
             float l=x-5,r=x+5;
             if(item.kind()==NoteKind.HOLD_GROUP){l=x;r=Math.max(x+3,end);draw.addRectFilled(l,y-5,r,y+5,color,3);
-                if(on)draw.addRect(l-1,y-6,r+1,y+6,0xFFFFFFFF,3,0,2);
+                if(on){draw.addRect(l-1,y-6,r+1,y+6,0xFFFFFFFF,3,0,2);
+                    if(selected.size()==1 && r-l>=12){draw.addLine(l+3,y-3,l+3,y+3,0xFFFFFFFF);draw.addLine(r-3,y-3,r-3,y+3,0xFFFFFFFF);}}
             }else{draw.addCircleFilled(x,y,5,color,16);if(on)draw.addCircle(x,y,7,0xFFFFFFFF,16,2);}
             if(hover && my>=rowsTop && my<bottom && mx>=axis && mx>=l-2 && mx<=r+2 && Math.abs(my-y)<=7)hits.add(item);
             if(box && l<=Math.max(anchorX,mx)&&r>=Math.min(anchorX,mx)&&y-5<=Math.max(anchorY,my)&&y+5>=Math.min(anchorY,my))boxed.add(item.id());
@@ -117,9 +137,17 @@ final class NoteLaneTimeline {
             if(scrollDrag){if(ImGui.isMouseDown(0))scroll=Math.clamp((my-rowsTop-scrollGrab)/travel*limit,0,limit);else scrollDrag=false;return;}
         }
         double frac=(mx-axis)/Math.max(1,right-axis);
-        if(hover&&mx>=axis&&io.getKeyCtrl() && io.getMouseWheel()!=0 && !drag && !box){range.zoom(frac,io.getMouseWheel(),total*div);io.setMouseWheel(0);}
+        if(hover&&mx>=axis&&io.getKeyCtrl() && io.getMouseWheel()!=0 && sizing==null && !drag && !box){range.zoom(frac,io.getMouseWheel(),total*div);io.setMouseWheel(0);}
         Item hit=hits.stream().filter(it->selected.contains(it.id())).findFirst().orElse(hits.isEmpty()?null:hits.getLast());
-        if(hit!=null&&!drag&&!box){ImGui.setMouseCursor(ImGuiMouseCursor.Hand);ImGui.setTooltip(hit.kind().label()+" · "+label(hit.start(),div)+(hits.size()>1?"\n右键选择重叠音符":""));}
+        int edge=0;
+        if(resize!=null && hit!=null && hit.kind()==NoteKind.HOLD_GROUP && hit.tail()!=hit.head() && !io.getKeyCtrl() && (selected.size()<=1||!selected.contains(hit.id()))){
+            float l=axis+(float)(hit.start()-start)*unit,r=Math.max(l+3,axis+(float)(hit.end()-start)*unit);
+            float grip=Math.min(7,(r-l)*.45f);
+            if(l>=axis && mx<=l+grip)edge=-1;
+            else if(r<=right && mx>=r-grip)edge=1;
+        }
+        if(sizing!=null)ImGui.setMouseCursor(ImGuiMouseCursor.ResizeEW);
+        if(hit!=null&&!drag&&!box&&sizing==null){ImGui.setMouseCursor(edge==0?ImGuiMouseCursor.Hand:ImGuiMouseCursor.ResizeEW);ImGui.setTooltip(hit.kind().label()+" · "+label(hit.start(),div)+(hits.size()>1?"\n右键选择重叠音符":""));}
         if(hover && ImGui.isMouseClicked(1)&&hits.size()>1){choices=List.copyOf(hits);ImGui.openPopup("##same-beat-notes");}
         if(ImGui.beginPopup("##same-beat-notes")){for(var it:choices)if(ImGui.menuItem(it.kind().name()+"  X="+it.head().x+" Y="+it.head().y+"  "+label(it.start(),div)+"##"+it.id())){if(!io.getKeyCtrl())selected.clear();selected.add(it.id());}ImGui.endPopup();}
         if(hover&&mx>=axis&&mx<=right&&ImGui.isMouseClicked(0)){
@@ -128,16 +156,30 @@ final class NoteLaneTimeline {
             else if(my>=bottom){pan=true;grab=frac>=range.left()&&frac<=range.left()+range.span()?frac-range.left():range.span()/2;}
             else if(hit==null){if(!io.getKeyCtrl())selected.clear();box=true;}
             else if(io.getKeyCtrl()){if(!selected.remove(hit.id()))selected.add(hit.id());}
-            else {if(!selected.contains(hit.id())){selected.clear();selected.add(hit.id());}drag=true;}
+            else {if(!selected.contains(hit.id())){selected.clear();selected.add(hit.id());}
+                if(edge!=0){sizing=hit;headEdge=edge<0;stretchUnit=unit;stretchDiv=div;stretchBeat=null;}
+                else drag=true;}
         }
         if(ImGui.isMouseDown(0)){
             if(ruler)seek.accept(Math.clamp(Math.round((start+(mx-axis)/unit)*div)/(double)div,0,total));
             if(pan)range.pan(frac-grab);
         }else{
-            if(box)selected.addAll(boxed);if(drag&&moved&&delta!=0)shift.accept(delta);
+            if(box)selected.addAll(boxed);
+            if(sizing!=null && moved && resize!=null)resize.update(headEdge?sizing.head():sizing.tail(),stretchBeat,true);
+            else if(drag&&moved&&delta!=0)shift.accept(delta);
             else if(drag&&!moved&&hit!=null){selected.clear();selected.add(hit.id());}
             cancel();
         }
+    }
+    static EditorBeat stretchTarget(Item item,boolean head,double delta,int div){
+        if(delta==0)return null;
+        double original=head?item.start():item.end();
+        long min=head?0:(long)Math.floor(item.start()*div)+1;
+        long max=head?(long)Math.ceil(item.end()*div)-1:1_000_000L*div;
+        if(min>max)return null;
+        long tick=Math.clamp(Math.round((original+delta)*div),min,max);
+        if(Math.abs(original-tick/(double)div)<1e-10)return null;
+        return new EditorBeat((int)(tick/div),(int)(tick%div),div);
     }
     static String label(double beat,int div){return new cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectEditorLayout.Position("",beat,div).label();}
 }

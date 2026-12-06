@@ -54,11 +54,16 @@ public final class HoldFillPlanner {
                 fill.scaleX = interpolate(start.scaleX, end.scaleX, progress);
                 fill.scaleY = interpolate(start.scaleY, end.scaleY, progress);
                 fill.scaleZ = interpolate(start.scaleZ, end.scaleZ, progress);
+                inheritEntrance(fill, start, end, progress);
                 visualNotes.add(new Sample(fill, head + travel * progress));
             }
         }
         visualNotes.add(new Sample(members.getLast(), score.position(interval.trackId(), members.getLast().beat)));
         return List.copyOf(visualNotes);
+    }
+    public static void inheritEntrance(ChartManifest.Note fill, ChartManifest.Note from, ChartManifest.Note to, double progress) {
+        fill.animationDisabled = from.animationDisabled && to.animationDisabled;
+        fill.animationDelayBeats = interpolate(from.animationDelayBeats, to.animationDelayBeats, progress);
     }
     private static Double interpolateNullable(Double start, Double end, double progress) {
         if (start == null && end == null) return null;

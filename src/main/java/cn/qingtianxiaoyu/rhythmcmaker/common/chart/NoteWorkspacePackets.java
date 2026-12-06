@@ -22,6 +22,12 @@ public final class NoteWorkspacePackets {
         public static final PacketCodec<RegistryByteBuf,LiveRequest> CODEC=PacketCodec.of((v,b)->Request.CODEC.encode(b,v.request),b->new LiveRequest(Request.CODEC.decode(b)));
         @Override public Id<LiveRequest> getId(){return ID;}
     }
+    /** Feature negotiation prevents new enum values being sent to a pre-2.4.137 server. */
+    public record EntranceRequest(Request request) implements CustomPayload {
+        public static final Id<EntranceRequest> ID = new Id<>(Identifier.of("rhythmc_maker", "note_workspace_entrance_to"));
+        public static final PacketCodec<RegistryByteBuf,EntranceRequest> CODEC = PacketCodec.of((v,b)->Request.CODEC.encode(b,v.request), b->new EntranceRequest(Request.CODEC.decode(b)));
+        @Override public Id<EntranceRequest> getId() { return ID; }
+    }
     public record Page(UUID token,int track,long revision,double totalBeats,boolean last,String message,String notes) implements CustomPayload {
         public static final Id<Page> ID=new Id<>(Identifier.of("rhythmc_maker","note_workspace_page"));
         public static final PacketCodec<RegistryByteBuf,Page> CODEC=PacketCodec.of((v,b)->{

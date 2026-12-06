@@ -47,6 +47,8 @@ final class NoteWorkspaceScreen extends Screen implements TrackPreviewScreen {
     private String rejection="";
     private long gestureVersion, sentAt;
     private double lastLocalMs, lastAckMs;
+    private final ImString batchDelay = new ImString(48);
+    private String batchEntranceState = "混合";
     private long selectionGeneration=-1; private Set<String> boundsIds=Set.of();private double[][] bounds;
     private NoteGestureHistory history(){return histories.computeIfAbsent(track,k->new NoteGestureHistory());}
     private UUID request; private long deadline; private boolean cameraDrag, spaceDown, timelineFocused;
@@ -98,7 +100,9 @@ final class NoteWorkspaceScreen extends Screen implements TrackPreviewScreen {
         if(request!=null||pending.isEmpty()||revision<0||TrackEditorClient.busy())return;
         var p=pending.getFirst();request=p.token;sentAt=System.nanoTime();deadline=sentAt+45_000_000_000L;
         if(RhythmcMakerClient.isEffectEditorPlaybackRequested())RhythmcMakerClient.stopEffectEditorPreview();
-        ClientPlayNetworking.send(new NoteWorkspacePackets.LiveRequest(new NoteWorkspacePackets.Request(request,chartId,track,revision,p.action,p.body)));
+        var wire = new NoteWorkspacePackets.Request(request,chartId,track,revision,p.action,p.body);
+        if(p.action.entranceTo()) ClientPlayNetworking.send(new NoteWorkspacePackets.EntranceRequest(wire));
+        else ClientPlayNetworking.send(new NoteWorkspacePackets.LiveRequest(wire));
     }
     private void resetGesture(){gesture=null;gestureVersion++;lane.overlay=Map.of();for(var v:offsets)v.set(0);for(var v:factors)v.set(0);}
     private void preview(Action action,Edit edit){
@@ -107,6 +111,7 @@ final class NoteWorkspaceScreen extends Screen implements TrackPreviewScreen {
     }
     private void submit(Action action,Edit edit){
         if(!ClientPlayNetworking.canSend(NoteWorkspacePackets.LiveRequest.ID)){resetGesture();message="即时编辑需要服务端同步升级";return;}
+        if(action.entranceTo() && !ClientPlayNetworking.canSend(NoteWorkspacePackets.EntranceRequest.ID)){message="批量入场覆盖需要服务端同步升级";return;}
         if(waiting()||pending.size()>=64){resetGesture();message="待确认操作过多，请稍后重试";return;}
         long started=System.nanoTime();
         try{
@@ -163,10 +168,15 @@ final class NoteWorkspaceScreen extends Screen implements TrackPreviewScreen {
                     if(lastAckMs>0 && ImGui.isItemHovered())ImGui.setTooltip(String.format(Locale.ROOT,"本地更新 %.2f ms · 服务端确认 %.1f ms（不含写盘）",lastLocalMs,lastAckMs));
                 } ImGui.end();dock(w,h);
                 if(ImGui.begin(TRACKS)){trackList();}ImGui.end();
-                if(ImGui.begin(INSPECTOR)){ImGui.beginDisabled(waiting()||revision<0);inspector();ImGui.endDisabled();}ImGui.end();
-                if(ImGui.begin(TIMELINE,ImGuiWindowFlags.NoScrollbar|ImGuiWindowFlags.NoScrollWithMouse)){timelineFocused=ImGui.isWindowFocused(ImGuiFocusedFlags.RootAndChildWindows);transport();
-                    lane.draw(total,divisions(),beat,selected,!waiting()&&revision>=0,this::seek,d->submit(Action.LIVE_SHIFT,operation(selected,d)));
-                }else timelineFocused=false;ImGui.end();
+                boolean inspectorVisible=ImGui.begin(INSPECTOR);
+                try { if(inspectorVisible){ImGui.beginDisabled(waiting()||revision<0);try{inspector();}finally{ImGui.endDisabled();}} }
+                finally { ImGui.end(); }
+                boolean timelineVisible=ImGui.begin(TIMELINE,ImGuiWindowFlags.NoScrollbar|ImGuiWindowFlags.NoScrollWithMouse);
+                try {
+                    timelineFocused=timelineVisible&&ImGui.isWindowFocused(ImGuiFocusedFlags.RootAndChildWindows);
+                    if(timelineVisible){transport();lane.draw(total,divisions(),beat,selected,!waiting()&&revision>=0,this::seek,
+                            d->submit(Action.LIVE_SHIFT,operation(selected,d)),this::stretchHold);}
+                } finally { ImGui.end(); }
             }finally{ImGui.popStyleColor(2);}
         }finally{ImGuiRuntime.endFrame();if(client.currentScreen!=this)ImGuiRuntime.discardPendingDrawData();}
     }
@@ -205,14 +215,16 @@ final class NoteWorkspaceScreen extends Screen implements TrackPreviewScreen {
     private void seek(double value){beat=Math.clamp(value,0,total);lane.range.reveal(beat,total);RhythmcMakerClient.seekEffectEditorPreview(beat);}
     private static final String[] AXES={"X","Y","Z"};
     private static final class Form {
-        final String baseline; final EditorBeat baselineFraction; final ImInt type,whole,num,den; final EditorBeat originalBeat; final ImDouble x,y,delay;final ImBoolean disabled;final ImDouble[] transform;
-        boolean matches(Note n){return baseline.equals(JSON.toJson(n))&&Objects.equals(baselineFraction,n.editorBeat);}
-        Form(Note n,int div){baseline=JSON.toJson(n);baselineFraction=n.editorBeat;type=new ImInt(n.type);x=new ImDouble(n.x);y=new ImDouble(n.type==2?0:NoteEditRules.editorRelativeY(n.y,n.type));
-            originalBeat=n.editorBeat!=null&&n.editorBeat.represents(n.beat)?n.editorBeat:EditorBeat.fromValue(n.beat,div);
-            whole=new ImInt(originalBeat.whole());num=new ImInt(originalBeat.numerator());den=new ImInt(originalBeat.denominator());
+        final ImInt type; final ImDouble x,y,delay;final ImBoolean disabled;final ImDouble[] transform;
+        Form(Note n){type=new ImInt(n.type);x=new ImDouble(n.x);y=new ImDouble(n.type==2?0:NoteEditRules.editorRelativeY(n.y,n.type));
             transform=values(n.scaleX,n.scaleY,n.scaleZ,n.rotationX,n.rotationY,n.rotationZ);delay=new ImDouble(n.animationDelayBeats);disabled=new ImBoolean(n.animationDisabled);}
-        Edit edit(String id){var b=new EditorBeat(whole.get(),num.get(),den.get());return new Edit(List.of(id),type.get(),x.get(),y.get(),0,0,
-                originalBeat.equals(b)?null:b,read(transform),delay.get(),disabled.get());}
+        Edit edit(String id){return new Edit(List.of(id),type.get(),x.get(),y.get(),0,0,null,read(transform),delay.get(),disabled.get());}
+    }
+    private void stretchHold(Note endpoint,EditorBeat target,boolean commit){
+        if(target==null){resetGesture();return;}
+        var values=Arrays.stream(NoteTransformField.values()).mapToDouble(f->f.get(endpoint)).toArray();
+        var edit=new Edit(List.of(endpoint.id),endpoint.type,endpoint.x,0,0,0,target,values,endpoint.animationDelayBeats,endpoint.animationDisabled);
+        if(commit)submit(Action.LIVE_SET,edit);else preview(Action.LIVE_SET,edit);
     }
     private void inspector(){
         if(selected.isEmpty()){forms.clear();ImGui.textWrapped("点击音符查看属性。Ctrl 加减选；拖动空白框选；拖动选区修改拍点。");return;}
@@ -220,40 +232,54 @@ final class NoteWorkspaceScreen extends Screen implements TrackPreviewScreen {
             if(bounds==null||selectionGeneration!=view.generation||!boundsIds.equals(selected)){
                 if(!boundsIds.equals(selected))resetGesture();boundsIds=Set.copyOf(selected);selectionGeneration=view.generation;
                 bounds=new double[][]{{-10,10},{-10,10},{-10,10},{-2.9,2.9},{-2.9,2.9},{-2.9,2.9},{-180,180},{-180,180},{-180,180}};
+                Double commonDelay=null; Boolean commonDisabled=null;boolean mixedDelay=false,mixedDisabled=false;
                 var grid=EditorTrackLayout.of(ClientChartAccess.activeChart());for(String id:view.expand(selected)){var n=view.notes.get(id);if(n==null||n.visualOnly)continue;
+                    if(commonDelay==null)commonDelay=n.animationDelayBeats;else mixedDelay|=commonDelay!=n.animationDelayBeats;
+                    if(commonDisabled==null)commonDisabled=n.animationDisabled;else mixedDisabled|=commonDisabled!=n.animationDisabled;
                     restrict(0,-grid.halfWidth()-n.x,grid.halfWidth()-n.x);double y=NoteEditRules.editorRelativeY(n.y,n.type);restrict(1,n.type==2?0:-y,n.type==2?0:grid.maximumRelativeY()-y);
                     for(var f:NoteTransformField.values()){double v=f.get(n);restrict(3+f.ordinal(),f.minimum()-v,f.maximum()-v);}}
+                batchDelay.set(mixedDelay || commonDelay==null?"":Double.toString(commonDelay));
+                batchEntranceState=mixedDisabled||commonDisabled==null?"混合":commonDisabled?"禁用入场":"沿用轨道入场";
             }
-            for(int i=0;i<9;i++){
-                if(i%3==0)ImGui.textColored(0xFF66CCFF,i==0?"相对位移（格）":i==3?"缩放（增加倍率）":"旋转（增加角度）");
-                String label=AXES[i%3]+(i==2?"（播放深度）":"")+"##relative"+i;var value=i<3?offsets[i]:factors[i-3];
-                double lo=Math.min(0,Math.ceil(bounds[i][0]*10-1e-8)/10),hi=Math.max(0,Math.floor(bounds[i][1]*10+1e-8)/10);
-                ImGui.beginDisabled(hi<=lo);boolean change=ImGui.sliderScalar(label,ImGuiDataType.Double,value,lo,hi,"%.1f",ImGuiSliderFlags.AlwaysClamp);
-                boolean finish=ImGui.isItemDeactivatedAfterEdit();ImGui.endDisabled();
-                if(change){value.set(Math.rint(value.get()*10)/10);preview(Action.ADJUST,relative());}
-                if(finish&&gesture!=null){if(value.get()!=0)submit(Action.ADJUST,relative());else resetGesture();}
-            }return;
+            NoteBatchSliders.draw(bounds,offsets,factors,()->preview(Action.ADJUST,relative()),i->{
+                if(gesture!=null){if((i<3?offsets[i]:factors[i-3]).get()!=0)submit(Action.ADJUST,relative());else resetGesture();}
+            });
+            batchEntrance();return;
         }
         Item item=byId.get(selected.iterator().next());if(item==null)return;
         forms.keySet().removeIf(k->!k.equals(item.head().id)&&!k.equals(item.tail().id));
-        if(item.kind()==NoteKind.HOLD_GROUP){ImGui.textWrapped("HOLD 组 · 首尾分别应用，整组拖动保持时长");ImGui.textUnformatted("首："+NoteLaneTimeline.label(item.start(),divisions())+"    尾："+NoteLaneTimeline.label(item.end(),divisions()));
+        if(item.kind()==NoteKind.HOLD_GROUP){ImGui.textWrapped("HOLD 组 · 拖首尾拉伸，拖中间整体移动");ImGui.textUnformatted("首："+NoteLaneTimeline.label(item.start(),divisions())+"    尾："+NoteLaneTimeline.label(item.end(),divisions()));
             form(item.head(),"首音符");if(item.tail()!=item.head())form(item.tail(),"尾音符");}
         else form(item.head(),"音符属性");
         ImGui.separator(); if(ImGui.button(item.kind()==NoteKind.HOLD_GROUP?"删除整个 HOLD 组":"删除音符"))ImGui.openPopup("确认删除音符");
         if(ImGui.beginPopup("确认删除音符")){if(ImGui.menuItem("确认删除"))submit(Action.LIVE_DELETE,operation(selected,0));ImGui.endPopup();}
     }
+    private void batchEntrance(){
+        ImGui.separator();ImGui.textColored(0xFF66CCFF,"入场覆盖（To：设为）");
+        int set=-1;
+        if(ImGui.beginCombo("入场状态##batch-entrance",batchEntranceState)){
+            try { if(ImGui.selectable("沿用轨道入场"))set=0;if(ImGui.selectable("禁用入场"))set=1; }
+            finally { ImGui.endCombo(); }
+        }
+        if(set>=0){submit(Action.ENTRANCE_DISABLED_TO,new Edit(List.copyOf(selected),0,0,0,0,0,null,null,0,set==1));return;}
+        ImGui.setNextItemWidth(Math.max(60,ImGui.getContentRegionAvailX()*.52f));
+        ImGui.inputTextWithHint("延迟设为（拍）","混合",batchDelay);
+        if(ImGui.isItemDeactivatedAfterEdit()){
+            try {double delay=Double.parseDouble(batchDelay.get().strip());
+                if(!Double.isFinite(delay)||delay<0)throw new NumberFormatException();
+                submit(Action.ENTRANCE_DELAY_TO,new Edit(List.copyOf(selected),0,0,0,0,0,null,null,delay,false));
+            }catch(NumberFormatException e){message="入场延迟须为有限非负数";bounds=null;}
+        }
+    }
     private Edit relative(){return new Edit(List.copyOf(selected),0,offsets[0].get(),offsets[1].get(),offsets[2].get(),0,null,read(factors),0,false);}
     private void restrict(int i,double lo,double hi){bounds[i][0]=Math.max(bounds[i][0],lo);bounds[i][1]=Math.min(bounds[i][1],hi);}
     private boolean number(String label,ImDouble v){ImGui.setNextItemWidth(Math.max(40,ImGui.getContentRegionAvailX()*.52f));return ImGui.inputDouble(label,v,0,0,"%.6g");}
     private void form(Note n,String title){
-        ImGui.pushID(title+n.id);try{var f=forms.computeIfAbsent(n.id,k->new Form(n,divisions()));
-            if(lane.dragOffset()!=0){var changed=NoteWorkspace.copy(n);changed.beat=Math.clamp(n.beat+lane.dragOffset(),0,1_000_000);f=new Form(changed,divisions());}ImGui.separator();ImGui.textColored(0xFF66CCFF,title);
+        ImGui.pushID(title+n.id);try{var f=forms.computeIfAbsent(n.id,k->new Form(n));ImGui.separator();ImGui.textColored(0xFF66CCFF,title);
             ImGui.beginDisabled(n.holdGroup>=0);boolean typeChanged=ImGui.combo("类型",f.type,new String[]{"TAP","LOOK","HOLD","DODGE"});ImGui.endDisabled();
             if(typeChanged){if(f.type.get()==2)f.y.set(0);submit(Action.LIVE_SET,f.edit(n.id));return;}
             boolean changed=number("X 相对坐标",f.x),finish=ImGui.isItemDeactivatedAfterEdit();
             ImGui.beginDisabled(f.type.get()==2);changed|=number("Y 相对坐标",f.y);finish|=ImGui.isItemDeactivatedAfterEdit();ImGui.endDisabled();
-            ImGui.text("时机：n + a / b Beat");changed|=ImGui.inputInt("整数 n",f.whole);finish|=ImGui.isItemDeactivatedAfterEdit();
-            changed|=ImGui.inputInt("分子 a",f.num);finish|=ImGui.isItemDeactivatedAfterEdit();changed|=ImGui.inputInt("分母 b",f.den);finish|=ImGui.isItemDeactivatedAfterEdit();
             for(var field:NoteTransformField.values()){int i=field.ordinal();if(ImGui.sliderScalar((i<3?"缩放 ":"旋转 ")+AXES[i%3],ImGuiDataType.Double,f.transform[i],field.minimum(),field.maximum(),i<3?"%.1f":"%.1f°",ImGuiSliderFlags.AlwaysClamp)){
                 f.transform[i].set(Math.rint(f.transform[i].get()*10)/10);changed=true;}finish|=ImGui.isItemDeactivatedAfterEdit();}
             if(ImGui.checkbox("禁用此音符入场",f.disabled)){submit(Action.LIVE_SET,f.edit(n.id));return;}

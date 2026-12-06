@@ -16,6 +16,7 @@ import net.minecraft.client.world.ClientWorld;
 import net.minecraft.client.render.entity.state.DisplayEntityRenderState;
 import net.minecraft.entity.*;
 import net.minecraft.entity.decoration.DisplayEntity;
+import net.minecraft.entity.decoration.Brightness;
 import net.minecraft.entity.decoration.DisplayEntity.BlockDisplayEntity;
 import net.minecraft.util.math.*;
 import net.minecraft.util.math.random.Random;
@@ -95,7 +96,7 @@ public final class NoteSelectionView {
             if(proxy==null||proxy.isRemoved()){
                 if(newEntities>=48){filling=true;var raw=BlockPos.ofFloored(n.x,n.y,n.z);if(!previousBlocks.containsKey(raw))nextMask.remove(raw);continue;}
                 newEntities++;if(proxy!=null)proxyIds.remove(proxy.getId());proxy=new BlockDisplayEntity(EntityType.BLOCK_DISPLAY,world);
-                while(world.getEntityById(nextId)!=null)nextId--;proxy.setId(nextId--);proxy.setNoGravity(true);proxy.setViewRange(4f);proxy.setTeleportDuration(0);proxy.setInterpolationDuration(0);
+                while(world.getEntityById(nextId)!=null)nextId--;proxy.setId(nextId--);proxy.setNoGravity(true);proxy.setBrightness(Brightness.FULL);proxy.setViewRange(4f);proxy.setTeleportDuration(0);proxy.setInterpolationDuration(0);
                 proxy.setBlockState(BLOCKS[n.type].getDefaultState());proxy.setPosition(x,y,z);proxy.setTransformation(visible.get(n.id).shape);world.addEntity(proxy);proxy.tick();proxies.put(n.id,proxy);proxyIds.put(proxy.getId(),n.id);
             }else{if(!proxy.getBlockState().isOf(BLOCKS[n.type]))proxy.setBlockState(BLOCKS[n.type].getDefaultState());proxy.setPosition(x,y,z);}
             proxy.setGlowing(glow);
@@ -106,8 +107,14 @@ public final class NoteSelectionView {
         var a=active;if(a==null || !(entity instanceof BlockDisplayEntity) || !(MinecraftClient.getInstance().currentScreen instanceof NoteWorkspaceScreen))return;
         var key=a.proxyIds.get(entity.getId());boolean proxy=key!=null;if(!proxy)key=NoteTargetResolver.resolveNoteId(entity,a.chart);if(key==null)return;
         var v=a.visible.get(key);if(v==null||(!proxy&&a.proxies.containsKey(key))){state.displayRenderState=null;state.outlineColor=0;return;}
-        var base=state.displayRenderState;if(base==null)return;state.x=v.x;state.y=v.y;state.z=v.z;state.outlineColor=v.glow?0xFFFFFFFF:0;
-        state.displayRenderState=new DisplayEntity.RenderState(DisplayEntity.AbstractInterpolator.constant(v.shape),base.billboardConstraints(),base.brightnessOverride(),base.shadowRadius(),base.shadowStrength(),base.glowColorOverride());
+        applyAuthoringPose(state,v.x,v.y,v.z,v.shape,v.glow);
+    }
+    static void applyAuthoringPose(DisplayEntityRenderState state,double x,double y,double z,AffineTransformation shape,boolean selected){
+        var base=state.displayRenderState;if(base==null)return;state.x=x;state.y=y;state.z=z;state.outlineColor=selected?0xFFFFFFFF:0;
+        // Static note blocks occlude the light at their own center. Keep authoring illumination local
+        // to the extracted state; never change a synchronized display or the world's lighting.
+        state.light=Brightness.FULL.pack();
+        state.displayRenderState=new DisplayEntity.RenderState(DisplayEntity.AbstractInterpolator.constant(shape),base.billboardConstraints(),Brightness.FULL.pack(),base.shadowRadius(),base.shadowStrength(),base.glowColorOverride());
     }
     private void remove(BlockDisplayEntity e){proxyIds.remove(e.getId());if(world!=null&&world.getEntityById(e.getId())==e)world.removeEntity(e.getId(),Entity.RemovalReason.DISCARDED);}
     void close(){proxies.values().forEach(this::remove);proxies.clear();visible.clear();synced.clear();previousBlocks.clear();if(active==this){active=null;mask(Map.of());}world=null;checkedTick=-1;anchor=Integer.MIN_VALUE;filling=false;}

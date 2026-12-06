@@ -437,3 +437,14 @@ tasks.register("instantNoteWorkspaceRegression", JavaExec) {
     mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.InstantNoteWorkspaceRegression"
 }
 tasks.named("check") { dependsOn tasks.named("instantNoteWorkspaceRegression") }
+
+tasks.register("noteWorkspaceRepairRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.NoteWorkspaceRepairRegression"
+    workingDir layout.buildDirectory.dir("note-workspace-repair-regression").get().asFile
+    doFirst { workingDir.mkdirs() }
+    systemProperty "fabric.remapClasspathFile", file(".gradle/loom-cache/remapClasspath.txt").absolutePath
+}
+tasks.named("check") { dependsOn tasks.named("noteWorkspaceRepairRegression") }

@@ -103,6 +103,7 @@ public final class HoldGroupModel {
         target.rotationX = HoldFillPlanner.interpolate(start.rotationX, end.rotationX, progress);
         target.rotationY = HoldFillPlanner.interpolate(start.rotationY, end.rotationY, progress);
         target.rotationZ = HoldFillPlanner.interpolate(start.rotationZ, end.rotationZ, progress);
+        HoldFillPlanner.inheritEntrance(target, start, end, progress);
     }
 
     private List<ChartManifest.Note> realMembers(ChartManifest chart, GroupKey key) {

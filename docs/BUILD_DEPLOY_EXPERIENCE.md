@@ -157,3 +157,14 @@
 - 轨道滑条原生 ImGui 鼠标/键盘探针：Shift 点击仍为普通拖动、按 0.1 吸附；Ctrl 点击输入并保留超出面板范围的 12.35。按 MC 1.21.11 WorldRenderer 源码/字节码核对实体状态 hasOutline 在 updateRenderState 后进入描边合成，未在 PCL 实景目测。
 - deploy --offline --build-cache --console=plain，BUILD SUCCESSFUL in 1m 51s；完整 check 通过。
 - 2.4.136 SHA-256 4E49BB3DE96132D5BA46462981E9013C0E35C7DCE9FBE42F355260E0B458FD8A。实例旧 JAR 已备份并移除，新 JAR 哈希与包内版本一致。 构建前后受管理目录无变化；最终回归 p95 拖动计算 0.142ms、提交+行索引 1.860ms、ImGui CPU 绘制 1.011ms。未实测 PCL 画面、多人往返或 GPU 帧时。
+
+## 2.4.137 · 批量编辑崩溃、入场 To 和 HOLD 拉伸
+
+- 基线 343cb6b / 2.4.136。附件在 11:27:23 报 ImGui 帧尾窗口栈断言。旧版九轴滑条的原生鼠标探针复现首轴松手时 submit→index 将 bounds 置空，后续轴访问产生 NPE；断言是未退出 inspector 后的次生错误。2.4.137 将释放提交移至整组绘制结束后并确保窗口/禁用范围配对。首轮 compileJava 离线通过（9 秒）。
+- 接入首尾手柄后，noteWorkspaceRegression、instantNoteWorkspaceRegression、holdPlaybackRegression 定向通过（14 秒）。
+- 新回归首次 compileTestJava 失败（12 秒），测试引用 AffineTransformation 私有 IDENTITY，切换到版本公开 identity() 访问器，不修改游戏类可见性。
+- 第二次新回归运行失败（28 秒）：合成谱面没有 Track 0，正式流速积分为零，没有产生被测的 Hold 填充。补建标准轨道，保留对实际播放填充数量和覆盖值的断言。
+- 补齐 Track 0 后新回归通过（27 秒）。验证相对滑条松手至索引失效不崩溃、批量入场 To 分字段与 Hold 中间段、真实 BlockDisplayEntityRenderState 满亮且仅选中时有轮廓、HOLD 左右手柄/整体移动及端点限制。
+- 扩展至 Y 可用/禁用两种选区及连续三次拉伸反向撤销，noteWorkspaceRepairRegression 通过（30 秒）。未改动用户存档或世界照明，尚未 PCL 实景目测。
+- deploy --offline --build-cache --console=plain，BUILD SUCCESSFUL in 2m 14s；完整 check 通过。
+- 2.4.137 SHA-256 8B89613833D2715BA6F59C32540892B5E23544F1B372CCA793986E798F399E34。实例旧 JAR 已备份、被占用；替换助手 PID 30868，replace-2.4.137-20261206-114527.json，状态 pending，最长 2 小时。 构建前后受管理目录无变化。

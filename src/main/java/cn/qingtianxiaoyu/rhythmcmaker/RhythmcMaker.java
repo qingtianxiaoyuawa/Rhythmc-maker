@@ -305,6 +305,8 @@ public final class RhythmcMaker implements ModInitializer {
     }
 
     @Override public void onInitialize() {
+        PayloadTypeRegistry.playC2S().register(NoteWorkspacePackets.EntranceRequest.ID,NoteWorkspacePackets.EntranceRequest.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(NoteWorkspacePackets.EntranceRequest.ID,(p,ctx)->ctx.server().execute(()->handleNoteWorkspace(ctx.player(),p.request())));
         PayloadTypeRegistry.playC2S().register(NoteWorkspacePackets.LiveRequest.ID,NoteWorkspacePackets.LiveRequest.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(NoteWorkspacePackets.LiveRequest.ID,(p,ctx)->ctx.server().execute(()->handleNoteWorkspace(ctx.player(),p.request())));
         PayloadTypeRegistry.playC2S().register(NoteWorkspacePackets.Request.ID, NoteWorkspacePackets.Request.CODEC);
@@ -2060,7 +2062,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
     private record HistoryKey(UUID player,String chart,int track) {}
     private static final Map<HistoryKey,cn.qingtianxiaoyu.rhythmcmaker.chart.NoteGestureHistory> NOTE_HISTORY = new java.util.HashMap<>();
     private static final Map<String,Long> NOTE_SAVE_DUE = new java.util.HashMap<>();
-    private static boolean liveNoteAction(NoteWorkspace.Action a){return switch(a){case LIVE_SET,LIVE_SHIFT,LIVE_DELETE,ADJUST,UNDO,REDO->true;default->false;};}
+    private static boolean liveNoteAction(NoteWorkspace.Action a){return switch(a){case LIVE_SET,LIVE_SHIFT,LIVE_DELETE,ADJUST,UNDO,REDO,ENTRANCE_DELAY_TO,ENTRANCE_DISABLED_TO->true;default->false;};}
     private static void drainNoteSaves(MinecraftServer server) {
         long now = System.nanoTime();
         for (var it = NOTE_SAVE_DUE.entrySet().iterator(); it.hasNext();) {
@@ -2146,6 +2148,15 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                 var h=NOTE_HISTORY.get(new HistoryKey(player.getUuid(),chart.id,req.track()));if(h==null)throw new IllegalArgumentException("没有可恢复的编辑历史");
                 plan=h.recall(req.action()==NoteWorkspace.Action.UNDO,UUID.fromString(req.edit()),chart.notes,req.track());
             }else plan=NoteWorkspace.plan(chart,req.track(),req.action(),CHART_SNAPSHOT_GSON.fromJson(req.edit(), NoteWorkspace.Edit.class));
+            if(req.action().entranceTo()) {
+                // Entrance overrides are playback metadata: no block/entity rebuild or chunk tickets.
+                synchronized(state){
+                    plan.apply(chart); state.noteTargetIndex=null;state.trackFootprint=null;
+                    try { ackNoteEdit(player,req,chart,state,plan); }
+                    catch(IOException|RuntimeException failure){NoteWorkspace.reverse(plan).apply(chart);throw new IllegalStateException("入场覆盖修改失败，已回退", failure);}
+                }
+                return;
+            }
             if(liveNoteAction(req.action()) && localFootprint(world,plan)){
                 synchronized(state){
                     try { applyLocalNotes(world,chart,plan); ackNoteEdit(player,req,chart,state,plan); }
