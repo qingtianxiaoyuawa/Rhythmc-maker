@@ -508,16 +508,18 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         }
         // Clamp only the thumb display. Existing exact values must not be rewritten just by drawing the slider.
         sliderValue.set(Math.clamp(current, limits.min(), limits.max()));
-        String format = current < limits.min() || current > limits.max()
-                ? String.format(Locale.ROOT, "%.8g（精确值）", current) : "%.3f";
+        String format = current < limits.min() || current > limits.max() || Math.abs(current * 10 - Math.rint(current * 10)) > 1e-8
+                ? String.format(Locale.ROOT, "%.8g（精确值）", current) : "%.1f";
         boolean changed = ImGui.sliderScalar(id, ImGuiDataType.Double, sliderValue, limits.min(), limits.max(), format, ImGuiSliderFlags.NoInput);
         if (ImGui.isItemActivated()) sliderRecorded = false;
-        if (ImGui.isItemHovered()) ImGui.setTooltip("拖动滑条  ·  Shift + 左键输入精确值（不受滑条区间限制）");
-        if (ImGui.isItemHovered() && ImGui.getIO().getKeyShift() && ImGui.isMouseClicked(0)) {
+        if (ImGui.isItemHovered()) ImGui.setTooltip("拖动滑条  ·  Ctrl + 左键输入精确值（不受滑条区间限制）");
+        if (ImGui.isItemHovered() && ImGui.getIO().getKeyCtrl() && ImGui.isMouseClicked(0)) {
             valueEditEvent = event; valueEditField = fieldIndex; focusValueEdit = true; exactValue.set(current);
             return current;
         }
-        if (!changed || !ChartTrackRules.validValue(sliderValue.get()) || sliderValue.get() == current) return current;
+        if (!changed) return current;
+        sliderValue.set(Math.clamp(Math.rint(sliderValue.get() * 10) / 10, limits.min(), limits.max()));
+        if (sliderValue.get() == current) return current;
         if (!sliderRecorded) { checkpoint(); sliderRecorded = true; }
         dirty = true; message = "";
         return sliderValue.get();

@@ -429,3 +429,11 @@ tasks.register("noteWorkspaceRegression", JavaExec) {
     mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.NoteWorkspaceRegression"
 }
 tasks.named("check") { dependsOn tasks.named("noteWorkspaceRegression") }
+
+tasks.register("instantNoteWorkspaceRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.InstantNoteWorkspaceRegression"
+}
+tasks.named("check") { dependsOn tasks.named("instantNoteWorkspaceRegression") }

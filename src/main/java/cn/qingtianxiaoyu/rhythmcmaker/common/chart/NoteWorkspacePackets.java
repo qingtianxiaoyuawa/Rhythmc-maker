@@ -16,6 +16,12 @@ public final class NoteWorkspacePackets {
         },b->new Request(b.readUuid(),b.readString(128),b.readVarInt(),b.readVarLong(),b.readEnumConstant(Action.class),b.readString(200000)));
         @Override public Id<Request> getId(){return ID;}
     }
+    /** Capability marker: never send new action ordinals to a 2.4.135 server. */
+    public record LiveRequest(Request request) implements CustomPayload {
+        public static final Id<LiveRequest> ID=new Id<>(Identifier.of("rhythmc_maker","note_workspace_live_request"));
+        public static final PacketCodec<RegistryByteBuf,LiveRequest> CODEC=PacketCodec.of((v,b)->Request.CODEC.encode(b,v.request),b->new LiveRequest(Request.CODEC.decode(b)));
+        @Override public Id<LiveRequest> getId(){return ID;}
+    }
     public record Page(UUID token,int track,long revision,double totalBeats,boolean last,String message,String notes) implements CustomPayload {
         public static final Id<Page> ID=new Id<>(Identifier.of("rhythmc_maker","note_workspace_page"));
         public static final PacketCodec<RegistryByteBuf,Page> CODEC=PacketCodec.of((v,b)->{

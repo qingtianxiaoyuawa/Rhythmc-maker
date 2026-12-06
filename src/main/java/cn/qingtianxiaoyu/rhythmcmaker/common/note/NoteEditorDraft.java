@@ -9,6 +9,20 @@ import java.util.List;
 public final class NoteEditorDraft {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
+    private static final Gson METADATA = new GsonBuilder().addSerializationExclusionStrategy(new com.google.gson.ExclusionStrategy() {
+        public boolean shouldSkipClass(Class<?> c) { return false; }
+        public boolean shouldSkipField(com.google.gson.FieldAttributes f) { return f.getDeclaringClass()==ChartManifest.class && f.getName().equals("notes"); }
+    }).create();
+
+    /** Detached snapshot for live note saves. Do not JSON-encode/decode thousands of notes on the server tick. */
+    public static ChartManifest liveSnapshot(ChartManifest chart) {
+        var snapshot=GSON.fromJson(METADATA.toJsonTree(chart),ChartManifest.class);
+        snapshot.notes=new java.util.ArrayList<>(chart.notes.size());
+        for(var n:chart.notes){if(n==null){snapshot.notes.add(null);continue;}var copy=cn.qingtianxiaoyu.rhythmcmaker.chart.NoteWorkspace.copy(n);
+            if(copy.editorBeat!=null&&!copy.editorBeat.represents(copy.beat))copy.editorBeat=null;snapshot.notes.add(copy);}
+        return snapshot;
+    }
+
     private NoteEditorDraft() {}
 
     public static ChartManifest snapshot(ChartManifest chart) {

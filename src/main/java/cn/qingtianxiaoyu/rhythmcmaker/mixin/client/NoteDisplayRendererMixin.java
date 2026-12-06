@@ -14,6 +14,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class NoteDisplayRendererMixin {
     @Inject(method = "updateRenderState(Lnet/minecraft/entity/decoration/DisplayEntity;Lnet/minecraft/client/render/entity/state/DisplayEntityRenderState;F)V", at = @At("TAIL"))
     private void rhythmcMaker$previewDrag(DisplayEntity entity, DisplayEntityRenderState state, float tickProgress, CallbackInfo callback) {
+        cn.qingtianxiaoyu.rhythmcmaker.client.NoteSelectionView.apply(entity,state);
         if (MinecraftClient.getInstance().currentScreen instanceof NoteEditScreen screen) screen.applyDragPreview(entity, state);
     }
 }

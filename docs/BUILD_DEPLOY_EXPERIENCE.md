@@ -148,3 +148,12 @@
 - noteWorkspaceRegression、noteEditingRegression、noteEditingPerformanceRegression、trackWorkspaceRegression 全部通过（23 秒）。新回归覆盖五类音符、不同轨道隔离、真实首尾/填充去重、分数拍及入场覆盖、跨区块足迹、多选原子失败、整组拖动/删除；原生 ImGui 鼠标测试验证框选、分拍吸附拖动和点击 Hold 长条。
 - deploy --offline --build-cache --console=plain，BUILD SUCCESSFUL in 2m 23s；完整 check 通过。右键入口复用新按下 use 的拦截，瞄准方块或实体时也优先打开菜单，不放置方块。
 - 2.4.135 SHA-256 56ECF37728A2FDE6E8A27185CF134178FE5F3FE443DE17E32EAE5B17D603B436。实例旧 JAR 已备份并移除，新 JAR 哈希与包内版本一致。 包内音符盒模型与 Minecraft 1.21.11 原版引用一致，编辑器及双向数据包类存在。构建前后受管理目录无变化；未做 PCL 游戏内实景、多人或实体回滚故障实测。
+
+## 2.4.136 · 音符编辑即时反馈与位置时间轴
+
+- 基线 01bc3af / 2.4.135。旧路径整个请求周期锁住编辑器、经历区块任务、落盘后整轨回传。原布局回归通过（33 秒），服务端局部写入、客户端队列、实体代理三个定向编译分别通过（27、8、9 秒），noteWorkspaceRegression、trackEditingRegression、editorRefinementRegression 通过（16 秒）。
+- instantNoteWorkspaceRegression 定向通过（14 秒）：6500 音符普通单选本地拖动计算 p95 0.111ms、提交+行索引 1.613ms，原生 ImGui 滚动轨道 CPU 绘制 0.769ms。测试不包含网络、GPU 或写盘。验证固定标尺滚动后仍可定位、接壤 Hold 同行、加法缩放和并发撤销保护。
+- 增量编辑使用独立协议能力标记；完成内存修改后回执，短延迟合并持久化。快照深拷贝保持谱面/拍分数字段，相对 6500 音符旧快照 JSON 往返，新的服务端写盘前独立快照 p95 2.609ms；原生与 noteEditingRegression 再过（17 秒）。
+- 轨道滑条原生 ImGui 鼠标/键盘探针：Shift 点击仍为普通拖动、按 0.1 吸附；Ctrl 点击输入并保留超出面板范围的 12.35。按 MC 1.21.11 WorldRenderer 源码/字节码核对实体状态 hasOutline 在 updateRenderState 后进入描边合成，未在 PCL 实景目测。
+- deploy --offline --build-cache --console=plain，BUILD SUCCESSFUL in 1m 51s；完整 check 通过。
+- 2.4.136 SHA-256 4E49BB3DE96132D5BA46462981E9013C0E35C7DCE9FBE42F355260E0B458FD8A。实例旧 JAR 已备份并移除，新 JAR 哈希与包内版本一致。 构建前后受管理目录无变化；最终回归 p95 拖动计算 0.142ms、提交+行索引 1.860ms、ImGui CPU 绘制 1.011ms。未实测 PCL 画面、多人往返或 GPU 帧时。

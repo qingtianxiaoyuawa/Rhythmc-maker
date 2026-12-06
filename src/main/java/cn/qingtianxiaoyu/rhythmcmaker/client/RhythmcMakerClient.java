@@ -131,6 +131,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         Runtime.getRuntime().addShutdownHook(new Thread(audioEngine::close, "rhythmc-maker-audio-shutdown"));
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> cn.qingtianxiaoyu.rhythmcmaker.client.render.ImGuiRuntime.dispose());
         RhythmcAccountUi.register();
+        NoteSelectionView.register();
         WEB_SIDEBAR.register();
         HudEventOverlay.getInstance().register();
         ClientPlayNetworking.registerGlobalReceiver(SceneSettings.Open.ID, (packet, context) ->
@@ -176,6 +177,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                 (packet, context) -> context.client().execute(() -> TrackEditorClient.receive(context.client(), packet)));
         ClientSendMessageEvents.ALLOW_COMMAND.register(command -> !CHART_ENTRY_TRANSFER.isLoading() && !TrackEditorClient.busy());
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            NoteSelectionView.disconnect();
             CHART_ENTRY_TRANSFER.disconnect();
             TrackEditorClient.clear();
             canUndoTrackSnap = false;
