@@ -15,7 +15,6 @@ import imgui.flag.ImGuiDir;
 import imgui.flag.ImGuiDataType;
 import imgui.flag.ImGuiDockNodeFlags;
 import imgui.flag.ImGuiStyleVar;
-import imgui.flag.ImGuiInputTextFlags;
 import imgui.flag.ImGuiSliderFlags;
 import cn.qingtianxiaoyu.rhythmcmaker.client.render.EffectPreviewViewport;
 import cn.qingtianxiaoyu.rhythmcmaker.client.render.EditorTimelineControls;
@@ -84,7 +83,7 @@ final class TrackEditorScreen extends Screen {
     private NumEvent dragging, valueEditEvent;
     private TrackEventChannel dragChannel;
     private int valueEditField;
-    private boolean focusValueEdit, sliderRecorded;
+    private boolean focusValueEdit, sliderRecorded, numericEditRecorded;
     private final ImDouble exactValue = new ImDouble();
     private final ImDouble sliderValue = new ImDouble();
     private boolean dragStart, dragEnd, box;
@@ -326,10 +325,10 @@ final class TrackEditorScreen extends Screen {
         ImGui.textColored(0xFF66CCFF, "轨道列表");
         if (draft == null) { ImGui.textWrapped("正在读取轨道…"); return; }
         ImGui.setNextItemWidth(Math.max(55, ImGui.getContentRegionAvailX() - 110));
-        boolean enter = ImGui.inputInt("##track-cells-per-beat", divisionsField, 0, 0, imgui.flag.ImGuiInputTextFlags.EnterReturnsTrue);
+        ImGui.inputInt("##track-cells-per-beat", divisionsField, 0, 0);
+        if (ImGui.isItemDeactivatedAfterEdit()) requestDivisions(divisionsField.get());
         ImGui.sameLine(); if (ImGui.smallButton("−")) requestDivisions(divisionsSeen - 1);
         ImGui.sameLine(); if (ImGui.smallButton("＋")) requestDivisions(divisionsSeen + 1);
-        if (enter) requestDivisions(divisionsField.get());
         ImGui.textDisabled("每 Beat 分数");
         ImGui.separator();
         if (ImGui.beginChild("##track-list", 0, -ImGui.getFrameHeightWithSpacing(), false)) {
@@ -449,10 +448,21 @@ final class TrackEditorScreen extends Screen {
     private double number(String label, double old) {
         ImDouble value = new ImDouble(old);
         field(label);
-        if (ImGui.inputDouble("##" + label, value, 0, 0, "%.5g", imgui.flag.ImGuiInputTextFlags.EnterReturnsTrue)) {
-            checkpoint(); dirty = true;
-        } else return old;
+        if (!inputDraftNumber("##" + label, value, "%.5g") || !Double.isFinite(value.get()) || value.get() == old) return old;
+        recordNumericEdit();
         return value.get();
+    }
+
+    private boolean inputDraftNumber(String id, ImDouble value, String format) {
+        boolean changed = ImGui.inputDouble(id, value, 0, 0, format);
+        if (ImGui.isItemActivated()) numericEditRecorded = false;
+        return changed;
+    }
+
+    private void recordNumericEdit() {
+        // A multi-digit entry updates the draft live but remains a single undo step.
+        if (!numericEditRecorded) { checkpoint(); numericEditRecorded = true; }
+        dirty = true;
     }
 
     private TrackEventChannel channelOf(NumEvent event) {
@@ -465,15 +475,13 @@ final class TrackEditorScreen extends Screen {
         double old = startField ? event.startBeat : event.endBeat;
         ImDouble value = new ImDouble(old);
         field(label);
-        if (!ImGui.inputDouble("##" + label, value, 0, 0, "%.9g", ImGuiInputTextFlags.EnterReturnsTrue)
-                || value.get() == old) return;
+        if (!inputDraftNumber("##" + label, value, "%.9g") || value.get() == old) return;
         double start = startField ? value.get() : event.startBeat;
         double end = startField ? event.endBeat : value.get();
         if (!canPlace(channel, event, start, end)) return;
-        checkpoint();
+        recordNumericEdit();
         event.startBeat = start;
         event.endBeat = end;
-        dirty = true;
         message = "";
     }
 
@@ -491,18 +499,17 @@ final class TrackEditorScreen extends Screen {
         if (valueEditEvent == event && valueEditField == fieldIndex) {
             boolean focusing = focusValueEdit;
             if (focusing) { ImGui.setKeyboardFocusHere(); focusValueEdit = false; }
-            if (ImGui.inputDouble(id + "-exact", exactValue, 0, 0, "%.10g", ImGuiInputTextFlags.EnterReturnsTrue)) {
+            boolean changed = inputDraftNumber(id + "-exact", exactValue, "%.10g");
+            if (!focusing && !ImGui.isItemActive()) valueEditEvent = null;
+            if (changed) {
                 if (!ChartTrackRules.validValue(exactValue.get())) {
                     message = "请输入有限数值，绝对值不得大于 10,000。";
-                    focusValueEdit = true;
                     return current;
                 }
-                valueEditEvent = null;
                 if (exactValue.get() == current) return current;
-                checkpoint(); dirty = true; message = "";
+                recordNumericEdit(); message = "";
                 return exactValue.get();
             }
-            if (!focusing && !ImGui.isItemActive()) valueEditEvent = null;
             return current;
         }
         // Clamp only the thumb display. Existing exact values must not be rewritten just by drawing the slider.
@@ -636,10 +643,11 @@ final class TrackEditorScreen extends Screen {
         ImGui.sameLine(); if (EditorTimelineControls.button("track-next", "下一分拍（→；Shift 整拍）", EditorTimelineControls.NEXT)) seek(playhead + 1.0 / divisions);
         ImGui.sameLine(); ImGui.text("音高"); ImGui.sameLine();
         ImGui.setNextItemWidth(78);
-        if (ImGui.inputDouble("##track-pitch", pitch, 0, 0, "%.1f", imgui.flag.ImGuiInputTextFlags.EnterReturnsTrue)) {
+        ImGui.inputDouble("##track-pitch", pitch, 0, 0, "%.1f");
+        if (ImGui.isItemDeactivatedAfterEdit()) {
             RhythmcMakerClient.setPlaybackPitchPercent(pitch.get()); pitch.set(RhythmcMakerClient.getPlaybackPitchPercent());
         }
-        if (ImGui.isItemHovered()) ImGui.setTooltip("1%–1000%，按 Enter 应用；与特效编辑器共用音高设置。");
+        if (ImGui.isItemHovered()) ImGui.setTooltip("1%–1000%，离开输入框时应用；与特效编辑器共用音高设置。");
         ImGui.sameLine(); ImGui.text("%");
         ImGui.text(beatLabel(playhead, divisions));
         float left = ImGui.getCursorScreenPosX(), top = ImGui.getCursorScreenPosY();

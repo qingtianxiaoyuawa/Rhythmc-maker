@@ -119,3 +119,10 @@
 - playbackFlowRegression 离线通过（31 秒）。Fabric 注册表内的真实 BlockDisplayEntity 逐一复用 64 个身份，8 批就绪；部分失败释放与退出清理通过。原版 PositionInterpolator 模拟一次位置包延迟：旧 Z -39/-39 停住，新 Z -39/-38 连续推进；不代表实机 FPS。
 - deploy --offline --build-cache --console=plain，BUILD SUCCESSFUL in 1m 49s；完整 check 通过。逐帧复用分轨位姿及距离，懒缓存音符落点；进谱密度估算仅用于实体容量，不覆盖播放的最新谱面。
 - 已复验上版 2.4.130 完成部署。2.4.131 SHA-256 70E655E7C5D8B31A1AC3D583D5DCD8B6302918598FE95A22D9B46F089838E2AD。实例旧 JAR 已备份并移除，新 JAR 哈希与包内版本一致。 构建前后受管理目录无变化。未做 PCL 实景 FPS 或多人压测，编辑器预览未改动。
+
+## 2.4.132 · 轨道输入无需回车
+
+- 基线 7d5c9d5 / 2.4.131，保留原控件、布局及服务端播放。事件和入场参数更新草稿；分拍与全局音高等外部操作只在结束编辑时应用。JDK 25.0.1，定向 trackEditingRegression、editorRefinementRegression、trackWorkspaceRegression 离线通过。
+- 原生 ImGui 1.86.1 无窗口输入探针：全程不按 Enter，逐字输入 16 后点击别处只提交一次；音高 125 按 Tab 只提交一次；精确值 -12.5 连续输入不退出。首次探针重复点击已由 Tab 聚焦的字段，未选中原值，修正为从别处首次聚焦后通过。
+- deploy --offline --build-cache --console=plain，BUILD SUCCESSFUL in 2m 1s；完整 check 通过。
+- JAR 元数据、文件名、版本源已校验；SHA-256 0D960F852DB096AE97D3409CC5B0C69A218D7B8EDBA05FEC718F9888AE0700D6。实例 2.4.131 被占用、已备份。首次启动检查早于日志落盘，复核同一替换助手 PID 28268 和首条日志，无重复启动；replace-2.4.132-20261206-095839.json 状态 pending，最长 2 小时。受管理目录无变化；未做 PCL 游戏内实机输入验收。
