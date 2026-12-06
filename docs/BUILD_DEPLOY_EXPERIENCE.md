@@ -203,3 +203,9 @@
 - 基线 78219bc / 2.4.140。核对工程内官方 StudioClip.Channel/Curve、Easings/EasingUtils 与 TimeFade。无 Minecraft MCP，使用本地源码与绑定类路径。首次 compileJava 失败（20 秒）：视图新增能力检查缺少 EffectClipFrames import，已补齐。
 - effectClipsRegression 通过（38 秒）：新增隐藏轨道合并后仍保留实际全局掩码，禁止创建和拖动药水关键帧但可往返旧等级变化；核对 34 种官方曲线、同属性相邻区间及二次缓入中点。原生 UI 探针按新增分类行的实际高度命中。
 - deploy/check 完整通过（2 分 47 秒）。原生绘制截图确认单轨也有分类行、点长条直接显示初始文本和淡入淡出分组。旧 2.4.140 已验证并备份；2.4.141 构建 SHA-256 C4D0EE8EBBB14E2EC979BFCD896806A5899748BB473DA43094709BD4DAEDF6BD；部署 pending，助手 PID 34108，标记 replace-2.4.141-20261206-135601.json。未在用户 PCL 会话目测。
+
+## 2.4.142 · 设置中的制谱帮助
+
+- 基线 0e6a9e7 / 2.4.141。依据当前注册命令、世界与编辑器输入处理及 EffectTextFormatter 撰写速查内容。初版 compileJava 通过（24 秒），根据用户明确更正，仅接入已有「设置 → 帮助」，保留原设置输入说明，谱面菜单无改动。
+- settingsHelpRegression 定向通过（15 秒）：逐条比对示例命令名和服务端注册入口；16 个 & 代码与运行时文本解析器一致，验证样式重置例句；原生 ImGui 在 220/720 宽度绘制四个主题。确认 ChartMenuScreen 没有 diff。
+- deploy/check 完整通过（2 分 30 秒）；构建产物 SHA-256 5FEC16F9182620EF5545C6004C2CE368E436CD39F346E86EAFC506DBFF9E3EDF，元数据版本 2.4.142，包含 SettingsHelpPage。2.4.141 已备份并校验；新包部署 done，替换助手 PID 36628，标记 replace-2.4.142-20261206-141554.json。未在用户 PCL 会话实机试用。

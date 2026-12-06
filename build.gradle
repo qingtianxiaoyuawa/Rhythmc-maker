@@ -459,3 +459,11 @@ tasks.register("effectClipsRegression", JavaExec) {
     systemProperty "fabric.remapClasspathFile", file(".gradle/loom-cache/remapClasspath.txt").absolutePath
 }
 tasks.named("check") { dependsOn tasks.named("effectClipsRegression") }
+
+tasks.register("settingsHelpRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.render.SettingsHelpRegression"
+}
+tasks.named("check") { dependsOn tasks.named("settingsHelpRegression") }

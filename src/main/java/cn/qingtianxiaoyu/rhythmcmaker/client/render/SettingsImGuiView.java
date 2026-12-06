@@ -38,6 +38,7 @@ public final class SettingsImGuiView {
     private final ImDouble musicVolume = new ImDouble();
     private final ImDouble noteVolume = new ImDouble();
     private final ImString lobbyContent;
+    private final SettingsHelpPage help = new SettingsHelpPage();
     private int page = PAGE_EDITOR;
 
     public SettingsImGuiView(Runnable closeAction) {
@@ -132,10 +133,7 @@ public final class SettingsImGuiView {
     }
 
     private void renderHelpPage() {
-        ImGui.text("帮助");
-        ImGui.separator();
-        ImGui.textWrapped("右键设置物品或按 H 打开此菜单。输入框会立即过滤非法字符，并在超出范围时钳制到最近合法值。");
-        ImGui.textWrapped("数字输入支持旁边的 - / + 按钮；不同设置使用不同步进：自动保存 10，刷新间隔 0.05，流速和音量 0.1，每 beat 分数 1。");
+        help.render();
     }
 
     private void renderDouble(String label, ImDouble field, double minimum, double maximum, double step, String format) {
