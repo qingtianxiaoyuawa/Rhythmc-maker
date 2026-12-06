@@ -177,3 +177,4 @@
 - Knot 下原生 ImGui 双版本窗口像素位置、宽高对比通过（1280×720、920×517，1 分 18 秒），中间留有视口且时间轴在下方。未在 PCL 手动目测。
 2.4.138 deployment: pending, SHA-256 24BD0EBEFD9C3ADAD9F04EF3217D7F5A01A78AE35FF01409C9ABD816741F44F3; original 2.4.137 archived. Marker: replace-2.4.138-20261206-125126.json.
 - 完整 deploy/check 成功（3 分 5 秒）。实例旧 2.4.137 被占用，已校验旧版备份与 2.4.138 暂存 JAR；替换助手 PID 8976，最多等待 2 小时，先移走旧包再换入新包，不结束游戏进程。
+- 提交 f57e705 已推送 origin/main。首次后台替换助手 8976 在改动实例前因 Windows PowerShell 缺少 Get-FileHash 退出；改用 .NET SHA256、绝对 pwsh 路径重启，PID 34884，实测标记 done。
