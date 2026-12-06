@@ -49,6 +49,9 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
     private final EffectPreviewViewport viewport = new EffectPreviewViewport();
     private final ImDouble pitch = new ImDouble(RhythmcMakerClient.getPlaybackPitchPercent());
     private final ImInt divisionsField = new ImInt(1);
+    private final TrackTempoPanel tempoPanel = new TrackTempoPanel();
+    private boolean tempoOpen;
+    private long tempoEpoch;
     private int divisionsSeen;
     private boolean spaceDown, timelineFocused, pendingPlay;
     private static final String LIBRARY = "轨道列表##track-library";
@@ -147,6 +150,17 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         var state = TrackEditorClient.state;
         if (state == null) return;
         chartId = state.chart();
+        if (tempoOpen
+                && !TrackEditorClient.busy()
+                && state.progress() < 0
+                && !state.message().isBlank()) message = state.message();
+        else if (tempoOpen && !TrackEditorClient.busy() && message.startsWith("正在保存全谱 BPM"))
+            message = "";
+        if (tempoEpoch != TrackEditorClient.tempoEpoch) {
+            undo.clear();
+            redo.clear();
+            tempoEpoch = TrackEditorClient.tempoEpoch;
+        }
         if (state.busy() || state.rebuilding()) return;
         remember();
         if (divisionsSeen != state.divisions()) { divisionsSeen = state.divisions(); divisionsField.set(divisionsSeen); }
@@ -239,7 +253,18 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             float buttons = 4 * textWidth("保存") + 8 * ImGui.getStyle().getFramePaddingX() + 3 * gap;
             float actionX = ImGui.getWindowContentRegionMaxX() - buttons;
             float titleEnd = ImGui.getItemRectMaxX() - ImGui.getWindowPosX();
-            String info = chart == null ? status : chart.title + "  ·  BPM " + chart.bpm + "  ·  " + status;
+            String info =
+                    chart == null
+                            ? status
+                            : chart.title
+                                    + "  ·  BPM "
+                                    + (TrackEditorClient.tempos.isEmpty()
+                                            ? chart.bpm
+                                            : cn.qingtianxiaoyu.rhythmcmaker.chart.editing
+                                                    .ChartTempoEdit.current(
+                                                    TrackEditorClient.tempos, playhead))
+                                    + "  ·  "
+                                    + status;
             if (textWidth(info) + 2 * gap > actionX - titleEnd) info = status;
             float infoX = actionX - gap - textWidth(info);
             if (infoX >= titleEnd + gap) { ImGui.sameLine(infoX); ImGui.textUnformatted(info); }
@@ -332,12 +357,28 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         ImGui.sameLine(); if (ImGui.smallButton("−")) requestDivisions(divisionsSeen - 1);
         ImGui.sameLine(); if (ImGui.smallButton("＋")) requestDivisions(divisionsSeen + 1);
         ImGui.textDisabled("每 Beat 分数");
+        if (ImGui.selectable("全谱 BPM##global-tempo", tempoOpen)) {
+            tempoOpen = !tempoOpen;
+            if (tempoOpen)
+                tempoPanel.pick(
+                        playhead,
+                        cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTempoEdit.current(
+                                TrackEditorClient.tempos, playhead));
+        }
         ImGui.separator();
         if (ImGui.beginChild("##track-list", 0, -ImGui.getFrameHeightWithSpacing(), false)) {
             for (var track : TrackEditorClient.tracks) {
                 var entry = drafts.getOrDefault(track.id, track);
-                if (ImGui.selectable(ChartTrackRules.label(entry) + (drafts.containsKey(track.id) ? "  *" : "") + "##track-" + track.id, track.id == draft.id) && track.id != draft.id) {
+                if (ImGui.selectable(
+                        ChartTrackRules.label(entry)
+                                + (drafts.containsKey(track.id) ? "  *" : "")
+                                + "##track-"
+                                + track.id,
+                        track.id == draft.id && !tempoOpen)) {
+                    tempoOpen = false;
+                    if (track.id != draft.id) {
                     remember(); pendingPlay = false; RhythmcMakerClient.stopEffectEditorPreview(); TrackEditorClient.send(Action.SELECT, track.id, null);
+                    }
                 }
                 if (ImGui.isItemHovered()) ImGui.setTooltip(ChartTrackRules.label(entry) + "  ·  " + track.id);
                 if (ImGui.beginPopupContextItem("##track-actions-" + track.id)) {
@@ -367,6 +408,28 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
     private int pendingDelete = -1;
 
     private void renderInspector() {
+        if (tempoOpen) {
+            boolean canApply =
+                    !dirty
+                            && drafts.isEmpty()
+                            && !stale
+                            && TrackEditorClient.tempoRevision == revision;
+            if (!message.isBlank()) ImGui.textWrapped(message);
+            tempoPanel.draw(
+                    TrackEditorClient.tempos,
+                    TrackEditorClient.startOverride,
+                    playhead,
+                    divisions(),
+                    canApply,
+                    edit -> {
+                        if (!canApply) return;
+                        pendingPlay = false;
+                        RhythmcMakerClient.stopEffectEditorPreview();
+                        if (TrackEditorClient.send(Action.TEMPO, draft.id, edit))
+                            message = "正在保存全谱 BPM…";
+                    });
+            return;
+        }
         if (selected.size() != 1 || !selected.contains(valueEditEvent)) valueEditEvent = null;
         ImGui.textColored(0xFF66CCFF, selected.isEmpty() ? "轨道属性" : selected.size() == 1 ? "事件属性" : "事件属性 · 已选 " + selected.size() + " 个事件");
         if (!message.isBlank()) ImGui.textWrapped(message);
@@ -415,6 +478,14 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             var e = selected.iterator().next();
             section("事件拍点");
             var channel = channelOf(e);
+            if (channel == TrackEventChannel.SPEED) {
+                ImGui.textWrapped("编辑并保存速度事件后，事件间隔和末段之后使用 1×。事件内可以显式设置 0×。");
+                if (!draft.unitSpeedInGaps && ImGui.smallButton("应用空档 1×")) {
+                    checkpoint();
+                    draft.unitSpeedInGaps = true;
+                    dirty = true;
+                }
+            }
             editEventBeat(channel, e, true);
             editEventBeat(channel, e, false);
             section("数值与缓动");
@@ -593,6 +664,14 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             for (var pending : drafts.values()) {
                 var copy = ChartTrackRules.copy(pending);
                 ChartTrackRules.validate(copy);
+                var original =
+                        TrackEditorClient.tracks.stream()
+                                .filter(t -> t.id == copy.id)
+                                .findFirst()
+                                .orElseThrow();
+                copy.unitSpeedInGaps |=
+                        cn.qingtianxiaoyu.rhythmcmaker.chart.playback.EditorSpeedCoverage.changed(
+                                original.speedEvents, copy.speedEvents);
                 changes.add(copy); submitted.put(copy.id, json.toJsonTree(copy));
             }
             awaitingSave = !changes.isEmpty() && TrackEditorClient.send(Action.UPDATE, draft.id, changes);
@@ -701,6 +780,29 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             draw.addText(x + 4, top + 6, 0xFFD5DCE5, beatLabel(b, divisions));
             draw.popClipRect();
         }
+        for (var point : TrackEditorClient.tempos) {
+            if (!cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTempoEdit.visible(
+                            point, TrackEditorClient.startOverride)
+                    || point.beat < start) continue;
+            if (point.beat > end) break;
+            float x = axis + (float) (point.beat - start) * unit;
+            draw.addTriangleFilled(
+                    x - 4, rowsTop - 2, x + 4, rowsTop - 2, x, rowsTop - 9, 0xffa4ddde);
+            if (hovered && Math.abs(mx - x) < 7 && my >= rowsTop - 11 && my < rowsTop) {
+                ImGui.setTooltip("BPM " + point.bpm + " · 点击编辑");
+                if (ImGui.isMouseClicked(0)) {
+                    tempoOpen = true;
+                    tempoPanel.pick(point.beat, point.bpm);
+                }
+            }
+        }
+        if (hovered && mx >= axis && my >= top && my < rowsTop && ImGui.isMouseClicked(1)) {
+            tempoOpen = true;
+            tempoPanel.pick(
+                    beat,
+                    cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTempoEdit.current(
+                            TrackEditorClient.tempos, beat));
+        }
         draw.popClipRect();
         draw.pushClipRect(axis, rowsTop, right, bottom, true);
         for (int i = 0; i < ROWS.length; i++) {
@@ -798,6 +900,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             if (hit == null) box = mx >= axis && my >= rowsTop && my < bottom;
             else if (ctrl && selected.contains(hit)) selected.remove(hit);
             else {
+                tempoOpen = false;
                 selected.add(hit);
                 if (!ctrl) {
                     dragging = hit; dragChannel = hitChannel; originalStart = hit.startBeat; originalEnd = hit.endBeat;
@@ -880,10 +983,12 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         var events = channel.events(draft);
         double start = beat;
         double end = Math.min(start + 2, 1_000_000);
-        double value = channel == TrackEventChannel.SPEED ? 1 : channel.defaultValue(), latest = -1;
+        double value = channel.defaultValue(), latest = -1;
         for (var event : events) {
             if (event.startBeat > start) end = Math.min(end, event.startBeat);
-            else if (event.endBeat <= start && event.endBeat >= latest) { value = event.endValue; latest = event.endBeat; }
+            else if (channel != TrackEventChannel.SPEED
+                    && event.endBeat <= start
+                    && event.endBeat >= latest) { value = event.endValue; latest = event.endBeat; }
         }
         if (!canPlace(channel, null, start, end)) return;
         checkpoint();

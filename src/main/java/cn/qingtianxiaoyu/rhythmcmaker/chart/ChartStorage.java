@@ -990,6 +990,7 @@ public final class ChartStorage {
                 .findFirst()
                 .orElseGet(() -> {
                     ChartManifest.Track created = new ChartManifest.Track(0);
+                                    created.unitSpeedInGaps = true;
                     chart.tracks.add(created);
                     return created;
                 });
@@ -998,7 +999,8 @@ public final class ChartStorage {
         for (ChartManifest.Track track : chart.tracks) {
             if (track == null) continue;
             if (track.speedEvents == null) track.speedEvents = new ArrayList<>();
-            if (track.speedEvents.isEmpty()) track.speedEvents.add(new ChartManifest.NumEvent(0.0, endBeat, 1.0, 1.0, 0));
+            if (track.speedEvents.isEmpty() && !track.unitSpeedInGaps)
+                track.speedEvents.add(new ChartManifest.NumEvent(0.0, endBeat, 1.0, 1.0, 0));
         }
         if (defaultTrack.speedEvents == null) defaultTrack.speedEvents = new ArrayList<>();
         chart.speedEvents = defaultTrack.speedEvents.stream()
@@ -1078,7 +1080,8 @@ public final class ChartStorage {
         try {
             Files.move(stagedAudio, localDirectory.resolve(chart.audioFile));
             writeLocalChart(server, chart);
-            EditorTrackLayoutFile.write(localDirectory.resolve(EditorTrackLayoutFile.FILE_NAME), EditorTrackLayout.of(chart), chart.effectEditorLayout);
+            EditorTrackLayoutFile.write(
+                    localDirectory.resolve(EditorTrackLayoutFile.FILE_NAME), chart);
             if (ensureReferencedScenes) {
                 RhythmcMaker.queueOpeningStage(server, chart);
             }
@@ -1449,6 +1452,7 @@ public static Path temporaryDirectory(MinecraftServer server) throws IOException
         metadata.description = source.description;
         metadata.comments = source.comments == null ? new ArrayList<>() : new ArrayList<>(source.comments);
         metadata.bpm = source.bpm;
+        metadata.editorBpmAtStart = source.editorBpmAtStart;
         metadata.bpms = source.bpms == null ? new ArrayList<>() : new ArrayList<>(source.bpms);
         metadata.offsetMillis = source.offsetMillis;
         metadata.playbackStageInitialized = source.playbackStageInitialized;

@@ -16,6 +16,12 @@ public final class ChartManifest {
     public String initialWeather = "";
     public String initialGlowColor = "";
     public double bpm;
+
+    /**
+     * A visible beat-zero override above the hidden metadata BPM, never a second official zero
+     * point.
+     */
+    public boolean editorBpmAtStart;
     public List<BpmEvent> bpms = new ArrayList<>();
     transient ChartTiming.Prepared timingCache;
     transient long timingCacheSignature;
@@ -113,6 +119,7 @@ public final class ChartManifest {
     }
 
     public static final class Track {
+        public boolean unitSpeedInGaps;
         public int id;
         public String name = "";
         public TrackEntrance entrance;

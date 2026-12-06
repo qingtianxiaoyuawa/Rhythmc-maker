@@ -225,3 +225,15 @@
 - 首次 chartMenuExportRegression：编译与旧物品定向处理、完整快照写 RMCC 检查均执行；原生 UI 探针在无 MinecraftClient 的 Knot/Fabric 测试环境构造 vanilla Screen 时 NPE（2 分 3 秒）。改为核对两种导航共用的 PAGE_LABELS 并在原生 ImGui 宿主中直接绘制导出页，不更改游戏 Screen 构造逻辑。
 - chartMenuExportRegression 与 settingsHelpRegression 定向通过（28 秒）：仅清理旧 ID 的物品、更多工具栏原位留空且其他工具位置不动、完整快照写 RMCC、无谱面/有谱面/保存中状态原生 ImGui 绘制。导出整合不修改 Rhythmc3Exporter 或导出的目录/格式。
 - deploy -Pmod_version=2.4.144 --offline --build-cache --console=plain 完整通过（2 分 27 秒），补充点击时校验谱面 ID 和维度不匹配即拒绝。唯一来源 gradle.properties 与 JAR 文件名、内嵌版本均为 2.4.145，75 个受管理目录未变。SHA-256 37429AB012F4A932125BE5B43177E2507CA508DC4A046F26D5404227DB552F4C；2.4.142 已备份，部署 done，替换助手 PID 35692，标记 replace-2.4.145-20261206-150756.json。未在用户 PCL 会话实机点按。
+
+## 2.4.146 · 轨道速度空档及全谱 BPM 编辑
+
+- 基线 59dc242 / 2.4.145。官方参考 TimingScreen、EditorSession.editTimingBpm、EditorChart 与 BpmRetime：新增点按网格吸附并保持后续秒数，覆盖同拍点不迁移拍位，删除至少保留一个点。无 Minecraft MCP，依据本地源码和现有 Fabric/Yarn 编译环境。速度最小复现 trackTempoRegression 红灯（9 秒）：120 BPM 下 2–4 拍 2×，第 4→5 拍实际移动 0 格、应为 10 格。
+- 速度回归转绿（16 秒），保留原始导入轨道的官方零空档语义，只给 Maker 已编辑流速的轨道补 1×。首次接入 BPM 宿主 compileJava 失败（11 秒），未导入 ArrayList，改用该文件惯用的 java.util.ArrayList。
+- 前一轮 UI/服务端定向编译与轨道回归通过（15 秒）。新覆盖测试首次在编辑器 Z 坐标断言失败（15 秒）：夹具错误地比实际 CHART_ORIGIN_Z 再偏半格，改为检查实际投影 -67。按用户追加要求，首拍隐藏基准取 chart.bpm，允许删完全部显式事件，首拍显式覆盖单独记录但不改元数据 BPM。
+- 隐藏默认点及新增/覆盖/删除、2.0 特效归属、正式速度边界和 RMCC 重导定向通过（33 秒）。补充侧挂记录：首拍显式覆盖保持谱面 BPM；官方速度补段验证与 RMCC 内容完全一致才恢复为可编辑稀疏条。定向编译通过（13 秒）。
+- 包含隐藏基准本地保存、首拍覆盖有/无 layout 的 RMCC 往返、外部修改回退、速度补段可逆和实际 ImGui 鼠标删除最后可见 BPM 的定向探针通过（11 秒）。BPM 重投影完成前阻止旧世界展示实体回写拍位；已打开音符窗口按节奏版本刷新。
+- 完整回归首次失败（2 分 8 秒）：Java 格式化器扩展到未改动的命令注册 lambda，已有帮助注册断言依赖原声明格式。恢复字面量/注释/词法单元完全相同的原语句排版，不改既有回归；失败候选版本恢复到 2.4.145 再重新验证。
+- 恢复无关排版后，settingsHelpRegression 与 trackTempoRegression 同跑通过（15 秒），既有帮助断言保持不变。发布前复核基线版本 2.4.145 和受管理目录。
+- JDK 25.0.1 执行 `gradlew.bat deploy --offline --build-cache --console=plain`：完整 check 与打包通过（2 分 8 秒）；自动递增 2.4.145 → 2.4.146，75 个受管理目录前后一致。JAR 文件名、Fabric 元数据以及 BPM、速度实现类校验通过；28979657 字节，SHA-256 `FABDFA21ECDBC7FA98024C30AC1FBE132BDE0ACFDD267D8159D9031D071FDF96`。
+- 示例实例未占用旧包。已将 2.4.145 备份并校验，部署到实例的 2.4.146 JAR 与构建包 SHA-256、大小、内嵌版本均一致。原生 ImGui 点击与谱面数据往返已有自动回归；未手动启动 PCL 检查画面，未进行多人联机验收。

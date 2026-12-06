@@ -196,6 +196,7 @@ public final class RhythmcMaker implements ModInitializer {
     private static final ChunkTicketType EDITOR_TRACK_SWITCH_TICKET = new ChunkTicketType(0, ChunkTicketType.FOR_LOADING | ChunkTicketType.FOR_SIMULATION);
     private static final Map<RegistryKey<World>, EditorTrackSwitch> TRACK_SWITCHES = new ConcurrentHashMap<>();
     private static final Map<String, Integer> TRACK_REVISIONS = new ConcurrentHashMap<>();
+    private static final Set<String> TEMPO_SAVES = ConcurrentHashMap.newKeySet();
     private static final java.util.Set<String> TRACK_SAVES = new java.util.HashSet<>();
     private static final Set<RegistryKey<World>> TRACK_INITIALIZED = ConcurrentHashMap.newKeySet();
     private static final ChunkTicketType EDITOR_ENTRY_TICKET = new ChunkTicketType(0, ChunkTicketType.FOR_LOADING);
@@ -316,6 +317,8 @@ public final class RhythmcMaker implements ModInitializer {
                 context.server().execute(() -> handleNoteWorkspace(context.player(), packet)));
         PayloadTypeRegistry.playC2S().register(TrackEditorPackets.Request.ID, TrackEditorPackets.Request.CODEC);
         PayloadTypeRegistry.playS2C().register(TrackEditorPackets.State.ID, TrackEditorPackets.State.CODEC);
+        PayloadTypeRegistry.playS2C()
+                .register(TrackEditorPackets.Tempo.ID, TrackEditorPackets.Tempo.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(TrackEditorPackets.Request.ID, (packet, context) ->
                 context.server().execute(() -> handleTrackEditor(context.player(), packet)));
         Registry.register(Registries.TICKET_TYPE, Identifier.of(MOD_ID, "editor_track_switch"), EDITOR_TRACK_SWITCH_TICKET);
@@ -340,7 +343,8 @@ public final class RhythmcMaker implements ModInitializer {
             CHART_CACHE_BY_ID.clear();
             CHART_CACHE_BY_WORLD.clear();
             STAGE_FOOTPRINTS.clear();
-            TRACK_SWITCHES.clear(); TRACK_REVISIONS.clear(); TRACK_SAVES.clear(); TRACK_INITIALIZED.clear();
+            TRACK_SWITCHES.clear(); TRACK_REVISIONS.clear(); TRACK_SAVES.clear();
+                    TEMPO_SAVES.clear(); TRACK_INITIALIZED.clear();
             config = RhythmcMakerConfig.load(server);
             Path root = server.getSavePath(net.minecraft.util.WorldSavePath.ROOT).toAbsolutePath().normalize();
             installHubMap(root);
@@ -1672,6 +1676,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
     }
 
     public static java.util.concurrent.CompletableFuture<Void> updateChartMetadataAndWaitForPersistence(MinecraftServer server, ChartManifest metadata) throws IOException {
+        if (TEMPO_SAVES.contains(metadata.id)) throw new IOException("全谱 BPM 正在更新");
         CachedChartState state = CHART_CACHE_BY_ID.get(metadata.id);
         if (state == null) state = cacheChart(server, ChartStorage.find(server, metadata.id));
         if (state == null) throw new IOException("谱面不存在：" + metadata.id);
@@ -1679,6 +1684,15 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         boolean pendingFullSave;
         synchronized (state) {
             pendingFullSave = state.dirty || state.saving;
+            // Both metadata forms expose BPM read-only; a stale form must not restore an old tempo
+            // map.
+            metadata.bpm = state.chart.bpm;
+            metadata.bpms =
+                    state.chart.bpms == null
+                            ? new java.util.ArrayList<>()
+                            : state.chart.bpms.stream()
+                                    .map(p -> new ChartManifest.BpmEvent(p.beat, p.bpm))
+                                    .toList();
             ChartStorage.applyMetadata(metadata, state.chart);
             revision = ++state.revision;
             state.dirty = true;
@@ -1708,6 +1722,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                                        cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectEditorLayout layout) throws IOException {
         ChartManifest current = cachedChart(server, activeChart(player));
         if (current == null) throw new IOException("活动谱面已关闭");
+        if (TEMPO_SAVES.contains(current.id)) throw new IOException("全谱 BPM 正在更新");
         current.effects = effects;
         current.effectEditorLayout = layout;
         updateChart(server, current);
@@ -2020,7 +2035,11 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                 return ActionResult.FAIL;
             }
             if (!HoldGroupRules.canAppend(pending.head(), trackId, beat)) {
-                sendEditorFeedback(player, Text.literal("\u5c3e\u97f3\u7b26\u5fc5\u987b\u4f4d\u4e8e\u540c\u8f68\u9053\u4e14 Beat \u665a\u4e8e\u5934\u97f3\u7b26"));
+                sendEditorFeedback(
+                        player,
+                        Text.literal(
+                                "\u5c3e\u97f3\u7b26\u5fc5\u987b\u4f4d\u4e8e\u540c\u8f68\u9053\u4e14"
+                                    + " Beat \u665a\u4e8e\u5934\u97f3\u7b26"));
                 return ActionResult.FAIL;
             }
         }
@@ -2070,7 +2089,16 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
     }
 
     private static boolean trackSwitchBusy(ServerPlayerEntity player) {
-        return player.getEntityWorld() instanceof ServerWorld world && TRACK_SWITCHES.containsKey(world.getRegistryKey());
+        String id = activeChart(player);
+        return id != null && TEMPO_SAVES.contains(id)
+                || player.getEntityWorld() instanceof ServerWorld world
+                        && (TRACK_SWITCHES.containsKey(world.getRegistryKey())
+                                || tempoRebuilding(world));
+    }
+
+    private static boolean tempoRebuilding(ServerWorld world) {
+        var task = EDITOR_TRACK_REBUILD_TASKS.get(world.getRegistryKey());
+        return task != null && task.oldTempoBlocks != null;
     }
 
     public static boolean isSwitchingEditorTrack(ServerPlayerEntity player) { return trackSwitchBusy(player); }
@@ -2201,7 +2229,10 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         if (chart == null || !chart.dimensionId.equals(world.getRegistryKey().getValue().getPath())) return;
         int revision = TRACK_REVISIONS.getOrDefault(chart.id, 0);
         boolean divisions = request.action() == TrackEditorPackets.Action.DIVISIONS;
-        boolean geometryChange = divisions || request.action() == TrackEditorPackets.Action.SELECT;
+        boolean geometryChange =
+                divisions
+                        || request.action() == TrackEditorPackets.Action.SELECT
+                        || request.action() == TrackEditorPackets.Action.TEMPO;
         if (request.action() == TrackEditorPackets.Action.FETCH) {
             var task = TRACK_SWITCHES.get(world.getRegistryKey());
             sendTrackState(player, chart, task == null ? 100 : task.blocked ? -1 : task.progress(), task != null && task.blocked ? "轨道恢复失败；已锁定编辑，请重新载入世界" : "", true);
@@ -2218,6 +2249,19 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             return;
         }
         try {
+            if (request.action() == TrackEditorPackets.Action.TEMPO) {
+                if (!ServerPlayNetworking.canSend(player, TrackEditorPackets.Tempo.ID)
+                        || request.track() != activeNoteTrack(chart)
+                        || request.document().length() > 1024)
+                    throw new IllegalArgumentException("BPM 编辑请求已失效");
+                var edit =
+                        CHART_SNAPSHOT_GSON.fromJson(
+                                request.document(),
+                                cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTempoEdit.Edit
+                                        .class);
+                startTempoEdit(player, world, chart, edit);
+                return;
+            }
             if (divisions) {
                 if (request.track() < 1 || request.track() > 32) throw new IllegalArgumentException("每 Beat 分数须为 1–32");
                 closeIdleTrackPreviews(world);
@@ -2249,6 +2293,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                     int id = Math.max(chart.editorNextTrackId, Math.addExact(next, 1));
                     var created = sourceTrack == null ? new ChartManifest.Track(id) : ChartTrackRules.copy(sourceTrack);
                     created.id = id;
+                    if (sourceTrack == null) created.unitSpeedInGaps = true;
                     if (sourceTrack != null) {
                         String name = ChartTrackRules.label(sourceTrack);
                         created.name = name.substring(0, Math.min(44, name.length())) + " 副本";
@@ -2290,6 +2335,11 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                         if (!json.isJsonArray()) changed.id = track.id;
                         var original = ChartTrackRules.find(chart, changed.id);
                         if (original == null || !ids.add(changed.id)) throw new IllegalArgumentException("轨道草稿已失效");
+                        changed.unitSpeedInGaps |=
+                                original.unitSpeedInGaps
+                                        || cn.qingtianxiaoyu.rhythmcmaker.chart.playback
+                                                .EditorSpeedCoverage.changed(
+                                                original.speedEvents, changed.speedEvents);
                         tracks.set(tracks.indexOf(original), changed);
                     }
                     trackDocument(tracks);
@@ -2311,7 +2361,11 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                             } else {
                                 chart.tracks = previousTracks;
                                 chart.speedEvents = previousSpeed;
-                                try { saveChart(server, chart); } catch (IOException error) { LOGGER.warn("Could not mark chart for retry", error); }
+                                try { saveChart(server, chart); } catch (IOException error) {
+                                                                    LOGGER.warn(
+                                                                            "Could not mark chart"
+                                                                                + " for retry",
+                                                                            error); }
                                 if (player.getEntityWorld() == world) sendTrackState(player, chart, -1, "轨道保存失败，草稿已保留，可重试", true);
                             }
                         }));
@@ -2336,6 +2390,221 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         }
     }
 
+    private static void startTempoEdit(
+            ServerPlayerEntity player,
+            ServerWorld world,
+            ChartManifest chart,
+            cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTempoEdit.Edit edit) {
+        var state = CHART_CACHE_BY_ID.get(chart.id);
+        if (state == null
+                || world.getPlayers().stream()
+                        .anyMatch(
+                                p ->
+                                        NOTE_SLIDER_DRAGS.containsKey(p.getUuid())
+                                                || PENDING_HOLD_GROUPS.containsKey(p.getUuid())))
+            throw new IllegalArgumentException("请在谱面保存和音符编辑完成后再修改 BPM");
+        final long revision;
+        final ChartManifest isolated;
+        synchronized (state) {
+            if (state.saving || state.chart != chart)
+                throw new IllegalArgumentException("谱面正在保存，请稍后修改 BPM");
+            revision = state.revision;
+            isolated =
+                    cn.qingtianxiaoyu.rhythmcmaker.common.note.NoteEditorDraft.liveSnapshot(chart);
+        }
+        closeIdleTrackPreviews(world);
+        var server = world.getServer();
+        TEMPO_SAVES.add(chart.id);
+        TRACK_SAVES.add(chart.id);
+        sendTrackState(world, chart, 0, "正在重算全谱 BPM", false);
+        java.util.concurrent.CompletableFuture.supplyAsync(
+                        () ->
+                                cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTempoEdit.plan(
+                                        isolated, edit))
+                .whenComplete(
+                        (next, error) ->
+                                server.execute(
+                                        () -> {
+                                            try {
+                                                if (error != null) {
+                                                    Throwable cause =
+                                                            error.getCause() == null
+                                                                    ? error
+                                                                    : error.getCause();
+                                                    throw new IllegalArgumentException(
+                                                            cause.getMessage() == null
+                                                                    ? "BPM 修改失败"
+                                                                    : cause.getMessage());
+                                                }
+                                                if (state.chart != chart
+                                                        || state.revision != revision
+                                                        || player.getEntityWorld() != world
+                                                        || server.getPlayerManager()
+                                                                        .getPlayer(player.getUuid())
+                                                                != player)
+                                                    throw new IllegalArgumentException(
+                                                            "谱面或会话已变化，未应用 BPM 修改");
+                                                trackDocument(next.tracks);
+                                                int oldLength = chart.trackLength;
+                                                var movedBlocks =
+                                                        new java.util.ArrayList<
+                                                                ChartManifest.Note>();
+                                                boolean movedNotes = false;
+                                                for (int i = 0; i < chart.notes.size(); i++) {
+                                                    var n = chart.notes.get(i);
+                                                    if (n == null
+                                                            || n.trackId != activeNoteTrack(chart)
+                                                            || n.z == next.notes.get(i).z) continue;
+                                                    movedNotes = true;
+                                                    if (!NoteEditRules.usesDisplayEntity(n))
+                                                        movedBlocks.add(n);
+                                                }
+                                                final boolean rebuild =
+                                                        movedNotes || oldLength != next.trackLength;
+                                                updateChartAndWaitForPersistence(server, next)
+                                                        .whenComplete(
+                                                                (ok, failure) ->
+                                                                        server.execute(
+                                                                                () -> {
+                                                                                    TRACK_SAVES
+                                                                                            .remove(
+                                                                                                    chart.id);
+                                                                                    TEMPO_SAVES
+                                                                                            .remove(
+                                                                                                    chart.id);
+                                                                                    if (failure
+                                                                                            != null) {
+                                                                                        boolean
+                                                                                                reverted =
+                                                                                                        false;
+                                                                                        synchronized (
+                                                                                                state) {
+                                                                                            if (state.chart
+                                                                                                            == next
+                                                                                                    && state.revision
+                                                                                                            == revision
+                                                                                                                    + 1) {
+                                                                                                state.chart =
+                                                                                                        chart;
+                                                                                                state.noteTargetIndex =
+                                                                                                        null;
+                                                                                                state.trackFootprint =
+                                                                                                        null;
+                                                                                                state.dirty =
+                                                                                                        true;
+                                                                                                reverted =
+                                                                                                        true;
+                                                                                            }
+                                                                                        }
+                                                                                        queueChartSave(
+                                                                                                server,
+                                                                                                state);
+                                                                                        if (reverted
+                                                                                                || state.chart
+                                                                                                        != next) {
+                                                                                            sendTrackState(
+                                                                                                    world,
+                                                                                                    state.chart,
+                                                                                                    -1,
+                                                                                                    reverted
+                                                                                                            ? "BPM 写盘失败，已保留原谱"
+                                                                                                            : "谱面已变化，请刷新",
+                                                                                                    true);
+                                                                                            return;
+                                                                                        }
+                                                                                    }
+
+                                                                                    CHART_CACHE_BY_WORLD
+                                                                                            .put(
+                                                                                                    world
+                                                                                                            .getRegistryKey(),
+                                                                                                    next);
+                                                                                    TRACK_REVISIONS
+                                                                                            .merge(
+                                                                                                    next.id,
+                                                                                                    1,
+                                                                                                    Integer
+                                                                                                            ::sum);
+                                                                                    NOTE_HISTORY
+                                                                                            .keySet()
+                                                                                            .removeIf(
+                                                                                                    k ->
+                                                                                                            k
+                                                                                                                    .chart
+                                                                                                                    .equals(
+                                                                                                                            next.id));
+                                                                                    for (var other :
+                                                                                            world
+                                                                                                    .getPlayers())
+                                                                                        invalidateTrackSnapUndo(
+                                                                                                other
+                                                                                                        .getUuid());
+                                                                                    if (rebuild) {
+                                                                                        var task =
+                                                                                                new EditorTrackRebuildTask(
+                                                                                                        world
+                                                                                                                .getRegistryKey(),
+                                                                                                        0,
+                                                                                                        oldLength,
+                                                                                                        next.trackLength,
+                                                                                                        divisionsPerBeat(
+                                                                                                                next),
+                                                                                                        laneCount(
+                                                                                                                next),
+                                                                                                        laneCount(
+                                                                                                                chart),
+                                                                                                        player
+                                                                                                                .getUuid(),
+                                                                                                        next.selectedStartBeat);
+                                                                                        task.oldTempoBlocks =
+                                                                                                movedBlocks;
+                                                                                        EDITOR_TRACK_REBUILD_TASKS
+                                                                                                .put(
+                                                                                                        world
+                                                                                                                .getRegistryKey(),
+                                                                                                        task);
+                                                                                    }
+                                                                                    sendTrackState(
+                                                                                            world,
+                                                                                            next,
+                                                                                            failure
+                                                                                                            == null
+                                                                                                    ? 100
+                                                                                                    : -1,
+                                                                                            failure
+                                                                                                            == null
+                                                                                                    ? "全谱 BPM"
+                                                                                                          + " 已保存"
+                                                                                                    : "未能写盘，已保留最新内存改动并重试",
+                                                                                            true);
+                                                                                }));
+                                            } catch (IOException | RuntimeException failure) {
+                                                TRACK_SAVES.remove(chart.id);
+                                                TEMPO_SAVES.remove(chart.id);
+                                                if (next != null
+                                                        && state.chart == next
+                                                        && state.revision <= revision + 1) {
+                                                    synchronized (state) {
+                                                        state.chart = chart;
+                                                        state.noteTargetIndex = null;
+                                                        state.trackFootprint = null;
+                                                        state.dirty = true;
+                                                    }
+                                                    queueChartSave(server, state);
+                                                }
+                                                String message = failure.getMessage();
+                                                sendTrackState(
+                                                        world,
+                                                        state.chart,
+                                                        -1,
+                                                        message == null || message.length() > 250
+                                                                ? "BPM 修改失败"
+                                                                : message,
+                                                        true);
+                                            }
+                                        }));
+    }
+
     private static String trackDocument(List<ChartManifest.Track> tracks) {
         String document = CHART_SNAPSHOT_GSON.toJson(tracks);
         if (document.length() > TrackEditorPackets.MAX_DOCUMENT) throw new IllegalArgumentException("轨道事件数据过大");
@@ -2348,6 +2617,30 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         if (full) {
             try { data = trackDocument(chart.tracks); }
             catch (IllegalArgumentException oversized) { progress = -1; message = oversized.getMessage(); }
+        }
+        if (full && ServerPlayNetworking.canSend(player, TrackEditorPackets.Tempo.ID)) {
+            String points = "";
+            try {
+                var bpms =
+                        cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTempoEdit.points(chart);
+                if (bpms.size() <= 2048) {
+                    String json = CHART_SNAPSHOT_GSON.toJson(bpms);
+                    if (json.length() <= TrackEditorPackets.MAX_DOCUMENT) points = json;
+                }
+            } catch (IllegalArgumentException ignored) {
+            }
+            ServerPlayNetworking.send(
+                    player,
+                    new TrackEditorPackets.Tempo(
+                            chart.id,
+                            TRACK_REVISIONS.getOrDefault(chart.id, 0),
+                            points,
+                            chart.bpm,
+                            chart.editorBpmAtStart,
+                            chart.totalBeats,
+                            chart.beatCount,
+                            chart.trackLength,
+                            chart.selectedStartBeat));
         }
         ServerPlayNetworking.send(player, new TrackEditorPackets.State(chart.id, TRACK_REVISIONS.getOrDefault(chart.id, 0),
                 activeNoteTrack(chart), progress, trackSwitchBusy(player), message, data, divisionsPerBeat(chart),
@@ -2789,7 +3082,14 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
     private static void synchronizeChartNoteDisplays(ServerWorld world, CachedChartState state) {
         ChartManifest chart;
         synchronized (state) { chart = state.chart; }
-        if (chart == null || chart.id == null || chart.notes == null || chart.notes.isEmpty()
+        // A tempo edit changes every note's beat axis; never import stale display positions while
+        // its projection is pending.
+        if (chart == null
+                || chart.id == null
+                || chart.notes == null
+                || chart.notes.isEmpty()
+                || TEMPO_SAVES.contains(chart.id)
+                || tempoRebuilding(world)
                 || TRACK_SWITCHES.containsKey(world.getRegistryKey())) return;
         java.util.Map<String, ChartManifest.Note> notesById = new java.util.HashMap<>();
         for (ChartManifest.Note note : chart.notes) if (onActiveTrack(chart, note) && note.id != null && !note.id.isBlank()) notesById.put(note.id, note);
@@ -3800,6 +4100,8 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
 
     public static boolean isEditorOperationBusy(UUID playerId) {
         if (playerId == null) return false;
+        String chartId = ACTIVE_CHARTS.get(playerId);
+        if (chartId != null && TEMPO_SAVES.contains(chartId)) return true;
         if (SCENE_OPERATION_STATUS.containsKey(playerId) || EDITOR_TRACK_ADJUSTMENTS.contains(playerId)
                 || TRACK_SNAP_TASKS.containsKey(playerId) || TRACK_SNAP_UNDO_TASKS.containsKey(playerId)
                 || SCENE_CAPTURE_PENDING.contains(playerId)) return true;
@@ -4969,7 +5271,10 @@ private static void showSceneBoundary(MinecraftServer server) {
                 try {
                     session.updateTextDisplays(songTime, displaySongTime, updateDisplayPositions);
                 } catch (RuntimeException exception) {
-                    LOGGER.error("Failed to update formal-playback text displays; clearing affected displays", exception);
+                        LOGGER.error(
+                                "Failed to update formal-playback text displays; clearing affected"
+                                    + " displays",
+                                exception);
                     session.clearTextDisplays();
                 }
             } else {
@@ -5123,7 +5428,11 @@ private static void showSceneBoundary(MinecraftServer server) {
             case "CLEAR_EFFECT" -> session.clearPotionEffect(player, effect);
             case "ARENA", "CHANGE_ARENA" -> session.applyArena(effect);
             case "FIREWORK" -> session.launchFireworks(effect);
-            default -> LOGGER.warn("Ignoring unsupported RhythMC effect '{}' instead of substituting a particle placeholder", type);
+            default ->
+                    LOGGER.warn(
+                            "Ignoring unsupported RhythMC effect '{}' instead of substituting a"
+                                + " particle placeholder",
+                            type);
         }
     }
     private static void playTrackEffectSafely(PlaybackSession session, ServerPlayerEntity player, JsonObject effect, double songTime, int effectIndex) {
@@ -7571,6 +7880,16 @@ private static void showSceneBoundary(MinecraftServer server) {
                 continue;
             }
             int budget = EDITOR_TRACK_REBUILD_SLOTS_PER_TICK;
+            if (task.oldTempoBlocks != null) {
+                while (budget > 0 && task.tempoCursor < task.oldTempoBlocks.size()) {
+                    budget--;
+                    var n = task.oldTempoBlocks.get(task.tempoCursor++);
+                    var pos = BlockPos.ofFloored(n.x, n.y, n.z);
+                    if (noteTypeForBlockState(world.getBlockState(pos)) == n.type)
+                        world.setBlockState(pos, Blocks.AIR.getDefaultState(), 2);
+                }
+                if (budget == 0) continue;
+            }
             if (!task.foundationReady) {
                 restoreEditorTrackFoundation(world, task.x, task.newLength, task.laneCount);
                 task.foundationReady = true;
@@ -7596,8 +7915,10 @@ private static void showSceneBoundary(MinecraftServer server) {
             if (task.clearCursor < task.oldLength) continue;
             if (!task.displaysScheduled) {
                 buildEditorTrackEndBarrier(world, task.x, task.newLength, task.laneCount);
-                ChartManifest chart = null;
-                try { chart = cachedChart(server, ACTIVE_CHARTS.get(task.playerId)); } catch (IOException ignored) { }
+                ChartManifest chart = CHART_CACHE_BY_WORLD.get(world.getRegistryKey());
+                try {
+                    if (chart == null && ACTIVE_CHARTS.get(task.playerId) != null)
+                        chart = cachedChart(server, ACTIVE_CHARTS.get(task.playerId)); } catch (IOException ignored) { }
                 if (chart != null) {
                     CHART_CACHE_BY_WORLD.put(world.getRegistryKey(), chart);
                     markSelectedStartBeat(world, chart, chart.selectedStartBeat);
@@ -7930,6 +8251,8 @@ private static void showSceneBoundary(MinecraftServer server) {
         }
     }
     private static final class EditorTrackRebuildTask {
+        private List<ChartManifest.Note> oldTempoBlocks;
+        private int tempoCursor;
         private final RegistryKey<World> worldKey;
         private final int x;
         private final int oldLength;

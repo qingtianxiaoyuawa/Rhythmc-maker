@@ -278,6 +278,18 @@ public final class EffectClips {
             packets.add(
                     new Packet(slot, second ? d : null, second ? compile(chart, d) : List.of(d)));
         }
+        var newSlots = assemble(chart, packets, second, layout, validateManual);
+        for (int i = 0; i < edits.size(); i++)
+            if (edits.get(i).has(SLOT))
+                edits.get(i).addProperty(SLOT, newSlots.get(editedCopies.get(i)));
+    }
+
+    private static IdentityHashMap<JsonObject, Integer> assemble(
+            ChartManifest chart,
+            List<Packet> packets,
+            boolean second,
+            EffectEditorLayout layout,
+            boolean validateManual) {
         packets.sort(Comparator.comparingInt(Packet::slot));
         var drafts = packets.stream().map(Packet::draft).filter(Objects::nonNull).toList();
         if (validateManual)
@@ -337,9 +349,7 @@ public final class EffectClips {
         outer.groups = next;
         chart.effects = flat;
         chart.effectEditorLayout = outer;
-        for (int i = 0; i < edits.size(); i++)
-            if (edits.get(i).has(SLOT))
-                edits.get(i).addProperty(SLOT, newSlots.get(editedCopies.get(i)));
+        return newSlots;
     }
 
     /**
@@ -372,6 +382,92 @@ public final class EffectClips {
             save(chart, true, read(chart, true, true), chart.effectEditorLayout.second, true);
         } catch (IllegalArgumentException conflict) {
             /* Preserve official source when it conflicts with hand-authored records. Reject on the next editor save. */
+        }
+    }
+
+    /** Preserve each verified structured group's ownership while changing the chart's beat axis. */
+    public static void retime(
+            ChartManifest before, ChartManifest after, java.util.function.DoubleUnaryOperator map) {
+        List<Group> groups = groups(before);
+        List<Packet> packets = new ArrayList<>();
+        int n = 0;
+        for (int i = 0; i < before.effects.size(); ) {
+            Group g = n < groups.size() && groups.get(n).first == i ? groups.get(n++) : null;
+            if (g == null) {
+                var e = before.effects.get(i).deepCopy();
+                retimeEvent(e, map);
+                packets.add(new Packet(i, null, List.of(e)));
+                i++;
+                continue;
+            }
+            var d = g.draft.deepCopy();
+            double start = number(d, "beat", 0), m = map.applyAsDouble(start);
+            if (d.has("span")) d.addProperty("span", map.applyAsDouble(start + span(d)) - m);
+            if (d.has("frames"))
+                for (var v : d.getAsJsonArray("frames")) {
+                    var k = v.getAsJsonObject();
+                    k.addProperty("at", map.applyAsDouble(start + number(k, "at", 0)) - m);
+                }
+            retimeEvent(d, map);
+            packets.add(new Packet(i, d, compile(after, d)));
+            i += g.events.size();
+        }
+        var layout = after.effectEditorLayout;
+        if (layout == null) {
+            after.effects =
+                    packets.stream()
+                            .flatMap(p -> p.parts.stream())
+                            .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
+            return;
+        }
+        reposition(layout, map);
+        if (layout.second != null) reposition(layout.second, map);
+        assemble(after, packets, true, layout.second, false);
+    }
+
+    private static void reposition(
+            EffectEditorLayout layout, java.util.function.DoubleUnaryOperator map) {
+        if (layout.positions != null)
+            for (var p : layout.positions) if (p != null) p.beat = map.applyAsDouble(p.beat);
+        if (layout.keyframes != null)
+            for (var k : layout.keyframes) if (k != null) k.beat = map.applyAsDouble(k.beat);
+    }
+
+    private static void retimeEvent(JsonObject e, java.util.function.DoubleUnaryOperator map) {
+        double start = number(e, "beat", 0), m = map.applyAsDouble(start);
+        if (e.has("beat")) e.addProperty("beat", m);
+        var properties =
+                e.has("properties") && e.get("properties").isJsonObject()
+                        ? e.getAsJsonObject("properties")
+                        : null;
+        for (JsonObject p : properties == null ? List.of(e) : List.of(e, properties)) {
+            if (p.has("durationBeats")
+                    && p.get("durationBeats").isJsonPrimitive()
+                    && p.getAsJsonPrimitive("durationBeats").isNumber())
+                p.addProperty(
+                        "durationBeats",
+                        map.applyAsDouble(start + number(p, "durationBeats", 0)) - m);
+            if (p.has("fadeInBeats")) {
+                double b = start;
+                for (String field : List.of("fadeInBeats", "stayBeats", "fadeOutBeats")) {
+                    double end = b + number(p, field, 0);
+                    if (p.has(field))
+                        p.addProperty(field, map.applyAsDouble(end) - map.applyAsDouble(b));
+                    b = end;
+                }
+            }
+            if (p.has("animation") && p.get("animation").isJsonObject()) {
+                var anim = p.getAsJsonObject("animation");
+                if (anim.has("channels") && anim.get("channels").isJsonArray())
+                    for (var c : anim.getAsJsonArray("channels")) {
+                        if (c.isJsonObject() && c.getAsJsonObject().has("keyframes"))
+                            for (var v : c.getAsJsonObject().getAsJsonArray("keyframes"))
+                                if (v.isJsonObject() && v.getAsJsonObject().has("beat")) {
+                                    var k = v.getAsJsonObject();
+                                    k.addProperty("beat", map.applyAsDouble(number(k, "beat", 0)));
+                                }
+                    }
+            }
         }
     }
 

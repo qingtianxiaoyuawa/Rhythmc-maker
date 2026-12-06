@@ -72,12 +72,18 @@ public final class TrackPlayback {
         private final MotionCurve xScale;
         private final MotionCurve yScale;
         private final MotionCurve zScale;
+        private final boolean unitSpeedInGaps;
         private final double[] speedPrefix;
         private final double[] latestEnd;
         private final java.util.function.DoubleUnaryOperator distance;
 
         Prepared(ChartManifest.Track track, List<ChartManifest.SpeedEvent> legacySpeedEvents, ChartTiming.Prepared timing) {
             var preparedSpeed = events(track == null ? null : track.speedEvents, legacySpeedEvents);
+            unitSpeedInGaps = track != null && track.unitSpeedInGaps;
+            if (unitSpeedInGaps)
+                preparedSpeed =
+                        cn.qingtianxiaoyu.rhythmcmaker.chart.playback.EditorSpeedCoverage.through(
+                                preparedSpeed, 0);
             speed = preparedSpeed.isEmpty() && track != null
                     ? List.of(new ChartManifest.NumEvent(0, 1_000_000, 1, 1, 0)) : preparedSpeed;
             xTransform = new MotionCurve(track == null ? null : track.xTransformEvents);
@@ -112,6 +118,7 @@ public final class TrackPlayback {
                 var previous = speed.get(i);
                 if (previous.endBeat > beat) area -= eventDistance(previous, previous.endBeat) - eventDistance(previous, beat);
             }
+            if (unitSpeedInGaps && beat > latestEnd[index]) area += beat - latestEnd[index];
             return area;
         }
 

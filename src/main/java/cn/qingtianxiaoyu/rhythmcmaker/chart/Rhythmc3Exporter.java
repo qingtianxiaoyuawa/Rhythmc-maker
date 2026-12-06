@@ -193,13 +193,12 @@ public final class Rhythmc3Exporter {
 
     /** 制谱器轨道布局旁挂文件：与难度文件同目录，仅供 Maker 再次导入时还原轨道。 */
     private static void writeEditorTrackLayout(Path folder, ChartManifest chart) throws IOException {
-        EditorTrackLayoutFile.write(folder.resolve(EditorTrackLayoutFile.FILE_NAME), EditorTrackLayout.of(chart), chart.effectEditorLayout);
+        EditorTrackLayoutFile.write(
+                folder.resolve(EditorTrackLayoutFile.FILE_NAME), chart, exportEndBeat(chart));
     }
 
     static void writeChart(Path folder, ChartManifest chart, String initialArenaId) throws IOException {
-        ChartTiming.Prepared timing = ChartTiming.prepare(chart);
-        double endBeat = Math.max(8.0, timing.secondsToBeat(Math.max(0.0, chart.durationSeconds)));
-        if (chart.notes != null) for (ChartManifest.Note note : chart.notes) if (note != null) endBeat = Math.max(endBeat, exportBeat(note) + 8.0);
+        double endBeat = exportEndBeat(chart);
         JsonObject root = new JsonObject();
         JsonObject meta = new JsonObject();
         JsonArray charters = new JsonArray();
@@ -270,7 +269,22 @@ public final class Rhythmc3Exporter {
         for (TrackEventChannel channel : TrackEventChannel.values()) {
             JsonArray fallback = new JsonArray();
             if (channel == TrackEventChannel.SPEED) fallback = track.id == 0 ? speedEventList(chart, endBeat) : eventList(0, endBeat, 1);
-            result.add(channel.jsonKey(), numEventList(channel.events(track), fallback));
+            var authored = channel.events(track);
+            if (channel == TrackEventChannel.SPEED
+                    && track.unitSpeedInGaps
+                    && authored != null
+                    && !authored.isEmpty()) {
+                authored =
+                        cn.qingtianxiaoyu.rhythmcmaker.chart.playback.EditorSpeedCoverage.through(
+                                authored.stream()
+                                        .filter(java.util.Objects::nonNull)
+                                        .sorted(
+                                                java.util.Comparator.comparingDouble(
+                                                        e -> e.startBeat))
+                                        .toList(),
+                                endBeat);
+            }
+            result.add(channel.jsonKey(), numEventList(authored, fallback));
         }
         JsonArray notes = new JsonArray(); if (chart.notes != null) for (ChartManifest.Note note : chart.notes) if (note != null && !note.visualOnly && note.trackId == track.id) {
             JsonObject value = new JsonObject(); value.addProperty("noteType", Math.max(0, Math.min(3, note.type))); value.addProperty("beat", exportBeat(note));
@@ -285,6 +299,15 @@ public final class Rhythmc3Exporter {
             JsonArray rotation = new JsonArray(); rotation.add(note.rotationX); rotation.add(note.rotationY); rotation.add(note.rotationZ); value.add("rotation", rotation); if (note.type == 2 && note.holdGroup >= 0) value.addProperty("holdGroup", note.holdGroup); notes.add(value);
         }
         result.add("notes", notes); return result;
+    }
+
+    static double exportEndBeat(ChartManifest chart) {
+        ChartTiming.Prepared timing = ChartTiming.prepare(chart);
+        double endBeat = Math.max(8.0, timing.secondsToBeat(Math.max(0.0, chart.durationSeconds)));
+        if (chart.notes != null)
+            for (ChartManifest.Note note : chart.notes)
+                if (note != null) endBeat = Math.max(endBeat, exportBeat(note) + 8.0);
+        return endBeat;
     }
     static JsonArray relativeNotePosition(ChartManifest.Note note) {
         JsonArray position = new JsonArray();

@@ -486,3 +486,11 @@ tasks.register("chartMenuExportRegression", JavaExec) {
     systemProperty "fabric.remapClasspathFile", file(".gradle/loom-cache/remapClasspath.txt").absolutePath
 }
 tasks.named("check") { dependsOn tasks.named("chartMenuExportRegression") }
+
+tasks.register("trackTempoRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.TrackTempoRegression"
+}
+tasks.named("check") { dependsOn tasks.named("trackTempoRegression") }

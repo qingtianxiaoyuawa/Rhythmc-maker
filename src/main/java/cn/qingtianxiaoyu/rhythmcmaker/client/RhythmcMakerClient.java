@@ -173,6 +173,14 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         ClientPlayNetworking.registerGlobalReceiver(cn.qingtianxiaoyu.rhythmcmaker.common.chart.NoteWorkspacePackets.Page.ID,
                 (packet, context) -> context.client().execute(() -> { if (context.client().currentScreen instanceof NoteWorkspaceScreen screen) screen.receive(packet); }));
         ClientPlayNetworking.registerGlobalReceiver(EditorHudNotice.ID, (packet, context) -> context.client().execute(() -> receiveEditorHud(packet)));
+        ClientPlayNetworking.registerGlobalReceiver(
+                cn.qingtianxiaoyu.rhythmcmaker.common.chart.TrackEditorPackets.Tempo.ID,
+                (packet, context) ->
+                        context.client()
+                                .execute(
+                                        () ->
+                                                TrackEditorClient.receiveTempo(
+                                                        context.client(), packet)));
         ClientPlayNetworking.registerGlobalReceiver(cn.qingtianxiaoyu.rhythmcmaker.common.chart.TrackEditorPackets.State.ID,
                 (packet, context) -> context.client().execute(() -> TrackEditorClient.receive(context.client(), packet)));
         ClientSendMessageEvents.ALLOW_COMMAND.register(command -> !CHART_ENTRY_TRANSFER.isLoading() && !TrackEditorClient.busy());

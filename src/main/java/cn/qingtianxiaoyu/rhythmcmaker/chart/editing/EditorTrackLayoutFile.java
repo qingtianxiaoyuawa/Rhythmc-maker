@@ -45,7 +45,47 @@ public final class EditorTrackLayoutFile {
     }
 
     public static void write(Path file, EditorTrackLayout layout, cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectEditorLayout editor) throws IOException {
+        write(file, layout, editor, null, null);
+    }
+
+    public static void write(Path file, cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest chart)
+            throws IOException {
+        write(file, chart, Double.NaN);
+    }
+
+    public static void write(
+            Path file, cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest chart, double horizon)
+            throws IOException {
+        JsonObject origin = null;
+        if (chart.editorBpmAtStart) {
+            origin = new JsonObject();
+            origin.addProperty("baseBpm", chart.bpm);
+            origin.addProperty("effectiveBpm", ChartTempoEdit.points(chart).getFirst().bpm);
+        }
+        JsonObject authored = null;
+        if (Double.isFinite(horizon) && chart.tracks != null) {
+            authored = new JsonObject();
+            for (var t : chart.tracks)
+                if (t != null && t.unitSpeedInGaps) {
+                    var entry = new JsonObject();
+                    entry.addProperty("throughBeat", horizon);
+                    entry.add("events", GSON.toJsonTree(t.speedEvents));
+                    authored.add(Integer.toString(t.id), entry);
+                }
+        }
+        write(file, EditorTrackLayout.of(chart), chart.effectEditorLayout, origin, authored);
+    }
+
+    private static void write(
+            Path file,
+            EditorTrackLayout layout,
+            cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectEditorLayout editor,
+            JsonObject origin,
+            JsonObject authored)
+            throws IOException {
         JsonObject root = new JsonObject();
+        if (origin != null) root.add("tempoOrigin", origin);
+        if (authored != null && !authored.isEmpty()) root.add("unitSpeedTracks", authored);
         if (editor != null
                 && (editor.second != null || editor.groups != null && !editor.groups.isEmpty()))
             root.add("effectEditors", GSON.toJsonTree(editor));
@@ -58,6 +98,71 @@ public final class EditorTrackLayoutFile {
     public static void restoreEffects(Path file, cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest chart) throws IOException {
         if (!Files.isRegularFile(file)) return;
         JsonObject root = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+        if (root.has("unitSpeedTracks")
+                && root.get("unitSpeedTracks").isJsonObject()
+                && chart.tracks != null) {
+            var entries = root.getAsJsonObject("unitSpeedTracks");
+            for (var track : chart.tracks)
+                try {
+                    if (track == null || !entries.has(Integer.toString(track.id))) continue;
+                    var item = entries.getAsJsonObject(Integer.toString(track.id));
+                    double through = item.get("throughBeat").getAsDouble();
+                    if (!Double.isFinite(through) || through < 0) continue;
+                    var array = item.getAsJsonArray("events");
+                    if (array.size() > 2048) continue;
+                    var authored =
+                            ChartTrackRules.validatedEvents(
+                                    cn.qingtianxiaoyu.rhythmcmaker.chart.playback.TrackEventChannel
+                                            .SPEED,
+                                    java.util.Arrays.asList(
+                                            GSON.fromJson(
+                                                    array,
+                                                    cn.qingtianxiaoyu.rhythmcmaker.chart
+                                                                            .ChartManifest.NumEvent
+                                                                    []
+                                                            .class)));
+                    var expanded =
+                            cn.qingtianxiaoyu.rhythmcmaker.chart.playback.EditorSpeedCoverage
+                                    .through(authored, through);
+                    if (cn.qingtianxiaoyu.rhythmcmaker.chart.playback.EditorSpeedCoverage.changed(
+                            expanded, track.speedEvents)) continue;
+                    track.speedEvents = new java.util.ArrayList<>(authored);
+                    track.unitSpeedInGaps = true;
+                    if (track.id == 0)
+                        chart.speedEvents =
+                                authored.stream()
+                                        .map(
+                                                e ->
+                                                        new cn.qingtianxiaoyu.rhythmcmaker.chart
+                                                                .ChartManifest.SpeedEvent(
+                                                                e.startBeat,
+                                                                e.endBeat,
+                                                                e.startValue,
+                                                                e.endValue,
+                                                                e.easingType))
+                                        .collect(
+                                                java.util.stream.Collectors.toCollection(
+                                                        java.util.ArrayList::new));
+                } catch (RuntimeException malformed) {
+                    /* Edited official speed records win over stale layout. */
+                }
+        }
+        if (root.has("tempoOrigin"))
+            try {
+                var o = root.getAsJsonObject("tempoOrigin");
+                double base = o.get("baseBpm").getAsDouble(),
+                        active = o.get("effectiveBpm").getAsDouble();
+                if (Double.isFinite(base)
+                        && base > 0
+                        && chart.bpms != null
+                        && chart.bpms.stream()
+                                .anyMatch(e -> e != null && e.beat == 0 && e.bpm == active)) {
+                    chart.bpm = base;
+                    chart.editorBpmAtStart = true;
+                }
+            } catch (RuntimeException malformed) {
+                /* Keep official tempo authoritative. */
+            }
         if (!root.has("effectEditors")) return;
         try {
             chart.effectEditorLayout =

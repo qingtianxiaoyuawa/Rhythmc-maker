@@ -4,17 +4,72 @@ import cn.qingtianxiaoyu.rhythmcmaker.ChartDimensionManager;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest;
 import cn.qingtianxiaoyu.rhythmcmaker.client.render.HudEventOverlay;
 import cn.qingtianxiaoyu.rhythmcmaker.common.chart.TrackEditorPackets;
+
 import com.google.gson.Gson;
-import java.util.Arrays;
-import java.util.List;
+
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.MinecraftClient;
+
+import java.util.Arrays;
+import java.util.List;
 
 final class TrackEditorClient {
     private static final Gson JSON = new Gson();
     private static final String PROGRESS = "track-switch";
     static TrackEditorPackets.State state;
     static List<ChartManifest.Track> tracks = List.of();
+    static List<ChartManifest.BpmEvent> tempos = List.of();
+    static int tempoRevision = -1;
+    static boolean startOverride;
+    static long tempoEpoch;
+    private static String tempoChartId;
+
+    static void receiveTempo(MinecraftClient client, TrackEditorPackets.Tempo packet) {
+        if (!matches(client, packet.chart())) return;
+        if (applyTempo(packet, ClientChartAccess.activeChart())
+                && client.currentScreen instanceof TrackPreviewScreen
+                && RhythmcMakerClient.isEffectEditorPreviewPrepared())
+            RhythmcMakerClient.stopEffectEditorPreview();
+    }
+
+    static boolean applyTempo(TrackEditorPackets.Tempo packet, ChartManifest chart) {
+        if (packet.chart().equals(tempoChartId) && packet.revision() < tempoRevision) return false;
+        var values =
+                packet.points().isEmpty()
+                        ? null
+                        : JSON.fromJson(packet.points(), ChartManifest.BpmEvent[].class);
+        var next =
+                values == null
+                        ? List.<ChartManifest.BpmEvent>of()
+                        : List.copyOf(Arrays.asList(values));
+        boolean changed =
+                !packet.chart().equals(tempoChartId)
+                        || startOverride != packet.startOverride()
+                        || tempos.size() != next.size();
+        if (!changed)
+            for (int i = 0; i < next.size(); i++)
+                if (tempos.get(i).beat != next.get(i).beat
+                        || tempos.get(i).bpm != next.get(i).bpm) {
+                    changed = true;
+                    break;
+                }
+        if (changed) tempoEpoch++;
+        tempos = next;
+        tempoRevision = packet.revision();
+        startOverride = packet.startOverride();
+        tempoChartId = packet.chart();
+        if (chart != null && packet.chart().equals(chart.id) && !tempos.isEmpty()) {
+            chart.bpms = new java.util.ArrayList<>(tempos);
+            chart.bpm = packet.baseBpm();
+            chart.editorBpmAtStart = startOverride;
+            chart.totalBeats = packet.end();
+            chart.beatCount = packet.count();
+            chart.trackLength = packet.length();
+            chart.selectedStartBeat = packet.start();
+        }
+        return changed;
+    }
+
     private static long nextFetch;
     private static long pendingUntil;
 
@@ -58,10 +113,19 @@ final class TrackEditorClient {
         if (!tracks.isEmpty()) nextFetch = 0;
         var hud = HudEventOverlay.getInstance();
         if (packet.busy() && packet.progress() >= 0) {
-            hud.updateTrackedProgress(PROGRESS, "切换轨道", packet.message(), packet.progress());
+            hud.updateTrackedProgress(
+                    PROGRESS,
+                    packet.message().contains("BPM") ? "全谱 BPM" : "切换轨道",
+                    packet.message(),
+                    packet.progress());
         } else if (switching && !packet.message().isBlank()) {
-            hud.finishTrackedProgress(PROGRESS, packet.progress() == 100 ? "轨道切换完成" : "轨道切换失败",
-                    packet.message(), packet.progress() == 100);
+            hud.finishTrackedProgress(
+                    PROGRESS,
+                    previous.message().contains("BPM")
+                            ? (packet.progress() == 100 ? "BPM 已更新" : "BPM 未更新")
+                            : packet.progress() == 100 ? "轨道切换完成" : "轨道切换失败",
+                    packet.message(),
+                    packet.progress() == 100);
         } else if (!packet.message().isBlank()) {
             hud.showToast(packet.progress() < 0 ? "轨道操作未完成" : "轨道编辑器", packet.message());
         }
@@ -74,11 +138,17 @@ final class TrackEditorClient {
         }
         var rules = cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTrackRules.find(chart,
                 cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTrackRules.active(chart));
-        return rules == null ? "Track 0" : cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTrackRules.label(rules);
+        return rules == null
+                ? "Track 0"
+                : cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTrackRules.label(rules);
     }
 
     static void clear() {
         state = null;
+        tempos = List.of();
+        tempoRevision = -1;
+        startOverride = false;
+        tempoChartId = null;
         tracks = List.of();
         nextFetch = 0;
         pendingUntil = 0;
@@ -88,13 +158,15 @@ final class TrackEditorClient {
     static void fetch() {
         if (!ClientPlayNetworking.canSend(TrackEditorPackets.Request.ID)) return;
         nextFetch = System.nanoTime() + 5_000_000_000L;
-        ClientPlayNetworking.send(new TrackEditorPackets.Request(TrackEditorPackets.Action.FETCH, "", 0, 0, ""));
+        ClientPlayNetworking.send(
+                new TrackEditorPackets.Request(TrackEditorPackets.Action.FETCH, "", 0, 0, ""));
     }
 
     static boolean send(TrackEditorPackets.Action action, int track, Object draft) {
         if (busy() || state == null || !ClientPlayNetworking.canSend(TrackEditorPackets.Request.ID)) return false;
         String document = draft == null ? "" : JSON.toJson(draft);
-        if (document.length() > TrackEditorPackets.MAX_DOCUMENT) throw new IllegalArgumentException("轨道事件数据过大");
+        if (document.length() > TrackEditorPackets.MAX_DOCUMENT)
+            throw new IllegalArgumentException("轨道事件数据过大");
         pendingUntil = System.nanoTime() + (action == TrackEditorPackets.Action.UPDATE ? 30_000_000_000L : 10_000_000_000L);
         ClientPlayNetworking.send(new TrackEditorPackets.Request(action, state.chart(), state.revision(), track, document));
         return true;

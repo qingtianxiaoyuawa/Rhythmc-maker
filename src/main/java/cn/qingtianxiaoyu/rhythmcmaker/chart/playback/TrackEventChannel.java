@@ -5,7 +5,7 @@ import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest;
 import java.util.List;
 
 public enum TrackEventChannel {
-    SPEED("speedEvents", 0.0),
+    SPEED("speedEvents", 1.0),
     X_TRANSFORM("xTransformEvents", 0.0),
     Y_TRANSFORM("yTransformEvents", 0.0),
     Z_TRANSFORM("zTransformEvents", 0.0),

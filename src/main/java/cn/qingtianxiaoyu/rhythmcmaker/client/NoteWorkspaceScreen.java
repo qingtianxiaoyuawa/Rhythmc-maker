@@ -66,6 +66,8 @@ final class NoteWorkspaceScreen extends Screen implements TrackPreviewScreen {
         return pos;}
     @Override public float previewFov(){return fov;}
     @Override public void presentPreview(MinecraftClient client){viewport.present(client);}
+
+    private long tempoSeen;
     @Override public void tick(){
         if(client==null||!RhythmcMakerClient.canEditTracks(client)||chartId!=null&&!TrackEditorClient.matches(client,chartId)){super.close();return;}
         var state=TrackEditorClient.state; if(state==null)return;
@@ -73,6 +75,19 @@ final class NoteWorkspaceScreen extends Screen implements TrackPreviewScreen {
             if(TrackEditorClient.busy())return;
             if(!pending.isEmpty()) reject("轨道已变化，未确认修改已撤回",false);
             selectionView.close();chartId=state.chart();track=state.active();revision=-1;request=null;selected.clear();forms.clear();items=List.of();byId=Map.of();lane.cancel();lane.reset(items);
+            tempoSeen = TrackEditorClient.tempoEpoch;
+            fetch();
+            return;
+        }
+        if (tempoSeen != TrackEditorClient.tempoEpoch
+                && !TrackEditorClient.busy()
+                && request == null
+                && pending.isEmpty()) {
+            tempoSeen = TrackEditorClient.tempoEpoch;
+            revision = -1;
+            resetGesture();
+            forms.clear();
+            selectionView.close();
             fetch();return;
         }
         if(request!=null&&System.nanoTime()>deadline){
