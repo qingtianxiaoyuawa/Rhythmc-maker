@@ -47,10 +47,9 @@ public final class EffectClips {
     }
 
     public static long millis(ChartManifest c, double start, double beats) {
+        ChartTiming.Prepared timing = ChartTiming.prepare(c);
         return Math.round(
-                1000
-                        * (ChartTiming.beatToSeconds(c, start + beats)
-                                - ChartTiming.beatToSeconds(c, start)));
+                1000 * (timing.beatToSeconds(start + beats) - timing.beatToSeconds(start)));
     }
 
     public static JsonObject event(String type, double beat, JsonObject p) {

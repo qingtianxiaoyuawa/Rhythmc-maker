@@ -424,6 +424,7 @@ public final class EffectClipsRegression {
             }
         }
         ClipStyleCapture.ifRequested();
+        MakerHotPathRegression.run();
         System.out.println(
                 "2.0 partitions, compatible stream, malformed sidecar fallback, timed effects,"
                         + " curves, hiding and native ImGui frames passed");

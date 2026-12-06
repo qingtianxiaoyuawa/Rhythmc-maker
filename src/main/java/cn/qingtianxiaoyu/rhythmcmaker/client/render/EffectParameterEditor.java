@@ -39,6 +39,26 @@ public final class EffectParameterEditor {
     private final EffectParameterCodec codec = EffectParameterCodec.getInstance();
     private final EffectParameterLabels labels = EffectParameterLabels.getInstance();
     private final Map<JsonObject, EventForm> forms = new IdentityHashMap<>();
+    private final Runnable beforeMutation;
+
+    public EffectParameterEditor() {
+        this(() -> {});
+    }
+
+    EffectParameterEditor(Runnable beforeMutation) {
+        this.beforeMutation = beforeMutation;
+    }
+
+    private void writeParameter(JsonObject event, String name, JsonElement value) {
+        beforeMutation.run();
+        codec.write(event, name, value);
+    }
+
+    private void removeParameter(JsonObject event, String name) {
+        beforeMutation.run();
+        codec.remove(event, name);
+    }
+
     private boolean changed;
     private List<JsonObject> availableEvents = List.of();
     private List<SceneOption> availableScenes = List.of();
@@ -195,10 +215,11 @@ public final class EffectParameterEditor {
             ImBoolean enabled = new ImBoolean(actual != null);
             if (ImGui.checkbox("启用此可选参数", enabled)) {
                 if (enabled.get()) {
-                    codec.write(form.event, field.name(), JsonParser.parseString(field.defaultJson()));
+                    writeParameter(
+                            form.event, field.name(), JsonParser.parseString(field.defaultJson()));
                     state.durationPreferredOnly = true;
                     state.durationDenominator.set(Math.max(1, Math.min(32, chart == null ? 1 : chart.divisionsPerBeat)));
-                } else codec.remove(form.event, field.name());
+                } else removeParameter(form.event, field.name());
                 state.load(codec.read(form.event, field.name()), codec);
                 actual = codec.read(form.event, field.name());
                 changed = true;
@@ -241,7 +262,7 @@ public final class EffectParameterEditor {
             JsonPrimitive value = new JsonPrimitive(durationMillis);
             state.error = codec.validate(field, value);
             if (state.error.isEmpty()) {
-                codec.write(form.event, field.name(), value);
+                writeParameter(form.event, field.name(), value);
                 state.value = value.deepCopy();
                 state.committed = value.deepCopy();
                 state.input.set(value.getAsString());
@@ -254,9 +275,13 @@ public final class EffectParameterEditor {
 
     private static DurationParts durationParts(ChartManifest chart, JsonObject event, long durationMillis, int preferredDenominator, boolean preferredOnly) {
         double startBeat = event.has("beat") ? event.get("beat").getAsDouble() : 0.0;
-        double startSeconds = chart == null ? startBeat * 60.0 / 120.0 : ChartTiming.beatToSeconds(chart, startBeat);
+        ChartTiming.Prepared timing = chart == null ? null : ChartTiming.prepare(chart);
+        double startSeconds =
+                timing == null ? startBeat * 60.0 / 120.0 : timing.beatToSeconds(startBeat);
         double targetSeconds = startSeconds + Math.max(0L, durationMillis) / 1000.0;
-        double targetBeat = (chart == null ? targetSeconds * 2.0 : ChartTiming.secondsToBeat(chart, targetSeconds)) - startBeat;
+        double targetBeat =
+                (timing == null ? targetSeconds * 2.0 : timing.secondsToBeat(targetSeconds))
+                        - startBeat;
         int whole = (int) Math.floor(Math.max(0.0, targetBeat));
         double fraction = Math.max(0.0, targetBeat - whole);
         int firstDenominator = preferredOnly ? preferredDenominator : 1;
@@ -267,7 +292,10 @@ public final class EffectParameterEditor {
         for (int denominator = firstDenominator; denominator <= lastDenominator; denominator++) {
             int candidate = (int) Math.round(fraction * denominator);
             double candidateBeat = whole + candidate / (double) denominator;
-            double candidateSeconds = chart == null ? candidateBeat * 0.5 : ChartTiming.beatToSeconds(chart, startBeat + candidateBeat) - startSeconds;
+            double candidateSeconds =
+                    timing == null
+                            ? candidateBeat * 0.5
+                            : timing.beatToSeconds(startBeat + candidateBeat) - startSeconds;
             double error = Math.abs(candidateSeconds - durationMillis / 1000.0);
             if (error < bestError) {
                 bestError = error;
@@ -320,7 +348,7 @@ public final class EffectParameterEditor {
         JsonElement actual = codec.read(form.event, field.name());
         FieldState state = state(form, field);
         if (isTextDisplayGlowingField(form, field) && actual == null) {
-            codec.write(form.event, field.name(), new JsonPrimitive(false));
+            writeParameter(form.event, field.name(), new JsonPrimitive(false));
             state.load(codec.read(form.event, field.name()), codec);
             actual = codec.read(form.event, field.name());
             changed = true;
@@ -347,8 +375,10 @@ public final class EffectParameterEditor {
         if (field.optional()) {
             ImBoolean enabled = new ImBoolean(actual != null);
             if (ImGui.checkbox("启用此可选参数", enabled)) {
-                if (enabled.get()) codec.write(form.event, field.name(), JsonParser.parseString(field.defaultJson()));
-                else codec.remove(form.event, field.name());
+                if (enabled.get())
+                    writeParameter(
+                            form.event, field.name(), JsonParser.parseString(field.defaultJson()));
+                else removeParameter(form.event, field.name());
                 state.load(codec.read(form.event, field.name()), codec);
                 changed = true;
                 actual = codec.read(form.event, field.name());
@@ -767,7 +797,7 @@ public final class EffectParameterEditor {
         String preview = allEffects ? "全部药水效果" : clearEffectsPreview(state.value);
         if (ImGui.beginCombo("##clear-effects", preview)) {
             if (ImGui.selectable("全部药水效果##clear-all", allEffects) && !allEffects) {
-                codec.remove(form.event, "effects");
+                removeParameter(form.event, "effects");
                 state.load(null, codec);
                 changed = true;
                 allEffects = true;
@@ -1101,7 +1131,7 @@ public final class EffectParameterEditor {
         changed = true;
         state.error = result.error();
         if (result.successful()) {
-            codec.write(form.event, state.definition.name(), result.value());
+            writeParameter(form.event, state.definition.name(), result.value());
             state.value = result.value().deepCopy();
             state.committed = result.value().deepCopy();
             state.repair.set(result.value().toString());
@@ -1122,7 +1152,7 @@ public final class EffectParameterEditor {
         state.error = codec.validate(state.definition, value);
         state.value = value.deepCopy();
         if (state.error.isEmpty()) {
-            codec.write(form.event, state.definition.name(), value);
+            writeParameter(form.event, state.definition.name(), value);
             state.committed = value.deepCopy();
             state.input.set(codec.input(state.definition, value));
             state.repair.set(value.toString());
@@ -1155,6 +1185,7 @@ public final class EffectParameterEditor {
                 candidate.add("properties", properties);
                 List<String> errors = codec.validateEvent(candidate);
                 if (errors.isEmpty()) {
+                    beforeMutation.run();
                     form.event.add("properties", properties.deepCopy());
                     form.fields.clear();
                     form.rawError = "";

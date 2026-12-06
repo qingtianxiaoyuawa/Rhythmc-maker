@@ -27,12 +27,15 @@ public final class ChartTiming {
     }
 
     public static Prepared prepare(ChartManifest chart) {
-        long signature = signature(chart);
-        if (chart.timingCacheInitialized && chart.timingCacheSignature == signature) return chart.timingCache;
-        chart.timingCache = prepare(chart.bpms, chart.bpm);
-        chart.timingCacheSignature = signature;
-        chart.timingCacheInitialized = true;
-        return chart.timingCache;
+        synchronized (chart) {
+            long signature = signature(chart);
+            if (chart.timingCacheInitialized && chart.timingCacheSignature == signature)
+                return chart.timingCache;
+            chart.timingCache = prepare(chart.bpms, chart.bpm);
+            chart.timingCacheSignature = signature;
+            chart.timingCacheInitialized = true;
+            return chart.timingCache;
+        }
     }
 
     private static long signature(ChartManifest chart) {
@@ -63,11 +66,11 @@ public final class ChartTiming {
     }
 
     public static double beatToSeconds(ChartManifest chart, double beat) {
-        return beatToSeconds(chart.bpms, chart.bpm, beat);
+        return prepare(chart).beatToSeconds(beat);
     }
 
     public static double secondsToBeat(ChartManifest chart, double seconds) {
-        return secondsToBeat(chart.bpms, chart.bpm, seconds);
+        return prepare(chart).secondsToBeat(seconds);
     }
 
     public static final class Prepared {

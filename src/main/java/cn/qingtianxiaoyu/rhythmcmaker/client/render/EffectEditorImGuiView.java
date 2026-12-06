@@ -74,7 +74,8 @@ public final class EffectEditorImGuiView {
     private final Consumer<Double> pitchAction;
     private final EffectTypeRegistry registry = EffectTypeRegistry.getInstance();
     private final ImGuiDockNodeAccess dockNodeAccess = ImGuiDockNodeAccess.getInstance();
-    private final EffectParameterEditor parameterEditor = new EffectParameterEditor();
+    private final EffectParameterEditor parameterEditor =
+            new EffectParameterEditor(this::beforeParameterMutation);
     private final EffectTrackLayoutModel layoutModel;
     private final EffectPreviewViewport viewport = new EffectPreviewViewport();
     private final Consumer<Integer> divisionsAction;
@@ -146,8 +147,21 @@ public final class EffectEditorImGuiView {
                                   TimelineMarkerKind kind) {
     }
 
-    private record TimelineRow(String groupLabel, String label, int eventIndex, List<TimelineMarker> markers,
-                               boolean groupHeader) {
+    private record TimelineRow(
+            String groupLabel,
+            String label,
+            int eventIndex,
+            List<TimelineMarker> markers,
+            boolean groupHeader,
+            EffectIntervalIndex spans) {
+        TimelineRow(
+                String groupLabel,
+                String label,
+                int eventIndex,
+                List<TimelineMarker> markers,
+                boolean groupHeader) {
+            this(groupLabel, label, eventIndex, markers, groupHeader, null);
+        }
     }
 
     private record EditorSnapshot(
@@ -388,6 +402,13 @@ public final class EffectEditorImGuiView {
                 selectedIndex,
                 List.copyOf(selectedIndices),
                 clipInspector.focused(selectedEvent()) ? clipInspector.at() : Double.NaN);
+    }
+
+    private void beforeParameterMutation() {
+        if (!parameterEditHistoryArmed && !restoringSnapshot) {
+            rememberForUndo();
+            parameterEditHistoryArmed = true;
+        }
     }
 
     private void rememberForUndo() {
@@ -665,7 +686,6 @@ public final class EffectEditorImGuiView {
         if (second) ImGui.textDisabled("起点  " + layoutModel.position(selectedIndex).label());
         else ImGui.text("位置：" + layoutModel.position(selectedIndex).label());
         ImGui.separator();
-        JsonObject beforeParameters = second && !parameterEditHistoryArmed ? event.deepCopy() : null;
         boolean parameterChanged = false;
         if (!second) {
             parameterChanged = parameterEditor.render(event, workingEffects, chart, false);
@@ -709,14 +729,7 @@ public final class EffectEditorImGuiView {
                 ImGui.popID();
             }
         }
-        if (parameterChanged) {
-            if (!parameterEditHistoryArmed && !restoringSnapshot) {
-                if (beforeParameters != null) workingEffects.set(selectedIndex,beforeParameters);
-                try { rememberForUndo(); } finally { workingEffects.set(selectedIndex,event); }
-            }
-            parameterEditHistoryArmed = true;
-            dirty = true;
-        }
+        if (parameterChanged) dirty = true;
         if (!ImGui.isAnyItemActive()) parameterEditHistoryArmed = false;
         if (!second)
             EffectAnimationEvaluator.evaluate(event, RhythmcMakerClient.effectEditorCurrentBeat())
@@ -988,7 +1001,16 @@ public final class EffectEditorImGuiView {
                 drawList.addText(left + 20.0f, rowY + 5.0f, labelColour, displayText(row.label()));
             float markerY = (rowY + rowBottom) * 0.5f;
             List<TimelineMarker> rowMarkers = row.markers();
-            for (int markerIndex = second ? 0 : firstMarkerAtOrAfter(rowMarkers, minBeat); markerIndex < rowMarkers.size(); markerIndex++) {
+            EffectIntervalIndex spans = row.spans();
+            for (int markerIndex =
+                            spans == null
+                                    ? firstMarkerAtOrAfter(rowMarkers, minBeat)
+                                    : spans.nextCandidate(0, minBeat);
+                    markerIndex < rowMarkers.size();
+                    markerIndex =
+                            spans == null
+                                    ? markerIndex + 1
+                                    : spans.nextCandidate(markerIndex + 1, minBeat)) {
                 TimelineMarker marker = rowMarkers.get(markerIndex);
                 if (marker.beat() > maxVisibleBeat) break;
                 if (marker.kind() == TimelineMarkerKind.EVENT && timelineDraggedEventIndices.contains(marker.eventIndex())) continue;
@@ -1789,7 +1811,19 @@ public final class EffectEditorImGuiView {
                     ++trackNumber
                             + " · "
                             + (definition == null ? track.type : definition.displayName());
-            rows.add(new TimelineRow(track.id, label, firstEvent, List.copyOf(markers), false));
+            var sortedMarkers = List.copyOf(markers);
+            var spans =
+                    second && !sortedMarkers.isEmpty() && EffectClips.SPANS.contains(track.type)
+                            ? new EffectIntervalIndex(
+                                    sortedMarkers.size(),
+                                    i -> {
+                                        var m = sortedMarkers.get(i);
+                                        return m.beat()
+                                                + EffectClips.span(
+                                                        workingEffects.get(m.eventIndex()));
+                                    })
+                            : null;
+            rows.add(new TimelineRow(track.id, label, firstEvent, sortedMarkers, false, spans));
             for (TimelineMarker marker : markers) cachedTimelineMaxBeat = Math.max(cachedTimelineMaxBeat, marker.beat());
         }
         if(second)for(JsonObject event:workingEffects)cachedTimelineMaxBeat=Math.max(cachedTimelineMaxBeat,eventBeat(event)+EffectClips.span(event));

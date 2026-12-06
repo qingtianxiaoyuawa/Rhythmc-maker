@@ -237,3 +237,12 @@
 - 恢复无关排版后，settingsHelpRegression 与 trackTempoRegression 同跑通过（15 秒），既有帮助断言保持不变。发布前复核基线版本 2.4.145 和受管理目录。
 - JDK 25.0.1 执行 `gradlew.bat deploy --offline --build-cache --console=plain`：完整 check 与打包通过（2 分 8 秒）；自动递增 2.4.145 → 2.4.146，75 个受管理目录前后一致。JAR 文件名、Fabric 元数据以及 BPM、速度实现类校验通过；28979657 字节，SHA-256 `FABDFA21ECDBC7FA98024C30AC1FBE132BDE0ACFDD267D8159D9031D071FDF96`。
 - 示例实例未占用旧包。已将 2.4.145 备份并校验，部署到实例的 2.4.146 JAR 与构建包 SHA-256、大小、内嵌版本均一致。原生 ImGui 点击与谱面数据往返已有自动回归；未手动启动 PCL 检查画面，未进行多人联机验收。
+
+## 2.4.147 · 编辑器与播放预加载性能优化合并部署
+
+- 基线为已发布主线 6caa0bd / 2.4.146。实例旧 JAR 已包含双游标/原始数组预加载优化，但无编辑器区间索引。2.4.143 原稿与 2.4.144 组合 QA 的 7 份性能源码/测试逐文件 SHA-256 相同。仅合入这些变更；对与全谱 BPM 重叠的 EffectClips 校验除 millis 外与 2.4.146 完全相同，未复制旧版本号或旧 JAR。
+- JDK 25.0.1 定向 `effectClipsRegression trackTempoRegression playbackDemandRegression playbackFlowRegression --offline --build-cache --console=plain`：BUILD SUCCESSFUL in 47s；含原生 ImGui 末段视口、关键帧与撤销、BPM 缓存失效、新全谱 BPM 与显式 0×、预加载/播放回归。
+- 同机预热样本（不是游戏 FPS）：MAKER-PERF duration-256-bpm median_us=1.59 median_bytes=0；MAKER-PERF late-viewport-20000-clips median_us=461.14 median_bytes=9120；MAKER-PERF idle-inspector-0-keys median_us=399.14 median_bytes=10896；MAKER-PERF idle-inspector-2048-keys median_us=378.65 median_bytes=10896；PRELOAD-DEMAND sorted 100000 notes + 20000 effects median_ms=5.533 median_bytes=160；PRELOAD-DEMAND shuffled 100000 notes + 20000 effects median_ms=23.800 median_bytes=992248。
+- 完整发布任务 `gradlew.bat deploy --offline --build-cache --console=plain`：BUILD SUCCESSFUL in 2m 8s，全量 check 与 remapJar 通过，2.4.146 → 2.4.147。75 个受管目录不变。构建包 28981971 字节，SHA-256 `D7688C3EB38ED9A4302591D05F76527DF6B8F41865AF7D2FA0E37B88F3380042`。
+- 2.4.146 旧包未占用，已备份并校验；实例 mods 内按 Fabric ID 扫描只发现 2.4.147，安装包 SHA-256 与上方构建产物相同。旧包的 504 个文件条目全部保留，20 个嵌套依赖内容未变。对照 2.4.144 组合 QA：5 个类族共 18 个 class 文件逐字节一致；另用 javap 核对 EffectClips.millis 和调用链，并确认 2.4.146 的全谱 BPM / 速度修复保留。
+- 以实例 JAR 为唯一 Maker 生产类路径（不含 build/classes/java/main），实跑 BPM 失效、长条跨视口、预加载差分与分配回归通过。原生 ImGui 性能是自动化夹具，不等于 PCL 游戏 FPS。
