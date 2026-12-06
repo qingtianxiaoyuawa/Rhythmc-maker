@@ -78,7 +78,8 @@ final class ClipStyleCapture {
                                     EffectClipsRegression.field(view, "timelineBoundsTop")
                                             .floatValue();
                     float axis = left + Math.min(240, Math.max(96, (right - left) * .26f));
-                    io.setMousePos(axis + (right - axis) * 4.5f / 12, top + 34 + 34 + 17 + 6);
+                    io.setMousePos(
+                            axis + (right - axis) * 4.5f / 12, top + 34 + 21 + 34 + 21 + 17 + 6);
                 }
                 if (i == 5) io.setMouseDown(0, true);
                 if (i == 6) io.setMouseDown(0, false);
@@ -88,7 +89,24 @@ final class ClipStyleCapture {
                 GL11.glViewport(0, 0, w, h);
                 GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
                 renderer.renderDrawData(ImGui.getDrawData());
+                if (i == 3) writeFrame(w, h, Path.of(folder), "clip-basic-properties.png");
             }
+            BufferedImage img = writeFrame(w, h, Path.of(folder), "effect-editor-2.0.png");
+            // Crop the actual library panel rather than generating a mock-up.
+            ImageIO.write(
+                    img.getSubimage(0, 46, Math.round(w * .18f), Math.min(630, h - 46)),
+                    "PNG",
+                    Path.of(folder).resolve("effect-library.png").toFile());
+            view.dispose();
+        } finally {
+            renderer.dispose();
+            ImGui.destroyContext();
+            GLFW.glfwDestroyWindow(window);
+            GLFW.glfwTerminate();
+        }
+    }
+
+    private static BufferedImage writeFrame(int w, int h, Path dir, String name) throws Exception {
             var pixels = org.lwjgl.BufferUtils.createByteBuffer(w * h * 4);
             GL11.glReadPixels(0, 0, w, h, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
             BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
@@ -102,20 +120,8 @@ final class ClipStyleCapture {
                                     | ((pixels.get(pos + 1) & 255) << 8)
                                     | (pixels.get(pos + 2) & 255));
                 }
-            Path dir = Path.of(folder);
-            Files.createDirectories(dir);
-            ImageIO.write(img, "PNG", dir.resolve("effect-editor-2.0.png").toFile());
-            // Crop the actual library panel rather than generating a mock-up.
-            ImageIO.write(
-                    img.getSubimage(0, 46, Math.round(w * .18f), Math.min(630, h - 46)),
-                    "PNG",
-                    dir.resolve("effect-library.png").toFile());
-            view.dispose();
-        } finally {
-            renderer.dispose();
-            ImGui.destroyContext();
-            GLFW.glfwDestroyWindow(window);
-            GLFW.glfwTerminate();
-        }
+        Files.createDirectories(dir);
+        ImageIO.write(img, "PNG", dir.resolve(name).toFile());
+        return img;
     }
 }

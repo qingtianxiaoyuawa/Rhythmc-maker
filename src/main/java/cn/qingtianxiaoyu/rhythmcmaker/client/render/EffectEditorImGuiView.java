@@ -5,6 +5,7 @@ import cn.qingtianxiaoyu.rhythmcmaker.client.RhythmcMakerClient;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.EffectTypeDefinition;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.EffectTypeRegistry;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.animation.EffectAnimationEvaluator;
+import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectClipFrames;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectClips;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectEditorLayout;
 
@@ -677,25 +678,29 @@ public final class EffectEditorImGuiView {
             ImGui.pushStyleVar(ImGuiStyleVar.FramePadding, 6, 4);
             try {
                 if (EffectClips.SPANS.contains(eventType(event))) {
-                    double activeBeat =
-                            RhythmcMakerClient.isEffectEditorPreviewPrepared()
-                                    ? RhythmcMakerClient.editorPreviewFrameBeat()
-                                    : playhead[0];
-                    if (clipInspector.render(chart, event, activeBeat, this::rememberForUndo)) {
-                        dirty = true;
-                        cachedTimelineRows = null;
-                        if (clipInspector.focused(event)) selectedIndices.clear();
-                        else select(selectedIndex);
-                    }
-                    if (clipInspector.focused(event) && ImGui.collapsingHeader("起始值与结束方式（作用于整段）")) {
+                    if (!clipInspector.focused(event)) {
                         parameterChanged =
                                 parameterEditor.render(event, workingEffects, chart, true);
                         if (clipInspector.renderBehaviour(event, this::rememberForUndo))
                             dirty = true;
                     }
+                    if (EffectClipFrames.canAuthorKeys(eventType(event))) {
+                        ImGui.spacing();
+                        double activeBeat =
+                                RhythmcMakerClient.isEffectEditorPreviewPrepared()
+                                        ? RhythmcMakerClient.editorPreviewFrameBeat()
+                                        : playhead[0];
+                        if (clipInspector.render(chart, event, activeBeat, this::rememberForUndo)) {
+                            dirty = true;
+                            cachedTimelineRows = null;
+                            if (clipInspector.focused(event)) selectedIndices.clear();
+                            else select(selectedIndex);
+                        }
+                    } else if (!event.getAsJsonArray("frames").isEmpty())
+                        ImGui.textWrapped("旧谱中的药水等级变化仅保留播放，不可编辑为关键帧。");
                 } else {
                     if (eventType(event).equals("HIDE_NOTES"))
-                        ImGui.textWrapped("按本行设置隐藏范围；类型与轨道均留空时，仅复位本行。");
+                        ImGui.textWrapped("唯一隐藏轨道：新设置替换上一条范围；类型与轨道均为空时显示全部音符。");
                     parameterChanged = parameterEditor.render(event, workingEffects, chart, true);
                 }
             } finally {
@@ -1343,7 +1348,7 @@ public final class EffectEditorImGuiView {
         var tracks = p.getAsJsonArray("tracks");
         boolean allTypes=types==null||types.isEmpty(),allTracks=tracks==null||tracks.isEmpty();
         return allTypes && allTracks
-                ? "复位本行隐藏范围"
+                ? "显示全部音符"
                 : (allTracks ? "全部轨道" : "轨道 " + tracks)
                         + " · "
                         + (allTypes ? "全部音符" : types.toString().replace("\"", ""));
@@ -1409,6 +1414,7 @@ public final class EffectEditorImGuiView {
             double hi,
             float left,
             float width) {
+        if (!EffectClipFrames.canAuthorKeys(eventType(d))) return;
         var seen = new HashSet<Double>();
         JsonArray frames = d.getAsJsonArray("frames");
         for (int i = 0; i < frames.size(); i++) {
@@ -1599,7 +1605,11 @@ public final class EffectEditorImGuiView {
                                             + i)) select(i);
                 ImGui.endMenu();
             }
-            if (second && contextKeyEvent >= 0 && contextKeyEvent < workingEffects.size()) {
+            if (second
+                    && contextKeyEvent >= 0
+                    && contextKeyEvent < workingEffects.size()
+                    && EffectClipFrames.canAuthorKeys(
+                            eventType(workingEffects.get(contextKeyEvent)))) {
                 var d = workingEffects.get(contextKeyEvent);
                 double start = eventBeat(d);
                 boolean ok =
@@ -1764,13 +1774,10 @@ public final class EffectEditorImGuiView {
         }
         int trackNumber = 0;
         String previousType = "";
-        Map<String, Integer> trackCounts = new HashMap<>();
-        if (second) for (var track : orderedTracks) trackCounts.merge(track.type, 1, Integer::sum);
         for (EffectEditorLayout.Track track : orderedTracks) {
             EffectTypeDefinition definition = registry.find(track.type);
             if (!track.type.equals(previousType)) {
                 String groupLabel = definition == null ? track.type : definition.displayName();
-                if (!second || trackCounts.get(track.type) > 1)
                     rows.add(new TimelineRow(groupLabel, groupLabel, -1, List.of(), true));
                 previousType = track.type;
             }

@@ -193,6 +193,18 @@ public final class EffectClips {
             Group g = n < groups.size() && groups.get(n).first == i ? groups.get(n++) : null;
             if ((g != null) == second) {
                 JsonObject d = (g == null ? chart.effects.get(i) : g.draft).deepCopy();
+                if (editing
+                        && second
+                        && g != null
+                        && "hide-notes".equals(g.bundle)
+                        && type(d).equals("HIDE_NOTES")) {
+                    // Merging the old authoring rows must keep the actual global mask, including
+                    // partial row resets.
+                    d.add(
+                            "properties",
+                            g.events.getFirst().getAsJsonObject("properties").deepCopy());
+                    d.remove("hideLane");
+                }
                 if (editing) d.addProperty(SLOT, i);
                 result.add(d);
             }

@@ -25,7 +25,13 @@ public final class EffectTrackLayoutModel {
     private final boolean second;
     private static final java.util.Set<String> SINGLE =
             java.util.Set.of(
-                    "WEATHER", "TIME", "GLOW_COLOR", "JUDGE_FRAME_COLOR", "ARENA", "TITLE");
+                    "WEATHER",
+                    "TIME",
+                    "GLOW_COLOR",
+                    "JUDGE_FRAME_COLOR",
+                    "ARENA",
+                    "TITLE",
+                    "HIDE_NOTES");
     private final Map<String, String> restoredIds = new HashMap<>();
 
     public EffectTrackLayoutModel(EffectEditorLayout saved) {

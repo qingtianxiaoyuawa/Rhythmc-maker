@@ -54,6 +54,22 @@ public final class EffectClipFrames {
         };
     }
 
+    /** Legacy amplifier keys are decoded for playback only. */
+    public static boolean canAuthorKeys(String type) {
+        return !"EFFECT".equals(type) && !channels(type).isEmpty();
+    }
+
+    public static boolean studioCurve(String type, String channel) {
+        return "TEXT_DISPLAY".equals(type)
+                && Set.of("position", "rotation", "scale", "targetOpacity").contains(channel);
+    }
+
+    public static double officialEase(int id, double fraction) {
+        if (id < 0 || id > 33) throw new IllegalArgumentException("未知官方曲线");
+        if (fraction >= 1) return 1;
+        return cn.qingtianxiaoyu.rhythmcmaker.chart.TrackPlayback.easingProgress(fraction, id);
+    }
+
     public static boolean numeric(String k) {
         return Set.of("time", "position", "rotation", "scale", "targetOpacity", "color")
                 .contains(k);
@@ -77,6 +93,8 @@ public final class EffectClipFrames {
     }
 
     private static double eased(double f, String curve) {
+        if (curve.startsWith("studio:"))
+            return officialEase(Integer.parseInt(curve.substring(7)), f);
         return switch (curve) {
             case "in" -> f * f;
             case "out" -> 1 - (1 - f) * (1 - f);
@@ -106,6 +124,12 @@ public final class EffectClipFrames {
         for (JsonElement item : d.getAsJsonArray("frames")) {
             JsonObject k = item.getAsJsonObject();
             String channel = k.get("channel").getAsString();
+            String curve = k.get("curve").getAsString();
+            if (curve.startsWith("studio:")) {
+                if (!studioCurve(t, channel)) throw new IllegalArgumentException("此属性无官方动画曲线");
+                officialEase(Integer.parseInt(curve.substring(7)), 0.5);
+            }
+
             double at = number(k, "at", 0);
             if (!channels(t).contains(channel)
                     || !Double.isFinite(at)
@@ -174,7 +198,13 @@ public final class EffectClipFrames {
                 String curve = k.get("curve").getAsString();
                 if (!numeric(key) && !curve.equals("step"))
                     throw new IllegalArgumentException(label(key) + "仅支持阶梯变化");
-                int n = curve.equals("step") ? 1 : samples(at - last);
+                boolean studio = curve.startsWith("studio:");
+                if (studio && !studioCurve(t, key))
+                    throw new IllegalArgumentException("此属性无官方动画曲线");
+                int n =
+                        curve.equals("step") || curve.equals("studio:31")
+                                ? 1
+                                : studio ? Math.max(16, samples(at - last)) : samples(at - last);
                 if ((total += n) > 8190) throw new IllegalArgumentException("曲线生成事件过多，请缩短范围");
                 for (int i = 1; i <= n; i++) {
                     double u = i / (double) n;
@@ -187,6 +217,14 @@ public final class EffectClipFrames {
                                             value,
                                             eased(u, curve),
                                             key.equals("color") || key.equals("targetOpacity"));
+                    if (studio && key.equals("targetOpacity"))
+                        v = new JsonPrimitive(Math.clamp(v.getAsInt(), 0, 255));
+                    if (studio && key.equals("scale")) {
+                        JsonArray scale = new JsonArray();
+                        for (var axis : v.getAsJsonArray())
+                            scale.add(Math.max(0, axis.getAsDouble()));
+                        v = scale;
+                    }
                     changes.computeIfAbsent(when, x -> new LinkedHashMap<>()).put(key, v);
                 }
                 last = at;

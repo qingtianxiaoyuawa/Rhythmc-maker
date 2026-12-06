@@ -11,8 +11,110 @@ import imgui.type.*;
 import java.util.*;
 
 final class ClipInspector {
-    private static final String[] CURVES = {"阶梯", "线性", "缓入", "缓出", "平滑"};
-    private static final List<String> IDS = List.of("step", "linear", "in", "out", "smooth");
+    private static String labelForCurve(int id) {
+        if (id == 0) return "线性";
+        String[] families = {"正弦", "二次", "三次", "四次", "五次", "指数", "圆形", "回退", "弹性", "弹跳", "阶跃"};
+        return families[(id - 1) / 3] + " · " + new String[] {"缓入", "缓出", "缓入缓出"}[(id - 1) % 3];
+    }
+
+    static JsonObject nextKey(JsonObject d, JsonObject k) {
+        double at = k.get("at").getAsDouble();
+        String ch = k.get("channel").getAsString();
+        JsonObject next = null;
+        for (var item : d.getAsJsonArray("frames")) {
+            var candidate = item.getAsJsonObject();
+            double b = candidate.get("at").getAsDouble();
+            if (b > at
+                    && ch.equals(candidate.get("channel").getAsString())
+                    && (next == null || b < next.get("at").getAsDouble())) next = candidate;
+        }
+        return next;
+    }
+
+    private static String storedLabel(String curve) {
+        return switch (curve) {
+            case "linear" -> "线性";
+            case "step" -> labelForCurve(31);
+            case "in" -> labelForCurve(4);
+            case "out" -> labelForCurve(5);
+            case "smooth" -> "旧版平滑（保持）";
+            default ->
+                    curve.startsWith("studio:")
+                            ? labelForCurve(Integer.parseInt(curve.substring(7)))
+                            : "旧版曲线";
+        };
+    }
+
+    private static void sketch(String curve) {
+        int id =
+                switch (curve) {
+                    case "linear" -> 0;
+                    case "step" -> 31;
+                    case "in" -> 4;
+                    case "out" -> 5;
+                    default ->
+                            curve.startsWith("studio:") ? Integer.parseInt(curve.substring(7)) : -1;
+                };
+        if (id < 0) return;
+        float x = ImGui.getCursorScreenPosX(),
+                y = ImGui.getCursorScreenPosY(),
+                w = Math.max(1, ImGui.getContentRegionAvailX()),
+                h = 42;
+        ImGui.dummy(w, h);
+        var draw = ImGui.getWindowDrawList();
+        draw.addRectFilled(x, y, x + w, y + h, 0xff292521, 4);
+        if (w <= 12) return;
+        float prevX = x + 6, prevY = y + 32;
+        draw.addLine(x + 6, prevY, x + w - 6, prevY, 0xff49443c, 1);
+        for (int i = 1; i <= 48; i++) {
+            double f = i / 48d;
+            float px = x + 6 + (w - 12) * (float) f,
+                    py = y + 32 - 22 * (float) EffectClipFrames.officialEase(id, f);
+            draw.addLine(prevX, prevY, px, py, 0xffd5cd86, 1.5f);
+            prevX = px;
+            prevY = py;
+        }
+    }
+
+    private boolean outgoing(JsonObject d, JsonObject k, Runnable before) {
+        String ch = k.get("channel").getAsString();
+        var next = nextKey(d, k);
+        boolean time = EffectClips.type(d).equals("TIME") && ch.equals("time");
+        if (!time && !EffectClipFrames.studioCurve(EffectClips.type(d), ch)) return false;
+        if (next == null) {
+            ImGui.textDisabled("没有下一同属性关键帧");
+            return false;
+        }
+        String curve = next.get("curve").getAsString();
+        ImGui.textDisabled(
+                String.format(
+                        Locale.ROOT,
+                        "到第 %.3f 拍",
+                        1 + EffectClips.number(d, "beat", 0) + next.get("at").getAsDouble()));
+        if (!time) sketch(curve);
+        if (!ImGui.beginCombo(
+                time ? "过渡方式" : "区间曲线",
+                time
+                        ? (curve.equals("linear")
+                                ? "线性渐变"
+                                : curve.equals("step") ? "瞬切" : "旧版曲线（保持）")
+                        : storedLabel(curve))) return false;
+        boolean changed = false;
+        try {
+            for (int i = 0; i < (time ? 2 : 34); i++) {
+                String value = time ? (i == 0 ? "linear" : "step") : "studio:" + i;
+                String label = time ? (i == 0 ? "线性渐变" : "瞬切") : labelForCurve(i);
+                if (ImGui.selectable(label, value.equals(curve)) && !value.equals(curve)) {
+                    before.run();
+                    next.addProperty("curve", value);
+                    changed = true;
+                }
+            }
+        } finally {
+            ImGui.endCombo();
+        }
+        return changed;
+    }
 
     private JsonObject owner, selected;
 
@@ -49,7 +151,8 @@ final class ClipInspector {
     }
 
     boolean create(JsonObject d, double beat, Runnable before) {
-        if (atBeat(d, beat - EffectClips.number(d, "beat", 0), null) != null) return false;
+        if (!EffectClipFrames.canAuthorKeys(EffectClips.type(d))
+                || atBeat(d, beat - EffectClips.number(d, "beat", 0), null) != null) return false;
         return insert(d, EffectClipFrames.channels(EffectClips.type(d)).getFirst(), beat, before);
     }
 
@@ -66,7 +169,8 @@ final class ClipInspector {
 
     static boolean accepts(JsonObject d, String channel, double absolute, JsonObject except) {
         double at = absolute - EffectClips.number(d, "beat", 0), len = EffectClips.span(d);
-        if (!Double.isFinite(at)
+        if (!EffectClipFrames.canAuthorKeys(EffectClips.type(d))
+                || !Double.isFinite(at)
                 || at <= 1e-8
                 || at >= len - 1e-8
                 || !EffectClipFrames.channels(EffectClips.type(d)).contains(channel)) return false;
@@ -84,7 +188,22 @@ final class ClipInspector {
         JsonObject k = new JsonObject();
         k.addProperty("at", absolute - EffectClips.number(d, "beat", 0));
         k.addProperty("channel", ch);
-        k.addProperty("curve", ch.equals("time") ? "linear" : "step");
+        boolean previous =
+                d.getAsJsonArray("frames").asList().stream()
+                        .map(JsonElement::getAsJsonObject)
+                        .anyMatch(
+                                x ->
+                                        ch.equals(x.get("channel").getAsString())
+                                                && x.get("at").getAsDouble()
+                                                        < absolute
+                                                                - EffectClips.number(d, "beat", 0));
+        k.addProperty(
+                "curve",
+                ch.equals("time")
+                        ? "linear"
+                        : previous && EffectClipFrames.studioCurve(EffectClips.type(d), ch)
+                                ? "studio:0"
+                                : "step");
         k.add("value", EffectClipFrames.initial(d.getAsJsonObject("properties"), ch));
         before.run();
         d.getAsJsonArray("frames").add(k);
@@ -121,6 +240,23 @@ final class ClipInspector {
     boolean renderBehaviour(JsonObject d, Runnable before) {
         String type = EffectClips.type(d);
         var p = d.getAsJsonObject("properties");
+        if (type.equals("TEXT_DISPLAY")) {
+            ImGui.spacing();
+            if (!ImGui.collapsingHeader("初始外观")) return false;
+            ImInt width = new ImInt((int) EffectClips.number(p, "lineWidth", 200));
+            if (ImGui.inputInt("文本行宽", width)) {
+                before.run();
+                p.addProperty("lineWidth", Math.clamp(width.get(), 1, 4096));
+                return true;
+            }
+            ImBoolean shadow = new ImBoolean(p.has("shadowed") && p.get("shadowed").getAsBoolean());
+            if (ImGui.checkbox("初始文字阴影", shadow)) {
+                before.run();
+                p.addProperty("shadowed", shadow.get());
+                return true;
+            }
+            return false;
+        }
         if (!type.equals("TIME") && !type.equals("EFFECT")) return false;
         ImGui.spacing();
         if (!ImGui.collapsingHeader(type.equals("TIME") ? "时间过渡" : "药水结束方式")) return false;
@@ -146,6 +282,16 @@ final class ClipInspector {
                 p.addProperty("direction", dir.get() == 0 ? "CLOCKWISE" : "COUNTERCLOCKWISE");
                 return true;
             }
+            var legacyStart = atBeat(d, 0, "time");
+            if (legacyStart != null) {
+                ImInt time = new ImInt(legacyStart.get("value").getAsInt());
+                if (ImGui.inputInt("起始时刻", time)) {
+                    before.run();
+                    legacyStart.addProperty("value", Math.clamp(time.get(), 0, 23999));
+                    return true;
+                }
+                return false;
+            }
             ImBoolean fixed = new ImBoolean(d.has("startTime"));
             if (ImGui.checkbox("指定起始时间", fixed)) {
                 before.run();
@@ -167,7 +313,7 @@ final class ClipInspector {
 
     boolean render(ChartManifest chart, JsonObject d, double playhead, Runnable before) {
         var channels = EffectClipFrames.channels(EffectClips.type(d));
-        if (channels.isEmpty()) return false;
+        if (!EffectClipFrames.canAuthorKeys(EffectClips.type(d))) return false;
         double start = EffectClips.number(d, "beat", 0);
         if (!focused(d)) {
             boolean interior =
@@ -204,14 +350,7 @@ final class ClipInspector {
                     k.add("value", value);
                     changed = true;
                 }
-                if (EffectClipFrames.numeric(ch)) {
-                    ImInt mode = new ImInt(IDS.indexOf(k.get("curve").getAsString()));
-                    if (ImGui.combo("到达曲线", mode, CURVES)) {
-                        before.run();
-                        k.addProperty("curve", IDS.get(mode.get()));
-                        changed = true;
-                    }
-                }
+                changed |= outgoing(d, k, before);
                 if (ImGui.smallButton("移除此属性")) {
                     before.run();
                     d.getAsJsonArray("frames").remove(k);

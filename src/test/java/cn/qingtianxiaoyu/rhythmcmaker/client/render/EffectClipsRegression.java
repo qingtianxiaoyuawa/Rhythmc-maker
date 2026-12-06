@@ -118,6 +118,7 @@ public final class EffectClipsRegression {
                         == 1500,
                 "BPM change");
         SharedTargetRegression.probe();
+        ClipCapabilitiesRegression.probe();
         var overlap = chart();
         var early = clip(overlap, "EFFECT", 2);
         early.addProperty("span", 4);
@@ -321,7 +322,7 @@ public final class EffectClipsRegression {
                         right = field(hitView, "timelineBoundsRight").floatValue();
                 float axis = left + Math.min(240f, Math.max(96f, (right - left) * .26f));
                 float clickX = axis + (right - axis) * 3.25f / 20f;
-                io.setMousePos(clickX, top + 34 + 17);
+                io.setMousePos(clickX, top + 34 + 21 + 17);
                 frame.run();
                 io.setMouseDown(1, true);
                 frame.run();
@@ -339,7 +340,7 @@ public final class EffectClipsRegression {
                 io.setMouseDown(0, false);
                 frame.run();
                 float keyX = axis + (right - axis) * 3.75f / 20f;
-                io.setMousePos(keyX, top + 34 + 17 + 6);
+                io.setMousePos(keyX, top + 34 + 21 + 17 + 6);
                 frame.run();
                 io.setMouseDown(0, true);
                 frame.run();
@@ -356,7 +357,7 @@ public final class EffectClipsRegression {
                 check(ins.at() == 1.75, "wrong diamond got focus");
                 io.setMouseDown(0, true);
                 frame.run();
-                io.setMousePos(axis + (right - axis) * 3.25f / 20, top + 34 + 17 + 6);
+                io.setMousePos(axis + (right - axis) * 3.25f / 20, top + 34 + 21 + 17 + 6);
                 frame.run();
                 io.setMouseDown(0, false);
                 frame.run();
