@@ -21,7 +21,7 @@ final class EffectVersionScreen extends Screen {
     }
 
     @Override
-    public void render(DrawContext context, int x, int y, float delta) {
+    public void render(DrawContext context, int mouseX, int mouseY, float delta) {
         var client = MinecraftClient.getInstance();
         if (!ImGuiRuntime.beginFrame(client)) return;
         int choice = 0;
@@ -29,26 +29,26 @@ final class EffectVersionScreen extends Screen {
             float w = Math.max(1, Math.min(350, ImGui.getIO().getDisplaySizeX() - 16));
             ImGui.setNextWindowPos(
                     (ImGui.getIO().getDisplaySizeX() - w) / 2,
-                    Math.max(4, (ImGui.getIO().getDisplaySizeY() - 135) / 2),
+                    Math.max(4, (ImGui.getIO().getDisplaySizeY() - 150) / 2),
                     ImGuiCond.Always);
-            ImGui.setNextWindowSize(w, 135, ImGuiCond.Always);
+            ImGui.setNextWindowSize(w, 150, ImGuiCond.Always);
             if (ImGui.begin(
                     "特效编辑器##versions", ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoCollapse)) {
                 for (int i = 1; i <= 2; i++) {
-                    float l = ImGui.getCursorScreenPosX(), m = ImGui.getCursorScreenPosY() + 19;
-                    boolean clicked =
-                            ImGui.button(
-                                    "特效编辑器 " + i + ".0",
-                                    Math.max(1, ImGui.getContentRegionAvailX()),
-                                    38);
+                    float x = ImGui.getCursorScreenPosX(),
+                            y = ImGui.getCursorScreenPosY(),
+                            width = Math.max(1, ImGui.getContentRegionAvailX());
+                    boolean clicked = ImGui.button("##effect-version-" + i, width, 45);
                     var draw = ImGui.getWindowDrawList();
-                    if (i == 1) {
-                        for (int j = 0; j < 3; j++)
-                            draw.addCircleFilled(l + 12 + 8 * j, m, 3, 0xffe6bb6a);
-                    } else {
-                        draw.addRectFilled(l + 8, m - 4, l + 32, m + 4, 0xffffb751, 3);
-                        draw.addLine(l + 16, m - 5, l + 16, m + 5, 0xffffffff, 2);
-                    }
+                    boolean hot = ImGui.isItemHovered() || ImGui.isItemFocused();
+                    draw.addRectFilled(x, y, x + width, y + 45, hot ? 0xff463d32 : 0xff352e27, 6);
+                    draw.addRect(x, y, x + width, y + 45, hot ? 0xffb6ac8b : 0xff484037, 6);
+                    cn.qingtianxiaoyu.rhythmcmaker.client.render.ClipStyle.versionIcon(
+                            draw, x + 8, y + 6, i == 2);
+                    draw.addText(x + 50, y + 5, 0xfff2eeea, "特效编辑器 " + i + ".0");
+                    draw.addText(x + 50, y + 23, 0xffb7afa4, i == 1 ? "按拍点编辑事件" : "按片段编辑关键帧");
+                    draw.addLine(x + width - 17, y + 18, x + width - 13, y + 22, 0xffc7baac, 1.5f);
+                    draw.addLine(x + width - 13, y + 22, x + width - 17, y + 26, 0xffc7baac, 1.5f);
                     if (clicked) choice = i;
                 }
             }

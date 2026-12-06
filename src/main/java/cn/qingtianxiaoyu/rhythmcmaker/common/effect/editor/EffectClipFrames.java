@@ -99,7 +99,7 @@ public final class EffectClipFrames {
     }
 
     static void expand(ChartManifest c, JsonObject d, JsonObject p, List<JsonObject> out) {
-        if (!d.has("frames") || d.getAsJsonArray("frames").isEmpty()) return;
+        if (!d.has("frames") || d.getAsJsonArray("frames").isEmpty() && !d.has("startTime")) return;
         String t = type(d);
         double start = number(d, "beat", 0), len = span(d);
         Map<String, TreeMap<Double, JsonObject>> lanes = new LinkedHashMap<>();
@@ -116,7 +116,13 @@ public final class EffectClipFrames {
         }
         if (t.equals("TIME")) {
             out.clear();
-            var keys = lanes.get("time");
+            var keys = lanes.computeIfAbsent("time", ignored -> new TreeMap<>());
+            if (d.has("startTime") && !keys.containsKey(0d)) {
+                JsonObject k = new JsonObject();
+                k.add("value", d.get("startTime"));
+                k.addProperty("curve", "step");
+                keys.put(0d, k);
+            }
             if (!keys.containsKey(len)) {
                 JsonObject k = new JsonObject();
                 k.add("value", p.get("time"));
@@ -137,7 +143,7 @@ public final class EffectClipFrames {
                 boolean steps = curve.equals("step") || at == last;
                 int count = steps || curve.equals("linear") ? 1 : samples(at - last);
                 if (count > 1 && from == null)
-                    throw new IllegalArgumentException("自定义时间曲线需要第 0 拍的起始时间关键帧");
+                    throw new IllegalArgumentException("第一段使用自定义时间曲线时，请在时间过渡中指定起始时间");
                 for (int i = 1; i <= count; i++) {
                     double f = i / (double) count;
                     JsonObject props = p.deepCopy();
@@ -235,7 +241,7 @@ public final class EffectClipFrames {
                 out.add(event("REMOVE_HOLOGRAM", at, withId(p)));
                 out.add(event(t, at, state));
             } else if (t.equals("EFFECT")) {
-                state.addProperty("duration", millis(c, at, start + len - at));
+                state.addProperty("duration", potionDuration(d, millis(c, at, start + len - at)));
                 out.add(event(t, at, state));
             } else if (t.equals("TITLE")) {
                 state.addProperty("fadeIn", 0);

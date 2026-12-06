@@ -1,37 +1,39 @@
 package cn.qingtianxiaoyu.rhythmcmaker.client.render;
 
+import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartTiming;
 import cn.qingtianxiaoyu.rhythmcmaker.client.ClientSceneAccess;
-import cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneManifest;
-import cn.qingtianxiaoyu.rhythmcmaker.scene.SceneEditStorage;
+import cn.qingtianxiaoyu.rhythmcmaker.common.effect.WeatherOptions;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.parameter.EffectParameterCodec;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.parameter.EffectParameterControl;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.parameter.EffectParameterField;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.parameter.EffectParameterResult;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.parameter.EffectParameterSchema;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.parameter.EffectParameterType;
-import cn.qingtianxiaoyu.rhythmcmaker.common.effect.WeatherOptions;
+import cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneManifest;
 import cn.qingtianxiaoyu.rhythmcmaker.common.text.EffectTextFormatter;
-import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest;
-import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartTiming;
+import cn.qingtianxiaoyu.rhythmcmaker.scene.SceneEditStorage;
+
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
+
 import imgui.ImGui;
 import imgui.flag.ImGuiInputTextFlags;
 import imgui.type.ImBoolean;
 import imgui.type.ImDouble;
 import imgui.type.ImInt;
 import imgui.type.ImString;
+
 import java.util.ArrayList;
-import java.util.List;
+import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Collections;
 import java.util.Set;
-import java.util.HashSet;
 
 public final class EffectParameterEditor {
     private final EffectParameterCodec codec = EffectParameterCodec.getInstance();
@@ -56,7 +58,8 @@ public final class EffectParameterEditor {
             availableEventsSource = events;
             availableEvents = events == null ? List.of(event) : events;
         }
-        if (availableScenesSource != chart) {
+        if (availableScenesSource != chart
+                && (!second || Set.of("ARENA", "JUDGE_FRAME_COLOR").contains(codec.type(event)))) {
             availableScenesSource = chart;
             availableScenes = sceneOptions(chart);
         }
@@ -74,14 +77,45 @@ public final class EffectParameterEditor {
             JsonElement branchValue = codec.read(event, "type");
             String branch = branchValue != null && branchValue.isJsonPrimitive() && branchValue.getAsJsonPrimitive().isString()
                     ? branchValue.getAsString() : "";
-            for (EffectParameterField field : type.fields()) {
-                if (!field.active(branch)) continue;
-                ImGui.pushID(field.name());
-                boolean managed = second && ((type.eventType().equals("HOLOGRAM") || type.eventType().equals("TEXT_DISPLAY")) && field.name().equals("id")
-                        || field.name().equals("duration") || type.eventType().equals("TITLE") && field.name().equals("stay"));
-                if (!managed && (!second || ImGui.collapsingHeader(field.label()))) renderField(form, field);
-                ImGui.popID();
-                ImGui.separator();
+            if (second) {
+                Map<String, List<EffectParameterField>> groups = new java.util.LinkedHashMap<>();
+                for (var field : type.fields()) {
+                    if (!field.active(branch)
+                            || field.name().equals("duration")
+                            || ((type.eventType().equals("HOLOGRAM")
+                                            || type.eventType().equals("TEXT_DISPLAY"))
+                                    && field.name().equals("id"))
+                            || type.eventType().equals("TITLE") && field.name().equals("stay"))
+                        continue;
+                    groups.computeIfAbsent(
+                                    section(type.eventType(), field.name()), k -> new ArrayList<>())
+                            .add(field);
+                }
+                int groupIndex = 0;
+                for (var group : groups.entrySet()) {
+                    ImGui.spacing();
+                    ImGui.setNextItemOpen(groupIndex++ == 0, imgui.flag.ImGuiCond.Once);
+                    if (!ImGui.collapsingHeader(group.getKey())) continue;
+                    ImGui.indent(8);
+                    for (var field : group.getValue()) {
+                        ImGui.spacing();
+                        ImGui.pushID(field.name());
+                        try {
+                            renderField(form, field, true);
+                        } finally {
+                            ImGui.popID();
+                        }
+                        ImGui.spacing();
+                    }
+                    ImGui.unindent(8);
+                }
+            } else
+                for (var field : type.fields()) {
+                    if (!field.active(branch)) continue;
+                    ImGui.pushID(field.name());
+                    renderField(form, field, false);
+                    ImGui.popID();
+                    ImGui.separator();
             }
         }
         if (!second) renderRawProperties(form);
@@ -96,7 +130,8 @@ public final class EffectParameterEditor {
         List<String> errors = new ArrayList<>();
         for (int index = 0; index < events.size(); index++) {
             JsonObject event = events.get(index);
-            for (String error : codec.validateEvent(event)) errors.add("特效 #" + (index + 1) + "：" + error);
+            for (String error : codec.validateEvent(event))
+                errors.add("特效 #" + (index + 1) + "：" + error);
             EventForm form = forms.get(event);
             if (form != null) {
                 JsonElement branchValue = codec.read(event, "type");
@@ -104,11 +139,19 @@ public final class EffectParameterEditor {
                         ? branchValue.getAsString() : "";
                 for (FieldState state : form.fields) {
                     if (!state.error.isEmpty() && state.definition.active(branch) && codec.read(event, state.definition.name()) != null) {
-                        errors.add("特效 #" + (index + 1) + " " + state.definition.label() + "：" + state.error);
+                        errors.add(
+                                "特效 #"
+                                        + (index + 1)
+                                        + " "
+                                        + state.definition.label()
+                                        + "："
+                                        + state.error);
                     }
                 }
-                if (!form.rawError.isEmpty()) errors.add("特效 #" + (index + 1) + "：" + form.rawError);
-                if (form.rawPending) errors.add("特效 #" + (index + 1) + "：完整 JSON 尚未应用，请应用或重新读取已应用参数");
+                if (!form.rawError.isEmpty())
+                    errors.add("特效 #" + (index + 1) + "：" + form.rawError);
+                if (form.rawPending)
+                    errors.add("特效 #" + (index + 1) + "：完整 JSON 尚未应用，请应用或重新读取已应用参数");
             }
         }
         return List.copyOf(errors);
@@ -262,7 +305,18 @@ public final class EffectParameterEditor {
 
     private record DurationParts(int whole, int numerator, int denominator) {}
 
-    private void renderField(EventForm form, EffectParameterField field) {
+    private static String section(String type, String key) {
+        return switch (key) {
+            case "text", "title", "subtitle", "contents" -> "文字内容";
+            case "fadeIn", "fadeOut" -> "淡入与淡出";
+            case "location", "locations", "position", "scale", "rotation" -> "空间变换";
+            case "colors", "fadeColors", "flicker", "trail", "color" -> "外观";
+            case "noteTypes", "tracks", "effects" -> "作用范围";
+            default -> "事件属性";
+        };
+    }
+
+    private void renderField(EventForm form, EffectParameterField field, boolean compact) {
         JsonElement actual = codec.read(form.event, field.name());
         FieldState state = state(form, field);
         if (isTextDisplayGlowingField(form, field) && actual == null) {
@@ -276,7 +330,11 @@ public final class EffectParameterEditor {
             return;
         }
         ImGui.textWrapped(field.label());
-        if (!field.help().isBlank()) ImGui.textWrapped(field.help());
+        if (!field.help().isBlank()) {
+            if (compact) {
+                if (ImGui.isItemHovered()) ImGui.setTooltip(field.help());
+            } else ImGui.textWrapped(field.help());
+        }
         if (isWeatherField(form, field)) { renderWeather(form, state); return; }
         if (isArenaField(form, field)) { renderArena(form, state); return; }
         if (isNoteTypesField(form, field)) { renderNoteTypesMenu(form, state); return; }
@@ -296,7 +354,8 @@ public final class EffectParameterEditor {
                 actual = codec.read(form.event, field.name());
             }
             if (actual == null) {
-                if (field.name().equals("duration")) ImGui.textDisabled("省略时使用官方默认值：31536000000 毫秒。");
+                if (field.name().equals("duration"))
+                    ImGui.textDisabled("省略时使用官方默认值：31536000000 毫秒。");
                 else ImGui.textDisabled("未设置：沿用 Reborn 官方的省略语义。");
                 return;
             }
@@ -313,26 +372,33 @@ public final class EffectParameterEditor {
         }
         ImGui.setNextItemWidth(-1);
         if (!shapeMatches(field.control(), state.value)) {
-            if (ImGui.inputTextMultiline("##repair-value", state.repair, -1, 70, ImGuiInputTextFlags.CallbackResize)) {
+            if (ImGui.inputTextMultiline(
+                    "##repair-value", state.repair, -1, 70, ImGuiInputTextFlags.CallbackResize)) {
                 commitJson(form, state, state.repair.get());
             }
         } else {
             switch (field.control()) {
                 case TEXT, LONG, DECIMAL, INTEGER_LIST -> {
-                    if (ImGui.inputText("##value", state.input, ImGuiInputTextFlags.CallbackResize)) commitInput(form, state);
+                    if (ImGui.inputText("##value", state.input, ImGuiInputTextFlags.CallbackResize))
+                        commitInput(form, state);
                 }
                 case INTEGER -> {
                     if (field.name().equals("effectId")) renderPotion(form, state);
-                    else if (ImGui.inputText("##value", state.input, ImGuiInputTextFlags.CallbackResize)) commitInput(form, state);
+                    else if (ImGui.inputText(
+                            "##value", state.input, ImGuiInputTextFlags.CallbackResize))
+                        commitInput(form, state);
                 }
                 case MULTILINE_TEXT -> {
-                    if (ImGui.inputTextMultiline("##value", state.input, -1, 80, ImGuiInputTextFlags.CallbackResize)) commitInput(form, state);
+                    if (ImGui.inputTextMultiline(
+                            "##value", state.input, -1, 80, ImGuiInputTextFlags.CallbackResize))
+                        commitInput(form, state);
                 }
                 case ENUM -> renderEnum(form, state);
                 case FRAME_COLOR -> renderFrameColor(form, state);
                 case BOOLEAN -> {
                     ImBoolean value = new ImBoolean(state.value.getAsBoolean());
-                    String checkboxLabel = field.name().equals("glowing") ? "发光##value" : "开启##value";
+                    String checkboxLabel =
+                            field.name().equals("glowing") ? "发光##value" : "开启##value";
                     if (ImGui.checkbox(checkboxLabel, value)) commitValue(form, state, new JsonPrimitive(value.get()));
                 }
                 case VECTOR, RGBA -> {
@@ -344,7 +410,7 @@ public final class EffectParameterEditor {
                 case NOTE_TYPES -> renderNoteTypes(form, state);
             }
         }
-        renderTextPreview(form, field, state);
+        renderTextPreview(form, field, state, compact);
         if (isHologramId(form, field) || isTextDisplayId(form, field)) {
             if (ImGui.smallButton("随机生成 ID")) {
                 commitValue(form, state, new JsonPrimitive(isTextDisplayId(form, field)
@@ -352,14 +418,16 @@ public final class EffectParameterEditor {
             }
         }
         if (!state.error.isEmpty()) ImGui.textColored(0xFF7777FF, state.error);
-        if (shouldShowDefaultReset(form, field) && ImGui.smallButton("恢复该参数默认值")) {
+        if (shouldShowDefaultReset(form, field)
+                && ImGui.smallButton(compact ? "恢复默认" : "恢复该参数默认值")) {
             commitValue(form, state, JsonParser.parseString(field.defaultJson()));
         }
     }
 
     private boolean isRequiredHologramId(EventForm form, EffectParameterField field) {
         String type = codec.type(form.event);
-        return (type.equals("HOLOGRAM") || type.equals("REMOVE_HOLOGRAM")) && field.name().equals("id");
+        return (type.equals("HOLOGRAM") || type.equals("REMOVE_HOLOGRAM"))
+                && field.name().equals("id");
     }
 
     private boolean isHologramId(EventForm form, EffectParameterField field) {
@@ -375,26 +443,35 @@ public final class EffectParameterEditor {
     }
 
     private boolean isTextDisplayTrackField(EventForm form, EffectParameterField field) {
-        return codec.type(form.event).equals("TEXT_DISPLAY_SYNC_TRACK") && field.name().equals("track");
+        return codec.type(form.event).equals("TEXT_DISPLAY_SYNC_TRACK")
+                && field.name().equals("track");
     }
 
     private boolean isTextDisplayResetField(EventForm form, EffectParameterField field) {
         String type = codec.type(form.event);
-        if (type.equals("TEXT_DISPLAY") && (field.name().equals("text") || field.name().equals("id"))) return true;
-        if (type.equals("TEXT_DISPLAY_EFFECT") && (field.name().equals("id") || field.name().equals("type")
-                || field.name().equals("text") || field.name().equals("shadowed") || field.name().equals("glowing"))) return true;
+        if (type.equals("TEXT_DISPLAY")
+                && (field.name().equals("text") || field.name().equals("id"))) return true;
+        if (type.equals("TEXT_DISPLAY_EFFECT")
+                && (field.name().equals("id")
+                        || field.name().equals("type")
+                        || field.name().equals("text")
+                        || field.name().equals("shadowed")
+                        || field.name().equals("glowing"))) return true;
         if (type.equals("TEXT_DISPLAY_REMOVE") && field.name().equals("id")) return true;
-        if (type.equals("TEXT_DISPLAY_SYNC_TRACK") && (field.name().equals("id") || field.name().equals("track"))) return true;
+        if (type.equals("TEXT_DISPLAY_SYNC_TRACK")
+                && (field.name().equals("id") || field.name().equals("track"))) return true;
         return type.equals("TEXT_DISPLAY_DESYNC_TRACK") && field.name().equals("id");
     }
 
     private boolean isTextDisplayGlowingField(EventForm form, EffectParameterField field) {
-        return codec.type(form.event).equals("TEXT_DISPLAY_EFFECT") && field.name().equals("glowing")
+        return codec.type(form.event).equals("TEXT_DISPLAY_EFFECT")
+                && field.name().equals("glowing")
                 && "GLOWING".equals(codec.read(form.event, "type").getAsString());
     }
 
     private boolean isHologramContents(EventForm form, FieldState state) {
-        return codec.type(form.event).equals("HOLOGRAM") && state.definition.name().equals("contents");
+        return codec.type(form.event).equals("HOLOGRAM")
+                && state.definition.name().equals("contents");
     }
 
     private boolean shouldShowDefaultReset(EventForm form, EffectParameterField field) {
@@ -402,7 +479,8 @@ public final class EffectParameterEditor {
         if (isRequiredHologramId(form, field)) return false;
         if (isTextDisplayResetField(form, field)) return false;
         if (type.equals("HOLOGRAM") && field.name().equals("contents")) return false;
-        if (type.equals("TITLE") && (field.name().equals("title") || field.name().equals("subtitle"))) return false;
+        if (type.equals("TITLE")
+                && (field.name().equals("title") || field.name().equals("subtitle"))) return false;
         if (type.equals("FIREWORK") && field.name().equals("type")) return false;
         if (type.equals("EFFECT") && field.name().equals("effectId")) return false;
         if (type.equals("CLEAR_EFFECT") && field.name().equals("effects")) return false;
@@ -418,7 +496,15 @@ public final class EffectParameterEditor {
     }
 
     private String generateTextDisplayId() {
-        return generateUniqueEffectId("T", Set.of("TEXT_DISPLAY", "TEXT_DISPLAY_EFFECT", "TEXT_DISPLAY_SYNC_TRACK", "TEXT_DISPLAY_DESYNC_TRACK", "TEXT_DISPLAY_REMOVE"), "文本展示实体");
+        return generateUniqueEffectId(
+                "T",
+                Set.of(
+                        "TEXT_DISPLAY",
+                        "TEXT_DISPLAY_EFFECT",
+                        "TEXT_DISPLAY_SYNC_TRACK",
+                        "TEXT_DISPLAY_DESYNC_TRACK",
+                        "TEXT_DISPLAY_REMOVE"),
+                "文本展示实体");
     }
 
     private String generateUniqueEffectId(String prefix, Set<String> types, String displayName) {
@@ -500,7 +586,9 @@ public final class EffectParameterEditor {
         String value = state.value == null ? "CLEAR" : state.value.getAsString();
         if (ImGui.beginCombo("##weather", weatherName(value))) {
             for (WeatherOptions.Option weather : WeatherOptions.VALUES) {
-                if (ImGui.selectable(weather.label() + "##weather-" + weather.code(), weather.code().equals(value))) {
+                if (ImGui.selectable(
+                        weather.label() + "##weather-" + weather.code(),
+                        weather.code().equals(value))) {
                     commitValue(form, state, new JsonPrimitive(weather.code()));
                 }
             }
@@ -532,7 +620,10 @@ public final class EffectParameterEditor {
             value = selected.id();
         }
         if (ImGui.beginCombo("##arena", selected == null ? value : selected.displayName())) {
-            for (SceneOption scene : availableScenes) if (ImGui.selectable(scene.displayName() + "##arena-" + scene.id(), scene.id().equals(value))) commitValue(form, state, new JsonPrimitive(scene.id()));
+            for (SceneOption scene : availableScenes)
+                if (ImGui.selectable(
+                        scene.displayName() + "##arena-" + scene.id(), scene.id().equals(value)))
+                    commitValue(form, state, new JsonPrimitive(scene.id()));
             ImGui.endCombo();
         }
         if (selected == null) ImGui.textColored(0xFF7777FF, "当前场景不存在，请重新选择。");
@@ -543,7 +634,8 @@ public final class EffectParameterEditor {
         boolean unrestricted = value == null || !value.isJsonArray() || value.getAsJsonArray().isEmpty();
         String preview = unrestricted ? "不限定类型" : selectedNoteTypesPreview(value.getAsJsonArray());
         if (ImGui.beginCombo("##note-types", preview)) {
-            if (ImGui.selectable("不限定类型##note-types-unrestricted", unrestricted)) commitValue(form, state, new JsonArray());
+            if (ImGui.selectable("不限定类型##note-types-unrestricted", unrestricted))
+                commitValue(form, state, new JsonArray());
             ImGui.separator();
             for (String type : state.definition.choices()) {
                 boolean selected = containsString(value, type);
@@ -578,11 +670,16 @@ public final class EffectParameterEditor {
         JsonElement value = state.value;
         boolean unrestricted = value == null || !value.isJsonArray() || value.getAsJsonArray().isEmpty();
         boolean all = !unrestricted && selectedAllTracks(value.getAsJsonArray());
-        String preview = unrestricted ? "不限定轨道" : all ? "全部轨道" : selectedTracksPreview(value.getAsJsonArray());
+        String preview =
+                unrestricted
+                        ? "不限定轨道"
+                        : all ? "全部轨道" : selectedTracksPreview(value.getAsJsonArray());
         if (ImGui.beginCombo("##tracks", preview)) {
-            if (ImGui.selectable("不限定轨道##tracks-unrestricted", unrestricted)) commitValue(form, state, new JsonArray());
+            if (ImGui.selectable("不限定轨道##tracks-unrestricted", unrestricted))
+                commitValue(form, state, new JsonArray());
             ImGui.separator();
-            if (ImGui.selectable("全部轨道##tracks-all", all)) commitValue(form, state, all ? new JsonArray() : allTrackArray());
+            if (ImGui.selectable("全部轨道##tracks-all", all))
+                commitValue(form, state, all ? new JsonArray() : allTrackArray());
             ImGui.separator();
             for (Integer trackId : availableTrackIds) {
                 boolean selected = containsInteger(value, trackId);
@@ -612,7 +709,8 @@ public final class EffectParameterEditor {
 
     private String selectedTracksPreview(JsonArray values) {
         List<String> names = new ArrayList<>();
-        for (JsonElement value : values) if (value.isJsonPrimitive()) names.add("轨道 " + value.getAsInt());
+        for (JsonElement value : values)
+            if (value.isJsonPrimitive()) names.add("轨道 " + value.getAsInt());
         return names.isEmpty() ? "不限定轨道" : String.join("、", names);
     }
 
@@ -648,10 +746,12 @@ public final class EffectParameterEditor {
             return;
         }
         int selected = state.value == null ? availableTrackIds.get(0) : state.value.getAsInt();
-        String preview = availableTrackIds.contains(selected) ? "轨道 " + selected : "轨道不存在：" + selected;
+        String preview =
+                availableTrackIds.contains(selected) ? "轨道 " + selected : "轨道不存在：" + selected;
         if (ImGui.beginCombo("##text-display-track", preview)) {
             for (Integer trackId : availableTrackIds) {
-                if (ImGui.selectable("轨道 " + trackId + "##text-display-track-" + trackId, trackId == selected)) {
+                if (ImGui.selectable(
+                        "轨道 " + trackId + "##text-display-track-" + trackId, trackId == selected)) {
                     commitValue(form, state, new JsonPrimitive(trackId));
                 }
             }
@@ -704,7 +804,9 @@ public final class EffectParameterEditor {
     }
 
     private String clearEffectsPreview(JsonElement selectedEffects) {
-        if (selectedEffects == null || !selectedEffects.isJsonArray() || selectedEffects.getAsJsonArray().isEmpty()) return "请选择药水效果";
+        if (selectedEffects == null
+                || !selectedEffects.isJsonArray()
+                || selectedEffects.getAsJsonArray().isEmpty()) return "请选择药水效果";
         List<String> names = new ArrayList<>();
         for (JsonElement selectedEffect : selectedEffects.getAsJsonArray()) {
             if (selectedEffect.isJsonPrimitive() && selectedEffect.getAsJsonPrimitive().isNumber()) {
@@ -741,11 +843,13 @@ public final class EffectParameterEditor {
         if (ImGui.beginCombo("##value", current.equals(border) ? "默认色（border）" : current)) {
             for (String choice : choices) {
                 String label = choice.equals(border) ? "默认色（border）" : choice;
-                if (ImGui.selectable(label + "##" + choice, choice.equals(current))) commitValue(form, state, new JsonPrimitive(choice));
+                if (ImGui.selectable(label + "##" + choice, choice.equals(current)))
+                    commitValue(form, state, new JsonPrimitive(choice));
             }
             ImGui.endCombo();
         }
-        if (!choices.contains(current) && !availableScenes.isEmpty()) ImGui.textDisabled("此颜色不在当前拍点的场景选项中。");
+        if (!choices.contains(current) && !availableScenes.isEmpty())
+            ImGui.textDisabled("此颜色不在当前拍点的场景选项中。");
     }
 
     private String frameColorSceneReference(String reference) {
@@ -761,7 +865,10 @@ public final class EffectParameterEditor {
     private void renderEnum(EventForm form, FieldState state) {
         if (ImGui.beginCombo("##value", labels.choice(state.value.getAsString()))) {
             for (String choice : state.definition.choices()) {
-                if (ImGui.selectable(labels.choice(choice) + "##" + choice, choice.equals(state.value.getAsString()))) commitValue(form, state, new JsonPrimitive(choice));
+                if (ImGui.selectable(
+                        labels.choice(choice) + "##" + choice,
+                        choice.equals(state.value.getAsString())))
+                    commitValue(form, state, new JsonPrimitive(choice));
             }
             ImGui.endCombo();
         }
@@ -779,7 +886,8 @@ public final class EffectParameterEditor {
             ImGui.popTextWrapPos();
             ImGui.setNextItemWidth(width);
             ImDouble value = new ImDouble(row.get(component).getAsDouble());
-            if (ImGui.inputDouble("##component-" + rowIndex + "-" + component, value, 0, 0, "%.9g")) {
+            if (ImGui.inputDouble(
+                    "##component-" + rowIndex + "-" + component, value, 0, 0, "%.9g")) {
                 edited.set(component, new JsonPrimitive(value.get()));
                 editedValue = true;
             }
@@ -808,7 +916,8 @@ public final class EffectParameterEditor {
             ImGui.popTextWrapPos();
             ImGui.setNextItemWidth(width);
             ImString angle = state.angleText(component, formatAngle(Math.toDegrees(row.get(component).getAsDouble())));
-            if (ImGui.inputText("##angle-" + component, angle, ImGuiInputTextFlags.CallbackResize)) {
+            if (ImGui.inputText(
+                    "##angle-" + component, angle, ImGuiInputTextFlags.CallbackResize)) {
                 try {
                     double degrees = Double.parseDouble(angle.get().trim());
                     if (Double.isFinite(degrees)) {
@@ -827,7 +936,8 @@ public final class EffectParameterEditor {
 
     private String formatAngle(double degrees) {
         String value = String.format(Locale.ROOT, "%.6f", degrees);
-        while (value.contains(".") && value.endsWith("0")) value = value.substring(0, value.length() - 1);
+        while (value.contains(".") && value.endsWith("0"))
+            value = value.substring(0, value.length() - 1);
         if (value.endsWith(".")) value = value.substring(0, value.length() - 1);
         return value;
     }
@@ -841,7 +951,8 @@ public final class EffectParameterEditor {
             ImGui.text("第 " + (index + 1) + " 项");
             renderVector(form, state, values.get(index).getAsJsonArray(), index);
             if (ImGui.smallButton("删除此项")) removeIndex = index;
-            if (isVectorListWithItemReset(state.definition) && ImGui.smallButton("恢复此项默认值")) resetIndex = index;
+            if (isVectorListWithItemReset(state.definition) && ImGui.smallButton("恢复此项默认值"))
+                resetIndex = index;
             ImGui.popID();
         }
         if (resetIndex >= 0 && resetIndex < state.value.getAsJsonArray().size()) {
@@ -856,14 +967,20 @@ public final class EffectParameterEditor {
         }
         if (ImGui.button("新增一项")) {
             JsonArray edited = state.value.getAsJsonArray().deepCopy();
-            edited.add(JsonParser.parseString(state.definition.control() == EffectParameterControl.RGB_LIST ? "[255,255,255]" : "[0,0,0]"));
+            edited.add(
+                    JsonParser.parseString(
+                            state.definition.control() == EffectParameterControl.RGB_LIST
+                                    ? "[255,255,255]"
+                                    : "[0,0,0]"));
             commitValue(form, state, edited);
         }
     }
 
     private void renderStringList(EventForm form, FieldState state) {
         if (isMessageContents(form, state)) {
-            if (ImGui.inputTextMultiline("##message-contents", state.input, -1, 90, ImGuiInputTextFlags.CallbackResize)) commitInput(form, state);
+            if (ImGui.inputTextMultiline(
+                    "##message-contents", state.input, -1, 90, ImGuiInputTextFlags.CallbackResize))
+                commitInput(form, state);
             return;
         }
         JsonArray values = state.value.getAsJsonArray();
@@ -871,7 +988,8 @@ public final class EffectParameterEditor {
         for (int index = 0; index < values.size(); index++) {
             ImGui.pushID(index);
             ImString text = state.rowText(index, values.get(index).getAsString());
-            if (ImGui.inputTextMultiline("##line", text, -1, 54, ImGuiInputTextFlags.CallbackResize)) {
+            if (ImGui.inputTextMultiline(
+                    "##line", text, -1, 54, ImGuiInputTextFlags.CallbackResize)) {
                 JsonArray edited = state.value.getAsJsonArray().deepCopy();
                 edited.set(index, new JsonPrimitive(text.get()));
                 commitValue(form, state, edited);
@@ -893,17 +1011,20 @@ public final class EffectParameterEditor {
     }
 
     private boolean isMessageContents(EventForm form, FieldState state) {
-        return codec.type(form.event).equals("MESSAGE") && state.definition.name().equals("contents");
+        return codec.type(form.event).equals("MESSAGE")
+                && state.definition.name().equals("contents");
     }
 
-    private void renderTextPreview(EventForm form, EffectParameterField field, FieldState state) {
+    private void renderTextPreview(
+            EventForm form, EffectParameterField field, FieldState state, boolean compact) {
         if (!isPreviewField(form, field) || !state.error.isEmpty()) return;
         List<String> values = new ArrayList<>();
         if (field.control() == EffectParameterControl.STRING_LIST && state.value.isJsonArray()) {
             for (JsonElement value : state.value.getAsJsonArray()) values.add(value.getAsString());
         } else if (state.value.isJsonPrimitive() && state.value.getAsJsonPrimitive().isString()) values.add(state.value.getAsString());
         if (values.isEmpty()) return;
-        ImGui.textDisabled("预览");
+        ImGui.textDisabled(compact ? "预览　" : "预览");
+        int lineIndex = 0;
         for (String value : values) {
             for (EffectTextFormatter.PreviewSegment segment : EffectTextFormatter.getInstance().preview(value, 0xFFFFFF)) {
                 ImGui.sameLine(0, 0);
@@ -918,13 +1039,14 @@ public final class EffectParameterEditor {
                 float textHeight = ImGui.getTextLineHeight();
                 imguiStyleOverlay(textX, textY, textWidth, textHeight, colour, text, segment);
             }
-            ImGui.newLine();
+            if (!compact || ++lineIndex < values.size()) ImGui.newLine();
         }
     }
 
     private boolean isPreviewField(EventForm form, EffectParameterField field) {
         String type = codec.type(form.event);
-        return (type.equals("TITLE") && (field.name().equals("title") || field.name().equals("subtitle")))
+        return (type.equals("TITLE")
+                        && (field.name().equals("title") || field.name().equals("subtitle")))
                 || (type.equals("HOLOGRAM") && field.name().equals("contents"))
                 || (type.equals("MESSAGE") && field.name().equals("contents"))
                 || (type.equals("TEXT_DISPLAY") && field.name().equals("text"))
@@ -1009,9 +1131,22 @@ public final class EffectParameterEditor {
 
     private void renderRawProperties(EventForm form) {
         if (!ImGui.collapsingHeader("完整参数 JSON（properties，保留扩展字段）")) return;
-        if (form.rawProperties == null) form.rawProperties = new ImString(form.event.has("properties") ? form.event.get("properties").toString() : "{}", 4096);
-        if (!form.rawPending) form.rawProperties.set(form.event.has("properties") ? form.event.get("properties").toString() : "{}");
-        if (ImGui.inputTextMultiline("##properties-json", form.rawProperties, -1, 160, ImGuiInputTextFlags.CallbackResize)) form.rawPending = true;
+        if (form.rawProperties == null)
+            form.rawProperties =
+                    new ImString(
+                            form.event.has("properties")
+                                    ? form.event.get("properties").toString()
+                                    : "{}",
+                            4096);
+        if (!form.rawPending)
+            form.rawProperties.set(
+                    form.event.has("properties") ? form.event.get("properties").toString() : "{}");
+        if (ImGui.inputTextMultiline(
+                "##properties-json",
+                form.rawProperties,
+                -1,
+                160,
+                ImGuiInputTextFlags.CallbackResize)) form.rawPending = true;
         if (form.rawPending) ImGui.textWrapped("JSON 草稿尚未应用；应用会替换完整参数，重新读取可放弃此草稿。未处理前不能保存。");
         if (ImGui.button("应用完整 JSON")) {
             try {
@@ -1032,7 +1167,8 @@ public final class EffectParameterEditor {
         }
         if (!form.rawError.isEmpty()) ImGui.textColored(0xFF7777FF, form.rawError);
         if (ImGui.button("重新读取已应用参数")) {
-            form.rawProperties.set(form.event.has("properties") ? form.event.get("properties").toString() : "{}");
+            form.rawProperties.set(
+                    form.event.has("properties") ? form.event.get("properties").toString() : "{}");
             form.rawError = "";
             form.rawPending = false;
         }

@@ -16,6 +16,12 @@ import java.nio.file.*;
 import java.util.*;
 
 public final class EffectClipsRegression {
+    static Number field(EffectEditorImGuiView view, String name) throws Exception {
+        var f = EffectEditorImGuiView.class.getDeclaredField(name);
+        f.setAccessible(true);
+        return (Number) f.get(view);
+    }
+
     static void check(boolean value, String what) {
         if (!value) throw new AssertionError(what);
     }
@@ -71,6 +77,38 @@ public final class EffectClipsRegression {
         var holo = clip(c, "HOLOGRAM", 1);
         var clone = EffectClips.copy(holo, c, List.of(holo));
         check(!p(holo).get("id").equals(p(clone).get("id")), "copy id");
+        // User input must never snap an outside click onto either boundary or another channel key.
+        var author = new ClipInspector();
+        var probe = clip(c, "TITLE", 2);
+        var mutations = new int[1];
+        Runnable change = () -> mutations[0]++;
+        for (double at : new double[] {1.9, 2, 4, 4.1, Double.NaN})
+            check(!author.insert(probe, "title", at, change), "invalid key at " + at);
+        check(
+                author.insert(probe, "title", 2.375, change)
+                        && author.insert(probe, "subtitle", 2.375, change),
+                "exact per-channel position");
+        check(
+                !author.insert(probe, "title", 2.375, change) && mutations[0] == 2,
+                "duplicate created undo");
+        var firstKey = probe.getAsJsonArray("frames").get(0).getAsJsonObject();
+        check(firstKey.get("at").getAsDouble() == .375, "playhead was rounded");
+        check(
+                author.insert(probe, "title", 3, change)
+                        && !ClipInspector.move(probe, firstKey, 3)
+                        && !ClipInspector.move(probe, firstKey, 4)
+                        && !ClipInspector.move(probe, firstKey, 2),
+                "drag crossed edge or duplicate");
+        check(
+                ClipInspector.move(probe, firstKey, 3.625)
+                        && ClipInspector.minLength(c, probe) > 1.625,
+                "resizing swallowed a key");
+        var newTime = clip(c, "TIME", 4);
+        newTime.addProperty("startTime", 23000);
+        key(newTime, "time", 1, "1000", "smooth");
+        check(
+                p(EffectClips.compile(c, newTime).getFirst()).get("time").getAsLong() == 23000,
+                "start setting lost");
         var title = clip(c, "TITLE", 2);
         var e = EffectClips.compile(c, title).getFirst();
         check(
@@ -85,6 +123,63 @@ public final class EffectClipsRegression {
         check(
                 p(EffectClips.compile(c, potion).getLast()).getAsJsonArray("effects").size() == 1,
                 "targeted clear");
+        check(
+                EffectClips.libraryEntry("EFFECT") && !EffectClips.libraryEntry("CLEAR_EFFECT"),
+                "clear must not be a 2.0 library entry");
+        var potionChart = chart();
+        var legacyClear = clip(potionChart, "CLEAR_EFFECT", 12);
+        potionChart.effects.add(legacyClear);
+        EffectClips.save(potionChart, true, List.of(potion.deepCopy()), new EffectEditorLayout());
+        var tail = potionChart.effects.getLast();
+        check(
+                EffectClips.type(tail).equals("CLEAR_EFFECT")
+                        && tail.get("beat").getAsDouble() == 4
+                        && p(tail).getAsJsonArray("effects")
+                                .get(0)
+                                .equals(p(potion).get("effectId")),
+                "wrong clear time or target");
+        var editable = EffectClips.read(potionChart, true, true);
+        editable.getFirst().addProperty("clearEnd", false);
+        EffectClips.save(potionChart, true, editable, new EffectEditorLayout());
+        check(
+                potionChart.effects.size() == 2
+                        && potionChart.effects.getFirst().equals(legacyClear)
+                        && EffectClips.type(potionChart.effects.getLast()).equals("EFFECT"),
+                "stale generated clear or lost imported clear");
+        check(
+                EffectClips.compile(potionChart, legacyClear).size() == 1,
+                "old standalone clear should still round-trip");
+        var keyedPotion = potion.deepCopy();
+        key(keyedPotion, "amplifier", 1, "2", "step");
+        var longParts = EffectClips.compile(c, keyedPotion);
+        check(
+                longParts.size() == 3
+                        && longParts.subList(0, 2).stream()
+                                .allMatch(
+                                        part ->
+                                                p(part).get("duration").getAsLong()
+                                                        == 31_536_000_000L),
+                "clear mode keys must not shorten potion lifetime");
+        var oldChart = chart();
+        EffectClips.save(oldChart, true, List.of(keyedPotion), new EffectEditorLayout());
+        var oldGroup = oldChart.effectEditorLayout.groups.getFirst();
+        for (int i = 0; i < 2; i++) {
+            long oldMs = i == 0 ? 1500 : 1000;
+            p(oldChart.effects.get(i)).addProperty("duration", oldMs);
+            p(oldGroup.events().get(i)).addProperty("duration", oldMs);
+        }
+        check(
+                EffectClips.read(oldChart, true).size() == 1,
+                "2.4.138 explicit-clear clip lost its ownership");
+        p(oldChart.effects.get(1)).addProperty("duration", 333);
+        check(EffectClips.read(oldChart, true).isEmpty(), "sidecar overwrote a real external edit");
+        keyedPotion.addProperty("clearEnd", false);
+        var naturalKeys = EffectClips.compile(c, keyedPotion);
+        check(
+                naturalKeys.size() == 2
+                        && p(naturalKeys.getFirst()).get("duration").getAsLong() == 1500
+                        && p(naturalKeys.getLast()).get("duration").getAsLong() == 1000,
+                "natural durations should follow remaining beats across BPM");
         var time = clip(c, "TIME", 4);
         key(time, "time", 0, "23000", "step");
         key(time, "time", 2, "1000", "smooth");
@@ -184,6 +279,47 @@ public final class EffectClipsRegression {
                     ImGui.end();
                     ImGui.render();
                 }
+                // Exercise the real right-click hit test: the stored insertion beat must be the
+                // mouse position, not the transport position.
+                var target = chart();
+                EffectClips.save(
+                        target, true, List.of(clip(target, "TITLE", 2)), new EffectEditorLayout());
+                var hitView =
+                        new EffectEditorImGuiView(
+                                target, () -> {}, () -> {}, () -> {}, () -> {}, x -> {}, x -> {},
+                                x -> {}, x -> {}, true);
+                Runnable frame =
+                        () -> {
+                            ImGui.newFrame();
+                            hitView.render(null);
+                            ImGui.render();
+                        };
+                frame.run();
+                frame.run();
+                frame.run();
+                float left = field(hitView, "timelineBoundsLeft").floatValue(),
+                        top = field(hitView, "timelineBoundsTop").floatValue(),
+                        right = field(hitView, "timelineBoundsRight").floatValue();
+                float axis = left + Math.min(240f, Math.max(96f, (right - left) * .26f));
+                float clickX = axis + (right - axis) * 3.25f / 20f;
+                io.setMousePos(clickX, top + 34 + 17);
+                frame.run();
+                io.setMouseDown(1, true);
+                frame.run();
+                io.setMouseDown(1, false);
+                frame.run();
+                check(
+                        field(hitView, "contextKeyEvent").intValue() == 0
+                                && Math.abs(field(hitView, "contextKeyBeat").doubleValue() - 3.25)
+                                        < .03,
+                        "right-click didn't use the hit clip and mouse beat");
+                check(hitView.playheadBeat() == 0, "right click moved the playhead");
+                io.setMousePos(5, 5);
+                io.setMouseDown(0, true);
+                frame.run();
+                io.setMouseDown(0, false);
+                frame.run();
+                hitView.dispose();
                 for (int width : new int[] {1280, 920}) {
                     io.setDisplaySize(width, width * 9 / 16);
                     List<float[]> first = null;
@@ -234,8 +370,9 @@ public final class EffectClipsRegression {
                 ImGui.destroyContext();
             }
         }
+        ClipStyleCapture.ifRequested();
         System.out.println(
                 "2.0 partitions, compatible stream, malformed sidecar fallback, timed effects,"
-                    + " curves, hiding and native ImGui frames passed");
+                        + " curves, hiding and native ImGui frames passed");
     }
 }
