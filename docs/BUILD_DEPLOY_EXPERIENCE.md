@@ -126,3 +126,10 @@
 - 原生 ImGui 1.86.1 无窗口输入探针：全程不按 Enter，逐字输入 16 后点击别处只提交一次；音高 125 按 Tab 只提交一次；精确值 -12.5 连续输入不退出。首次探针重复点击已由 Tab 聚焦的字段，未选中原值，修正为从别处首次聚焦后通过。
 - deploy --offline --build-cache --console=plain，BUILD SUCCESSFUL in 2m 1s；完整 check 通过。
 - JAR 元数据、文件名、版本源已校验；SHA-256 0D960F852DB096AE97D3409CC5B0C69A218D7B8EDBA05FEC718F9888AE0700D6。实例 2.4.131 被占用、已备份。首次启动检查早于日志落盘，复核同一替换助手 PID 28268 和首条日志，无重复启动；replace-2.4.132-20261206-095839.json 状态 pending，最长 2 小时。受管理目录无变化；未做 PCL 游戏内实机输入验收。
+
+## 2.4.133 · 飞行倍率快捷键和事件提示
+
+- 基线 a30348f / 2.4.132。按当前映射核对 Keyboard.onKey(long,int,KeyInput)，仅在无界面的可飞行状态处理 Ctrl+1～4。改为按下提示、重复不提示、普通数字不拦截；沿用事件 HUD。JDK 25.0.1 定向 compileJava、hudEventQueueRegression 通过。
+- 针对生产处理函数的隔离探针验证四档实际 flySpeed 0.05/0.10/0.20/0.40、提示文字一致，以及长按、松开、普通数字、输入界面和不可飞行情况。未实机按键。
+- 发布：外层命令超时，但对应 Gradle daemon-25692 实际完成 deploy，BUILD SUCCESSFUL in 3m 57s；完整 check 通过。已核实新 JAR，不重复递增版本。
+- 已复验 2.4.132 完成替换；2.4.133 包内含 KeyboardMixin 与配置，SHA-256 4B0983AD2797939F0D431D39F420610D6D024F2C3CEE6B233ED4A7EBBB78E901。实例旧 JAR 已备份并移除，新 JAR 哈希与包内版本一致。 构建前后受管理目录无变化。

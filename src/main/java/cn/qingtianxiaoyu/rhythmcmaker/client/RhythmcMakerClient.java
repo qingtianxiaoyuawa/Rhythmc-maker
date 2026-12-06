@@ -56,7 +56,6 @@ import java.util.Locale;
 public final class RhythmcMakerClient implements ClientModInitializer {
     private static KeyBinding settingsKey;
     private static KeyBinding selectPlaybackStartKey;
-    private static boolean controlSpeedHandled;
     private static SceneSettingSelectionState sceneSettingSelection;
     private static boolean sceneSettingsOpenRequested;
     private static int selectedPlaybackBeat = 1;
@@ -369,17 +368,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                     lastAudioSyncNanos = now;
                 }
             }
-            if (client.player == null || client.getWindow() == null) return;
-            boolean control = GLFW.glfwGetKey(client.getWindow().getHandle(), GLFW.GLFW_KEY_LEFT_CONTROL) == GLFW.GLFW_PRESS || GLFW.glfwGetKey(client.getWindow().getHandle(), GLFW.GLFW_KEY_RIGHT_CONTROL) == GLFW.GLFW_PRESS;
-            int speedKey = 0;
-            if (control) {
-                if (GLFW.glfwGetKey(client.getWindow().getHandle(), GLFW.GLFW_KEY_1) == GLFW.GLFW_PRESS) speedKey = 1;
-                else if (GLFW.glfwGetKey(client.getWindow().getHandle(), GLFW.GLFW_KEY_2) == GLFW.GLFW_PRESS) speedKey = 2;
-                else if (GLFW.glfwGetKey(client.getWindow().getHandle(), GLFW.GLFW_KEY_3) == GLFW.GLFW_PRESS) speedKey = 3;
-                else if (GLFW.glfwGetKey(client.getWindow().getHandle(), GLFW.GLFW_KEY_4) == GLFW.GLFW_PRESS) speedKey = 4;
-            }
-            if (speedKey == 0) { controlSpeedHandled = false; return; }
-            if (!controlSpeedHandled) { setFlightSpeed(speedKey); controlSpeedHandled = true; }
+
         });
     }
 
@@ -776,12 +765,19 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             || GLFW.glfwGetKey(handle, GLFW.GLFW_KEY_RIGHT_SHIFT) == GLFW.GLFW_PRESS;
     }
 
-    static void setFlightSpeed(int multiplier) {
+    public static boolean handleFlightSpeedKey(long window, int action, net.minecraft.client.input.KeyInput input) {
+        if (input.key() < GLFW.GLFW_KEY_1 || input.key() > GLFW.GLFW_KEY_4
+                || (input.modifiers() & (GLFW.GLFW_MOD_CONTROL | GLFW.GLFW_MOD_SHIFT | GLFW.GLFW_MOD_ALT | GLFW.GLFW_MOD_SUPER)) != GLFW.GLFW_MOD_CONTROL
+                || (action != GLFW.GLFW_PRESS && action != GLFW.GLFW_REPEAT)) return false;
         MinecraftClient client = MinecraftClient.getInstance();
-        if (client.player == null) return;
-        float value = switch (multiplier) { case 1 -> 0.05f; case 2 -> 0.075f; case 3 -> 0.1f; default -> 0.2f; };
-        client.player.getAbilities().setFlySpeed(value);
-        sendClientFeedback(client.player, net.minecraft.text.Text.literal("飞行速度已设置为 " + (multiplier == 1 ? "1" : multiplier == 2 ? "1.5" : multiplier == 3 ? "2" : "4") + " 倍"));
+        if (client.player == null || client.currentScreen != null || client.getWindow().getHandle() != window
+                || CHART_ENTRY_TRANSFER.isLoading() || !client.player.getAbilities().allowFlying) return false;
+        if (action == GLFW.GLFW_PRESS) {
+            int multiplier = 1 << (input.key() - GLFW.GLFW_KEY_1);
+            client.player.getAbilities().setFlySpeed(0.05f * multiplier);
+            HudEventOverlay.getInstance().showToast("飞行速度", "已切换为 " + multiplier + " 倍");
+        }
+        return true; // Consume the chord (including repeats), not ordinary hotbar number keys.
     }
 
     private static boolean isAltPressed(MinecraftClient client) {
