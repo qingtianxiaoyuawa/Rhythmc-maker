@@ -448,3 +448,14 @@ tasks.register("noteWorkspaceRepairRegression", JavaExec) {
     systemProperty "fabric.remapClasspathFile", file(".gradle/loom-cache/remapClasspath.txt").absolutePath
 }
 tasks.named("check") { dependsOn tasks.named("noteWorkspaceRepairRegression") }
+
+tasks.register("effectClipsRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.render.EffectClipsRegression"
+    workingDir layout.buildDirectory.dir("effect-clips-regression").get().asFile
+    doFirst { workingDir.mkdirs() }
+    systemProperty "fabric.remapClasspathFile", file(".gradle/loom-cache/remapClasspath.txt").absolutePath
+}
+tasks.named("check") { dependsOn tasks.named("effectClipsRegression") }

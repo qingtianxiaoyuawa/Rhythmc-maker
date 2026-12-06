@@ -5645,6 +5645,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         private final Set<String> activeHoldIntervalIds = new java.util.HashSet<>();
         private final java.util.List<JsonObject> effects;
         private final java.util.List<JsonObject> timeEffects;
+        private final java.util.IdentityHashMap<JsonObject,Long> timeOrigins = new java.util.IdentityHashMap<>();
         private final java.util.List<Double> effectTimes;
         private final java.util.List<String> effectTypes;
         private final Set<Integer> hiddenNoteTypes = new java.util.HashSet<>();
@@ -5833,6 +5834,16 @@ private static void showSceneBoundary(MinecraftServer server) {
             this.effects = new java.util.ArrayList<>(trackOnly || chart.effects == null ? List.of() : chart.effects);
             this.effects.sort(java.util.Comparator.comparingDouble(this::effectSeconds));
             this.timeEffects = this.effects.stream().filter(effect -> effectType(effect).equals("TIME")).toList();
+            long previousTime=openingTime(chart.initialTime, originalWorldTimeOfDay);
+            for(int i=0;i<timeEffects.size();i++) {
+                JsonObject event=timeEffects.get(i);timeOrigins.put(event,previousTime);
+                if(i+1<timeEffects.size()) {
+                    long target=effectLong(event,"time",effectLong(event,"timeOfDay",previousTime));
+                    double duration=effectDouble(event,"durationBeats",0);
+                    double elapsed=effectDouble(timeEffects.get(i+1),"beat",0)-effectDouble(event,"beat",0);
+                    previousTime=duration>0?TimeFade.at(previousTime,target,TimeFade.Direction.parse(effectString(event,"direction","CLOCKWISE")),elapsed/duration):TimeFade.wrap(target);
+                }
+            }
             this.effectTimes = new java.util.ArrayList<>(this.effects.size());
             this.effectTypes = new java.util.ArrayList<>(this.effects.size());
             for (JsonObject effect : this.effects) {
@@ -6030,7 +6041,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             return true;
         }
         private boolean shouldHide(ChartManifest.Note note) {
-            return hiddenNoteTypes.contains(note.type) || hiddenNoteTracks.contains(note.trackId);
+            return cn.qingtianxiaoyu.rhythmcmaker.common.effect.HiddenNoteFilter.matches(hiddenNoteTypes,hiddenNoteTracks,note.type,note.trackId);
         }
         private void updateHiddenNotes(JsonObject effect) {
             if (effect == null) return;
@@ -6316,13 +6327,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         private void applyInitialChartState() {
             String timeValue = chart.initialTime == null ? "" : chart.initialTime.trim();
             if (!timeValue.isEmpty() && !timeValue.equals("不设置")) {
-                long time = switch (timeValue) {
-                    case "日出" -> 0L;
-                    case "正午" -> 6000L;
-                    case "日落" -> 12000L;
-                    case "午夜" -> 18000L;
-                    default -> { try { yield Long.parseLong(timeValue); } catch (NumberFormatException ignored) { yield world.getTimeOfDay(); } }
-                };
+                long time = openingTime(timeValue, world.getTimeOfDay());
                 time = TimeFade.wrap(time);
                 worldTime = time;
                 lastShownTime = (int) time;
@@ -6354,7 +6359,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         }
         private void applyTime(ServerPlayerEntity player, JsonObject effect) {
             long time = TimeFade.wrap(effectLong(effect, "time", effectLong(effect, "timeOfDay", effectLong(effect, "worldTime", effectLong(effect, "value", world.getTimeOfDay())))));
-            if (effect.has("durationBeats") && effectDouble(effect, "durationBeats", 0.0) > 0.0) {
+            if (effectDouble(effect, "durationBeats", 0.0) > 0.0) {
                 worldTime = time;
                 lastShownTime = Integer.MIN_VALUE;
                 updateTimeEffect(player, effectDouble(effect, "beat", 0.0));
@@ -6380,7 +6385,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             if (durationBeats > 0.0 && Double.isFinite(durationBeats)) {
                 double startBeat = effectDouble(active, "beat", 0.0);
                 double progress = (beat - startBeat) / durationBeats;
-                long from = timeBeforeEffect(active, beat);
+                long from = timeOrigins.get(active);
                 long target = TimeFade.wrap(effectLong(active, "time", effectLong(active, "timeOfDay", world.getTimeOfDay())));
                 shown = TimeFade.at(from, target, TimeFade.Direction.parse(effectString(active, "direction", "CLOCKWISE")), progress);
             } else {
@@ -6392,27 +6397,16 @@ private static void showSceneBoundary(MinecraftServer server) {
             broadcastWorldTime(world, shown, world.getGameRules().getValue(GameRules.ADVANCE_TIME));
         }
         private JsonObject latestTimeEffectAt(double beat) {
-            JsonObject latest = null;
-            for (JsonObject effect : timeEffects) {
-                if (effectDouble(effect, "beat", Double.POSITIVE_INFINITY) > beat) break;
-                latest = effect;
-            }
-            return latest;
+            int lo=0, hi=timeEffects.size();
+            while(lo<hi){int mid=(lo+hi)>>>1;if(effectDouble(timeEffects.get(mid),"beat",Double.POSITIVE_INFINITY)<=beat)lo=mid+1;else hi=mid;}
+            return lo==0?null:timeEffects.get(lo-1);
         }
-        private long timeBeforeEffect(JsonObject target, double beat) {
-            long time = originalWorldTimeOfDay;
-            for (JsonObject effect : timeEffects) {
-                if (effect == target) break;
-                double startBeat = effectDouble(effect, "beat", Double.POSITIVE_INFINITY);
-                if (startBeat > beat) break;
-                double duration = effectDouble(effect, "durationBeats", 0.0);
-                long targetTime = TimeFade.wrap(effectLong(effect, "time", time));
-                time = duration > 0.0
-                        ? TimeFade.at(time, targetTime, TimeFade.Direction.parse(effectString(effect, "direction", "CLOCKWISE")),
-                                (effectDouble(target, "beat", 0.0) - startBeat) / duration)
-                        : targetTime;
-            }
-            return time;
+        private static long openingTime(String value,long fallback){
+            if(value==null)return fallback;
+            return switch(value.trim()){
+                case "日出"->0L;case "正午"->6000L;case "日落"->12000L;case "午夜"->18000L;
+                default->{try{yield Long.parseLong(value.trim());}catch(NumberFormatException ignored){yield fallback;}}
+            };
         }
         private void resetClientTime(ServerPlayerEntity player) {
             resetWorldTime(player);
@@ -6729,8 +6723,8 @@ private static void showSceneBoundary(MinecraftServer server) {
                 case "TEXT" -> {
                     String value = effectString(effect, "text", effectString(effect, "content", ""));
                     display.setText(coloredText(value, textDisplayColor(effect)));
-                    display.setInvisible(value.isBlank());
-                    display.setTextOpacity(value.isBlank() ? (byte) 0 : (byte) 255);
+                    if (created) display.setTextOpacity((byte) 255);
+                    display.setInvisible(value.isBlank() || display.getTextOpacity() == 0);
                     display.setDisplayWidth(value.isBlank() ? 0.1f : 4.0f);
                     display.setDisplayHeight(value.isBlank() ? 0.1f : 4.0f);
                     if (created) {
@@ -6764,7 +6758,7 @@ private static void showSceneBoundary(MinecraftServer server) {
                 String value = effectString(effect, "text", effectString(effect, "content", ""));
                 if (!value.isBlank()) display.setText(coloredText(value, textDisplayColor(effect)));
             }
-            if (display.getTextOpacity() != 0) display.setInvisible(false);
+            if (display.getTextOpacity() != 0 && !display.getText().getString().isBlank()) display.setInvisible(false);
         }
         private void applyArena(JsonObject effect) {
             String arena = effectString(effect, "arena", "").trim();

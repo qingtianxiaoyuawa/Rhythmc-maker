@@ -220,7 +220,7 @@ public final class ChartStorage {
         ChartManifest.Track primary = chart.tracks.stream().filter(track -> track.id == 0).findFirst().orElse(chart.tracks.get(0));
         chart.speedEvents = primary.speedEvents.stream().map(event -> new ChartManifest.SpeedEvent(event.startBeat, event.endBeat, event.startValue, event.endValue, event.easingType)).collect(java.util.stream.Collectors.toCollection(ArrayList::new));
         if (root.has("effects") && root.get("effects").isJsonArray()) for (JsonElement effect : root.getAsJsonArray("effects")) if (effect.isJsonObject()) chart.effects.add(Rhythmc3EffectCodec.importEffect(effect.getAsJsonObject()));
-        chart.effects = deduplicateEffects(chart.effects);
+        EditorTrackLayoutFile.restoreEffects(layoutFile != null ? layoutFile : difficultyFile.resolveSibling(EditorTrackLayoutFile.FILE_NAME), chart);
         create(server, chart, stagedAudio, audioDuration, null, ensureReferencedScenes);
         return chart;
     }
@@ -249,7 +249,7 @@ public final class ChartStorage {
         ChartManifest.Track primary = chart.tracks.stream().filter(track -> track.id == 0).findFirst().orElse(chart.tracks.get(0));
         chart.speedEvents = primary.speedEvents.stream().map(event -> new ChartManifest.SpeedEvent(event.startBeat, event.endBeat, event.startValue, event.endValue, event.easingType)).collect(java.util.stream.Collectors.toCollection(ArrayList::new));
         if (root.has("effects") && root.get("effects").isJsonArray()) for (JsonElement effect : root.getAsJsonArray("effects")) if (effect.isJsonObject()) chart.effects.add(Rhythmc3EffectCodec.importEffect(effect.getAsJsonObject()));
-        chart.effects = deduplicateEffects(chart.effects);
+        // Each occurrence is an event, including identical effects at the same beat.
 
     }
     private static EditorTrackLayout readEditorTrackLayout(JsonObject meta, Path difficultyFile, Path selectedLayoutFile) throws IOException {
@@ -295,13 +295,6 @@ public final class ChartStorage {
     }
     private static double noteHeightBase(int type) { return type == 2 ? 65.0 : 66.0; }
 
-    private static List<JsonObject> deduplicateEffects(List<JsonObject> effects) {
-        if (effects == null || effects.isEmpty()) return new ArrayList<>();
-        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
-        List<JsonObject> result = new ArrayList<>();
-        for (JsonObject effect : effects) if (effect != null && seen.add(effect.toString())) result.add(effect);
-        return result;
-    }
     private interface VectorConsumer { void accept(double[] values); }
     private static void readVector(JsonObject object, String name, VectorConsumer consumer) {
         double[] values = {0, 0, 0}; if ("scale".equals(name)) java.util.Arrays.fill(values, 1.0);
@@ -705,7 +698,7 @@ public final class ChartStorage {
         try {
             Files.move(stagedAudio, localDirectory.resolve(chart.audioFile));
             writeLocalChart(server, chart);
-            EditorTrackLayoutFile.write(localDirectory.resolve(EditorTrackLayoutFile.FILE_NAME), EditorTrackLayout.of(chart));
+            EditorTrackLayoutFile.write(localDirectory.resolve(EditorTrackLayoutFile.FILE_NAME), EditorTrackLayout.of(chart), chart.effectEditorLayout);
             if (ensureReferencedScenes) {
                 RhythmcMaker.queueOpeningStage(server, chart);
             }

@@ -193,7 +193,7 @@ public final class Rhythmc3Exporter {
 
     /** 制谱器轨道布局旁挂文件：与难度文件同目录，仅供 Maker 再次导入时还原轨道。 */
     private static void writeEditorTrackLayout(Path folder, ChartManifest chart) throws IOException {
-        EditorTrackLayoutFile.write(folder.resolve(EditorTrackLayoutFile.FILE_NAME), EditorTrackLayout.of(chart));
+        EditorTrackLayoutFile.write(folder.resolve(EditorTrackLayoutFile.FILE_NAME), EditorTrackLayout.of(chart), chart.effectEditorLayout);
     }
 
     static void writeChart(Path folder, ChartManifest chart, String initialArenaId) throws IOException {

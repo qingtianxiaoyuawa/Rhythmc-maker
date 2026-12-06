@@ -23,18 +23,18 @@ public final class EffectTrackScreen extends Screen {
     private int requestedDivisions;
     private java.util.concurrent.CompletableFuture<Void> saveRequest;
 
-    EffectTrackScreen() {
-        this(ClientChartAccess.resolveActiveChart());
+    EffectTrackScreen(boolean second) {
+        this(ClientChartAccess.resolveActiveChart(), second);
     }
 
-    private EffectTrackScreen(ChartManifest chart) {
+    private EffectTrackScreen(ChartManifest chart, boolean second) {
         super(Text.literal("RhythMC 特效编辑器"));
         this.chart = chart;
         this.editor = new EffectEditorImGuiView(chart, this::save, this::closeEditor,
                 RhythmcMakerClient::toggleEffectEditorPlayback,
                 RhythmcMakerClient::replayEffectEditorPlayback,
                 RhythmcMakerClient::seekEffectEditorPreview, ClientChartAccess::status, this::requestDivisions,
-                RhythmcMakerClient::setPlaybackPitchPercent);
+                RhythmcMakerClient::setPlaybackPitchPercent, second);
     }
 
     @Override
@@ -129,7 +129,7 @@ public final class EffectTrackScreen extends Screen {
         if (chart == null || editor.isInputLocked() || !editor.validateParameters()) return;
         MinecraftClient client = MinecraftClient.getInstance();
         if (client.getServer() == null || client.player == null) return;
-        editor.saveToChart();
+        try { editor.saveToChart(); } catch (RuntimeException invalid) { editor.markSaveFailed("无法保存：" + invalid.getMessage()); return; }
         java.util.List<com.google.gson.JsonObject> effects = new java.util.ArrayList<>();
         for (com.google.gson.JsonObject effect : chart.effects) effects.add(effect.deepCopy());
         cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectEditorLayout layout = chart.effectEditorLayout;

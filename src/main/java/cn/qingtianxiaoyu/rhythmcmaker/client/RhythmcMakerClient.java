@@ -218,7 +218,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             else if (item == RhythmcMaker.TRACK_EDITOR_ITEM) {
                 if (canEditTracks(client)) client.setScreen(new TrackEditorScreen());
             }
-            else if (item == RhythmcMaker.EFFECT_TRACK_ITEM) client.setScreen(new EffectTrackScreen());
+            else if (item == RhythmcMaker.EFFECT_TRACK_ITEM) client.setScreen(new EffectVersionScreen());
             else if (item == RhythmcMaker.SAVE_SCENE_ITEM) return ActionResult.SUCCESS;
             else if (item == RhythmcMaker.PLAYBACK_PAUSE_ITEM) {
                 if (!playbackSessionActive) return ActionResult.SUCCESS;

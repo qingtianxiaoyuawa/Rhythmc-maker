@@ -9,6 +9,8 @@ import cn.qingtianxiaoyu.rhythmcmaker.common.effect.EffectTypeDefinition;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.EffectTypeRegistry;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.animation.EffectAnimationEvaluator;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectEditorLayout;
+import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectClips;
+import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectClipFrames;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -62,6 +64,9 @@ public final class EffectEditorImGuiView {
 
     private final ChartManifest chart;
     private final List<JsonObject> workingEffects = new ArrayList<>();
+    private final boolean second;
+    private final ClipInspector clipInspector = new ClipInspector();
+    private int resizeEdge;
     private final Runnable saveAction;
     private final Runnable closeAction;
     private final Runnable togglePlaybackAction;
@@ -168,6 +173,13 @@ public final class EffectEditorImGuiView {
                                  Runnable togglePlaybackAction, Runnable replayAction,
                                  Consumer<Double> seekAction, Consumer<String> statusAction, Consumer<Integer> divisionsAction,
                                  Consumer<Double> pitchAction) {
+        this(chart,saveAction,closeAction,togglePlaybackAction,replayAction,seekAction,statusAction,divisionsAction,pitchAction,false);
+    }
+
+    public EffectEditorImGuiView(ChartManifest chart, Runnable saveAction, Runnable closeAction,
+                                 Runnable togglePlaybackAction, Runnable replayAction, Consumer<Double> seekAction,
+                                 Consumer<String> statusAction, Consumer<Integer> divisionsAction, Consumer<Double> pitchAction, boolean second) {
+        this.second = second;
         this.chart = chart;
         this.saveAction = saveAction;
         this.closeAction = closeAction;
@@ -179,25 +191,21 @@ public final class EffectEditorImGuiView {
         this.pitchAction = pitchAction;
         pitchPercentField.set(RhythmcMakerClient.getPlaybackPitchPercent());
         divisionsField.set(chart == null ? 1 : chart.divisionsPerBeat);
-        this.layoutModel = new EffectTrackLayoutModel(chart == null ? null : chart.effectEditorLayout);
-        if (chart != null && chart.effects != null) {
-            java.util.Set<String> seenEffects = new java.util.LinkedHashSet<>();
-            for (JsonObject effect : chart.effects) {
-                if (effect != null && seenEffects.add(effect.toString())) workingEffects.add(effect.deepCopy());
-            }
-        }
+        EffectEditorLayout savedLayout = chart == null || chart.effectEditorLayout == null ? null : second ? chart.effectEditorLayout.second : chart.effectEditorLayout;
+        this.layoutModel = new EffectTrackLayoutModel(savedLayout);
+        if (chart != null && chart.effects != null) workingEffects.addAll(EffectClips.read(chart,second,true));
         for (int index = 0; index < workingEffects.size(); index++) {
             JsonObject event = workingEffects.get(index);
-            EffectEditorLayout.Position saved = chart.effectEditorLayout != null
-                    && chart.effectEditorLayout.positions != null && index < chart.effectEditorLayout.positions.size()
-                    ? chart.effectEditorLayout.positions.get(index) : null;
+            EffectEditorLayout.Position saved = savedLayout != null
+                    && savedLayout.positions != null && index < savedLayout.positions.size()
+                    ? savedLayout.positions.get(index) : null;
             int denominator = saved != null && saved.denominator >= 1 && saved.denominator <= 32
                     ? saved.denominator : inferDenominator(eventBeat(event));
             layoutModel.addEvent(eventType(event), eventBeat(event), denominator, saved == null ? null : saved.trackId);
         }
         this.selectedIndex = -1;
-        if (chart != null && chart.effectEditorLayout != null && chart.effectEditorLayout.keyframes != null) {
-            for (EffectEditorLayout.KeyframePosition position : chart.effectEditorLayout.keyframes) {
+        if (savedLayout != null && savedLayout.keyframes != null) {
+            for (EffectEditorLayout.KeyframePosition position : savedLayout.keyframes) {
                 keyframePositions.add(new EffectEditorLayout.KeyframePosition(position.eventIndex,
                         position.channelIndex, position.keyframeIndex, position.beat, position.denominator));
             }
@@ -342,15 +350,13 @@ public final class EffectEditorImGuiView {
         if (chart == null) return;
         if (!validateParameters()) throw new IllegalStateException(status);
         applyPendingEdits();
-        chart.effects = new ArrayList<>();
-        java.util.Set<String> seenEffects = new java.util.LinkedHashSet<>();
-        for (JsonObject effect : workingEffects) if (effect != null && seenEffects.add(effect.toString())) chart.effects.add(effect.deepCopy());
-        chart.effectEditorLayout = layoutModel.snapshot();
-        chart.effectEditorLayout.keyframes = new ArrayList<>();
+        EffectEditorLayout layout = layoutModel.snapshot();
+        layout.keyframes = new ArrayList<>();
         for (EffectEditorLayout.KeyframePosition position : keyframePositions) {
-            chart.effectEditorLayout.keyframes.add(new EffectEditorLayout.KeyframePosition(position.eventIndex,
+            layout.keyframes.add(new EffectEditorLayout.KeyframePosition(position.eventIndex,
                     position.channelIndex, position.keyframeIndex, position.beat, position.denominator));
         }
+        EffectClips.save(chart, second, workingEffects, layout);
     }
 
     private EditorSnapshot snapshot() {
@@ -420,6 +426,9 @@ public final class EffectEditorImGuiView {
 
     public boolean validateParameters() {
         List<String> errors = parameterEditor.errors(workingEffects);
+        if (errors.isEmpty() && second) try {
+            for (JsonObject d : workingEffects) for (JsonObject part : EffectClips.compile(chart,d)) cn.qingtianxiaoyu.rhythmcmaker.common.chart.Rhythmc3EffectCodec.exportEffect(part);
+        } catch (RuntimeException invalid) { errors = List.of(String.valueOf(invalid.getMessage())); }
         if (errors.isEmpty()) return true;
         status = "参数校验失败：" + errors.get(0);
         statusAction.accept(status);
@@ -457,7 +466,7 @@ public final class EffectEditorImGuiView {
         float toolbarButtonY = Math.max(windowPaddingY, (toolbarHeight - buttonHeight) * 0.5f);
         float toolbarTextY = Math.max(windowPaddingY, (toolbarHeight - ImGui.getTextLineHeight()) * 0.5f);
         String makerTitle = "RhythMC Maker";
-        String editorTitle = "特效编辑器";
+        String editorTitle = second ? "特效编辑器 2.0" : "特效编辑器";
         ImGui.setCursorPos(windowPaddingX, toolbarTextY);
         ImGui.textColored(0xFF66CCFF, makerTitle);
         ImGui.sameLine(0.0f, itemSpacingX);
@@ -549,6 +558,7 @@ public final class EffectEditorImGuiView {
         ImGui.textWrapped(status);
         ImGui.separator();
         for (EffectTypeDefinition definition : registry.definitions()) {
+            if (second && EffectClips.CHILDREN.contains(definition.eventType())) continue;
             ImGui.pushID(definition.eventType());
             if (ImGui.selectable(displayText(definition.displayName()) + "##add", false, ImGuiSelectableFlags.SpanAllColumns)) {
                 rememberForUndo();
@@ -617,9 +627,16 @@ public final class EffectEditorImGuiView {
         }
         ImGui.text("位置：" + layoutModel.position(selectedIndex).label());
         ImGui.separator();
-        boolean parameterChanged = parameterEditor.render(event, workingEffects, chart);
+        JsonObject beforeParameters = second && !parameterEditHistoryArmed ? event.deepCopy() : null;
+        boolean parameterChanged = parameterEditor.render(event, workingEffects, chart, second);
+        if (second && EffectClips.SPANS.contains(eventType(event))) {
+            if (clipInspector.render(chart, event, playhead[0], this::rememberForUndo)) {dirty=true; cachedTimelineRows=null;}
+        }
         if (parameterChanged) {
-            if (!parameterEditHistoryArmed && !restoringSnapshot) rememberForUndo();
+            if (!parameterEditHistoryArmed && !restoringSnapshot) {
+                if (beforeParameters != null) workingEffects.set(selectedIndex,beforeParameters);
+                try { rememberForUndo(); } finally { workingEffects.set(selectedIndex,event); }
+            }
             parameterEditHistoryArmed = true;
             dirty = true;
         }
@@ -868,16 +885,26 @@ public final class EffectEditorImGuiView {
             drawList.addText(left + 20.0f, rowY + 5.0f, labelColour, displayText(row.label()));
             float markerY = rowY + 12.0f;
             List<TimelineMarker> rowMarkers = row.markers();
-            for (int markerIndex = firstMarkerAtOrAfter(rowMarkers, minBeat); markerIndex < rowMarkers.size(); markerIndex++) {
+            for (int markerIndex = second ? 0 : firstMarkerAtOrAfter(rowMarkers, minBeat); markerIndex < rowMarkers.size(); markerIndex++) {
                 TimelineMarker marker = rowMarkers.get(markerIndex);
                 if (marker.beat() > maxVisibleBeat) break;
                 if (marker.kind() == TimelineMarkerKind.EVENT && timelineDraggedEventIndices.contains(marker.eventIndex())) continue;
                 float markerX = timelineBeatToX(marker.beat(), minBeat, maxVisibleBeat, timelineLeft, timelineWidth);
-                drawTimelineMarker(drawList, marker, markerX, markerY);
-                hits.add(new TimelineHit(markerX, markerY, marker));
+                JsonObject d = workingEffects.get(marker.eventIndex());
+                double len = second && marker.kind()==TimelineMarkerKind.EVENT ? EffectClips.span(d) : 0;
+                if (marker.beat()+len < minBeat) continue;
+                if (len>0) {
+                    float endX=timelineBeatToX(marker.beat()+len,minBeat,maxVisibleBeat,timelineLeft,timelineWidth);
+                    drawClip(drawList,d,markerX,endX,markerY,marker.beat(),minBeat,maxVisibleBeat,timelineLeft,timelineWidth,selectedIndices.contains(marker.eventIndex()));
+                    hits.add(new TimelineHit(markerX, markerY, marker, endX));
+                } else {
+                    drawTimelineMarker(drawList, marker, markerX, markerY);
+                    hits.add(new TimelineHit(markerX, markerY, marker));
+                    if (second && eventType(d).equals("HIDE_NOTES")) drawList.addText(markerX+9,markerY-7,0xffeeeeee,hideScope(d));
+                }
                 if (Math.abs(ImGui.getMousePosX() - markerX) < 9 && Math.abs(ImGui.getMousePosY() - markerY) < 9) {
                     int denominator = marker.kind() == TimelineMarkerKind.EVENT
-                            ? layoutModel.position(marker.eventIndex()).denominator : keyframePosition(marker).denominator;
+                            ? layoutModel.position(marker.eventIndex()).denominator : second ? chart.divisionsPerBeat : keyframePosition(marker).denominator;
                     ImGui.setTooltip(new EffectEditorLayout.Position("", marker.beat(), denominator).label());
                 }
             }
@@ -886,8 +913,9 @@ public final class EffectEditorImGuiView {
                 if (!row.groupLabel().equals(position.trackId) || position.beat < minBeat || position.beat > maxVisibleBeat) continue;
                 TimelineMarker marker = new TimelineMarker(origin.eventIndex(), -1, -1, position.beat, TimelineMarkerKind.EVENT);
                 float markerX = timelineBeatToX(position.beat, minBeat, maxVisibleBeat, timelineLeft, timelineWidth);
-                drawTimelineMarker(drawList, marker, markerX, markerY);
-                hits.add(new TimelineHit(markerX, markerY, marker));
+                var d=workingEffects.get(origin.eventIndex());
+                if(second && EffectClips.span(d)>0){float end=timelineBeatToX(position.beat+EffectClips.span(d),minBeat,maxVisibleBeat,timelineLeft,timelineWidth);drawClip(drawList,d,markerX,end,markerY,position.beat,minBeat,maxVisibleBeat,timelineLeft,timelineWidth,true);hits.add(new TimelineHit(markerX,markerY,marker,end));}
+                else {drawTimelineMarker(drawList,marker,markerX,markerY);hits.add(new TimelineHit(markerX,markerY,marker));}
             }
             rowY = rowBottom;
         }
@@ -932,6 +960,7 @@ public final class EffectEditorImGuiView {
         ImGuiIO io = ImGui.getIO();
         boolean popupWasOpen = timelinePopupOpen();
         float rowsTop = top + 34.0f;
+        if(second && contentHovered){TimelineHit h=findTimelineHit(mouseX,mouseY,hits);if(h!=null&&h.endX()>h.x()&&(Math.abs(h.x()-mouseX)<=5||Math.abs(h.endX()-mouseX)<=5))ImGui.setMouseCursor(imgui.flag.ImGuiMouseCursor.ResizeEW);}
         drawTimelineMenus();
         if (timelinePopupOpen() || popupWasOpen && (timelineMenuHovered
                 || !ImGui.isMouseClicked(0) && !ImGui.isMouseClicked(1))) return;
@@ -999,6 +1028,7 @@ public final class EffectEditorImGuiView {
                     }
                     if (!timelineControlSelection
                             && registry.find(eventType(workingEffects.get(marker.eventIndex()))) != null) {
+                        resizeEdge = hit.endX()>hit.x() && selectedIndices.size()==1 ? (Math.abs(mouseX-hit.endX())<=5?1:Math.abs(mouseX-hit.x())<=5?-1:0) : 0;
                         timelineDraggedEvent = marker.eventIndex();
                         timelineDraggedChannel = marker.channelIndex();
                         timelineDraggedKeyframe = marker.keyframeIndex();
@@ -1037,7 +1067,14 @@ public final class EffectEditorImGuiView {
                     * (maxVisibleBeat - minBeat) + timelineDragBeatOffset;
             int denominator = Math.max(1, Math.min(32, chart.divisionsPerBeat));
             target = Math.round(target * denominator) / (double) denominator;
-            if (timelineDraggedChannel < 0) {
+            if (resizeEdge!=0) {
+                JsonObject d=workingEffects.get(timelineDraggedEvent), original=timelineDragSnapshot.effects().get(timelineDraggedEvent);
+                double start=eventBeat(original), len=EffectClips.span(original), cursor=snapPosition(timelineXToBeat(mouseX,timelineLeft,timelineWidth,minBeat,maxVisibleBeat));
+                if(resizeEdge>0)d.addProperty("span",Math.max(ClipInspector.minLength(chart,d),cursor-start));
+                else {double end=start+len, latest=end-1d/denominator; for(var k:original.getAsJsonArray("frames"))latest=Math.min(latest,start+k.getAsJsonObject().get("at").getAsDouble()); double newStart=Math.max(0,Math.min(latest,cursor));
+                    d.addProperty("beat",newStart);if(selectedIndex==timelineDraggedEvent)beatField.set(newStart);d.addProperty("span",end-newStart); for(int i=0;i<d.getAsJsonArray("frames").size();i++)d.getAsJsonArray("frames").get(i).getAsJsonObject().addProperty("at",start-newStart+original.getAsJsonArray("frames").get(i).getAsJsonObject().get("at").getAsDouble()); layoutModel.previewMove(timelineDraggedEvent,eventType(d),newStart,layoutModel.position(timelineDraggedEvent).trackId,denominator);}
+                dirty=true;cachedTimelineRows=null;
+            } else if (timelineDraggedChannel < 0) {
                 previewEventDrag(target, denominator, mouseY, rowsTop, footerTop);
             } else {
                 target = Math.max(0.0, target);
@@ -1058,6 +1095,7 @@ public final class EffectEditorImGuiView {
             timelineDraggingPlayhead = false;
             RhythmcMakerClient.flushEffectEditorPreviewSeek();
             timelineControlSelection = false;
+            resizeEdge=0;
             timelineDraggedEvent = -1;
             timelineDraggedChannel = -1;
             timelineDraggedKeyframe = -1;
@@ -1065,6 +1103,16 @@ public final class EffectEditorImGuiView {
         }
     }
 
+    private static String hideScope(JsonObject d){var p=d.getAsJsonObject("properties");var types=p.getAsJsonArray("noteTypes");var tracks=p.getAsJsonArray("tracks");boolean allTypes=types==null||types.isEmpty(),allTracks=tracks==null||tracks.isEmpty();return allTypes&&allTracks?"恢复全部音符":(allTracks?"全部轨道":"轨道 "+tracks)+" · "+(allTypes?"全部音符":types.toString().replace("\"",""));}
+    private void drawClip(ImDrawList draw,JsonObject d,float x,float end,float y,double beat,double lo,double hi,float left,float width,boolean selected){
+        draw.addRectFilled(x,y-6,end,y+6,0xffc28a43,3);var p=d.getAsJsonObject("properties");
+        if(eventType(d).equals("TITLE")){double begin=cn.qingtianxiaoyu.rhythmcmaker.chart.ChartTiming.beatToSeconds(chart,beat),finish=cn.qingtianxiaoyu.rhythmcmaker.chart.ChartTiming.beatToSeconds(chart,beat+EffectClips.span(d));
+            float fadeIn=timelineBeatToX(cn.qingtianxiaoyu.rhythmcmaker.chart.ChartTiming.secondsToBeat(chart,begin+EffectClips.number(p,"fadeIn",0)/1000),lo,hi,left,width);
+            float fadeOut=timelineBeatToX(cn.qingtianxiaoyu.rhythmcmaker.chart.ChartTiming.secondsToBeat(chart,finish-EffectClips.number(p,"fadeOut",0)/1000),lo,hi,left,width);
+            draw.addRectFilledMultiColor(x,y-6,Math.min(end,fadeIn),y+6,0xff504432,0xffc28a43,0xffc28a43,0xff504432);draw.addRectFilledMultiColor(Math.max(x,fadeOut),y-6,end,y+6,0xffc28a43,0xff504432,0xff504432,0xffc28a43);}
+        if(eventType(d).equals("EFFECT")) {if(d.has("clearEnd")&&d.get("clearEnd").getAsBoolean()){draw.addLine(end-6,y-3,end,y+3,0xffeeeeff,1.5f);draw.addLine(end-6,y+3,end,y-3,0xffeeeeff,1.5f);}else draw.addCircle(end-4,y,3,0xffeeeeff,10);}
+        if(selected)draw.addRect(x,y-7,end,y+7,0xffffffff,3);draw.addLine(end-1,y-5,end-1,y+5,0xffdddddd,2);
+    }
     private void drawTimelineMarker(ImDrawList drawList, TimelineMarker marker, float markerX, float markerY) {
         boolean selected = selectedIndices.contains(marker.eventIndex());
         if (marker.kind() == TimelineMarkerKind.EVENT) {
@@ -1088,7 +1136,7 @@ public final class EffectEditorImGuiView {
         timelineDragWasDirty = dirty;
         timelineDragOrigins.clear();
         timelineDraggedEventIndices.clear();
-        if (timelineDraggedChannel >= 0) return;
+        if (timelineDraggedChannel >= 0 || resizeEdge!=0) return;
         for (int index : selectedIndices) {
             EffectEditorLayout.Position position = layoutModel.position(index);
             timelineDragOrigins.add(new DragOrigin(index, eventBeat(workingEffects.get(index)), position.trackId));
@@ -1154,6 +1202,7 @@ public final class EffectEditorImGuiView {
     }
 
     private String eventDragFailure() {
+        if(second && resizeEdge!=0 && timelineDraggedEvent>=0){try{EffectClips.compile(chart,workingEffects.get(timelineDraggedEvent));}catch(RuntimeException invalid){return invalid.getMessage();}}
         for (DragOrigin origin : timelineDragOrigins) {
             EffectEditorLayout.Position position = layoutModel.position(origin.eventIndex());
             if (position.beat < 0.0 || position.beat > timelineDragMaximumBeat) return "特效不能移出时间轴范围";
@@ -1244,7 +1293,8 @@ public final class EffectEditorImGuiView {
             for (int index = 0; index < count; index++) {
                 EffectEditorLayout.Position source = layoutModel.position(index);
                 if (!source.trackId.equals(trackId)) continue;
-                workingEffects.add(workingEffects.get(index).deepCopy());
+                var cloned=second ? EffectClips.copy(workingEffects.get(index), chart, workingEffects) : workingEffects.get(index).deepCopy();
+                EffectClips.detachCopy(cloned);workingEffects.add(cloned);
                 layoutModel.addEvent(track.type, source.beat, source.denominator, copy.id);
                 copyKeyframePositions(index, workingEffects.size() - 1);
             }
@@ -1326,8 +1376,12 @@ public final class EffectEditorImGuiView {
             int firstEvent = firstEventByTrack.getOrDefault(track.id, -1);
             String label = ++trackNumber + " · " + (definition == null ? track.type : definition.displayName());
             rows.add(new TimelineRow(track.id, label, firstEvent, List.copyOf(markers), false));
+            if(second && selectedIndices.size()==1 && selectedIndex>=0 && selectedIndex<workingEffects.size() && layoutModel.position(selectedIndex).trackId.equals(track.id)) {
+                var d=workingEffects.get(selectedIndex);if(d.has("frames"))for(var channel:EffectClipFrames.channels(eventType(d))){List<TimelineMarker> keys=new ArrayList<>();var frames=d.getAsJsonArray("frames");for(int i=0;i<frames.size();i++){var k=frames.get(i).getAsJsonObject();if(k.get("channel").getAsString().equals(channel))keys.add(new TimelineMarker(selectedIndex,0,i,eventBeat(d)+k.get("at").getAsDouble(),TimelineMarkerKind.KEYFRAME));}if(!keys.isEmpty()){keys.sort(Comparator.comparingDouble(TimelineMarker::beat));rows.add(new TimelineRow(track.id,"  ↳ "+EffectClipFrames.label(channel),selectedIndex,List.copyOf(keys),false));}}
+            }
             for (TimelineMarker marker : markers) cachedTimelineMaxBeat = Math.max(cachedTimelineMaxBeat, marker.beat());
         }
+        if(second)for(JsonObject event:workingEffects)cachedTimelineMaxBeat=Math.max(cachedTimelineMaxBeat,eventBeat(event)+EffectClips.span(event));
         if (timelineDragSnapshot != null) cachedTimelineMaxBeat = timelineDragMaximumBeat;
         cachedTimelineRows = List.copyOf(rows);
         cachedTimelineRevision = layoutModel.revision();
@@ -1387,6 +1441,8 @@ public final class EffectEditorImGuiView {
             layoutModel.move(marker.eventIndex(), eventType(event), beat);
             layoutModel.position(marker.eventIndex()).denominator = Math.max(1, Math.min(32, chart.divisionsPerBeat));
             if (marker.eventIndex() == selectedIndex) beatField.set(beat);
+        } else if(second && event.has("frames")) {
+            event.getAsJsonArray("frames").get(marker.keyframeIndex()).getAsJsonObject().addProperty("at",Math.max(0,Math.min(EffectClips.span(event),beat-eventBeat(event))));
         } else if (event.has("animation") && event.get("animation").isJsonObject()) {
             JsonObject animation = event.getAsJsonObject("animation");
             if (!animation.has("channels") || !animation.get("channels").isJsonArray()) return;
@@ -1458,7 +1514,7 @@ public final class EffectEditorImGuiView {
         float selectionBottom = Math.max(selectionStartY, selectionEndY);
         selectedIndices.clear();
         for (TimelineHit hit : hits) {
-            if (hit.x() >= selectionLeft && hit.x() <= selectionRight
+            if (hit.endX() >= selectionLeft && hit.x() <= selectionRight
                     && hit.y() >= selectionTop && hit.y() <= selectionBottom) {
                 selectedIndices.add(hit.marker().eventIndex());
             }
@@ -1576,7 +1632,7 @@ public final class EffectEditorImGuiView {
         TimelineHit closest = null;
         float closestDistance = 11.0f;
         for (TimelineHit hit : hits) {
-            float dx = hit.x() - mouseX;
+            float dx = Math.max(hit.x()-mouseX, Math.max(0,mouseX-hit.endX()));
             float dy = hit.y() - mouseY;
             float distance = (float) Math.sqrt(dx * dx + dy * dy);
             if (distance < closestDistance) {
@@ -1612,7 +1668,9 @@ public final class EffectEditorImGuiView {
         }
     }
 
-    private record TimelineHit(float x, float y, TimelineMarker marker) {
+    private record TimelineHit(float x, float y, TimelineMarker marker,float endX) {
+        TimelineHit(float x,float y,TimelineMarker marker){this(x,y,marker,x);}
+
     }
 
     private void addEffect(EffectTypeDefinition definition) {
@@ -1620,9 +1678,12 @@ public final class EffectEditorImGuiView {
         JsonObject event = new JsonObject();
         event.addProperty("eventType", definition.eventType());
         event.addProperty("beat", Math.max(0.0, contextBeat));
+        List<JsonObject> idContext = new ArrayList<>(workingEffects); if(chart.effects!=null) idContext.addAll(chart.effects);
         JsonObject properties = cn.qingtianxiaoyu.rhythmcmaker.common.effect.parameter.EffectParameterCodec.getInstance()
-                .createDefaults(definition.eventType(), workingEffects);
+                .createDefaults(definition.eventType(), idContext);
         event.add("properties", properties);
+        if (second) EffectClips.initialize(event, chart, workingEffects);
+        EffectClips.detachCopy(event);
         workingEffects.add(event);
         layoutModel.addEvent(definition.eventType(), eventBeat(event), chart.divisionsPerBeat, contextTrackId);
         dirty = true;
@@ -1674,7 +1735,8 @@ public final class EffectEditorImGuiView {
         selectedIndices.clear();
         for (int sourceIndex : sourceIndices) {
             if (sourceIndex < 0 || sourceIndex >= workingEffects.size()) continue;
-            JsonObject copy = workingEffects.get(sourceIndex).deepCopy();
+            JsonObject copy = second ? EffectClips.copy(workingEffects.get(sourceIndex), chart, workingEffects) : workingEffects.get(sourceIndex).deepCopy();
+            EffectClips.detachCopy(copy);
             EffectEditorLayout.Position source = layoutModel.position(sourceIndex);
             workingEffects.add(copy);
             layoutModel.addEvent(eventType(copy), eventBeat(copy), source.denominator, source.trackId);
@@ -1710,6 +1772,7 @@ public final class EffectEditorImGuiView {
 
     private void select(int index) {
         if (chart == null || index < 0 || index >= workingEffects.size()) return;
+        if(second && selectedIndex!=index)cachedTimelineRows=null;
         selectedIndex = index;
         selectedIndices.clear();
         selectedIndices.add(index);

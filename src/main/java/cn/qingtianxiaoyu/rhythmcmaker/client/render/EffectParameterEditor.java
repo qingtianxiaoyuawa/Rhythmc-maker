@@ -48,6 +48,9 @@ public final class EffectParameterEditor {
     private ChartManifest availableScenesSource;
 
     public boolean render(JsonObject event, List<JsonObject> events, ChartManifest chart) {
+        return render(event,events,chart,false);
+    }
+    public boolean render(JsonObject event, List<JsonObject> events, ChartManifest chart, boolean second) {
         changed = false;
         if (availableEventsSource != events) {
             availableEventsSource = events;
@@ -74,12 +77,14 @@ public final class EffectParameterEditor {
             for (EffectParameterField field : type.fields()) {
                 if (!field.active(branch)) continue;
                 ImGui.pushID(field.name());
-                renderField(form, field);
+                boolean managed = second && ((type.eventType().equals("HOLOGRAM") || type.eventType().equals("TEXT_DISPLAY")) && field.name().equals("id")
+                        || field.name().equals("duration") || type.eventType().equals("TITLE") && field.name().equals("stay"));
+                if (!managed && (!second || ImGui.collapsingHeader(field.label()))) renderField(form, field);
                 ImGui.popID();
                 ImGui.separator();
             }
         }
-        renderRawProperties(form);
+        if (!second) renderRawProperties(form);
         for (String error : codec.validateEvent(event)) ImGui.textColored(0xFF7777FF, error);
         return changed;
     }
@@ -417,7 +422,9 @@ public final class EffectParameterEditor {
     }
 
     private String generateUniqueEffectId(String prefix, Set<String> types, String displayName) {
-        return codec.nextEffectId(prefix, types, availableEvents);
+        List<JsonObject> used=new ArrayList<>(availableEvents);
+        if(currentChart!=null && currentChart.effects!=null)used.addAll(currentChart.effects);
+        return codec.nextEffectId(prefix, types, used);
     }
 
     private boolean isVectorListWithItemReset(EffectParameterField field) {

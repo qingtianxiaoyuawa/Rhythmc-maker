@@ -1,0 +1,255 @@
+package cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor;
+
+import static cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectClips.*;
+
+import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.playback.TimeFade;
+
+import com.google.gson.*;
+
+import java.util.*;
+
+/**
+ * Relative-beat keys. No animation/authoring fields are written into the official event properties.
+ */
+public final class EffectClipFrames {
+    private EffectClipFrames() {}
+
+    public static List<String> channels(String type) {
+        return switch (type) {
+            case "TEXT_DISPLAY" ->
+                    List.of(
+                            "text",
+                            "shadowed",
+                            "targetOpacity",
+                            "color",
+                            "glowing",
+                            "position",
+                            "rotation",
+                            "scale",
+                            "track");
+            case "TIME" -> List.of("time");
+            case "TITLE" -> List.of("title", "subtitle");
+            case "HOLOGRAM" -> List.of("contents", "location");
+            case "EFFECT" -> List.of("amplifier");
+            default -> List.of();
+        };
+    }
+
+    public static String label(String key) {
+        return switch (key) {
+            case "text", "contents" -> "文字内容";
+            case "title" -> "主标题";
+            case "subtitle" -> "副标题";
+            case "location", "position" -> "位置";
+            case "rotation" -> "旋转（弧度）";
+            case "scale" -> "缩放";
+            case "targetOpacity" -> "不透明度";
+            case "color" -> "背景颜色 RGBA";
+            case "glowing" -> "发光";
+            case "shadowed" -> "阴影";
+            case "track" -> "跟随轨道（-1 取消）";
+            case "amplifier" -> "药水等级（0 为一级）";
+            default -> "世界时间";
+        };
+    }
+
+    public static boolean numeric(String k) {
+        return Set.of("time", "position", "rotation", "scale", "targetOpacity", "color")
+                .contains(k);
+    }
+
+    public static JsonElement initial(JsonObject p, String k) {
+        if (k.equals("rotation")) {
+            JsonArray r = p.getAsJsonArray(k).deepCopy();
+            for (int i = 0; i < 3; i++)
+                r.set(i, new JsonPrimitive(Math.toRadians(r.get(i).getAsDouble())));
+            return r;
+        }
+        if (p.has(k)) return p.get(k).deepCopy();
+        return switch (k) {
+            case "glowing", "shadowed" -> new JsonPrimitive(false);
+            case "targetOpacity" -> new JsonPrimitive(255);
+            case "color" -> JsonParser.parseString("[0,0,0,0]");
+            case "track" -> new JsonPrimitive(-1);
+            default -> throw new IllegalArgumentException("缺少初始属性：" + label(k));
+        };
+    }
+
+    private static double eased(double f, String curve) {
+        return switch (curve) {
+            case "in" -> f * f;
+            case "out" -> 1 - (1 - f) * (1 - f);
+            case "smooth" -> f * f * (3 - 2 * f);
+            case "linear", "step" -> f;
+            default -> throw new IllegalArgumentException("未知曲线");
+        };
+    }
+
+    private static JsonElement mix(JsonElement a, JsonElement b, double f, boolean integer) {
+        if (b.isJsonArray()) {
+            JsonArray r = new JsonArray();
+            for (int i = 0; i < b.getAsJsonArray().size(); i++)
+                r.add(mix(a.getAsJsonArray().get(i), b.getAsJsonArray().get(i), f, integer));
+            return r;
+        }
+        double n = a.getAsDouble() + (b.getAsDouble() - a.getAsDouble()) * f;
+        if (!Double.isFinite(n)) throw new IllegalArgumentException("关键帧数值无效");
+        return integer ? new JsonPrimitive(Math.round(n)) : new JsonPrimitive(n);
+    }
+
+    static void expand(ChartManifest c, JsonObject d, JsonObject p, List<JsonObject> out) {
+        if (!d.has("frames") || d.getAsJsonArray("frames").isEmpty()) return;
+        String t = type(d);
+        double start = number(d, "beat", 0), len = span(d);
+        Map<String, TreeMap<Double, JsonObject>> lanes = new LinkedHashMap<>();
+        for (JsonElement item : d.getAsJsonArray("frames")) {
+            JsonObject k = item.getAsJsonObject();
+            String channel = k.get("channel").getAsString();
+            double at = number(k, "at", 0);
+            if (!channels(t).contains(channel)
+                    || !Double.isFinite(at)
+                    || at < 0
+                    || at > len
+                    || lanes.computeIfAbsent(channel, x -> new TreeMap<>()).put(at, k) != null)
+                throw new IllegalArgumentException("关键帧超出长条或在同一属性同拍重复");
+        }
+        if (t.equals("TIME")) {
+            out.clear();
+            var keys = lanes.get("time");
+            if (!keys.containsKey(len)) {
+                JsonObject k = new JsonObject();
+                k.add("value", p.get("time"));
+                k.addProperty("curve", "linear");
+                keys.put(len, k);
+            }
+            double last = 0;
+            Long from = null;
+            var dir =
+                    TimeFade.Direction.parse(
+                            p.has("direction") ? p.get("direction").getAsString() : "CLOCKWISE");
+            for (var entry : keys.entrySet()) {
+                double at = entry.getKey();
+                JsonObject k = entry.getValue();
+                long to = k.get("value").getAsLong();
+                String curve = k.get("curve").getAsString();
+                if (to < 0 || to >= 24000) throw new IllegalArgumentException("世界时间须为 0–23999");
+                boolean steps = curve.equals("step") || at == last;
+                int count = steps || curve.equals("linear") ? 1 : samples(at - last);
+                if (count > 1 && from == null)
+                    throw new IllegalArgumentException("自定义时间曲线需要第 0 拍的起始时间关键帧");
+                for (int i = 1; i <= count; i++) {
+                    double f = i / (double) count;
+                    JsonObject props = p.deepCopy();
+                    props.addProperty(
+                            "time", i == count ? to : TimeFade.at(from, to, dir, eased(f, curve)));
+                    props.addProperty("durationBeats", steps ? 0 : (at - last) / count);
+                    out.add(
+                            event(
+                                    t,
+                                    start + (steps ? at : last + (at - last) * (i - 1) / count),
+                                    props));
+                }
+                from = to;
+                last = at;
+            }
+            return;
+        }
+        TreeMap<Double, Map<String, JsonElement>> changes = new TreeMap<>();
+        int total = 0;
+        for (var lane : lanes.entrySet()) {
+            String key = lane.getKey();
+            JsonElement prev = initial(p, key);
+            double last = 0;
+            for (var entry : lane.getValue().entrySet()) {
+                double at = entry.getKey();
+                JsonObject k = entry.getValue();
+                JsonElement value = k.get("value");
+                String curve = k.get("curve").getAsString();
+                if (!numeric(key) && !curve.equals("step"))
+                    throw new IllegalArgumentException(label(key) + "仅支持阶梯变化");
+                int n = curve.equals("step") ? 1 : samples(at - last);
+                if ((total += n) > 8190) throw new IllegalArgumentException("曲线生成事件过多，请缩短范围");
+                for (int i = 1; i <= n; i++) {
+                    double u = i / (double) n;
+                    double when = i == n ? at : last + (at - last) * u;
+                    JsonElement v =
+                            i == n
+                                    ? value
+                                    : mix(
+                                            prev,
+                                            value,
+                                            eased(u, curve),
+                                            key.equals("color") || key.equals("targetOpacity"));
+                    changes.computeIfAbsent(when, x -> new LinkedHashMap<>()).put(key, v);
+                }
+                last = at;
+                prev = value;
+            }
+        }
+        JsonObject state = p.deepCopy();
+        if (t.equals("TEXT_DISPLAY")) state.add("rotation", initial(p, "rotation"));
+        for (var change : changes.entrySet()) {
+            double at = start + change.getKey();
+            var values = change.getValue();
+            values.forEach(state::add);
+            if (t.equals("TEXT_DISPLAY")) {
+                boolean transform = false;
+                for (var kv : values.entrySet()) {
+                    String key = kv.getKey();
+                    if (Set.of("position", "rotation", "scale").contains(key)) {
+                        transform = true;
+                        continue;
+                    }
+                    JsonObject props = withId(p);
+                    props.add(key, kv.getValue());
+                    if (key.equals("track")) {
+                        out.add(
+                                event(
+                                        kv.getValue().getAsInt() < 0
+                                                ? "TEXT_DISPLAY_DESYNC_TRACK"
+                                                : "TEXT_DISPLAY_SYNC_TRACK",
+                                        at,
+                                        props));
+                        continue;
+                    }
+                    props.addProperty(
+                            "type",
+                            switch (key) {
+                                case "text" -> "TEXT";
+                                case "glowing" -> "GLOWING";
+                                case "shadowed" -> "SHADOW";
+                                case "targetOpacity" -> "OPACITY";
+                                default -> "BACKGROUND_COLOR";
+                            });
+                    out.add(event("TEXT_DISPLAY_EFFECT", at, props));
+                }
+                if (transform) {
+                    JsonObject props = withId(p);
+                    props.addProperty("type", "LINEAR_TRANSFORMATION");
+                    for (String key : List.of("position", "rotation", "scale"))
+                        props.add(key, state.get(key));
+                    out.add(event("TEXT_DISPLAY_EFFECT", at, props));
+                }
+            } else if (t.equals("HOLOGRAM")) {
+                out.add(event("REMOVE_HOLOGRAM", at, withId(p)));
+                out.add(event(t, at, state));
+            } else if (t.equals("EFFECT")) {
+                state.addProperty("duration", millis(c, at, start + len - at));
+                out.add(event(t, at, state));
+            } else if (t.equals("TITLE")) {
+                state.addProperty("fadeIn", 0);
+                long remain = millis(c, at, start + len - at);
+                long fade = (long) number(p, "fadeOut", 0);
+                if (remain < fade) throw new IllegalArgumentException("标题文字关键帧不能放在淡出段内");
+                state.addProperty("stay", remain - fade);
+                out.add(event(t, at, state));
+            }
+        }
+    }
+
+    private static int samples(double beats) {
+        if (beats > 512) throw new IllegalArgumentException("曲线段过长，请分段");
+        return Math.max(1, (int) Math.ceil(beats * 16));
+    }
+}

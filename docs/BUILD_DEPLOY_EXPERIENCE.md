@@ -168,3 +168,12 @@
 - 扩展至 Y 可用/禁用两种选区及连续三次拉伸反向撤销，noteWorkspaceRepairRegression 通过（30 秒）。未改动用户存档或世界照明，尚未 PCL 实景目测。
 - deploy --offline --build-cache --console=plain，BUILD SUCCESSFUL in 2m 14s；完整 check 通过。
 - 2.4.137 SHA-256 8B89613833D2715BA6F59C32540892B5E23544F1B372CCA793986E798F399E34。实例旧 JAR 已备份、被占用；替换助手 PID 30868，replace-2.4.137-20261206-114527.json，状态 pending，最长 2 小时。 构建前后受管理目录无变化。
+
+## 2.4.138 · 双版本特效编辑器
+
+- 基线 931b85d / 2.4.137。复用同一 EffectEditorImGuiView、Dock 节点与预览传输。compileJava --offline --build-cache --console=plain 通过（24 秒），无新增受管理目录。当前会话无 Minecraft MCP，参考项目内源码与 Yarn/Fabric 编译类路径。
+- effectClipsRegression 首轮通过（24 秒），覆盖变 BPM 标题、全息配对、药水结束、时间跨午夜、TextDisplay 多属性与损坏 layout 回落、原生 ImGui 属性面板。
+- 完整 Dock 像素坐标探针首次尝试失败（14 秒）：直接启动 Minecraft Bootstrap 缺少 Fabric 运行环境；改为项目已有的 client Knot 测试启动方式。
+- Knot 下原生 ImGui 双版本窗口像素位置、宽高对比通过（1280×720、920×517，1 分 18 秒），中间留有视口且时间轴在下方。未在 PCL 手动目测。
+2.4.138 deployment: pending, SHA-256 24BD0EBEFD9C3ADAD9F04EF3217D7F5A01A78AE35FF01409C9ABD816741F44F3; original 2.4.137 archived. Marker: replace-2.4.138-20261206-125126.json.
+- 完整 deploy/check 成功（3 分 5 秒）。实例旧 2.4.137 被占用，已校验旧版备份与 2.4.138 暂存 JAR；替换助手 PID 8976，最多等待 2 小时，先移走旧包再换入新包，不结束游戏进程。

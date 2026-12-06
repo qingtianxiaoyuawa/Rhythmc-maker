@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 public final class EffectEditorLayout {
+    public EffectEditorLayout second;
+    public List<EffectClips.Group> groups;
     public List<Track> tracks = new ArrayList<>();
     public List<Position> positions = new ArrayList<>();
     public List<KeyframePosition> keyframes = new ArrayList<>();
