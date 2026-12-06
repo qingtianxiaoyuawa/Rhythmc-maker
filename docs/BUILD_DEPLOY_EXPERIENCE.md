@@ -133,3 +133,10 @@
 - 针对生产处理函数的隔离探针验证四档实际 flySpeed 0.05/0.10/0.20/0.40、提示文字一致，以及长按、松开、普通数字、输入界面和不可飞行情况。未实机按键。
 - 发布：外层命令超时，但对应 Gradle daemon-25692 实际完成 deploy，BUILD SUCCESSFUL in 3m 57s；完整 check 通过。已核实新 JAR，不重复递增版本。
 - 已复验 2.4.132 完成替换；2.4.133 包内含 KeyboardMixin 与配置，SHA-256 4B0983AD2797939F0D431D39F420610D6D024F2C3CEE6B233ED4A7EBBB78E901。实例旧 JAR 已备份并移除，新 JAR 哈希与包内版本一致。 构建前后受管理目录无变化。
+
+## 2.4.134 · 时间轴多选拖动与右键操作
+
+- 基线 dfbabe8 / 2.4.133。相对鼠标按下时的选区计算吸附偏移，校验全部通道后整组移动，多选侧栏只读，复制和删除集中在事件右键菜单。默认新事件长度两拍，仍受下一事件和拍点上限约束。JDK 25.0.1 定向 trackEditingRegression、editorRefinementRegression、trackWorkspaceRegression 离线通过。
+- 原生 ImGui 无窗口鼠标探针复用本轮时间轴/右键菜单代码：跨 X/Y 通道框选、四分拍吸附、碰撞整组保留、反向拖动、整次手势只记录一次撤销、右键保留选择/复制/删除、新建 13→15 Beat 均通过。未做游戏内目测。
+- deploy --offline --build-cache --console=plain，BUILD SUCCESSFUL in 3m 23s；完整 check 通过。
+- 2.4.134 SHA-256 2BCC59FCF119F65D9D7FF13B260CC69D0D10F10D9E0CCB274FAFD75605F85AB1。实例旧 JAR 已备份并移除，新 JAR 哈希与包内版本一致。 构建前后受管理目录无变化。

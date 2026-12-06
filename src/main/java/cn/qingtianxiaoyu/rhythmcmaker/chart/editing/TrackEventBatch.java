@@ -15,6 +15,26 @@ public final class TrackEventBatch {
 
     private TrackEventBatch() {}
 
+    /** Batch moves replace channel lists, so each drag candidate can use the original lists and identities. */
+    public static final class Drag {
+        private final ChartManifest.Track origin = new ChartManifest.Track();
+        private final Set<NumEvent> selection;
+        public Drag(ChartManifest.Track track, Set<NumEvent> selected) {
+            selection = Set.copyOf(selected);
+            for (var channel : TrackEventChannel.values()) channel.setEvents(origin, channel.events(track));
+        }
+        public TrackEventBatch at(double delta) { return plan(origin, selection, delta, false); }
+    }
+
+    public static double adjacentCopyOffset(Set<NumEvent> selected, int divisions) {
+        double first = Double.POSITIVE_INFINITY, after = Double.NEGATIVE_INFINITY;
+        for (var e : selected) {
+            first = Math.min(first, e.startBeat);
+            after = Math.max(after, e.endBeat == e.startBeat ? e.endBeat + 1.0 / divisions : e.endBeat);
+        }
+        return selected.isEmpty() ? 0 : Math.max(1, Math.ceil((after - first) * divisions)) / divisions;
+    }
+
     public static TrackEventBatch plan(ChartManifest.Track draft, Set<NumEvent> selected, double offset, boolean copy) {
         if (!Double.isFinite(offset)) throw new IllegalArgumentException("偏移必须为有限数值");
         var plan = new TrackEventBatch();
