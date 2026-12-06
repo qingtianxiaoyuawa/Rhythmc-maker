@@ -421,3 +421,11 @@ tasks.register("playbackFlowRegression", JavaExec) {
     systemProperty "fabric.remapClasspathFile", file(".gradle/loom-cache/remapClasspath.txt").absolutePath
 }
 tasks.named("check") { dependsOn tasks.named("playbackFlowRegression") }
+
+tasks.register("noteWorkspaceRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.NoteWorkspaceRegression"
+}
+tasks.named("check") { dependsOn tasks.named("noteWorkspaceRegression") }

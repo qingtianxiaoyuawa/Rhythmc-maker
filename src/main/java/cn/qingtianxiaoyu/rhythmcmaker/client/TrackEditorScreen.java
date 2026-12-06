@@ -33,7 +33,7 @@ import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.input.KeyInput;
 import net.minecraft.text.Text;
 
-final class TrackEditorScreen extends Screen {
+final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
     private static final TrackEventChannel[] ROWS = {
             TrackEventChannel.X_TRANSFORM, TrackEventChannel.Y_TRANSFORM, TrackEventChannel.Z_TRANSFORM,
             TrackEventChannel.X_ROTATE, TrackEventChannel.Y_ROTATE, TrackEventChannel.Z_ROTATE,
@@ -101,16 +101,16 @@ final class TrackEditorScreen extends Screen {
         if (client != null) client.options.setPerspective(net.minecraft.client.option.Perspective.FIRST_PERSON);
     }
 
-    double idleCameraBeat() { return playhead; }
+    public double idleCameraBeat() { return playhead; }
 
-    net.minecraft.util.math.Vec3d cameraPosition(double beat) {
+    public net.minecraft.util.math.Vec3d cameraPosition(double beat) {
         var chart = ClientChartAccess.activeChart();
         double z = chart == null ? -3
                 : cn.qingtianxiaoyu.rhythmcmaker.chart.playback.PlaybackCoordinates.editorWorldZAtBeat(chart, beat);
         return new net.minecraft.util.math.Vec3d(cameraX, cameraHeight, z + cameraZOffset);
     }
 
-    float previewFov() { return previewFov; }
+    public float previewFov() { return previewFov; }
 
     @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
         if (client == null || !RhythmcMakerClient.canEditTracks(client)) { super.close(); return; }

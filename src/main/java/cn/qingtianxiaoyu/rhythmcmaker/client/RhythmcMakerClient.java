@@ -169,6 +169,8 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                 case SCENE -> overlay.showToast("删除场景", "场景已删除，后续场景已前移补位");
             }
         }));
+        ClientPlayNetworking.registerGlobalReceiver(cn.qingtianxiaoyu.rhythmcmaker.common.chart.NoteWorkspacePackets.Page.ID,
+                (packet, context) -> context.client().execute(() -> { if (context.client().currentScreen instanceof NoteWorkspaceScreen screen) screen.receive(packet); }));
         ClientPlayNetworking.registerGlobalReceiver(EditorHudNotice.ID, (packet, context) -> context.client().execute(() -> receiveEditorHud(packet)));
         ClientPlayNetworking.registerGlobalReceiver(cn.qingtianxiaoyu.rhythmcmaker.common.chart.TrackEditorPackets.State.ID,
                 (packet, context) -> context.client().execute(() -> TrackEditorClient.receive(context.client(), packet)));
@@ -327,7 +329,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             if (ClientSceneAccess.operationBusy() && client.currentScreen != null && isRhythmcScreen(client.currentScreen)) client.setScreen(null);
             updateEditorSidebarSnapshot(client);
             while (settingsKey.wasPressed()) if (!ClientSceneAccess.operationBusy() && !TrackEditorClient.busy()
-                    && !(client.currentScreen instanceof TrackWheelScreen) && !(client.currentScreen instanceof TrackEditorScreen)) client.setScreen(new SettingsScreen());
+                    && !(client.currentScreen instanceof TrackWheelScreen) && !(client.currentScreen instanceof TrackPreviewScreen)) client.setScreen(new SettingsScreen());
             boolean inPlaybackArea = client.player != null && isEditorDimension(client) && Math.abs(client.player.getX() - 200.5) < 2.0 && Math.abs(client.player.getY() - 66.0) < 2.0 && Math.abs(client.player.getZ() - 0.0) < 2.0;
             boolean inChartDimension = client.player != null && isEditorDimension(client);
             if (inChartDimension) preloadActiveChartAudio();
@@ -631,23 +633,23 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     }
 
     public static void presentTrackEditorPreview(MinecraftClient client) {
-        if (client.currentScreen instanceof TrackEditorScreen editor) editor.presentPreview(client);
+        if (client.currentScreen instanceof TrackPreviewScreen editor) editor.presentPreview(client);
     }
 
     public static boolean isTimelineEditor(net.minecraft.client.gui.screen.Screen screen) {
-        return screen instanceof EffectTrackScreen || screen instanceof TrackEditorScreen;
+        return screen instanceof EffectTrackScreen || screen instanceof TrackPreviewScreen;
     }
 
     public static boolean isTrackEditorCameraLocked() {
         var client = MinecraftClient.getInstance();
-        return client.currentScreen instanceof TrackEditorScreen && isEditorDimension(client);
+        return client.currentScreen instanceof TrackPreviewScreen && isEditorDimension(client);
     }
 
     private static double editorPreviewFrameBeat;
 
     /** Called once by Camera.update, after ticking and before drawing the world or either timeline. */
     public static Vec3d editorCameraPosition() {
-        if (MinecraftClient.getInstance().currentScreen instanceof TrackEditorScreen editor) {
+        if (MinecraftClient.getInstance().currentScreen instanceof TrackPreviewScreen editor) {
             editorPreviewFrameBeat = effectEditorPreviewPrepared ? effectEditorCurrentBeat() : editor.idleCameraBeat();
             return editor.cameraPosition(editorPreviewFrameBeat);
         }
@@ -658,7 +660,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     public static double editorPreviewFrameBeat() { return editorPreviewFrameBeat; }
 
     public static float editorCameraFov(float fallback) {
-        if (MinecraftClient.getInstance().currentScreen instanceof TrackEditorScreen editor) {
+        if (MinecraftClient.getInstance().currentScreen instanceof TrackPreviewScreen editor) {
             return editor.previewFov() > 0 ? editor.previewFov() : fallback;
         }
         return effectEditorCameraFov(fallback);
@@ -965,7 +967,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         return client.player != null && client.world != null
                 && cn.qingtianxiaoyu.rhythmcmaker.ChartDimensionManager.isChartWorld(client.world.getRegistryKey())
                 && !CHART_ENTRY_TRANSFER.isLoading() && !ClientSceneAccess.operationBusy() && !inSceneEditor(client)
-                && !playbackSessionActive && (!effectEditorPreviewPrepared || client.currentScreen instanceof TrackEditorScreen);
+                && !playbackSessionActive && (!effectEditorPreviewPrepared || client.currentScreen instanceof TrackPreviewScreen);
     }
 
     static boolean isEditorDimension(MinecraftClient client) {
@@ -1223,6 +1225,11 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         }
     }
     public static boolean tryOpenNoteEditor(MinecraftClient client) {
+        // Handle the workspace before vanilla block/entity interaction, just like the single-note tool.
+        if (client.player != null && client.currentScreen == null && client.player.getMainHandStack().isOf(RhythmcMaker.NOTE_WORKSPACE_ITEM)) {
+            if (!TrackEditorClient.busy() && canEditTracks(client)) client.setScreen(new NoteWorkspaceScreen());
+            return true;
+        }
         if (TrackEditorClient.busy()) return false;
         if (client.player == null || client.currentScreen != null || !isEditorDimension(client)
                 || !RhythmcMaker.isNoteEditTool(client.player.getMainHandStack())) return false;
@@ -1245,14 +1252,14 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         return true;
     }
     private static boolean isRhythmcScreen(net.minecraft.client.gui.screen.Screen screen) {
-        return screen instanceof EffectTrackScreen || screen instanceof TrackEditorScreen || screen instanceof TrackWheelScreen || screen instanceof NoteEditScreen
+        return screen instanceof EffectTrackScreen || screen instanceof TrackPreviewScreen || screen instanceof TrackWheelScreen || screen instanceof NoteEditScreen
                 || screen instanceof SceneSettingsScreen || screen instanceof AboutScreen
                 || screen instanceof ChartMenuScreen || screen instanceof PlaybackMenuScreen
                 || screen instanceof StartChartWorkspaceScreen
                 || screen instanceof ExportChartScreen || screen instanceof SnapConfirmScreen || screen instanceof SupportQrScreen;
     }
     public static boolean shouldHideEditorHud(net.minecraft.client.gui.screen.Screen screen) {
-        return screen instanceof StartChartWorkspaceScreen || screen instanceof TrackEditorScreen || screen instanceof EffectTrackScreen;
+        return screen instanceof StartChartWorkspaceScreen || screen instanceof TrackPreviewScreen || screen instanceof EffectTrackScreen;
     }
     private static boolean isRhythmcMenuItem(Item item) {
         if (item == RhythmcMaker.PLAYBACK_PAUSE_ITEM || item == RhythmcMaker.PLAYBACK_FORWARD_ITEM
@@ -1262,7 +1269,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                 || item == RhythmcMaker.MORE_SETTINGS_ITEM
                 || item == RhythmcMaker.MORE_OPTIONS_RETURN_ITEM || item == RhythmcMaker.EXPORT_ITEM
                 || item == RhythmcMaker.SCENE_EDITOR_ITEM
-                || item == RhythmcMaker.EFFECT_TRACK_ITEM || item == RhythmcMaker.TRACK_EDITOR_ITEM || item == RhythmcMaker.SAVE_SCENE_ITEM
+                || item == RhythmcMaker.NOTE_WORKSPACE_ITEM || item == RhythmcMaker.EFFECT_TRACK_ITEM || item == RhythmcMaker.TRACK_EDITOR_ITEM || item == RhythmcMaker.SAVE_SCENE_ITEM
                 || item == RhythmcMaker.SCENE_SETTINGS_ITEM || item == RhythmcMaker.PLAY_ITEM;
     }
     private static void sendClientFeedback(net.minecraft.client.network.ClientPlayerEntity player, Text message) {

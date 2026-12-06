@@ -140,3 +140,11 @@
 - 原生 ImGui 无窗口鼠标探针复用本轮时间轴/右键菜单代码：跨 X/Y 通道框选、四分拍吸附、碰撞整组保留、反向拖动、整次手势只记录一次撤销、右键保留选择/复制/删除、新建 13→15 Beat 均通过。未做游戏内目测。
 - deploy --offline --build-cache --console=plain，BUILD SUCCESSFUL in 3m 23s；完整 check 通过。
 - 2.4.134 SHA-256 2BCC59FCF119F65D9D7FF13B260CC69D0D10F10D9E0CCB274FAFD75605F85AB1。实例旧 JAR 已备份并移除，新 JAR 哈希与包内版本一致。 构建前后受管理目录无变化。
+
+## 2.4.135 · 音符编辑器
+
+- 基线 b1ecfdf / 2.4.134，更多选项第 4 格新增 note_workspace；只读轨道列表放在右侧属性上方。JDK 25.0.1，compileJava --offline --build-cache 通过，15 秒。
+- 分批区块投影：在编辑涉及的旧/新区块复用有时间预算和回滚的切轨任务；不改活动轨道 ID，全部区块更新成功才提交音符数据。第二轮 compileJava 通过（9 秒）。
+- noteWorkspaceRegression、noteEditingRegression、noteEditingPerformanceRegression、trackWorkspaceRegression 全部通过（23 秒）。新回归覆盖五类音符、不同轨道隔离、真实首尾/填充去重、分数拍及入场覆盖、跨区块足迹、多选原子失败、整组拖动/删除；原生 ImGui 鼠标测试验证框选、分拍吸附拖动和点击 Hold 长条。
+- deploy --offline --build-cache --console=plain，BUILD SUCCESSFUL in 2m 23s；完整 check 通过。右键入口复用新按下 use 的拦截，瞄准方块或实体时也优先打开菜单，不放置方块。
+- 2.4.135 SHA-256 56ECF37728A2FDE6E8A27185CF134178FE5F3FE443DE17E32EAE5B17D603B436。实例旧 JAR 已备份并移除，新 JAR 哈希与包内版本一致。 包内音符盒模型与 Minecraft 1.21.11 原版引用一致，编辑器及双向数据包类存在。构建前后受管理目录无变化；未做 PCL 游戏内实景、多人或实体回滚故障实测。

@@ -47,7 +47,7 @@ final class TrackEditorClient {
         }
         boolean layoutFinished = !packet.rebuilding() && (state == null || state.rebuilding() || state.divisions() != packet.divisions());
         state = packet;
-        if ((packet.rebuilding() || packet.busy()) && client.currentScreen instanceof TrackEditorScreen) RhythmcMakerClient.stopEffectEditorPreview();
+        if ((packet.rebuilding() || packet.busy()) && client.currentScreen instanceof TrackPreviewScreen) RhythmcMakerClient.stopEffectEditorPreview();
         var chart = ClientChartAccess.activeChart();
         if (layoutFinished && chart != null && packet.chart().equals(chart.id) && chart.divisionsPerBeat != packet.divisions()) {
             ClientChartAccess.applyLocalLayout(cn.qingtianxiaoyu.rhythmcmaker.chart.editing.EditorTrackLayout.of(
