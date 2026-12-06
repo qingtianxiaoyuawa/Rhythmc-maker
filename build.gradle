@@ -475,3 +475,14 @@ tasks.register("playbackDemandRegression", JavaExec) {
     mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.playback.PlaybackDemandRegression"
 }
 tasks.named("check") { dependsOn tasks.named("playbackDemandRegression") }
+
+tasks.register("chartMenuExportRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.ChartMenuExportRegression"
+    workingDir layout.buildDirectory.dir("chart-menu-export-regression").get().asFile
+    doFirst { workingDir.mkdirs() }
+    systemProperty "fabric.remapClasspathFile", file(".gradle/loom-cache/remapClasspath.txt").absolutePath
+}
+tasks.named("check") { dependsOn tasks.named("chartMenuExportRegression") }

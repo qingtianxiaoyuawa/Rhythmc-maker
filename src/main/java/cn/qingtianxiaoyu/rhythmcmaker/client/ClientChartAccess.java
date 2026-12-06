@@ -2,16 +2,16 @@ package cn.qingtianxiaoyu.rhythmcmaker.client;
 
 import cn.qingtianxiaoyu.rhythmcmaker.RhythmcMaker;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartBackupStorage;
-import cn.qingtianxiaoyu.rhythmcmaker.client.render.HudEventOverlay;
-
 import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartStorage;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.Rhythmc3Exporter;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.EditorTrackLayout;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.NoteEditingSnapshot;
-import cn.qingtianxiaoyu.rhythmcmaker.chart.Rhythmc3Exporter;
+import cn.qingtianxiaoyu.rhythmcmaker.client.render.HudEventOverlay;
 import cn.qingtianxiaoyu.rhythmcmaker.common.chart.Rhythmc3EffectCodec;
 import cn.qingtianxiaoyu.rhythmcmaker.common.importing.ChartCreationProgress;
 import cn.qingtianxiaoyu.rhythmcmaker.common.importing.ChartImportProgress;
+
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
@@ -19,8 +19,8 @@ import net.minecraft.registry.Registries;
 import net.minecraft.registry.RegistryKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.text.Text;
-import net.minecraft.util.Identifier;
 import net.minecraft.util.Formatting;
+import net.minecraft.util.Identifier;
 import net.minecraft.world.World;
 
 import java.io.IOException;
@@ -34,10 +34,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 public final class ClientChartAccess {
@@ -238,7 +238,14 @@ public final class ClientChartAccess {
                 size = attributes.size();
                 if (modified.equals(activeChartModifiedTime) && size == activeChartFileSize) return changed;
             }
-            String request = worldKey.getValue().getPath() + "|" + (sameChart ? activeChart.id : "") + "|" + modified + "|" + size;
+            String request =
+                    worldKey.getValue().getPath()
+                            + "|"
+                            + (sameChart ? activeChart.id : "")
+                            + "|"
+                            + modified
+                            + "|"
+                            + size;
             if (refreshTask == null || refreshTask.isDone()) {
                 if (!request.equals(lastRefreshRequest) && !request.equals(lastRefreshError)) {
                     long generation = ++refreshGeneration;
@@ -262,7 +269,9 @@ public final class ClientChartAccess {
                     ? ChartStorage.findByDimensionId(server, worldKey.getValue().getPath())
                     : ChartStorage.find(server, chartId);
             if (fresh == null) {
-                completedRefresh = new RefreshResult(generation, null, worldKey, null, -1L, request, "未找到对应谱面文件");
+                completedRefresh =
+                        new RefreshResult(
+                                generation, null, worldKey, null, -1L, request, "未找到对应谱面文件");
                 return;
             }
             var attributes = ChartStorage.manifestAttributes(server, fresh.id);
@@ -432,7 +441,10 @@ public final class ClientChartAccess {
         }, IMPORT_EXECUTOR).thenCompose(staged -> createAsync(chart, staged, progress));
     }
     private static Path backupDirectory() {
-        return net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve(ChartStorage.ROOT_FOLDER).resolve("bak");
+        return net.fabricmc.loader.api.FabricLoader.getInstance()
+                .getGameDir()
+                .resolve(ChartStorage.ROOT_FOLDER)
+                .resolve("bak");
     }
 
     static CompletableFuture<ChartBackupStorage.Listing> listBackupsAsync() {
@@ -603,21 +615,56 @@ public final class ClientChartAccess {
             catch (IOException exception) { throw new java.util.concurrent.CompletionException(exception); }
         }, IMPORT_EXECUTOR);
     }
-    static CompletableFuture<Path> exportRhythmc3Async(ChartManifest chart, java.util.function.BiConsumer<String, Integer> progress) throws IOException {
+
+    record ExportResult(Path folder, boolean ignoredPreviewProperties) {}
+
+    static CompletableFuture<ExportResult> exportRhythmc3Async(
+            String chartId, java.util.function.BiConsumer<String, Integer> progress)
+            throws IOException {
         MinecraftServer server = server();
-        ChartManifest snapshot = ChartStorage.copy(chart);
-        return runOnServerAsync(server, () -> {
-            if (server.getWorld(cn.qingtianxiaoyu.rhythmcmaker.ChartDimensionManager.key(snapshot)) == null) {
-                throw new IOException("请先进入该谱面制谱维度，再进行导出");
-            }
-            return snapshot;
-        }).thenApplyAsync(validated -> {
-            try {
-                return Rhythmc3Exporter.export(server, validated, progress);
-            } catch (IOException failure) {
-                throw new java.util.concurrent.CompletionException(failure);
-            }
-        }, IMPORT_EXECUTOR);
+        var clientPlayer = MinecraftClient.getInstance().player;
+        if (clientPlayer == null || chartId == null || chartId.isBlank())
+            throw new IOException("当前没有可导出的谱面");
+        UUID playerId = clientPlayer.getUuid();
+        return runOnServerAsync(
+                        server,
+                        () -> {
+                            var player = server.getPlayerManager().getPlayer(playerId);
+                            if (player == null) throw new IOException("玩家已离开谱面世界");
+                            if (RhythmcMaker.isEditorOperationBusy(playerId)
+                                    || RhythmcMaker.isChartImporting(chartId)) {
+                                throw new IOException("谱面正在同步，请稍后导出");
+                            }
+                            return exportSnapshot(
+                                    server,
+                                    chartId,
+                                    RhythmcMaker.activeChart(player),
+                                    player.getEntityWorld().getRegistryKey());
+                        })
+                .thenApplyAsync(
+                        snapshot -> {
+                            try {
+                                return new ExportResult(
+                                        Rhythmc3Exporter.export(server, snapshot, progress),
+                                        hasRhythmc3ExportWarnings(snapshot));
+                            } catch (IOException failure) {
+                                throw new java.util.concurrent.CompletionException(failure);
+                            }
+                        },
+                        IMPORT_EXECUTOR);
+    }
+
+    private static ChartManifest exportSnapshot(
+            MinecraftServer server, String requestedId, String activeId, RegistryKey<World> world)
+            throws IOException {
+        if (!requestedId.equals(activeId)) throw new IOException("活动谱面已切换，请重新打开谱面菜单");
+        if (!cn.qingtianxiaoyu.rhythmcmaker.ChartDimensionManager.key(requestedId).equals(world)) {
+            throw new IOException("请先进入该谱面制谱维度，再进行导出");
+        }
+        // Never export the metadata-only projection held by ChartMenuScreen.
+        ChartManifest full = RhythmcMaker.activeChartSnapshot(server, requestedId);
+        if (full == null) throw new IOException("当前谱面尚未就绪，请稍后导出");
+        return full;
     }
 
     static boolean hasRhythmc3ExportWarnings(ChartManifest chart) {
@@ -696,11 +743,15 @@ public final class ClientChartAccess {
         String[] parts = value.split("｜", -1);
         String stage = parts.length > 1 ? parts[1] : "阶段：未知";
         String reason = parts.length > 2 ? parts[2] : "原因：" + value;
-        client.player.sendMessage(Text.literal("━━━━━━━━ " + version + " 谱面导入失败 ━━━━━━━━").formatted(Formatting.DARK_RED), false);
+        client.player.sendMessage(
+                Text.literal("━━━━━━━━ " + version + " 谱面导入失败 ━━━━━━━━")
+                        .formatted(Formatting.DARK_RED),
+                false);
         client.player.sendMessage(Text.literal(stage).formatted(Formatting.YELLOW), false);
         client.player.sendMessage(Text.literal(reason).formatted(Formatting.RED), false);
         client.player.sendMessage(Text.literal("状态：已取消导入并完成回滚").formatted(Formatting.GRAY), false);
-        client.player.sendMessage(Text.literal("━━━━━━━━━━━━━━━━━━━━━━━━").formatted(Formatting.DARK_RED), false);
+        client.player.sendMessage(
+                Text.literal("━━━━━━━━━━━━━━━━━━━━━━━━").formatted(Formatting.DARK_RED), false);
     }
 
     static void statusWarning(String message) {

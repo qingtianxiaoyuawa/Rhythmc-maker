@@ -173,7 +173,8 @@ public final class RhythmcMaker implements ModInitializer {
     public static final Item PLAYBACK_FORWARD_ITEM = registerMenuItem("playback_forward", "快进 1 Beat");
     public static final Item PLAYBACK_REWIND_ITEM = registerMenuItem("playback_rewind", "快退 1 Beat");
     public static final Item NOTE_EDIT_ITEM = registerMenuItem("note_edit", "修改音符");
-    public static final Item EXPORT_ITEM = registerMenuItem("export", "导出");
+    // Decode old player inventories without keeping a second, functional export entry.
+    private static final Item LEGACY_EXPORT_ITEM = registerMenuItem("export", "导出（已移至谱面菜单）");
     public static final Item TAP_NOTE_ITEM = registerNoteItem("tap_note", "TAP \u97f3\u7b26");
     public static final Item LOOK_NOTE_ITEM = registerNoteItem("look_note", "LOOK \u97f3\u7b26");
     public static final Item HOLD_NOTE_ITEM = registerNoteItem("hold_note", "HOLD \u97f3\u7b26");
@@ -546,6 +547,7 @@ public final class RhythmcMaker implements ModInitializer {
         });
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             ServerPlayerEntity player = handler.getPlayer();
+            if (removeRetiredExportItem(player.getInventory())) player.currentScreenHandler.sendContentUpdates();
             // The player is not yet registered in ChunkLevelManager during JOIN. Moving here
             // leaves its source chunk tracker absent and makes the next cross-dimension move fail.
             DIMENSION_TRAVEL_READY.remove(player.getUuid());
@@ -841,6 +843,17 @@ public final class RhythmcMaker implements ModInitializer {
         WorldProperties.SpawnPoint spawn = WorldProperties.SpawnPoint.create(editor.getRegistryKey(), EDITOR_SPAWN, 0.0f, 0.0f);
         player.setSpawnPoint(new ServerPlayerEntity.Respawn(spawn, true), false);
     }
+    private static boolean removeRetiredExportItem(net.minecraft.inventory.Inventory inventory) {
+        boolean removed = false;
+        for (int slot = 0; slot < inventory.size(); slot++) {
+            if (inventory.getStack(slot).isOf(LEGACY_EXPORT_ITEM)) {
+                inventory.setStack(slot, ItemStack.EMPTY);
+                removed = true;
+            }
+        }
+        return removed;
+    }
+
     private static void giveCharterItems(ServerPlayerEntity player) {
         player.getInventory().clear();
         player.getInventory().setStack(0, menuStack(START_CHART_ITEM));
@@ -866,17 +879,20 @@ public final class RhythmcMaker implements ModInitializer {
         java.util.List<ItemStack> hotbar = new java.util.ArrayList<>(9);
         for (int slot = 0; slot < 9; slot++) hotbar.add(player.getInventory().getStack(slot).copy());
         SAVED_HOTBARS.put(player.getUuid(), hotbar);
-        player.getInventory().clear();
-        player.getInventory().setStack(0, menuStack(SCENE_EDITOR_ITEM));
-        player.getInventory().setStack(1, menuStack(EFFECT_TRACK_ITEM));
-        player.getInventory().setStack(2, menuStack(TRACK_EDITOR_ITEM));
-        player.getInventory().setStack(3, menuStack(NOTE_WORKSPACE_ITEM));
-        player.getInventory().setStack(4, menuStack(EXPORT_ITEM));
-
-        player.getInventory().setStack(7, menuStack(SETTINGS_ITEM));
-        player.getInventory().setStack(8, menuStack(MORE_OPTIONS_RETURN_ITEM));
+        fillMoreOptionsHotbar(player.getInventory());
         player.currentScreenHandler.sendContentUpdates();
         return 1;
+    }
+
+    private static void fillMoreOptionsHotbar(net.minecraft.inventory.Inventory inventory) {
+        inventory.clear();
+        inventory.setStack(0, menuStack(SCENE_EDITOR_ITEM));
+        inventory.setStack(1, menuStack(EFFECT_TRACK_ITEM));
+        inventory.setStack(2, menuStack(TRACK_EDITOR_ITEM));
+        inventory.setStack(3, menuStack(NOTE_WORKSPACE_ITEM));
+
+        inventory.setStack(7, menuStack(SETTINGS_ITEM));
+        inventory.setStack(8, menuStack(MORE_OPTIONS_RETURN_ITEM));
     }
     private static int closeMoreOptions(net.minecraft.server.command.ServerCommandSource source) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayerEntity player = source.getPlayerOrThrow();

@@ -218,3 +218,10 @@
 - 替换为有序双游标／乱序原始 double 数组后，playbackDemandRegression + playbackFlowRegression 通过（25 秒）。同一夹具：顺序 7.185ms / 160B，乱序 17.508ms / 960,256B；峰值仍为音符 33、特效 17。150 组随机差分、闭区间边界、ArrayList/LinkedList、无效拍点、原列表不重排以及 64 个实体分 8 次预热均有覆盖。
 - 单独再次验证通过（12 秒），补充只含无效拍点与末尾逆序的退化用例。为避免两个 2.4.143 的不同 JAR，另外在本轮隔离目录复制已核对的 2.4.143 性能源码作组合 QA；没有修改、暂存或提交其原工作区。
 - 组合 QA 构建（2.4.143 → 2.4.144，deploy --offline --build-cache --console=plain）包含 remapJar、check，全通过（2 分 18 秒），产物 SHA-256 687143040D530F1761656C7E93B6E4343DF9E77BA71E8DD757A2B15B7E237896。预加载同夹具顺序 5.914ms / 160B，乱序 15.958ms / 960,256B；已有时间轴/BPM 候选独立复核：2 万长条末段视口 410.93µs/帧，256 BPM 时长查询 1.53µs/次，2048 键与 0 键空闲面板分配都为 10,848B/帧。75 个受管理目录未变。组合包包含原工作区既有未提交源码，未代为发布这些源码或安装组合包；只提交本轮独立实现的预加载代码、用例和记录。
+
+## 2.4.145 · 将独立导出物品并入谱面菜单
+
+- 基线为已发布主分支 9cb70a4，界面基线取其 ChartMenuScreen、ExportChartScreen。使用独立 chart-export-menu worktree，Minecraft 1.21.11 / Fabric / Yarn；无 Minecraft MCP，依据本地源码、Knot 与 ImGui 原生探针验证。2.4.143 和 2.4.144 的不同候选产物已存在、未获合并确认，保留这两个版本与工作树；本轮使用下一未占用补丁号 2.4.145，不包含未提交性能草稿。
+- 首次 chartMenuExportRegression：编译与旧物品定向处理、完整快照写 RMCC 检查均执行；原生 UI 探针在无 MinecraftClient 的 Knot/Fabric 测试环境构造 vanilla Screen 时 NPE（2 分 3 秒）。改为核对两种导航共用的 PAGE_LABELS 并在原生 ImGui 宿主中直接绘制导出页，不更改游戏 Screen 构造逻辑。
+- chartMenuExportRegression 与 settingsHelpRegression 定向通过（28 秒）：仅清理旧 ID 的物品、更多工具栏原位留空且其他工具位置不动、完整快照写 RMCC、无谱面/有谱面/保存中状态原生 ImGui 绘制。导出整合不修改 Rhythmc3Exporter 或导出的目录/格式。
+- deploy -Pmod_version=2.4.144 --offline --build-cache --console=plain 完整通过（2 分 27 秒），补充点击时校验谱面 ID 和维度不匹配即拒绝。唯一来源 gradle.properties 与 JAR 文件名、内嵌版本均为 2.4.145，75 个受管理目录未变。SHA-256 37429AB012F4A932125BE5B43177E2507CA508DC4A046F26D5404227DB552F4C；2.4.142 已备份，部署 done，替换助手 PID 35692，标记 replace-2.4.145-20261206-150756.json。未在用户 PCL 会话实机点按。

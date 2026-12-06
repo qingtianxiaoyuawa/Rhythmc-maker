@@ -1,0 +1,145 @@
+package cn.qingtianxiaoyu.rhythmcmaker.client;
+
+import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest;
+import cn.qingtianxiaoyu.rhythmcmaker.client.render.HudEventOverlay;
+
+import imgui.ImGui;
+
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.text.ClickEvent;
+import net.minecraft.text.HoverEvent;
+import net.minecraft.text.MutableText;
+import net.minecraft.text.Text;
+import net.minecraft.util.Formatting;
+
+import java.io.IOException;
+
+final class ChartExportPage {
+    private static final String EXPORT_PROGRESS = "chart-export";
+    private static final org.slf4j.Logger LOGGER =
+            org.slf4j.LoggerFactory.getLogger(ChartExportPage.class);
+    private static boolean exportRunning;
+
+    private ChartExportPage() {}
+
+    static void render(ChartManifest summary, boolean pendingMetadata) {
+        ImGui.text("导出谱面");
+        ImGui.separator();
+        if (summary == null) {
+            ImGui.textColored(1.0f, 0.35f, 0.35f, 1.0f, "当前没有可导出的谱面");
+            return;
+        }
+        ImGui.textWrapped("确认下列谱面信息。导出完成后，可在聊天栏点击打开导出目录。");
+        ImGui.spacing();
+        readOnly("曲名", summary.title);
+        readOnly("曲师", summary.artist);
+        readOnly("谱师", summary.charter);
+        readOnly("难度", summary.difficulty);
+        readOnly("定数", number(summary.level));
+        readOnly("BPM", number(summary.bpm));
+        readOnly("偏移值", summary.offsetMillis + " ms");
+        readOnly("曲绘 / 3.0 icon", ClientChartAccess.itemName(summary.coverItemId));
+        ImGui.spacing();
+        ImGui.beginDisabled(exportRunning || pendingMetadata);
+        try {
+            String label = exportRunning ? "正在导出…" : pendingMetadata ? "等待谱面信息保存…" : "确认导出";
+            if (ImGui.button(
+                    label + "##export-confirm",
+                    Math.max(1.0f, ImGui.getContentRegionAvailX()),
+                    34.0f)) runExport(summary.id);
+        } finally {
+            ImGui.endDisabled();
+        }
+    }
+
+    private static void readOnly(String label, String value) {
+        ImGui.textWrapped(label + "：" + (value == null || value.isBlank() ? "未设置" : value));
+    }
+
+    private static void runExport(String chartId) {
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (exportRunning || client.player == null) return;
+        HudEventOverlay overlay = HudEventOverlay.getInstance();
+        if (client.getServer() == null) {
+            overlay.showToast("导出失败", "当前版本仅支持单人制谱器世界");
+            return;
+        }
+        var connection = client.getNetworkHandler();
+        overlay.updateTrackedProgress(EXPORT_PROGRESS, "正在导出谱面", "准备导出", 0);
+        exportRunning = true;
+        try {
+            ClientChartAccess.exportRhythmc3Async(
+                            chartId,
+                            (detail, percent) ->
+                                    client.execute(
+                                            () -> {
+                                                if (client.getNetworkHandler() == connection)
+                                                    overlay.updateTrackedProgress(
+                                                            EXPORT_PROGRESS,
+                                                            "正在导出谱面",
+                                                            detail,
+                                                            percent);
+                                            }))
+                    .whenComplete(
+                            (result, failure) ->
+                                    client.execute(
+                                            () -> {
+                                                exportRunning = false;
+                                                if (failure != null)
+                                                    LOGGER.warn(
+                                                            "Chart export failed for {}",
+                                                            chartId,
+                                                            failure);
+                                                if (client.getNetworkHandler() != connection)
+                                                    return;
+                                                if (failure == null) {
+                                                    overlay.finishTrackedProgress(
+                                                            EXPORT_PROGRESS,
+                                                            "导出成功",
+                                                            "可在聊天栏点击打开导出目录",
+                                                            true);
+                                                    exportSucceeded(
+                                                            result.folder(),
+                                                            result.ignoredPreviewProperties());
+                                                } else {
+                                                    overlay.finishTrackedProgress(
+                                                            EXPORT_PROGRESS,
+                                                            "导出失败",
+                                                            "请查看 latest.log",
+                                                            false);
+                                                    ClientChartAccess.status("导出失败，请查看 latest.log");
+                                                }
+                                            }));
+        } catch (IOException | RuntimeException failure) {
+            exportRunning = false;
+            LOGGER.warn("Chart export failed for {}", chartId, failure);
+            overlay.finishTrackedProgress(EXPORT_PROGRESS, "导出失败", "请查看 latest.log", false);
+        }
+    }
+
+    private static void exportSucceeded(java.nio.file.Path exportFolder, boolean exportWarnings) {
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client.player == null) return;
+        MutableText message = Text.literal("导出成功").formatted(Formatting.YELLOW);
+        message.append(
+                Text.literal("【点击打开】")
+                        .formatted(Formatting.GREEN, Formatting.UNDERLINE)
+                        .styled(
+                                style ->
+                                        style.withClickEvent(
+                                                        new ClickEvent.OpenFile(
+                                                                exportFolder
+                                                                        .toAbsolutePath()
+                                                                        .normalize()))
+                                                .withHoverEvent(
+                                                        new HoverEvent.ShowText(
+                                                                Text.literal("点击打开导出文件夹")))));
+        if (exportWarnings)
+            message.append(Text.literal("（已忽略 Maker 本地预览属性）").formatted(Formatting.YELLOW));
+        client.player.sendMessage(message, false);
+    }
+
+    private static String number(double value) {
+        return value == Math.rint(value) ? Integer.toString((int) value) : Double.toString(value);
+    }
+}

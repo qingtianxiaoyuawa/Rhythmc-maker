@@ -213,7 +213,6 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             else if (item == RhythmcMaker.CHART_MENU_ITEM) client.setScreen(new ChartMenuScreen());
             else if (item == RhythmcMaker.MORE_SETTINGS_ITEM) sendCommand(client, "rhythmc_more_options");
             else if (item == RhythmcMaker.MORE_OPTIONS_RETURN_ITEM) sendCommand(client, "rhythmc_more_return");
-            else if (item == RhythmcMaker.EXPORT_ITEM) client.setScreen(new ExportChartScreen());
             else if (item == RhythmcMaker.SCENE_EDITOR_ITEM) client.setScreen(new SceneEditScreen());
             else if (item == RhythmcMaker.TRACK_EDITOR_ITEM) {
                 if (canEditTracks(client)) client.setScreen(new TrackEditorScreen());
@@ -1258,7 +1257,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                 || screen instanceof SceneSettingsScreen || screen instanceof AboutScreen
                 || screen instanceof ChartMenuScreen || screen instanceof PlaybackMenuScreen
                 || screen instanceof StartChartWorkspaceScreen
-                || screen instanceof ExportChartScreen || screen instanceof SnapConfirmScreen || screen instanceof SupportQrScreen;
+                || screen instanceof SnapConfirmScreen || screen instanceof SupportQrScreen;
     }
     public static boolean shouldHideEditorHud(net.minecraft.client.gui.screen.Screen screen) {
         return screen instanceof StartChartWorkspaceScreen || screen instanceof TrackPreviewScreen || screen instanceof EffectTrackScreen;
@@ -1269,7 +1268,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         return item == RhythmcMaker.START_CHART_ITEM || RhythmcMaker.isAboutMenuItem(item)
                 || item == RhythmcMaker.SETTINGS_ITEM || item == RhythmcMaker.CHART_MENU_ITEM
                 || item == RhythmcMaker.MORE_SETTINGS_ITEM
-                || item == RhythmcMaker.MORE_OPTIONS_RETURN_ITEM || item == RhythmcMaker.EXPORT_ITEM
+                || item == RhythmcMaker.MORE_OPTIONS_RETURN_ITEM
                 || item == RhythmcMaker.SCENE_EDITOR_ITEM
                 || item == RhythmcMaker.NOTE_WORKSPACE_ITEM || item == RhythmcMaker.EFFECT_TRACK_ITEM || item == RhythmcMaker.TRACK_EDITOR_ITEM || item == RhythmcMaker.SAVE_SCENE_ITEM
                 || item == RhythmcMaker.SCENE_SETTINGS_ITEM || item == RhythmcMaker.PLAY_ITEM;
