@@ -271,3 +271,11 @@
 - 2.4.148 已备份校验；2.4.149 已安装到 PCL 示例实例。包内 original default.json、misans-bold.ttf、editor.ttf 与 2.4.148 字节相同，MiSans 试验许可不在产物内，BPM HUD helper 存在。目标哈希 B4C5FAC6F6B028E00BBE1DCE4D7B6AA95019B9DEC25B78BB07289F63DA28EE63。未操作用户谱面或真实存档。
 - 字体回退并保留 99% HUD 修复：实现提交 6653871。字体资源逐字节恢复为 2.4.148；进度条回归为 100% 完成并自动退出。
 - 字体恢复后的 2.4.149 已部署校验；实现提交 6653871 与部署记录提交 03ea260 已快进推送。远端 refs/heads/main 曾以 ls-remote 校验到 03ea260e7062e2403261811b3ec82f287a5b3e38；本次字体回退发布记录正在追加至主线。
+
+## 2.4.150 · 时间轴传输图标消除抗锯齿边缘模糊
+
+- 基线 e894f00 / 2.4.149，目标是截图中的共用播放、停止、上一拍、下一拍图标。在准确 ImGui Java 1.86.1 绑定的隐藏 GLFW/OpenGL 像素夹具中，原版实际复现 previous glyph 5 个覆盖颜色；直角形 play/stop 原为 1 个颜色。表明问题只在小三角填充边缘，非全局 framebuffer 缩放模糊。
+- 修复限制在共享时间轴控件：清晰的帧缓冲像素网格对齐，绘制小型填充 glyph 时临时屏蔽 AntiAliasedFill，并用 finally 恢复 DrawList 原 flags；background 和其余圆角/曲线/圆点 AA 完全不变。四个编辑器由同一控件覆盖；另外同类的小型版本选择箭头及轨道播放头尖端也走锐利像素绘制。
+- 已先复现基线回归失败（小 previous icon 5 raster colors），修复后 pixel regression 通过：四个传输符号和额外 chevron 每个仅一个前景颜色；比例 1/1.25/1.5/2 的几何对齐正确；ImDrawList flags 保持原值。截图位于隔离构建目录。
+- Release deploy --offline --build-cache: BUILD SUCCESSFUL in 2m 9s; complete check/remapJar including the new raster test passed. 2.4.149 -> 2.4.150; 75 directories stable; JAR 29001922 bytes SHA256 `DB6CC98AEFC5A2A5096C551AEF40CE5EA2F0C292175A6C36CEA49FAE54645BA6`.
+- 示例实例中 2.4.149 未占用，已备份校验并替换为 2.4.150。部署文件 29001922 字节，与 build/libs 产物哈希一致；Fabric ID/version 与新增 glyph class 均通过实包校验。

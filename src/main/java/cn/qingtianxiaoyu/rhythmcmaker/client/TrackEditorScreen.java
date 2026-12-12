@@ -795,7 +795,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
                     || point.beat < start) continue;
             if (point.beat > end) break;
             float x = axis + (float) (point.beat - start) * unit;
-            draw.addTriangleFilled(
+            EditorTimelineControls.sharpTriangle(draw,
                     x - 4, rowsTop - 2, x + 4, rowsTop - 2, x, rowsTop - 9, 0xffa4ddde);
             if (hovered && Math.abs(mx - x) < 7 && my >= rowsTop - 11 && my < rowsTop) {
                 ImGui.setTooltip("BPM " + point.bpm + " · 点击编辑");
@@ -843,7 +843,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         float head = axis + (float)(playhead - start) * unit;
         if (head >= axis && head <= right) {
             draw.addLine(head, top + 7, head, bottom, 0xFFFFFFFF);
-            draw.addTriangleFilled(head - 6, top, head + 6, top, head, top + 9, 0xFFFFFFFF);
+            EditorTimelineControls.sharpTriangle(draw, head - 6, top, head + 6, top, head, top + 9, 0xFFFFFFFF);
         }
         draw.popClipRect();
         draw.addRectFilled(left, bottom, right, bottom + footer, 0xFF1E2329);

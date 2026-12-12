@@ -1138,8 +1138,8 @@ public final class EffectEditorImGuiView {
         float playheadX = timelineBeatToX(playhead[0], minBeat, maxVisibleBeat, timelineLeft, timelineWidth);
         playheadX = Math.max(timelineLeft, Math.min(timelineRight, playheadX));
         drawList.addLine(playheadX, top, playheadX, rowsBottom, 0xFFFFFFFF, 1.5f);
-        drawList.addTriangleFilled(playheadX - 6.0f, top + 1.0f, playheadX + 6.0f, top + 1.0f,
-                playheadX, top + 11.0f, 0xFFFFFFFF);
+        EditorTimelineControls.sharpTriangle(drawList, playheadX - 6.0f, top + 1.0f,
+                playheadX + 6.0f, top + 1.0f, playheadX, top + 11.0f, 0xFFFFFFFF);
         if (selectionDragging) {
             float selectionLeft = Math.min(selectionStartX, selectionEndX);
             float selectionTop = Math.min(selectionStartY, selectionEndY);

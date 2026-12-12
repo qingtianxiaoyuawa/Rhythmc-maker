@@ -144,7 +144,7 @@ final class NoteLaneTimeline {
         }
         if(box){draw.addRectFilled(Math.min(anchorX,mx),Math.min(anchorY,my),Math.max(anchorX,mx),Math.max(anchorY,my),0x445C9EFF);draw.addRect(Math.min(anchorX,mx),Math.min(anchorY,my),Math.max(anchorX,mx),Math.max(anchorY,my),0xFFFFFFFF);}
         draw.popClipRect();draw.pushClipRect(axis,top,right,bottom,true);
-        float h=axis+(float)(head-start)*unit;draw.addLine(h,top+7,h,bottom,0xFFFFFFFF);draw.addTriangleFilled(h-5,top,h+5,top,h,top+8,0xFFFFFFFF);draw.popClipRect();
+        float h=axis+(float)(head-start)*unit;draw.addLine(h,top+7,h,bottom,0xFFFFFFFF);EditorTimelineControls.sharpTriangle(draw,h-5,top,h+5,top,h,top+8,0xFFFFFFFF);draw.popClipRect();
         draw.addRectFilled(left,bottom,left+width,bottom+footer,0xFF151B23);draw.addText(left+8,bottom+3,0xFFB6C1CC,String.format(Locale.ROOT,"%.0f%%",100/range.span()));
         draw.addRectFilled(axis,bottom+6,right,bottom+13,0xFF343E49);draw.addRectFilled(axis+(float)range.left()*(right-axis),bottom+4,axis+(float)(range.left()+range.span())*(right-axis),bottom+15,0xFFB78853);
         if(!editable)return;

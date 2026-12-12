@@ -521,3 +521,12 @@ tasks.register("uiReadabilityRegression", JavaExec) {
     mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.render.UiReadabilityRegression"
 }
 tasks.named("check") { dependsOn tasks.named("uiReadabilityRegression") }
+tasks.register("editorTimelineControlsRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.render.EditorTimelineControlsRegression"
+    workingDir layout.buildDirectory.dir("timeline-glyph-regression").get().asFile
+    doFirst { workingDir.mkdirs() }
+}
+tasks.named("check") { dependsOn tasks.named("editorTimelineControlsRegression") }
