@@ -25,18 +25,6 @@ final class GenericFileChooser {
         });
     }
 
-    static void chooseDirectory(Consumer<Path> selected) {
-        MinecraftClient client = MinecraftClient.getInstance();
-        Thread.ofPlatform().daemon().name("rhythmc-maker-file-chooser").start(() -> {
-            try {
-                Path path = openDirectoryDialog();
-                if (path != null) client.execute(() -> selected.accept(path));
-            } catch (RuntimeException | LinkageError exception) {
-                client.execute(() -> ClientChartAccess.status("无法打开目录选择窗口：" + exception.getMessage()));
-            }
-        });
-    }
-
     static void chooseSave(String filter, Consumer<Path> selected) {
         chooseSave(filter, "scene.rma", selected);
     }
@@ -68,11 +56,6 @@ final class GenericFileChooser {
                 path = TinyFileDialogs.tinyfd_openFileDialog(title, "", filters, title, false);
             }
         }
-        return path == null || path.isBlank() ? null : Path.of(path);
-    }
-
-    private static Path openDirectoryDialog() {
-        String path = TinyFileDialogs.tinyfd_selectFolderDialog("选择谱面根目录", "");
         return path == null || path.isBlank() ? null : Path.of(path);
     }
 

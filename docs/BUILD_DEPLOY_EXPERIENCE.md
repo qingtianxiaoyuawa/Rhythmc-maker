@@ -289,4 +289,12 @@
 - 定向回归 `editorNoteIndexRegression editorTrackBuildRegression trackEditingRegression noteEditingPerformanceRegression chartEntryHandshakeRegression`：`BUILD SUCCESSFUL`（23 秒）；120k 音符索引 334ms、150k 轨道生成估算 14.65 秒、轨道编辑/音符性能/进入谱面握手回归通过。修改包括复用已有分档轨道生成预算、用集合索引替代平方级占用和 ID 查询，并按谱面缓存版本复用显示清理有效标签。
 - 完整发布构建 `gradlew.bat deploy --offline --build-cache --console=plain`：退出码 0，`deploy` 自动递增 2.4.150 → 2.4.151，完整 `build/check` 与所有回归通过；84 个受管目录路径构建前后完全一致。JAR `build/libs/rhythmc-maker-2.4.151.jar`，大小 29,005,209 字节，SHA-256 `6AAD79173B0901748C20072D6CE8C880C2D670BE5A3A45376DDDA76975E17EB7`。
 - 首次定向构建误用旧 Java 17 Daemon（Loom 需 25）已在上文记录并切换 JDK 25；之后定向回归与发布构建成功。
-- 即时替换检测发现实例旧包被占用，移动失败后按专项流程暂存新版并创建有限时替换助手。旧包备份 `F:\b晴天小雨awa\RhythMC\rhythmc maker\deploy-tools\rhythmc-maker-2.4.150-before-2.4.151-20261212-201027.jar` 已校验；新版为 `F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.151.jar.pending`。替换脚本 `F:\b晴天小雨awa\RhythMC\rhythmc maker\.ai_generated_util_file\deploy-tools\replace-2.4.151-20261212-201027.ps1` 与版本路径终校脚本 `replace-2.4.151-20261212-201027-finalize.ps1` 已启动；状态仍为 `pending`、最长等待 2 小时。实例解锁前不能宣称已部署。提交 `8366fb57f056bf6fef8e9331e83c2b3738e5b6e4` 已推送到 `origin/main`，并以 `ls-remote` 核验远端 main 指向该提交；源码版本控制完成，部署仍 pending replace。
+- 即时替换发现旧包占用后已备份并暂存新版。目标释放后替换脚本因其 PowerShell 环境缺少 `Get-FileHash` 而失败；但在失败前已将 2.4.151 内容写入旧文件名 `rhythmc-maker-2.4.150.jar`。版本路径终校脚本随之退出。当前发布状态为 `failed`，mods 中旧文件名实际内嵌 2.4.151，另有 2.4.151 `.pending`；不得报告部署成功，也不得自动重试，等待用户确认处理。旧版备份 `F:\b晴天小雨awa\RhythMC\rhythmc maker\deploy-tools\rhythmc-maker-2.4.150-before-2.4.151-20261212-201027.jar` 已校验。失败标记和日志位于 `F:\b晴天小雨awa\RhythMC\rhythmc maker\.ai_generated_util_file\deploy-tools\replace-2.4.151-20261212-201027.json/.log`。
+- 源码实现提交 `8366fb57f056bf6fef8e9331e83c2b3738e5b6e4` 与发布记录提交 `26bd3c2c10145910064fa85abd9336c570d74ded` 已推送，远端 main 已核验一致；这不代表部署完成。
+
+## 2.4.151 · UI 调整（源码待发布）
+
+- 基线 `26bd3c2c10145910064fa85abd9336c570d74ded`。统一时间轴播放控件命中区至 26px、修正播放三角视觉居中并将 Pause 纳入单色像素回归；特效 1.0/2.0 关闭确认提供“保存并退出 / 丢弃并退出 / 继续编辑”，保存采用异步完成后关闭；轨道编辑器统一丢弃按钮文案。音符编辑器每次编辑本身即提交保存并在待确认请求结束后关闭，没有可丢弃的未保存草稿，因此保留现有等待同步行为。
+- 3.0 一键导入改为系统原生文件选择器选择 `.rmcc` 后自动识别同目录资源。场景列表/信息栏改显示可确认的“本地 / 本地·已修改”，不再把游戏内 `playerVisible` 字段误称为线上发布状态；当前工程没有审核/已发布/上传状态数据源或发布 API，未伪造这些线上状态。
+- JDK 25.0.1 定向 `compileJava editorTimelineControlsRegression effectEditorPresentationRegression trackWorkspaceRegression chartImportRegression scenePackageRegression uiReadabilityRegression --offline --build-cache --console=plain`：`BUILD SUCCESSFUL`（20 秒）；六项定向回归通过，播放/暂停/停止/前后分拍及 chevron 均保持单色像素覆盖。随后新增 draftRecoveryRequired 状态检查，单独 `compileJava` 再次通过（7 秒）。
+- 本轮没有运行 `deploy`：上一条 2.4.151 替换状态为 `failed`，按规则等待用户确认，不重复修改实例目录。新源码尚未部署或实机验收。

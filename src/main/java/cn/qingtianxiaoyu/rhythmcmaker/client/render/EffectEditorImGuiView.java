@@ -96,6 +96,7 @@ public final class EffectEditorImGuiView {
     private long deletionNoticeUntil;
     private boolean closeRequested, stagePopupOpen;
     private Runnable confirmedCloseAction;
+    private final Runnable saveAndCloseAction;
     private final ImDouble beatField = new ImDouble();
     private final float[] playhead = new float[1];
     private double timelineZoomMin;
@@ -196,7 +197,16 @@ public final class EffectEditorImGuiView {
     public EffectEditorImGuiView(ChartManifest chart, Runnable saveAction, Runnable closeAction,
                                  Runnable togglePlaybackAction, Runnable replayAction, Consumer<Double> seekAction,
                                  Consumer<String> statusAction, Consumer<Integer> divisionsAction, Consumer<Double> pitchAction, boolean second) {
+        this(chart, saveAction, closeAction, togglePlaybackAction, replayAction, seekAction, statusAction,
+                divisionsAction, pitchAction, second, saveAction);
+    }
+
+    public EffectEditorImGuiView(ChartManifest chart, Runnable saveAction, Runnable closeAction,
+                                 Runnable togglePlaybackAction, Runnable replayAction, Consumer<Double> seekAction,
+                                 Consumer<String> statusAction, Consumer<Integer> divisionsAction, Consumer<Double> pitchAction,
+                                 boolean second, Runnable saveAndCloseAction) {
         this.second = second;
+        this.saveAndCloseAction = saveAndCloseAction;
         this.chart = chart;
         this.saveAction = saveAction;
         this.closeAction = closeAction;
@@ -1791,8 +1801,13 @@ public final class EffectEditorImGuiView {
             closeRequested = false;
         }
         if (ImGui.beginPopupModal("关闭特效编辑器", ImGuiWindowFlags.AlwaysAutoResize)) {
-            ImGui.text("存在未保存的修改，仍要关闭吗？");
-            if (ImGui.button("关闭并丢弃")) {
+            ImGui.text("存在未保存的修改。退出前要如何处理？");
+            if (ImGui.button("保存并退出")) {
+                ImGui.closeCurrentPopup();
+                saveAndCloseAction.run();
+            }
+            ImGui.sameLine();
+            if (ImGui.button("丢弃并退出")) {
                 ImGui.closeCurrentPopup();
                 discardChanges();
                 confirmedCloseAction.run();

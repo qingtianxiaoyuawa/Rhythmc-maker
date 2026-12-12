@@ -349,7 +349,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             ImGui.beginDisabled(stale || TrackEditorClient.busy());
             if (ImGui.button("保存并退出") && save(true)) { closeRequested = false; ImGui.closeCurrentPopup(); }
             ImGui.endDisabled(); ImGui.sameLine();
-            if (ImGui.button("不保存退出")) { ImGui.closeCurrentPopup(); super.close(); }
+            if (ImGui.button("丢弃并退出")) { ImGui.closeCurrentPopup(); super.close(); }
             ImGui.sameLine(); if (ImGui.button("继续编辑")) { closeRequested = false; ImGui.closeCurrentPopup(); }
             ImGui.endPopup();
         }

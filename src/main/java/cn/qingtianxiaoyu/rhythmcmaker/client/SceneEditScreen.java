@@ -289,14 +289,25 @@ final class SceneEditScreen extends Screen {
             draw.addText(textX, rowY + 12.0f, 0xFFF4F6FA, clipText(scene.displayName + (scene.saved ? "" : "  ·未保存"), textWidth));
             draw.addText(textX, rowY + 36.0f, 0xFFFFFFFF, clipText("大小(" + sceneSize(scene) + ")", textWidth));
             draw.addText(textX, rowY + 58.0f, 0xFFFFFFFF, clipText(sceneVersion(scene), textWidth));
-            draw.addText(statusX, rowY + 12.0f, 0xFFFFFFFF,
-                    scene.playerVisible ? "玩家可见" : "仅本地");
+            draw.addText(statusX, rowY + 12.0f, publicationStatusColor(scene), publicationStatus(scene));
             ImGui.setCursorPos(cursorX, cursorY + rowHeight + ImGui.getStyle().getItemSpacingY());
             ImGui.popID();
         }
         } finally {
             if (currentDrawContext != null) currentDrawContext.disableScissor();
         }
+    }
+
+    private boolean locallyModified(SceneEditStorage.Scene scene) {
+        return !scene.saved || scene.draftRecoveryRequired || scene == selected && editing && dirty;
+    }
+
+    private String publicationStatus(SceneEditStorage.Scene scene) {
+        return locallyModified(scene) ? "本地 · 已修改" : "本地";
+    }
+
+    private int publicationStatusColor(SceneEditStorage.Scene scene) {
+        return locallyModified(scene) ? 0xFFFFC46B : 0xFF8EC5FF;
     }
 
     private void renderSceneInformation() {
@@ -316,7 +327,7 @@ final class SceneEditScreen extends Screen {
         if (previewTexture != 0) draw.addImage(previewTexture, previewX, previewY, previewX + panelWidth, previewY + previewHeight);
         else draw.addText(previewX + 12.0f, previewY + previewHeight * .5f - 6.0f, 0xFFFFFFFF, "缩略图");
 
-        String status = selected.playerVisible ? "玩家可见" : "仅本地";
+        String status = publicationStatus(selected);
         ImGui.calcTextSize(measuredTextSize, status);
         float statusWidth = measuredTextSize.x;
         ImGui.text(clipText(selected.displayName, Math.max(1.0f, panelWidth - statusWidth - 12.0f)));

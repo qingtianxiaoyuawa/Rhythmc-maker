@@ -14,7 +14,7 @@ import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 
-/** Raster-level regression for the shared 12-pixel transport icons. */
+/** Raster-level regression for the shared transport toolbar glyphs. */
 public final class EditorTimelineControlsRegression {
     private record Box(float left, float top, float right, float bottom, int icon) {}
     private static void require(boolean ok, String message) { if (!ok) throw new AssertionError(message); }
@@ -37,7 +37,7 @@ public final class EditorTimelineControlsRegression {
             var io = ImGui.getIO(); io.setIniFilename(null); io.setDisplaySize(280,64); io.setDisplayFramebufferScale(1,1); io.setDeltaTime(1f/60f);
             io.getFonts().getTexDataAsRGBA32(new ImInt(),new ImInt());
             renderer.init("#version 150");
-            List<Integer> icons=List.of(EditorTimelineControls.PLAY,EditorTimelineControls.STOP,EditorTimelineControls.PREVIOUS,EditorTimelineControls.NEXT);
+            List<Integer> icons=List.of(EditorTimelineControls.PLAY,EditorTimelineControls.PAUSE,EditorTimelineControls.STOP,EditorTimelineControls.PREVIOUS,EditorTimelineControls.NEXT);
             Set<Integer> edgeColors=new HashSet<>();var boxes=new java.util.ArrayList<Box>();
             ImGui.newFrame();ImGui.setNextWindowPos(10.35f,11.65f);ImGui.setNextWindowSize(260,50);
             ImGui.begin("##glyph-test",ImGuiWindowFlags.NoDecoration|ImGuiWindowFlags.NoMove|ImGuiWindowFlags.NoSavedSettings|ImGuiWindowFlags.NoBackground);

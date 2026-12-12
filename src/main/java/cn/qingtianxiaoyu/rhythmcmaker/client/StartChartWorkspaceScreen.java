@@ -424,7 +424,7 @@ final class StartChartWorkspaceScreen extends Screen {
     }
 
     private void renderImportType() {
-        ImGui.textWrapped("选择谱面格式与导入方式。3.0 为默认格式；一键读取目录后仍可逐项替换或清除文件。");
+        ImGui.textWrapped("选择谱面格式与导入方式。3.0 为默认格式；一键导入时选择 .rmcc 难度文件，自动识别同目录资源。");
         ImGui.text("谱面类型");
         ImInt selectedVersion = new ImInt(importVersionIndex);
         ImGui.setNextItemWidth(-1);
@@ -433,7 +433,7 @@ final class StartChartWorkspaceScreen extends Screen {
             ImGui.text("导入方式");
             ImInt selectedMode = new ImInt(importModeIndex);
             ImGui.setNextItemWidth(-1);
-            if (ImGui.combo("##import-mode", selectedMode, new String[]{"一键导入目录", "离散导入文件"})) importModeIndex = selectedMode.get();
+            if (ImGui.combo("##import-mode", selectedMode, new String[]{"一键导入文件", "离散导入文件"})) importModeIndex = selectedMode.get();
         }
         if (ImGui.button("继续##import-continue")) {
             if (importVersionIndex == 0) page = Page.IMPORT_2;
@@ -458,7 +458,7 @@ final class StartChartWorkspaceScreen extends Screen {
     private void renderImport3() {
         ImGui.textWrapped("上传的文件可逐项替换或清除；缺少必需文件时不会创建不完整谱面。");
         if (importModeIndex == 0) {
-            if (ImGui.button("选择谱面根目录##import3-root")) chooseImportRoot();
+            if (ImGui.button("选择 3.0 谱面文件##import3-root")) chooseImportRoot();
             ImGui.sameLine(); ImGui.text(pathText(importRoot));
             if (importRoot != null) {
                 ImGui.sameLine();
@@ -859,7 +859,17 @@ final class StartChartWorkspaceScreen extends Screen {
     private void openEditor(ChartManifest chart) { ClientChartAccess.setActiveChart(chart); MinecraftClient client = MinecraftClient.getInstance(); if (client.player == null) { message = "当前没有可用玩家"; return; } client.player.networkHandler.sendChatCommand("rhythmc_enter " + chart.id); }
     private void loadCharts() { try { charts = ClientChartAccess.charts(); } catch (Exception exception) { message = "读取谱面失败：" + safe(exception.getMessage(), "未知错误"); } }
 
-    private void chooseImportRoot() { GenericFileChooser.chooseDirectory(root -> { importRoot = root; importModeIndex = 0; autoDetect(root); page = Page.IMPORT_3; }); }
+    private void chooseImportRoot() {
+        GenericFileChooser.choose("RhythMC 3.0 难度文件|*.rmcc", file -> {
+            Path root = file.toAbsolutePath().getParent();
+            if (root == null) { message = "无法从所选谱面文件确定资源目录"; return; }
+            importRoot = root;
+            importModeIndex = 0;
+            autoDetect(root);
+            difficultyPath = file;
+            page = Page.IMPORT_3;
+        });
+    }
     private void autoDetect(Path root) {
         difficultyPath = null; manifestPath = null; layoutPath = null; audioPath = null; scenes.clear();
         try (var paths = Files.walk(root)) {

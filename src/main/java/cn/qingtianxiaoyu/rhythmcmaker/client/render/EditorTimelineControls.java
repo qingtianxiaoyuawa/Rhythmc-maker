@@ -60,7 +60,7 @@ public final class EditorTimelineControls {
     }
 
     public static boolean button(String id, String tooltip, int icon) {
-        boolean clicked = ImGui.invisibleButton("##" + id, 24, 24);
+        boolean clicked = ImGui.invisibleButton("##" + id, 26, 26);
         var draw = ImGui.getWindowDrawList();
         float left = ImGui.getItemRectMinX(), top = ImGui.getItemRectMinY();
         float right = ImGui.getItemRectMaxX(), bottom = ImGui.getItemRectMaxY();
@@ -75,7 +75,7 @@ public final class EditorTimelineControls {
         draw.setImDrawListFlags(flags & ~ImDrawListFlags.AntiAliasedFill);
         try {
             switch (icon) {
-                case PLAY -> triangle(draw, x - 4, y - 6, x - 4, y + 6, x + 6, y, color, scaleX, scaleY);
+                case PLAY -> triangle(draw, x - 3, y - 6, x - 3, y + 6, x + 6, y, color, scaleX, scaleY);
                 case PAUSE -> {
                     rect(draw, x - 5, y - 6, x - 1, y + 6, color, scaleX, scaleY);
                     rect(draw, x + 1, y - 6, x + 5, y + 6, color, scaleX, scaleY);

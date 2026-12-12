@@ -23,6 +23,7 @@ public final class EffectTrackScreen extends Screen {
     private java.util.concurrent.CompletableFuture<Boolean> layoutPoll;
     private int requestedDivisions;
     private java.util.concurrent.CompletableFuture<Void> saveRequest;
+    private boolean closeAfterSave;
 
     EffectTrackScreen(boolean second) {
         this(ClientChartAccess.resolveActiveChart(), second);
@@ -36,7 +37,7 @@ public final class EffectTrackScreen extends Screen {
                 RhythmcMakerClient::toggleEffectEditorPlayback,
                 RhythmcMakerClient::replayEffectEditorPlayback,
                 RhythmcMakerClient::seekEffectEditorPreview, ClientChartAccess::status, this::requestDivisions,
-                RhythmcMakerClient::setPlaybackPitchPercent, second);
+                RhythmcMakerClient::setPlaybackPitchPercent, second, this::saveAndClose);
     }
 
     @Override
@@ -100,7 +101,7 @@ public final class EffectTrackScreen extends Screen {
     public boolean keyPressed(KeyInput input) {
         if (input.isEscape()) {
             if (ClientSceneAccess.operationBusy()) {
-                MinecraftClient.getInstance().setScreen(null);
+                ClientChartAccess.status("场景操作正在进行，请完成后再退出特效编辑器");
                 return true;
             }
             closeEditor();
@@ -129,11 +130,15 @@ public final class EffectTrackScreen extends Screen {
         return true;
     }
 
-    private void save() {
-        if (chart == null || editor.isInputLocked() || !editor.validateParameters()) return;
+    private void saveAndClose() {
+        if (save()) closeAfterSave = true;
+    }
+
+    private boolean save() {
+        if (chart == null || editor.isInputLocked() || !editor.validateParameters()) return false;
         MinecraftClient client = MinecraftClient.getInstance();
-        if (client.getServer() == null || client.player == null) return;
-        try { editor.saveToChart(); } catch (RuntimeException invalid) { editor.markSaveFailed("无法保存：" + invalid.getMessage()); return; }
+        if (client.getServer() == null || client.player == null) return false;
+        try { editor.saveToChart(); } catch (RuntimeException invalid) { editor.markSaveFailed("无法保存：" + invalid.getMessage()); return false; }
         java.util.List<com.google.gson.JsonObject> effects = new java.util.ArrayList<>();
         for (com.google.gson.JsonObject effect : chart.effects) effects.add(effect.deepCopy());
         cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectEditorLayout layout = chart.effectEditorLayout;
@@ -151,6 +156,7 @@ public final class EffectTrackScreen extends Screen {
                 saveRequest.completeExceptionally(exception);
             }
         });
+        return true;
     }
 
     private void closeEditor() {
@@ -198,6 +204,8 @@ public final class EffectTrackScreen extends Screen {
             if (saved) editor.markSaved("已保存特效轨道");
             else editor.markSaveFailed("保存失败，请重试");
             saveRequest = null;
+            if (saved && closeAfterSave) { closeAfterSave = false; closeConfirmed(); }
+            else if (!saved) closeAfterSave = false;
         }
         if (!editor.isInputLocked() || layoutRequest == null || !layoutRequest.isDone()) return;
         if (!layoutRequest.join()) {
