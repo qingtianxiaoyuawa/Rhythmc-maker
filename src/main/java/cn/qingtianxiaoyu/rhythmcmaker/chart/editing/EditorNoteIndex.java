@@ -2,8 +2,10 @@ package cn.qingtianxiaoyu.rhythmcmaker.chart.editing;
 
 import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest;
 
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /** Snapshot indexes used to avoid rescanning the complete chart for each note. */
@@ -13,13 +15,26 @@ public final class EditorNoteIndex {
 
     public static Set<BlockPosition> blockPositions(List<ChartManifest.Note> notes, int trackId) {
         Set<BlockPosition> positions = new HashSet<>();
-        if (notes == null) return positions;
-        for (ChartManifest.Note note : notes) {
-            if (note == null || note.trackId != trackId || NoteEditRules.usesDisplayEntity(note)
-                    || note.x != Math.floor(note.x) || note.y != Math.floor(note.y) || note.z != Math.floor(note.z)) continue;
-            positions.add(new BlockPosition((int) note.x, (int) note.y, (int) note.z));
+        if (notes != null) for (ChartManifest.Note note : notes) {
+            BlockPosition position = blockPosition(note, trackId);
+            if (position != null) positions.add(position);
         }
         return positions;
+    }
+
+    public static Map<BlockPosition, Set<String>> blockOwners(List<ChartManifest.Note> notes, int trackId) {
+        Map<BlockPosition, Set<String>> owners = new HashMap<>();
+        if (notes != null) for (ChartManifest.Note note : notes) {
+            BlockPosition position = blockPosition(note, trackId);
+            if (position != null) owners.computeIfAbsent(position, ignored -> new HashSet<>()).add(note.id);
+        }
+        return owners;
+    }
+
+    private static BlockPosition blockPosition(ChartManifest.Note note, int trackId) {
+        if (note == null || note.trackId != trackId || NoteEditRules.usesDisplayEntity(note)
+                || note.x != Math.floor(note.x) || note.y != Math.floor(note.y) || note.z != Math.floor(note.z)) return null;
+        return new BlockPosition((int) note.x, (int) note.y, (int) note.z);
     }
 
     public static Set<String> noteTags(List<ChartManifest.Note> notes, int trackId, String chartId) {

@@ -47,6 +47,14 @@ public final class EditorNoteIndexRegression {
         require(!positions.contains(new EditorNoteIndex.BlockPosition(2, 65, 2)), "transformed notes must not claim blocks");
         require(positions.stream().allMatch(position -> position.z() % 3 == 1), "only the requested track may claim blocks");
         require(positions.size() == 40_000, "unique integral block-note positions must be retained");
+        var owners = EditorNoteIndex.blockOwners(notes, 1);
+        require(owners.keySet().equals(positions), "refresh ownership must match block positions exactly");
+        var shared = new ChartManifest.Note();
+        shared.id = "shared"; shared.trackId = 1; shared.x = 1; shared.y = 65; shared.z = 1;
+        var original = notes.get(1);
+        var key = new EditorNoteIndex.BlockPosition(1, 65, 1);
+        require(EditorNoteIndex.blockOwners(List.of(original, original, shared, fractional), 1).get(key)
+                .equals(java.util.Set.of(original.id, shared.id)), "multiple block owners must remain distinct by note ID");
         require(elapsedMillis < 5_000, "120k-note indexes should build in linear time, took " + elapsedMillis + "ms");
         System.out.println("EditorNoteIndexRegression passed: 120k notes indexed in " + elapsedMillis + "ms");
     }

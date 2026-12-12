@@ -131,7 +131,10 @@ public final class EffectTrackScreen extends Screen {
     }
 
     private void saveAndClose() {
-        if (save()) closeAfterSave = true;
+        if (save()) {
+            closeAfterSave = true;
+            editor.acceptSaveAndClose();
+        }
     }
 
     private boolean save() {

@@ -65,8 +65,9 @@ public final class EditorTimelineControls {
         float left = ImGui.getItemRectMinX(), top = ImGui.getItemRectMinY();
         float right = ImGui.getItemRectMaxX(), bottom = ImGui.getItemRectMaxY();
         boolean hovered = ImGui.isItemHovered(), active = ImGui.isItemActive();
-        if (hovered || active) draw.addRectFilled(left, top, right, bottom, active ? 0xFF36475B : 0xFF263443, 3);
-        int color = hovered ? 0xFF8EDCFF : 0xFFD5E2EF;
+        draw.addRectFilled(left + 1, top + 1, right - 1, bottom - 1,
+                active ? 0xFF455C75 : hovered ? 0xFF31465C : 0xFF18130F, 5);
+        int color = hovered ? 0xFFF3FAFF : 0xFFD5E2EF;
         var io = ImGui.getIO();
         float scaleX = Math.max(.01f, io.getDisplayFramebufferScaleX());
         float scaleY = Math.max(.01f, io.getDisplayFramebufferScaleY());
@@ -75,17 +76,17 @@ public final class EditorTimelineControls {
         draw.setImDrawListFlags(flags & ~ImDrawListFlags.AntiAliasedFill);
         try {
             switch (icon) {
-                case PLAY -> triangle(draw, x - 3, y - 6, x - 3, y + 6, x + 6, y, color, scaleX, scaleY);
+                case PLAY -> triangle(draw, x - 4, y - 7, x - 4, y + 7, x + 7, y, color, scaleX, scaleY);
                 case PAUSE -> {
-                    rect(draw, x - 5, y - 6, x - 1, y + 6, color, scaleX, scaleY);
-                    rect(draw, x + 1, y - 6, x + 5, y + 6, color, scaleX, scaleY);
+                    rect(draw, x - 5, y - 6, x - 2, y + 6, color, scaleX, scaleY);
+                    rect(draw, x + 2, y - 6, x + 5, y + 6, color, scaleX, scaleY);
                 }
                 case STOP -> rect(draw, x - 5, y - 5, x + 5, y + 5, color, scaleX, scaleY);
                 case PREVIOUS, NEXT -> {
                     int direction = icon == PREVIOUS ? -1 : 1;
-                    rect(draw, x - direction * 5 - 1, y - 6, x - direction * 5 + 1, y + 6, color, scaleX, scaleY);
-                    triangle(draw, x - direction * 2, y - 6, x - direction * 2, y + 6,
-                            x + direction * 6, y, color, scaleX, scaleY);
+                    rect(draw, x + direction * 6 - 1, y - 6, x + direction * 6 + 1, y + 6, color, scaleX, scaleY);
+                    triangle(draw, x - direction * 5, y - 6, x - direction * 5, y + 6,
+                            x + direction * 3, y, color, scaleX, scaleY);
                 }
                 default -> throw new IllegalArgumentException("Unknown transport glyph");
             }

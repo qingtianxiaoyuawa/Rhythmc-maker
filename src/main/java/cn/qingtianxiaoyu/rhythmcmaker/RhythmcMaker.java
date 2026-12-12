@@ -234,7 +234,6 @@ public final class RhythmcMaker implements ModInitializer {
     private static final Map<UUID, Integer> PENDING_SCENE_TELEPORTS = new ConcurrentHashMap<>();
     private static final Map<RegistryKey<World>, EditorNoteRefreshTask> EDITOR_NOTE_REFRESH_TASKS = new ConcurrentHashMap<>();
     private static final Set<NoteDisplayChunkCleanup> NOTE_DISPLAY_CHUNK_CLEANUP_TASKS = ConcurrentHashMap.newKeySet();
-    private static final Map<RegistryKey<World>, EditorNoteDisplaySweepTask> EDITOR_NOTE_DISPLAY_SWEEP_TASKS = new ConcurrentHashMap<>();
     private static final Map<RegistryKey<World>, ChartManifest> CHART_CACHE_BY_WORLD = new ConcurrentHashMap<>();
     private static final Map<String, CachedChartState> CHART_CACHE_BY_ID = new ConcurrentHashMap<>();
     private static final Gson CHART_SNAPSHOT_GSON = new Gson();
@@ -379,7 +378,7 @@ public final class RhythmcMaker implements ModInitializer {
             world.getServer().execute(() -> {
                 if (!isEditorWorld(world)) return;
                 cleanupStaleNoteDisplays(world, chunkPos);
-                scheduleNoteDisplayChunkCleanup(world, chunkPos, false);
+                NOTE_DISPLAY_CHUNK_CLEANUP_TASKS.add(new NoteDisplayChunkCleanup(world.getRegistryKey(), chunkPos, 2));
             });
         });
         ServerWorldEvents.LOAD.register((server, world) -> {
@@ -428,7 +427,6 @@ public final class RhythmcMaker implements ModInitializer {
             processRhythmc2ImportTransactions(server);
             processEditorNoteRefreshTasks(server);
             processNoteDisplayChunkCleanupTasks(server);
-            processEditorNoteDisplaySweepTasks(server);
             processTrackSwitches();
             drainNoteSaves(server);
             processPendingEditorEntries(server);
@@ -1080,19 +1078,6 @@ public final class RhythmcMaker implements ModInitializer {
             sendEntryProgress(entry, 80 + refresh.cursor * 10 / Math.max(1, refresh.notes.size()), "正在载入音符");
             return;
         }
-        EditorNoteDisplaySweepTask sweep = EDITOR_NOTE_DISPLAY_SWEEP_TASKS.get(key);
-        if (sweep != null) {
-            int total = Math.max(1, (sweep.maximumChunkX - sweep.minimumChunkX + 1)
-                    * (sweep.maximumChunkZ - sweep.minimumChunkZ + 1));
-            int completed = (sweep.chunkX - sweep.minimumChunkX) * (sweep.maximumChunkZ - sweep.minimumChunkZ + 1)
-                    + sweep.chunkZ - sweep.minimumChunkZ;
-            sendEntryProgress(entry, 80 + completed * 19 / total, "正在整理音符区块");
-            return;
-        }
-        if (hasPendingEditorTrackDisplayWork(key)) {
-            sendEntryProgress(entry, hasEditorTrack(chart) ? 98 : 0, "正在整理音符区块");
-            return;
-        }
         if (!hasEditorTrack(chart)) throw new IOException("制谱器轨道未能完整生成");
         var switching = TRACK_SWITCHES.get(key);
         if (switching != null) {
@@ -1426,7 +1411,6 @@ public final class RhythmcMaker implements ModInitializer {
                 EDITOR_TRACK_ADJUSTMENTS.add(player.getUuid());
                 EDITOR_AREA_TASKS.remove(editor.getRegistryKey());
                 EDITOR_NOTE_REFRESH_TASKS.remove(editor.getRegistryKey());
-                EDITOR_NOTE_DISPLAY_SWEEP_TASKS.remove(editor.getRegistryKey());
             }
             targetLayout.applyTo(chart);
             ACTIVE_CHART_LANES.put(player.getUuid(), targetLaneCount);
@@ -4129,7 +4113,13 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             if (!playerId.equals(rebuild.playerId)) continue;
             int completed = Math.min(rebuild.newLength, rebuild.cursor)
                     + Math.max(0, Math.min(rebuild.oldLength - rebuild.newLength, rebuild.clearCursor - rebuild.newLength));
-            return new EditorOperationProgress("正在调整制谱器轨道", completed, Math.max(1, rebuild.totalWork));
+            var refresh = EDITOR_NOTE_REFRESH_TASKS.get(rebuild.worldKey);
+            if (rebuild.displaysScheduled && refresh != null) {
+                return new EditorOperationProgress("正在同步轨道音符",
+                        EditorTrackBuildPolicy.displayRefreshProgress(refresh.cursor, refresh.notes.size()), 100);
+            }
+            return new EditorOperationProgress("正在调整制谱器轨道",
+                    EditorTrackBuildPolicy.rebuildProgress(completed, rebuild.totalWork), 100);
         }
         for (EditorAreaTask editorArea : EDITOR_AREA_TASKS.values()) {
             if (playerId.equals(editorArea.operationPlayerId)) {
@@ -7509,9 +7499,15 @@ private static void showSceneBoundary(MinecraftServer server) {
     private static void cleanupStaleNoteDisplays(ServerWorld world, ChunkPos chunkPos) {
         ChartManifest chart = chartForWorld(world);
         if (chart == null) return;
-        List<? extends DisplayEntity.BlockDisplayEntity> displays = world.getEntitiesByType(EntityType.BLOCK_DISPLAY,
-                entity -> entity.getChunkPos().equals(chunkPos));
+        var bounds = new net.minecraft.util.math.Box(chunkPos.getStartX(), world.getBottomY(), chunkPos.getStartZ(),
+                chunkPos.getStartX() + 16, world.getBottomY() + world.getHeight(), chunkPos.getStartZ() + 16);
+        cleanupStaleNoteDisplays(world, chart, world.getEntitiesByClass(DisplayEntity.BlockDisplayEntity.class, bounds,
+                entity -> entity.getChunkPos().equals(chunkPos)));
+    }
+    private static void cleanupStaleNoteDisplays(ServerWorld world, ChartManifest chart,
+            List<? extends DisplayEntity.BlockDisplayEntity> displays) {
         if (displays.isEmpty()) return;
+        String holdPrefix = "rhythmc_hold_fill:" + chart.id + ":";
         String notePrefix = "rhythmc_note:" + chart.id + ":";
         var swap = TRACK_SWITCHES.get(world.getRegistryKey());
         int active = swap == null ? activeNoteTrack(chart) : swap.target();
@@ -7526,7 +7522,8 @@ private static void showSceneBoundary(MinecraftServer server) {
             if (currentChartNote) ensureEffectPreviewDisplayRange(display);
             boolean foreignChartNote = taggedNote && !currentChartNote && isWithinEditorTrackCleanupArea(display, chart);
             boolean legacyTrackDisplay = !taggedNote && isWithinEditorTrackCleanupArea(display, chart);
-            if (stale || oldGeneration || foreignChartNote || legacyTrackDisplay) {
+            if (stale || oldGeneration || foreignChartNote || legacyTrackDisplay
+                    || display.getCommandTags().stream().anyMatch(tag -> tag.startsWith(holdPrefix))) {
                 display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED);
             }
         }
@@ -7538,73 +7535,18 @@ private static void showSceneBoundary(MinecraftServer server) {
                 && display.getY() >= 63.0 && display.getY() <= 73.0
                 && display.getZ() >= -3.0 - Math.max(0, cleanupLength) && display.getZ() <= -3.0;
     }
-    private static void scheduleNoteDisplayChunkCleanup(ServerWorld world, ChunkPos chunkPos, boolean releaseForcedChunk) {
-        NOTE_DISPLAY_CHUNK_CLEANUP_TASKS.add(new NoteDisplayChunkCleanup(
-                world.getRegistryKey(), chunkPos, 2, releaseForcedChunk));
-    }
     private static void processNoteDisplayChunkCleanupTasks(MinecraftServer server) {
         int budget = 32;
-        Set<RegistryKey<World>> completedWorlds = new java.util.HashSet<>();
         for (var iterator = NOTE_DISPLAY_CHUNK_CLEANUP_TASKS.iterator(); iterator.hasNext() && budget-- > 0;) {
             NoteDisplayChunkCleanup task = iterator.next();
+            iterator.remove();
             ServerWorld world = server.getWorld(task.worldKey());
-            if (world != null) {
-                cleanupStaleNoteDisplays(world, task.chunkPos());
-                if (task.retriesRemaining() > 0) {
-                    NOTE_DISPLAY_CHUNK_CLEANUP_TASKS.add(new NoteDisplayChunkCleanup(
-                            task.worldKey(), task.chunkPos(), task.retriesRemaining() - 1, task.releaseForcedChunk()));
-                } else if (task.releaseForcedChunk()) {
-                    world.setChunkForced(task.chunkPos().x, task.chunkPos().z, false);
-                }
+            if (world == null) continue;
+            cleanupStaleNoteDisplays(world, task.chunkPos());
+            if (task.retriesRemaining() > 0) {
+                NOTE_DISPLAY_CHUNK_CLEANUP_TASKS.add(new NoteDisplayChunkCleanup(
+                        task.worldKey(), task.chunkPos(), task.retriesRemaining() - 1));
             }
-            iterator.remove();
-            if (task.releaseForcedChunk() && task.retriesRemaining() == 0) completedWorlds.add(task.worldKey());
-        }
-        for (RegistryKey<World> worldKey : completedWorlds) {
-            if (hasPendingNoteDisplayChunkCleanup(worldKey) || EDITOR_NOTE_REFRESH_TASKS.containsKey(worldKey)
-                    || EDITOR_NOTE_DISPLAY_SWEEP_TASKS.containsKey(worldKey)) continue;
-            ServerWorld world = server.getWorld(worldKey);
-            ChartManifest chart = CHART_CACHE_BY_WORLD.get(worldKey);
-            if (world != null && chart != null) rebuildAllEditorHoldDisplays(world, chart);
-        }
-    }
-    private static void scheduleNoteDisplaySweep(ServerWorld world, ChartManifest chart) {
-        int maximumHalfWidth = Math.max(EditorTrackLayout.MAX_LANE_COUNT / 2 + 1, chart.noteDisplayCleanupLaneCount / 2 + 1);
-        int minimumX = -maximumHalfWidth;
-        int maximumX = maximumHalfWidth;
-        if (chart.notes != null) for (ChartManifest.Note note : chart.notes) {
-            if (note == null || !Double.isFinite(note.x)) continue;
-            int x = (int) Math.floor(note.x);
-            minimumX = Math.min(minimumX, x);
-            maximumX = Math.max(maximumX, x);
-        }
-        int cleanupLength = Math.max(chart.trackLength, chart.noteDisplayCleanupTrackLength);
-        int minimumChunkX = Math.floorDiv(minimumX, 16);
-        int maximumChunkX = Math.floorDiv(maximumX, 16);
-        int minimumChunkZ = Math.floorDiv(-3 - Math.max(0, cleanupLength), 16);
-        int maximumChunkZ = Math.floorDiv(-3, 16);
-        EDITOR_NOTE_DISPLAY_SWEEP_TASKS.put(world.getRegistryKey(), new EditorNoteDisplaySweepTask(
-                world.getRegistryKey(), chart.id, minimumChunkX, maximumChunkX, minimumChunkZ, maximumChunkZ));
-    }
-    private static void processEditorNoteDisplaySweepTasks(MinecraftServer server) {
-        final int chunkBudget = 2;
-        for (var iterator = EDITOR_NOTE_DISPLAY_SWEEP_TASKS.entrySet().iterator(); iterator.hasNext();) {
-            var entry = iterator.next();
-            EditorNoteDisplaySweepTask task = entry.getValue();
-            ServerWorld world = server.getWorld(task.worldKey);
-            if (world == null) {
-                iterator.remove();
-                continue;
-            }
-            int remaining = chunkBudget;
-            while (remaining-- > 0 && task.hasNext()) {
-                ChunkPos chunkPos = task.nextChunk();
-                world.setChunkForced(chunkPos.x, chunkPos.z, true);
-                world.getChunk(chunkPos.x, chunkPos.z);
-                scheduleNoteDisplayChunkCleanup(world, chunkPos, true);
-            }
-            if (task.hasNext()) continue;
-            iterator.remove();
         }
     }
     private static ChartManifest chartForWorld(ServerWorld world) {
@@ -7642,14 +7584,9 @@ private static void showSceneBoundary(MinecraftServer server) {
         long generation = prepareNoteDisplayGeneration(world, chart, previousTrackLength, previousLaneCount);
         if (generation < 1) return;
         CHART_CACHE_BY_WORLD.put(world.getRegistryKey(), chart);
-        scheduleNoteDisplaySweep(world, chart);
-        if (chart.notes == null) {
-            EDITOR_NOTE_REFRESH_TASKS.remove(world.getRegistryKey());
-            removeStaleNoteDisplays(world, chart.id, generation);
-            rebuildAllEditorHoldDisplays(world, chart);
-            return;
-        }
-        EDITOR_NOTE_REFRESH_TASKS.put(world.getRegistryKey(), new EditorNoteRefreshTask(chart, generation));
+        // Reconcile materializes Hold fillers before the refresh snapshot. Clean loaded entities
+        // once at completion; unloaded entities are checked by the existing chunk-load hook.
+        EDITOR_NOTE_REFRESH_TASKS.put(world.getRegistryKey(), new EditorNoteRefreshTask(chart));
     }
     private static void processEditorNoteRefreshTasks(MinecraftServer server) {
         for (var iterator = EDITOR_NOTE_REFRESH_TASKS.entrySet().iterator(); iterator.hasNext();) {
@@ -7664,40 +7601,34 @@ private static void showSceneBoundary(MinecraftServer server) {
             while (budget-- > 0 && task.cursor < task.notes.size()) {
                 ChartManifest.Note note = task.notes.get(task.cursor++);
                 if (note == null || note.id == null || note.id.isBlank() || !task.noteIds.contains(note.id)) continue;
-                updateNoteWorldRepresentation(world, task.chart, note, note.x, note.y, note.z, note.type);
+                updateNoteWorldRepresentation(world, task.chart, note, note, task.blockOwners);
             }
             if (task.cursor >= task.notes.size()) {
-                removeStaleNoteDisplays(world, task.chartId, task.generation);
-                if (!EDITOR_NOTE_DISPLAY_SWEEP_TASKS.containsKey(world.getRegistryKey())) {
-                    rebuildAllEditorHoldDisplays(world, task.chart);
-                }
+                int halfWidth = Math.max(EditorTrackLayout.MAX_LANE_COUNT / 2 + 1, task.chart.noteDisplayCleanupLaneCount / 2 + 1);
+                int cleanupLength = Math.max(task.chart.trackLength, task.chart.noteDisplayCleanupTrackLength);
+                var loadedTrackBounds = new net.minecraft.util.math.Box(-halfWidth - 1, 63, -4.0 - cleanupLength,
+                        halfWidth + 1, 74, -2.0);
+                cleanupStaleNoteDisplays(world, task.chart, world.getEntitiesByClass(
+                        DisplayEntity.BlockDisplayEntity.class, loadedTrackBounds, entity -> true));
+                rebuildAllEditorHoldDisplays(world, task.chart);
                 iterator.remove();
             }
         }
     }
     private static final class EditorNoteRefreshTask {
-        private final String chartId;
-        private final long generation;
         private final ChartManifest chart;
         private final java.util.List<ChartManifest.Note> notes;
         private final Set<String> noteIds;
+        private final Map<cn.qingtianxiaoyu.rhythmcmaker.chart.editing.EditorNoteIndex.BlockPosition, Set<String>> blockOwners;
         private int cursor;
-        private EditorNoteRefreshTask(ChartManifest chart, long generation) {
-            this.chartId = chart.id;
-            this.generation = generation;
+        private EditorNoteRefreshTask(ChartManifest chart) {
             this.chart = chart;
             this.notes = new java.util.ArrayList<>(chart.notes == null ? List.of() : chart.notes.stream().filter(note -> onActiveTrack(chart, note)).toList());
             this.noteIds = cn.qingtianxiaoyu.rhythmcmaker.chart.editing.EditorNoteIndex.noteIds(chart.notes);
+            this.blockOwners = cn.qingtianxiaoyu.rhythmcmaker.chart.editing.EditorNoteIndex.blockOwners(notes, activeNoteTrack(chart));
         }
     }
-    private static void removeStaleNoteDisplays(ServerWorld world, String chartId, long generation) {
-        String prefix = "rhythmc_note:" + chartId + ":";
-        String generationTag = noteDisplayGenerationTag(chartId, generation);
-        for (DisplayEntity.BlockDisplayEntity display : world.getEntitiesByType(EntityType.BLOCK_DISPLAY,
-                entity -> entity.getCommandTags().stream().anyMatch(tag -> tag.startsWith(prefix)))) {
-            if (!display.getCommandTags().contains(generationTag)) display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED);
-        }
-    }    private static void removeNoteDisplay(ServerWorld world, String tag) {
+    private static void removeNoteDisplay(ServerWorld world, String tag) {
         for (DisplayEntity.BlockDisplayEntity display : world.getEntitiesByType(EntityType.BLOCK_DISPLAY, entity -> entity.getCommandTags().contains(tag))) {
             display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED);
         }
@@ -7717,9 +7648,20 @@ private static void showSceneBoundary(MinecraftServer server) {
             updateNoteWorldRepresentation(world, chart, note, old.x, old.y, old.z, old.type);
         }
     }
-    private static boolean hasPendingNoteDisplayChunkCleanup(RegistryKey<World> worldKey) {
-        return NOTE_DISPLAY_CHUNK_CLEANUP_TASKS.stream()
-                .anyMatch(task -> task.releaseForcedChunk() && task.worldKey().equals(worldKey));
+    private static void clearEditorHoldDisplays(ServerWorld world, String chartId, int trackId, int holdGroup) {
+        String prefix = holdFillPrefix(chartId, trackId, holdGroup);
+        for (DisplayEntity.BlockDisplayEntity display : world.getEntitiesByType(EntityType.BLOCK_DISPLAY,
+                entity -> entity.getCommandTags().stream().anyMatch(tag -> tag.startsWith(prefix)))) {
+            display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED);
+        }
+    }
+
+    private static String holdFillPrefix(String chartId, int trackId, int holdGroup) {
+        return "rhythmc_hold_fill:" + chartId + ":" + trackId + ":" + holdGroup + ":";
+    }
+
+    private static String holdFillTag(String chartId, int trackId, int holdGroup, int fillIndex) {
+        return holdFillPrefix(chartId, trackId, holdGroup) + fillIndex;
     }
 
     private static void rebuildAllEditorHoldDisplays(ServerWorld world, ChartManifest chart) {
@@ -7743,22 +7685,6 @@ private static void showSceneBoundary(MinecraftServer server) {
 
     private record EditorHoldGroupKey(int trackId, int holdGroup) {}
 
-    private static void clearEditorHoldDisplays(ServerWorld world, String chartId, int trackId, int holdGroup) {
-        String prefix = holdFillPrefix(chartId, trackId, holdGroup);
-        for (DisplayEntity.BlockDisplayEntity display : world.getEntitiesByType(EntityType.BLOCK_DISPLAY,
-                entity -> entity.getCommandTags().stream().anyMatch(tag -> tag.startsWith(prefix)))) {
-            display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED);
-        }
-    }
-
-    private static String holdFillPrefix(String chartId, int trackId, int holdGroup) {
-        return "rhythmc_hold_fill:" + chartId + ":" + trackId + ":" + holdGroup + ":";
-    }
-
-    private static String holdFillTag(String chartId, int trackId, int holdGroup, int fillIndex) {
-        return holdFillPrefix(chartId, trackId, holdGroup) + fillIndex;
-    }
-
     private static void updateNoteWorldRepresentation(ServerWorld world, ChartManifest chart, ChartManifest.Note note,
                                                       double previousX, double previousY, double previousZ, int previousType) {
         ChartManifest.Note previous = copyNote(note);
@@ -7771,6 +7697,11 @@ private static void showSceneBoundary(MinecraftServer server) {
 
     private static void updateNoteWorldRepresentation(ServerWorld world, ChartManifest chart, ChartManifest.Note note,
                                                       ChartManifest.Note previous) {
+        updateNoteWorldRepresentation(world, chart, note, previous, null);
+    }
+
+    private static void updateNoteWorldRepresentation(ServerWorld world, ChartManifest chart, ChartManifest.Note note,
+            ChartManifest.Note previous, Map<cn.qingtianxiaoyu.rhythmcmaker.chart.editing.EditorNoteIndex.BlockPosition, Set<String>> refreshOwners) {
         var swap = TRACK_SWITCHES.get(world.getRegistryKey());
         if (note == null || note.trackId != (swap == null ? activeNoteTrack(chart) : swap.target())) return;
         if (swap == null) updateCachedNoteTarget(chart, previous, note);
@@ -7778,7 +7709,8 @@ private static void showSceneBoundary(MinecraftServer server) {
         double previousY = previous.y;
         double previousZ = previous.z;
         int previousType = previous.type;
-        List<? extends DisplayEntity.BlockDisplayEntity> taggedDisplays = swap != null ? List.of() : world.getEntitiesByType(EntityType.BLOCK_DISPLAY,
+        // A refresh starts a new display generation; old entities are removed by the generation cleanup.
+        List<? extends DisplayEntity.BlockDisplayEntity> taggedDisplays = swap != null || refreshOwners != null ? List.of() : world.getEntitiesByType(EntityType.BLOCK_DISPLAY,
                 entity -> entity.getCommandTags().contains(noteTag(chart.id, note.id)));
         boolean previousUsesDisplay = NoteEditRules.usesDisplayEntity(previous) || !taggedDisplays.isEmpty();
         BlockPos previousPosition = BlockPos.ofFloored(previousX, previousY, previousZ);
@@ -7789,10 +7721,9 @@ private static void showSceneBoundary(MinecraftServer server) {
         boolean dragging = swap == null && NOTE_SLIDER_DRAGS.containsValue(new NoteSliderDrag(world, chart, note.id));
         boolean currentUsesDisplay = NoteEditRules.usesDisplayEntity(note) || occupiedEditorDecoration || dragging;
         boolean samePosition = previousPosition.equals(currentPosition);
-        boolean otherAtPreviousPosition = swap == null && chart.notes.stream().anyMatch(candidate -> candidate != null
-                && candidate.trackId == note.trackId && !note.id.equals(candidate.id) && isBlockNoteAt(candidate, previousPosition));
         if (!previousUsesDisplay && (currentUsesDisplay || !samePosition)
-                && noteTypeForBlockState(world.getBlockState(previousPosition)) == previousType && !otherAtPreviousPosition) {
+                && noteTypeForBlockState(world.getBlockState(previousPosition)) == previousType
+                && (swap != null || !anotherBlockNoteAt(chart, note, previousPosition, refreshOwners))) {
             world.setBlockState(previousPosition, Blocks.AIR.getDefaultState(), 3);
         }
         if (currentUsesDisplay) {
@@ -7830,8 +7761,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             return;
         }
         for (DisplayEntity.BlockDisplayEntity display : taggedDisplays) display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED);
-        boolean otherAtCurrentPosition = swap == null && chart.notes.stream().anyMatch(candidate -> candidate != null
-                && candidate.trackId == note.trackId && !note.id.equals(candidate.id) && isBlockNoteAt(candidate, currentPosition));
+        boolean otherAtCurrentPosition = swap == null && anotherBlockNoteAt(chart, note, currentPosition, refreshOwners);
         int currentBlockType = noteTypeForBlockState(world.getBlockState(currentPosition));
         boolean replaceOwnBlock = !previousUsesDisplay && samePosition && currentBlockType == previousType;
         boolean validEditorSlot = swap == null ? isValidNotePosition(currentPosition, chart, world) : currentBlockType >= 0;
@@ -7842,6 +7772,17 @@ private static void showSceneBoundary(MinecraftServer server) {
                 throw new IllegalStateException("无法放置轨道方块 " + currentPosition);
             }
         }
+    }
+
+    private static boolean anotherBlockNoteAt(ChartManifest chart, ChartManifest.Note note, BlockPos position,
+            Map<cn.qingtianxiaoyu.rhythmcmaker.chart.editing.EditorNoteIndex.BlockPosition, Set<String>> refreshOwners) {
+        if (refreshOwners != null) {
+            var key = new cn.qingtianxiaoyu.rhythmcmaker.chart.editing.EditorNoteIndex.BlockPosition(position.getX(), position.getY(), position.getZ());
+            var owners = refreshOwners.get(key);
+            return owners != null && owners.size() > (owners.contains(note.id) ? 1 : 0);
+        }
+        return chart.notes.stream().anyMatch(candidate -> candidate != null && candidate.trackId == note.trackId
+                && !note.id.equals(candidate.id) && isBlockNoteAt(candidate, position));
     }
 
     private static void updateCachedNoteTarget(ChartManifest chart, ChartManifest.Note previous,
@@ -8086,7 +8027,6 @@ private static void showSceneBoundary(MinecraftServer server) {
             if (task.cursor < task.newLength) continue;
             while (budget-- > 0 && task.clearCursor < task.oldLength) {
                 int slot = task.clearCursor++;
-                if (slot < task.newLength) continue;
                 int z = -3 - slot;
                 for (int dx = -(EditorTrackLayout.MAX_LANE_COUNT / 2 + 1); dx <= EditorTrackLayout.MAX_LANE_COUNT / 2 + 1; dx++) {
                     for (int y = 64; y <= 65 + EditorTrackLayout.MAX_HEIGHT; y++) {
@@ -8126,10 +8066,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         }
     }
     private static boolean hasPendingEditorTrackDisplayWork(RegistryKey<World> worldKey) {
-        return EDITOR_NOTE_REFRESH_TASKS.containsKey(worldKey)
-                || EDITOR_NOTE_DISPLAY_SWEEP_TASKS.containsKey(worldKey)
-                || NOTE_DISPLAY_CHUNK_CLEANUP_TASKS.stream()
-                .anyMatch(task -> task.worldKey().equals(worldKey) && task.releaseForcedChunk());
+        return EDITOR_NOTE_REFRESH_TASKS.containsKey(worldKey);
     }
     private static void clearEditorTrackColumns(ServerWorld world, int x, int length) {
         int maximumHalfWidth = EditorTrackLayout.MAX_LANE_COUNT / 2 + 1;
@@ -8401,38 +8338,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             return width * height * length + (boundsReady ? captureWidth * captureHeight * captureLength : 0);
         }
     }
-    private record NoteDisplayChunkCleanup(RegistryKey<World> worldKey, ChunkPos chunkPos, int retriesRemaining,
-                                           boolean releaseForcedChunk) {}
-    private static final class EditorNoteDisplaySweepTask {
-        private final RegistryKey<World> worldKey;
-        private final String chartId;
-        private final int minimumChunkX;
-        private final int maximumChunkX;
-        private final int minimumChunkZ;
-        private final int maximumChunkZ;
-        private int chunkX;
-        private int chunkZ;
-        private EditorNoteDisplaySweepTask(RegistryKey<World> worldKey, String chartId, int minimumChunkX, int maximumChunkX,
-                                           int minimumChunkZ, int maximumChunkZ) {
-            this.worldKey = worldKey;
-            this.chartId = chartId;
-            this.minimumChunkX = minimumChunkX;
-            this.chunkX = minimumChunkX;
-            this.maximumChunkX = maximumChunkX;
-            this.minimumChunkZ = minimumChunkZ;
-            this.maximumChunkZ = maximumChunkZ;
-            this.chunkZ = minimumChunkZ;
-        }
-        private boolean hasNext() { return chunkX <= maximumChunkX; }
-        private ChunkPos nextChunk() {
-            ChunkPos result = new ChunkPos(chunkX, chunkZ);
-            if (++chunkZ > maximumChunkZ) {
-                chunkZ = minimumChunkZ;
-                chunkX++;
-            }
-            return result;
-        }
-    }
+    private record NoteDisplayChunkCleanup(RegistryKey<World> worldKey, ChunkPos chunkPos, int retriesRemaining) {}
     private static final class EditorTrackRebuildTask {
         private List<ChartManifest.Note> oldTempoBlocks;
         private int tempoCursor;
@@ -8461,7 +8367,8 @@ private static void showSceneBoundary(MinecraftServer server) {
             this.previousLaneCount = EditorTrackLayout.isSupportedLaneCount(previousLaneCount) ? previousLaneCount : this.laneCount;
             this.playerId = playerId;
             this.previousBeat = Math.max(1, previousBeat);
-            this.totalWork = this.newLength + Math.max(0, this.oldLength - this.newLength);
+            this.clearCursor = this.newLength;
+            this.totalWork = Math.max(this.newLength, this.oldLength);
         }
     }
     private static final class EditorAreaTask {
@@ -8516,14 +8423,16 @@ private static void showSceneBoundary(MinecraftServer server) {
         int leftWall = -laneHalfWidth - 1;
         int rightWall = laneHalfWidth + 1;
         int maximumHalfWidth = EditorTrackLayout.MAX_LANE_COUNT / 2 + 1;
+        BlockPos.Mutable target = new BlockPos.Mutable();
         for (int dx = -maximumHalfWidth; dx <= maximumHalfWidth; dx++) {
             for (int y = 64; y <= 65 + EditorTrackLayout.MAX_HEIGHT; y++) {
-                BlockPos target = new BlockPos(x + dx, y, targetZ);
-                if (isNoteBlock(world.getBlockState(target).getBlock())) continue;
+                target.set(x + dx, y, targetZ);
+                BlockState existing = world.getBlockState(target);
+                if (isNoteBlock(existing.getBlock())) continue;
                 int templateY = y <= 65 ? y : y == top ? 68 : Math.min(67, y);
                 BlockState desired = y > top ? Blocks.AIR.getDefaultState()
                         : decorationState(template, dx, templateY, laneHalfWidth, leftWall, rightWall);
-                if (!world.getBlockState(target).equals(desired)) world.setBlockState(target, desired, 2);
+                if (!existing.equals(desired)) world.setBlockState(target, desired, 2);
             }
         }
         BlockPos lowerTarget = new BlockPos(x, 63, targetZ);

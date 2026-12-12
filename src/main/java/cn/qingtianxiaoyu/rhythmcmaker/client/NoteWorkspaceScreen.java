@@ -42,7 +42,10 @@ final class NoteWorkspaceScreen extends Screen implements TrackPreviewScreen {
     private record Pending(UUID token,Action action,String body,Edit edit,Plan plan,NoteGestureHistory historyBefore) {}
     private final ArrayDeque<Pending> pending=new ArrayDeque<>(), replay=new ArrayDeque<>();
     private final Map<Integer,NoteGestureHistory> histories=new HashMap<>();
+    private record Draft(Action action, Edit edit) {}
     private Plan gesture;
+    private Draft gestureDraft;
+    private boolean confirmClose, closeDialogThisFrame;
     private boolean fetching, closeAfter;
     private String rejection="";
     private long gestureVersion, sentAt;
@@ -119,12 +122,14 @@ final class NoteWorkspaceScreen extends Screen implements TrackPreviewScreen {
         if(p.action.entranceTo()) ClientPlayNetworking.send(new NoteWorkspacePackets.EntranceRequest(wire));
         else ClientPlayNetworking.send(new NoteWorkspacePackets.LiveRequest(wire));
     }
-    private void resetGesture(){gesture=null;gestureVersion++;lane.overlay=Map.of();for(var v:offsets)v.set(0);for(var v:factors)v.set(0);}
+    private void resetGesture(){gesture=null;gestureDraft=null;gestureVersion++;lane.overlay=Map.of();for(var v:offsets)v.set(0);for(var v:factors)v.set(0);}
     private void preview(Action action,Edit edit){
-        try{gesture=view.plan(action,edit);gestureVersion++;lane.overlay=gesture.after();message="";}
+        if(confirmClose||closeDialogThisFrame)return;
+        try{gesture=view.plan(action,edit);gestureDraft=new Draft(action,edit);gestureVersion++;lane.overlay=gesture.after();message="";}
         catch(IllegalArgumentException ex){resetGesture();message=ex.getMessage();}
     }
     private void submit(Action action,Edit edit){
+        if(confirmClose||closeDialogThisFrame)return;
         if(!ClientPlayNetworking.canSend(NoteWorkspacePackets.LiveRequest.ID)){resetGesture();message="即时编辑需要服务端同步升级";return;}
         if(action.entranceTo() && !ClientPlayNetworking.canSend(NoteWorkspacePackets.EntranceRequest.ID)){message="批量入场覆盖需要服务端同步升级";return;}
         if(waiting()||pending.size()>=64){resetGesture();message="待确认操作过多，请稍后重试";return;}
@@ -166,7 +171,40 @@ final class NoteWorkspaceScreen extends Screen implements TrackPreviewScreen {
         }
         message=(rejection.isBlank()?page.message():rejection)+(skipped==0?"":"；另有 "+skipped+" 项依赖冲突数据，未重放");rejection="";if(closeAfter&&pending.isEmpty())super.close();
     }
-    @Override public void close(){if(!pending.isEmpty()){closeAfter=true;message="正在确认已提交的修改…";return;}super.close();}
+    @Override public void close(){
+        if(confirmClose)return;
+        double shift = lane.dragOffset();
+        if(shift!=0)preview(Action.LIVE_SHIFT,operation(selected,shift));
+        if(gestureDraft!=null){confirmClose=true;lane.cancel();return;}
+        finishClosing();
+    }
+    private void finishClosing(){
+        if(!pending.isEmpty()){closeAfter=true;message="正在确认已提交的修改…";return;}
+        super.close();
+    }
+    private void drawCloseConfirmation(){
+        closeDialogThisFrame=confirmClose;
+        if(confirmClose&&!ImGui.isPopupOpen("关闭音符编辑器"))ImGui.openPopup("关闭音符编辑器");
+        if(!ImGui.beginPopupModal("关闭音符编辑器",ImGuiWindowFlags.AlwaysAutoResize))return;
+        ImGui.textUnformatted("有尚未提交的音符修改。退出前要如何处理？");
+        if(ImGui.button("保存并退出")){
+            Draft draft=gestureDraft;
+            confirmClose=false;
+            ImGui.closeCurrentPopup();
+            closeDialogThisFrame=false;
+            if(draft!=null){
+                int queued=pending.size();
+                submit(draft.action(),draft.edit());
+                if(pending.size()>queued)finishClosing();
+            }else finishClosing();
+            closeDialogThisFrame=true;
+        }
+        ImGui.sameLine();
+        if(ImGui.button("丢弃并退出")){confirmClose=false;resetGesture();ImGui.closeCurrentPopup();finishClosing();}
+        ImGui.sameLine();
+        if(ImGui.button("继续编辑")){confirmClose=false;ImGui.closeCurrentPopup();}
+        ImGui.endPopup();
+    }
     @Override public void render(DrawContext context,int mouseX,int mouseY,float delta){
         if(!ImGuiRuntime.beginFrame(client))return;
         try{
@@ -181,19 +219,20 @@ final class NoteWorkspaceScreen extends Screen implements TrackPreviewScreen {
                     ImGui.beginDisabled(revision<0||history().top(false)==null);if(ImGui.button("恢复"))submit(Action.REDO,null);ImGui.endDisabled();ImGui.sameLine();if(ImGui.button("关闭"))close();
                     ImGui.sameLine();ImGui.textUnformatted(message.isBlank()?"已选 "+selected.size()+" 项"+(pending.isEmpty()?"":" · 同步中"):message);
                     if(lastAckMs>0 && ImGui.isItemHovered())ImGui.setTooltip(String.format(Locale.ROOT,"本地更新 %.2f ms · 服务端确认 %.1f ms（不含写盘）",lastLocalMs,lastAckMs));
+                    drawCloseConfirmation();
                 } ImGui.end();dock(w,h);
                 if(ImGui.begin(TRACKS)){trackList();}ImGui.end();
                 boolean inspectorVisible=ImGui.begin(INSPECTOR);
-                try { if(inspectorVisible){ImGui.beginDisabled(waiting()||revision<0);try{inspector();}finally{ImGui.endDisabled();}} }
+                try { if(inspectorVisible){ImGui.beginDisabled(waiting()||revision<0||confirmClose);try{inspector();}finally{ImGui.endDisabled();}} }
                 finally { ImGui.end(); }
                 boolean timelineVisible=ImGui.begin(TIMELINE,ImGuiWindowFlags.NoScrollbar|ImGuiWindowFlags.NoScrollWithMouse);
                 try {
                     timelineFocused=timelineVisible&&ImGui.isWindowFocused(ImGuiFocusedFlags.RootAndChildWindows);
-                    if(timelineVisible){transport();lane.draw(total,divisions(),beat,selected,!waiting()&&revision>=0,this::seek,
+                    if(timelineVisible){transport();lane.draw(total,divisions(),beat,selected,!confirmClose&&!waiting()&&revision>=0,this::seek,
                             d->submit(Action.LIVE_SHIFT,operation(selected,d)),this::stretchHold);}
                 } finally { ImGui.end(); }
             }finally{ImGui.popStyleColor(2);}
-        }finally{ImGuiRuntime.endFrame();if(client.currentScreen!=this)ImGuiRuntime.discardPendingDrawData();}
+        }finally{closeDialogThisFrame=false;ImGuiRuntime.endFrame();if(client.currentScreen!=this)ImGuiRuntime.discardPendingDrawData();}
     }
     private void dock(float w,float h){
         ImGui.setNextWindowPos(0,42);ImGui.setNextWindowSize(w,Math.max(1,h-42));ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding,0,0);
@@ -236,7 +275,7 @@ final class NoteWorkspaceScreen extends Screen implements TrackPreviewScreen {
         Edit edit(String id){return new Edit(List.of(id),type.get(),x.get(),y.get(),0,0,null,read(transform),delay.get(),disabled.get());}
     }
     private void stretchHold(Note endpoint,EditorBeat target,boolean commit){
-        if(target==null){resetGesture();return;}
+        if(target==null){if(!confirmClose)resetGesture();return;}
         var values=Arrays.stream(NoteTransformField.values()).mapToDouble(f->f.get(endpoint)).toArray();
         var edit=new Edit(List.of(endpoint.id),endpoint.type,endpoint.x,0,0,0,target,values,endpoint.animationDelayBeats,endpoint.animationDisabled);
         if(commit)submit(Action.LIVE_SET,edit);else preview(Action.LIVE_SET,edit);

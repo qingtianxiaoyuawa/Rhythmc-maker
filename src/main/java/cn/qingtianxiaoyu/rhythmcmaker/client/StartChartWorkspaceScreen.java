@@ -435,7 +435,7 @@ final class StartChartWorkspaceScreen extends Screen {
             ImGui.setNextItemWidth(-1);
             if (ImGui.combo("##import-mode", selectedMode, new String[]{"一键导入文件", "离散导入文件"})) importModeIndex = selectedMode.get();
         }
-        if (ImGui.button("继续##import-continue")) {
+        if (ImGui.button((importVersionIndex == 1 && importModeIndex == 0 ? "打开系统文件选择器" : "继续") + "##import-continue") && !busy) {
             if (importVersionIndex == 0) page = Page.IMPORT_2;
             else if (importModeIndex == 0) chooseImportRoot();
             else page = Page.IMPORT_3;
@@ -477,7 +477,7 @@ final class StartChartWorkspaceScreen extends Screen {
             if (importModeIndex == 1) { ImGui.sameLine(); if (ImGui.smallButton("删除##scene-remove-" + i)) scenes.remove(i--); }
         }
         if (importModeIndex == 1 && ImGui.button("添加场景##import3-scene")) chooseScene();
-        ImGui.separator(); if (ImGui.button("开始导入##import3-submit")) import3();
+        ImGui.separator(); ImGui.beginDisabled(busy); if (ImGui.button("开始导入##import3-submit")) import3(); ImGui.endDisabled();
     }
 
     private void importPathRow(String label, Path path, boolean required, String filter, java.util.function.Consumer<Path> setter) {
@@ -860,30 +860,62 @@ final class StartChartWorkspaceScreen extends Screen {
     private void loadCharts() { try { charts = ClientChartAccess.charts(); } catch (Exception exception) { message = "读取谱面失败：" + safe(exception.getMessage(), "未知错误"); } }
 
     private void chooseImportRoot() {
-        GenericFileChooser.choose("RhythMC 3.0 难度文件|*.rmcc", file -> {
+        if (busy) return;
+        var client = MinecraftClient.getInstance();
+        Page requestPage = page;
+        busy = true;
+        GenericFileChooser.choose("RhythMC 3.0 谱面|*.rmcc", difficultyPath, file -> {
+            if (client.currentScreen != this || page != requestPage) { busy = false; return; }
             Path root = file.toAbsolutePath().getParent();
-            if (root == null) { message = "无法从所选谱面文件确定资源目录"; return; }
-            importRoot = root;
-            importModeIndex = 0;
-            autoDetect(root);
-            difficultyPath = file;
-            page = Page.IMPORT_3;
-        });
+            if (root == null) { busy = false; message = "无法从所选谱面文件确定资源目录"; return; }
+            message = "正在查找同一目录下的谱面资源…";
+            Thread.ofVirtual().name("rhythmc-maker-import-discovery").start(() -> {
+                try {
+                    ImportResources resources = detectImportResources(root);
+                    client.execute(() -> {
+                        busy = false;
+                        if (client.currentScreen != this || page != requestPage) return;
+                        importRoot = root;
+                        importModeIndex = 0;
+                        difficultyPath = file;
+                        manifestPath = resources.manifest();
+                        layoutPath = resources.layout();
+                        audioPath = resources.audio();
+                        scenes.clear();
+                        resources.scenes().stream().map(SceneDraft::new).forEach(scenes::add);
+                        message = "";
+                        page = Page.IMPORT_3;
+                    });
+                } catch (IOException | RuntimeException exception) {
+                    client.execute(() -> {
+                        busy = false;
+                        if (client.currentScreen == this && page == requestPage) message = "读取谱面目录失败：" + exception.getMessage();
+                    });
+                }
+            });
+        }, () -> busy = false);
     }
-    private void autoDetect(Path root) {
-        difficultyPath = null; manifestPath = null; layoutPath = null; audioPath = null; scenes.clear();
+    private record ImportResources(Path manifest, Path layout, Path audio, List<Path> scenes) {}
+
+    private static ImportResources detectImportResources(Path root) throws IOException {
+        Path manifest = null, layout = null, audio = null;
+        List<Path> scenes = new ArrayList<>();
         try (var paths = Files.walk(root)) {
-            List<Path> discovered = paths.filter(Files::isRegularFile).sorted(Comparator.comparing(path -> path.toString().toLowerCase(Locale.ROOT))).toList();
-            for (Path path : discovered) {
-                String name = path.getFileName().toString(), lowerName = name.toLowerCase(Locale.ROOT);
-                if (lowerName.endsWith(".rmcc") && (difficultyPath == null || Files.getLastModifiedTime(path).compareTo(Files.getLastModifiedTime(difficultyPath)) > 0)) difficultyPath = path;
-                else if (manifestPath == null && (name.equalsIgnoreCase("manifest.yml") || name.equalsIgnoreCase("manifests.json"))) manifestPath = path;
-                else if (layoutPath == null && lowerName.contains("layout") && lowerName.endsWith(".json")) layoutPath = path;
-                else if (audioPath == null && List.of("mp3", "ogg", "wav", "flac", "m4a", "aac").contains(extension(path))) audioPath = path;
+            // Prefer files beside the chosen difficulty over files farther down in the export tree.
+            var discovered = paths.filter(Files::isRegularFile)
+                    .sorted(Comparator.comparingInt(Path::getNameCount)
+                            .thenComparing(path -> path.toString().toLowerCase(Locale.ROOT))).iterator();
+            while (discovered.hasNext()) {
+                Path path = discovered.next();
+                String name = path.getFileName().toString().toLowerCase(Locale.ROOT);
+                String ext = extension(path);
+                if (manifest == null && (name.equals("manifest.yml") || name.equals("manifests.json"))) manifest = path;
+                else if (layout == null && name.contains("layout") && ext.equals("json")) layout = path;
+                else if (audio == null && List.of("mp3", "ogg", "wav", "flac", "m4a", "aac").contains(ext)) audio = path;
+                else if (ext.equals("rma")) scenes.add(path);
             }
-            discovered.stream().filter(path -> extension(path).equals("rma"))
-                    .map(SceneDraft::new).forEach(scenes::add);
-        } catch (IOException exception) { message = "读取根目录失败：" + exception.getMessage(); }
+        }
+        return new ImportResources(manifest, layout, audio, scenes);
     }
     private void chooseScene() { GenericFileChooser.choose("RMA 场景包|*.rma", rma -> scenes.add(new SceneDraft(rma))); }
 

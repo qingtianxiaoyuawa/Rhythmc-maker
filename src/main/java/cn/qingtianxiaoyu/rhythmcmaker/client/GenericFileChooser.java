@@ -14,13 +14,20 @@ final class GenericFileChooser {
     private GenericFileChooser() {}
 
     static void choose(String filter, Consumer<Path> selected) {
+        choose(filter, null, selected, () -> {});
+    }
+
+    static void choose(String filter, Path initial, Consumer<Path> selected, Runnable dismissed) {
         MinecraftClient client = MinecraftClient.getInstance();
         Thread.ofPlatform().daemon().name("rhythmc-maker-file-chooser").start(() -> {
             try {
-                Path path = openFileDialog(filter);
-                if (path != null) client.execute(() -> selected.accept(path));
+                Path path = openFileDialog(filter, initial);
+                client.execute(() -> { if (path != null) selected.accept(path); else dismissed.run(); });
             } catch (RuntimeException | LinkageError exception) {
-                client.execute(() -> ClientChartAccess.status("无法打开文件选择窗口：" + exception.getMessage()));
+                client.execute(() -> {
+                    dismissed.run();
+                    ClientChartAccess.status("无法打开文件选择窗口：" + exception.getMessage());
+                });
             }
         });
     }
@@ -42,18 +49,19 @@ final class GenericFileChooser {
         });
     }
 
-    private static Path openFileDialog(String filter) {
+    private static Path openFileDialog(String filter, Path initial) {
         String[] supportedExtensions = extensions(filter);
         String title = filter.contains("|") ? filter.substring(0, filter.indexOf('|')) : "选择文件";
+        String initialPath = initial == null ? "" : initial.toAbsolutePath().toString();
         String path;
         if (supportedExtensions.length == 0) {
-            path = TinyFileDialogs.tinyfd_openFileDialog(title, "", null, title, false);
+            path = TinyFileDialogs.tinyfd_openFileDialog(title, initialPath, null, title, false);
         } else {
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 PointerBuffer filters = stack.mallocPointer(supportedExtensions.length);
                 for (String extension : supportedExtensions) filters.put(stack.UTF8("*." + extension));
                 filters.flip();
-                path = TinyFileDialogs.tinyfd_openFileDialog(title, "", filters, title, false);
+                path = TinyFileDialogs.tinyfd_openFileDialog(title, initialPath, filters, title, false);
             }
         }
         return path == null || path.isBlank() ? null : Path.of(path);

@@ -8,6 +8,10 @@ public final class EditorTrackBuildRegression {
         double seconds = EditorTrackBuildPolicy.estimatedSeconds(largeTrackColumns, 20.0);
         require(seconds <= 30.0, "large editor track generation exceeds 30 seconds: " + seconds);
         require(EditorTrackBuildPolicy.columnsPerTick(8_000) <= 128, "small tracks should keep a bounded per-tick budget");
+        require(EditorTrackBuildPolicy.rebuildProgress(0, 100) == 0, "track rebuild should start at zero");
+        require(EditorTrackBuildPolicy.rebuildProgress(100, 100) == 90, "world column rebuild must use first 90 percent");
+        require(EditorTrackBuildPolicy.displayRefreshProgress(0, 100) == 90, "display refresh should follow world rebuild");
+        require(EditorTrackBuildPolicy.displayRefreshProgress(100, 100) == 99, "refresh completes at 99 before final task completion");
         System.out.println("EditorTrackBuildRegression passed: " + seconds + " seconds");
     }
 

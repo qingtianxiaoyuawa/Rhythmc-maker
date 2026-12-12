@@ -1795,6 +1795,8 @@ public final class EffectEditorImGuiView {
         closeRequested = true;
     }
 
+    public void acceptSaveAndClose() { ImGui.closeCurrentPopup(); }
+
     private void drawCloseConfirmation() {
         if (closeRequested) {
             ImGui.openPopup("关闭特效编辑器");
@@ -1802,10 +1804,7 @@ public final class EffectEditorImGuiView {
         }
         if (ImGui.beginPopupModal("关闭特效编辑器", ImGuiWindowFlags.AlwaysAutoResize)) {
             ImGui.text("存在未保存的修改。退出前要如何处理？");
-            if (ImGui.button("保存并退出")) {
-                ImGui.closeCurrentPopup();
-                saveAndCloseAction.run();
-            }
+            if (ImGui.button("保存并退出")) saveAndCloseAction.run();
             ImGui.sameLine();
             if (ImGui.button("丢弃并退出")) {
                 ImGui.closeCurrentPopup();

@@ -332,7 +332,7 @@ final class SceneEditScreen extends Screen {
         float statusWidth = measuredTextSize.x;
         ImGui.text(clipText(selected.displayName, Math.max(1.0f, panelWidth - statusWidth - 12.0f)));
         ImGui.sameLine(Math.max(1.0f, panelWidth - statusWidth));
-        ImGui.textColored(0xFFFFFFFF, status);
+        ImGui.textColored(publicationStatusColor(selected), status);
         ImGui.text("作者：" + empty(selected.author, "未填写"));
         ImGui.textWrapped("描述：" + empty(selected.description, "暂无描述"));
         ImGui.text("大小：" + sceneSize(selected));
@@ -372,8 +372,29 @@ final class SceneEditScreen extends Screen {
             ImGui.tableNextRow();
             ImGui.tableSetColumnIndex(0);
             if (!canOperate) ImGui.beginDisabled();
-            if (ImGui.button("发布设置##scene-publish", -1, 30) && canOperate) feedback = "发布设置暂不可用";
+            if (ImGui.button("发布设置##scene-publish", -1, 30) && canOperate) ImGui.openPopup("发布设置##scene-publish-status");
             if (!canOperate) ImGui.endDisabled();
+            if (ImGui.beginPopup("发布设置##scene-publish-status")) {
+                ImGui.text("发布状态");
+                ImGui.sameLine();
+                ImGui.textColored(publicationStatusColor(selected), status);
+                ImGui.separator();
+                ImGui.textDisabled("场景发布状态");
+                String[] states = {"本地", "审核中", "已发布", "审核中已修改", "已发布已修改", "上传中"};
+                int[] colors = {0xFF8EC5FF, 0xFFFFC46B, 0xFF83D7A0, 0xFFFFAA70, 0xFFB99AFF, 0xFF73D9E8};
+                for (int i = 0; i < states.length; i++) {
+                    ImGui.textColored(colors[i], "● " + states[i]);
+                    if ((i & 1) == 0 && i + 1 < states.length) {
+                        ImGui.sameLine(Math.max(118.0f, ImGui.getContentRegionAvailX() * 0.52f));
+                    }
+                }
+                ImGui.separator();
+                ImGui.pushTextWrapPos(ImGui.getCursorPosX() + Math.min(320.0f, ImGui.getIO().getDisplaySizeX() * 0.65f));
+                ImGui.textUnformatted("当前本地文件没有发布服务的审核回执，因此只标记“本地”或“本地已修改”；线上审核、发布和上传状态须由服务端确认，不会根据“玩家可见”推断。");
+                ImGui.popTextWrapPos();
+                if (ImGui.button("关闭##scene-publish-status-close")) ImGui.closeCurrentPopup();
+                ImGui.endPopup();
+            }
             ImGui.tableSetColumnIndex(1);
             ChartManifest chart = ClientChartAccess.resolveActiveChart();
             String opening = chart == null ? null : chart.initialArena;
