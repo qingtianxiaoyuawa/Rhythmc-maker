@@ -287,7 +287,6 @@ public final class RhythmcMaker implements ModInitializer {
     private static final int SCENE_IMPORT_BLOCKS_PER_TICK = 4096;
     private static final int SCENE_EDITOR_CLEAR_BLOCKS_PER_TICK = 16384;
     private static final int SCENE_CAPTURE_BLOCKS_PER_TICK = 16384;
-    private static final int EDITOR_TRACK_REBUILD_SLOTS_PER_TICK = 32;
     private static final int SCENE_BORDER_INTERVAL_TICKS = 4;
     private static final int SCENE_BORDER_STEP = 8;
     private static final DustParticleEffect SCENE_BORDER_GLOW = new DustParticleEffect(0x72E8FF, 1.35f);
@@ -3168,6 +3167,8 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         private TrackNoteFootprint trackFootprint;
         private ChartManifest footprintChart;
         private long footprintRevision;
+        private long noteDisplayTagRevision = -1;
+        private final Map<Integer, Set<String>> noteDisplayTagIndexes = new java.util.HashMap<>();
         private ChartManifest noteTargetIndexChart;
         private int noteTargetIndexSize = -1;
         private java.util.concurrent.CompletableFuture<Void> saveCompletion = java.util.concurrent.CompletableFuture.completedFuture(null);
@@ -7461,11 +7462,14 @@ private static void showSceneBoundary(MinecraftServer server) {
         return positions;
     }
     private static void clearNoteBlocks(ServerWorld world, ChartManifest chart, Map<String, BlockPos> positions) {
-        int active = activeNoteTrack(chart);
-        for (Map.Entry<String, BlockPos> entry : positions.entrySet()) {
-            BlockPos position = entry.getValue();
-            boolean occupied = chart.notes.stream().anyMatch(note -> note != null && note.trackId == active && isBlockNoteAt(note, position));
-            if (!occupied && isNoteBlock(world.getBlockState(position).getBlock())) world.setBlockState(position, Blocks.AIR.getDefaultState(), 3);
+        Set<cn.qingtianxiaoyu.rhythmcmaker.chart.editing.EditorNoteIndex.BlockPosition> occupied =
+                cn.qingtianxiaoyu.rhythmcmaker.chart.editing.EditorNoteIndex.blockPositions(chart.notes, activeNoteTrack(chart));
+        for (BlockPos position : positions.values()) {
+            var key = new cn.qingtianxiaoyu.rhythmcmaker.chart.editing.EditorNoteIndex.BlockPosition(
+                    position.getX(), position.getY(), position.getZ());
+            if (!occupied.contains(key) && isNoteBlock(world.getBlockState(position).getBlock())) {
+                world.setBlockState(position, Blocks.AIR.getDefaultState(), 3);
+            }
         }
     }
     private static void clearCurrentNoteBlocks(ServerWorld world, ChartManifest chart) {
@@ -7488,6 +7492,20 @@ private static void showSceneBoundary(MinecraftServer server) {
             }
         }
     }
+    private static Set<String> noteDisplayTags(ChartManifest chart, int trackId) {
+        CachedChartState state = CHART_CACHE_BY_ID.get(chart.id);
+        if (state == null) {
+            return Set.copyOf(cn.qingtianxiaoyu.rhythmcmaker.chart.editing.EditorNoteIndex.noteTags(chart.notes, trackId, chart.id));
+        }
+        synchronized (state) {
+            if (state.noteDisplayTagRevision != state.revision) {
+                state.noteDisplayTagIndexes.clear();
+                state.noteDisplayTagRevision = state.revision;
+            }
+            return state.noteDisplayTagIndexes.computeIfAbsent(trackId, ignored -> Set.copyOf(
+                    cn.qingtianxiaoyu.rhythmcmaker.chart.editing.EditorNoteIndex.noteTags(chart.notes, trackId, chart.id)));
+        }
+    }
     private static void cleanupStaleNoteDisplays(ServerWorld world, ChunkPos chunkPos) {
         ChartManifest chart = chartForWorld(world);
         if (chart == null) return;
@@ -7495,12 +7513,9 @@ private static void showSceneBoundary(MinecraftServer server) {
                 entity -> entity.getChunkPos().equals(chunkPos));
         if (displays.isEmpty()) return;
         String notePrefix = "rhythmc_note:" + chart.id + ":";
-        Set<String> validTags = new java.util.HashSet<>();
         var swap = TRACK_SWITCHES.get(world.getRegistryKey());
         int active = swap == null ? activeNoteTrack(chart) : swap.target();
-        if (chart.notes != null) for (ChartManifest.Note note : chart.notes) {
-            if (note != null && note.trackId == active && note.id != null && !note.id.isBlank()) validTags.add(noteTag(chart.id, note.id));
-        }
+        Set<String> validTags = noteDisplayTags(chart, active);
         String generationTag = noteDisplayGenerationTag(chart.id, noteDisplayGeneration(chart));
         for (DisplayEntity.BlockDisplayEntity display : displays) {
             boolean taggedNote = display.getCommandTags().stream().anyMatch(tag -> tag.startsWith("rhythmc_note:"));
@@ -7648,8 +7663,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             int budget = 64;
             while (budget-- > 0 && task.cursor < task.notes.size()) {
                 ChartManifest.Note note = task.notes.get(task.cursor++);
-                if (note == null || note.id == null || note.id.isBlank() || task.chart.notes == null
-                        || task.chart.notes.stream().noneMatch(current -> current != null && note.id.equals(current.id))) continue;
+                if (note == null || note.id == null || note.id.isBlank() || !task.noteIds.contains(note.id)) continue;
                 updateNoteWorldRepresentation(world, task.chart, note, note.x, note.y, note.z, note.type);
             }
             if (task.cursor >= task.notes.size()) {
@@ -7666,12 +7680,14 @@ private static void showSceneBoundary(MinecraftServer server) {
         private final long generation;
         private final ChartManifest chart;
         private final java.util.List<ChartManifest.Note> notes;
+        private final Set<String> noteIds;
         private int cursor;
         private EditorNoteRefreshTask(ChartManifest chart, long generation) {
             this.chartId = chart.id;
             this.generation = generation;
             this.chart = chart;
             this.notes = new java.util.ArrayList<>(chart.notes == null ? List.of() : chart.notes.stream().filter(note -> onActiveTrack(chart, note)).toList());
+            this.noteIds = cn.qingtianxiaoyu.rhythmcmaker.chart.editing.EditorNoteIndex.noteIds(chart.notes);
         }
     }
     private static void removeStaleNoteDisplays(ServerWorld world, String chartId, long generation) {
@@ -8046,7 +8062,7 @@ private static void showSceneBoundary(MinecraftServer server) {
                 iterator.remove();
                 continue;
             }
-            int budget = EDITOR_TRACK_REBUILD_SLOTS_PER_TICK;
+            int budget = EditorTrackBuildPolicy.columnsPerTick(task.totalWork);
             if (task.oldTempoBlocks != null) {
                 while (budget > 0 && task.tempoCursor < task.oldTempoBlocks.size()) {
                     budget--;

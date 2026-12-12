@@ -280,3 +280,13 @@
 - Release deploy --offline --build-cache: BUILD SUCCESSFUL in 2m 9s; complete check/remapJar including the new raster test passed. 2.4.149 -> 2.4.150; 75 directories stable; JAR 29001922 bytes SHA256 `DB6CC98AEFC5A2A5096C551AEF40CE5EA2F0C292175A6C36CEA49FAE54645BA6`.
 - 示例实例中 2.4.149 未占用，已备份校验并替换为 2.4.150。部署文件 29001922 字节，与 build/libs 产物哈希一致；Fabric ID/version 与新增 glyph class 均通过实包校验。
 - 像素级锐利图标源代码提交 8ac961f，测试在部署构建前先红后绿。
+
+
+## 2.4.151 · 轨道修改与载入重复扫描优化（进行中）
+
+- 基线 2.4.150 / `40ea12065105afe394ddb140d6180736821c7229`，隔离工作树 `chart-export-menu`，开工状态干净。源码确认：轨道尺寸修改时旧方块占用检查为每个旧位置扫描整份音符；音符显示刷新每个音符再线性查找 ID；显示清理每个区块重复构建全谱有效标签集合；轨道重建固定 32 列/tick，但相同列工作已有 `EditorTrackBuildPolicy` 分档预算。
+- 首次定向命令 `gradlew.bat editorNoteIndexRegression editorTrackBuildRegression --offline --build-cache --console=plain` 因 Gradle Daemon 使用旧 Java 17 失败（Loom 1.18.4 要求 Java 25），不是源码错误。修正为 `JAVA_HOME=%APPDATA%\.minecraft\runtime\java-runtime-epsilon` / OpenJDK 25.0.1 后继续。
+- 定向回归 `editorNoteIndexRegression editorTrackBuildRegression trackEditingRegression noteEditingPerformanceRegression chartEntryHandshakeRegression`：`BUILD SUCCESSFUL`（23 秒）；120k 音符索引 334ms、150k 轨道生成估算 14.65 秒、轨道编辑/音符性能/进入谱面握手回归通过。修改包括复用已有分档轨道生成预算、用集合索引替代平方级占用和 ID 查询，并按谱面缓存版本复用显示清理有效标签。
+- 完整发布构建 `gradlew.bat deploy --offline --build-cache --console=plain`：退出码 0，`deploy` 自动递增 2.4.150 → 2.4.151，完整 `build/check` 与所有回归通过；84 个受管目录路径构建前后完全一致。JAR `build/libs/rhythmc-maker-2.4.151.jar`，大小 29,005,209 字节，SHA-256 `6AAD79173B0901748C20072D6CE8C880C2D670BE5A3A45376DDDA76975E17EB7`。
+- 首次定向构建误用旧 Java 17 Daemon（Loom 需 25）已在上文记录并切换 JDK 25；之后定向回归与发布构建成功。
+- 即时替换检测发现实例旧包被占用，移动失败后按专项流程暂存新版并创建有限时替换助手。旧包备份 `F:\b晴天小雨awa\RhythMC\rhythmc maker\deploy-tools\rhythmc-maker-2.4.150-before-2.4.151-20261212-201027.jar` 已校验；新版为 `F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.151.jar.pending`。替换脚本 `F:\b晴天小雨awa\RhythMC\rhythmc maker\.ai_generated_util_file\deploy-tools\replace-2.4.151-20261212-201027.ps1` 与版本路径终校脚本 `replace-2.4.151-20261212-201027-finalize.ps1` 已启动；状态仍为 `pending`、最长等待 2 小时。实例解锁前不能宣称已部署。提交与推送待完成。

@@ -232,6 +232,14 @@ tasks.register("editorTrackBuildRegression", JavaExec) {
     dependsOn tasks.named("testClasses")
 }
 
+tasks.register("editorNoteIndexRegression", JavaExec) {
+    group = "verification"
+    description = "Checks large-chart note indexes used during editor track rebuilds."
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.EditorNoteIndexRegression"
+    dependsOn tasks.named("testClasses")
+}
+
 tasks.register("noteEditorInputRegression", JavaExec) {
     group = "verification"
     description = "Verifies that note editor right-click input is handled once per click."
@@ -391,6 +399,7 @@ tasks.register("editorRefinementRegression", JavaExec) {
 }
 
 tasks.named("check") { dependsOn tasks.named("editorRefinementRegression") }
+tasks.named("check") { dependsOn tasks.named("editorNoteIndexRegression") }
 
 tasks.register("editorNotePoseRegression", JavaExec) {
     group = "verification"
