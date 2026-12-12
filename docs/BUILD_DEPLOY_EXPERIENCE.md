@@ -269,4 +269,5 @@
 - 用户要求回退字体后，在原版 MiSans Bold 默认提供器及 ImGui 字体上重跑 uiReadabilityRegression、trackHudFeedbackRegression、hudEventQueueRegression、editorStageViewRegression、effectEditorPresentationRegression、effectClipsRegression、trackTempoRegression 和 settingsHelpRegression：BUILD SUCCESSFUL in 1m 8s；原字体字形覆盖、对比主题、99% 收尾及播放/BPM门禁通过。
 - 2.4.149：按要求恢复 MiSans 候选后执行 gradlew.bat deploy --offline --build-cache --console=plain；BUILD SUCCESSFUL in 2m 33s，包括 uiReadability、BPM HUD 99%、HUD 队列和其余全量 check。75 个受管目录不变；JAR 29000738 字节，SHA-256 `B4C5FAC6F6B028E00BBE1DCE4D7B6AA95019B9DEC25B78BB07289F63DA28EE63`。
 - 2.4.148 已备份校验；2.4.149 已安装到 PCL 示例实例。包内 original default.json、misans-bold.ttf、editor.ttf 与 2.4.148 字节相同，MiSans 试验许可不在产物内，BPM HUD helper 存在。目标哈希 B4C5FAC6F6B028E00BBE1DCE4D7B6AA95019B9DEC25B78BB07289F63DA28EE63。未操作用户谱面或真实存档。
-- 字体回退并保留 99% HUD 修复：源码提交 $(66538714d4b63b020e123b4a6904f86d2a334825.Substring(0,7))。推送校验另见后续记录。
+- 字体回退并保留 99% HUD 修复：实现提交 6653871。字体资源逐字节恢复为 2.4.148；进度条回归为 100% 完成并自动退出。
+- 字体恢复后的 2.4.149 已部署校验；实现提交 6653871 与部署记录提交 03ea260 已快进推送。远端 refs/heads/main 曾以 ls-remote 校验到 03ea260e7062e2403261811b3ec82f287a5b3e38；本次字体回退发布记录正在追加至主线。
