@@ -289,7 +289,7 @@
 - 定向回归 `editorNoteIndexRegression editorTrackBuildRegression trackEditingRegression noteEditingPerformanceRegression chartEntryHandshakeRegression`：`BUILD SUCCESSFUL`（23 秒）；120k 音符索引 334ms、150k 轨道生成估算 14.65 秒、轨道编辑/音符性能/进入谱面握手回归通过。修改包括复用已有分档轨道生成预算、用集合索引替代平方级占用和 ID 查询，并按谱面缓存版本复用显示清理有效标签。
 - 完整发布构建 `gradlew.bat deploy --offline --build-cache --console=plain`：退出码 0，`deploy` 自动递增 2.4.150 → 2.4.151，完整 `build/check` 与所有回归通过；84 个受管目录路径构建前后完全一致。JAR `build/libs/rhythmc-maker-2.4.151.jar`，大小 29,005,209 字节，SHA-256 `6AAD79173B0901748C20072D6CE8C880C2D670BE5A3A45376DDDA76975E17EB7`。
 - 首次定向构建误用旧 Java 17 Daemon（Loom 需 25）已在上文记录并切换 JDK 25；之后定向回归与发布构建成功。
-- 即时替换发现旧包占用后已备份并暂存新版。目标释放后替换脚本因其 PowerShell 环境缺少 `Get-FileHash` 而失败；但在失败前已将 2.4.151 内容写入旧文件名 `rhythmc-maker-2.4.150.jar`。版本路径终校脚本随之退出。当前发布状态为 `failed`，mods 中旧文件名实际内嵌 2.4.151，另有 2.4.151 `.pending`；不得报告部署成功，也不得自动重试，等待用户确认处理。旧版备份 `F:\b晴天小雨awa\RhythMC\rhythmc maker\deploy-tools\rhythmc-maker-2.4.150-before-2.4.151-20261212-201027.jar` 已校验。失败标记和日志位于 `F:\b晴天小雨awa\RhythMC\rhythmc maker\.ai_generated_util_file\deploy-tools\replace-2.4.151-20261212-201027.json/.log`。
+- 即时替换发现旧包占用后已备份并暂存新版。目标释放后旧脚本因其 PowerShell 环境缺少 `Get-FileHash` 而失败；失败前已将 2.4.151 内容写入旧文件名 `rhythmc-maker-2.4.150.jar`。2026-12-12 用户确认重部署后，上述误命名产物和 `.151.pending` 均移入 `deploy-tools` 的带时间戳备份；失败标记保留为 `.json.resolved` 归档。旧版原始 2.4.150 备份未改动。
 - 源码实现提交 `8366fb57f056bf6fef8e9331e83c2b3738e5b6e4` 与发布记录提交 `26bd3c2c10145910064fa85abd9336c570d74ded` 已推送，远端 main 已核验一致；这不代表部署完成。
 
 ## 2.4.151 · UI 调整（源码待发布）
@@ -298,3 +298,10 @@
 - 3.0 一键导入改为系统原生文件选择器选择 `.rmcc` 后自动识别同目录资源。场景列表/信息栏改显示可确认的“本地 / 本地·已修改”，不再把游戏内 `playerVisible` 字段误称为线上发布状态；当前工程没有审核/已发布/上传状态数据源或发布 API，未伪造这些线上状态。
 - JDK 25.0.1 定向 `compileJava editorTimelineControlsRegression effectEditorPresentationRegression trackWorkspaceRegression chartImportRegression scenePackageRegression uiReadabilityRegression --offline --build-cache --console=plain`：`BUILD SUCCESSFUL`（20 秒）；六项定向回归通过，播放/暂停/停止/前后分拍及 chevron 均保持单色像素覆盖。随后新增 draftRecoveryRequired 状态检查，单独 `compileJava` 再次通过（7 秒）。
 - 本轮没有运行 `deploy`：上一条 2.4.151 替换状态为 `failed`，按规则等待用户确认，不重复修改实例目录。UI 源码提交 `1bbd50a8d0097b09a6b6c5beb55cf8abe118a8f6` 已推送至 `origin/main` 并以 `ls-remote` 核验；源码尚未部署或实机验收。
+
+
+## 2.4.152 · 重部署上一轮失败的实例替换（进行中）
+
+- 用户于 2026-12-12 明确授权重试部署。基线 `a340472c7f86b618846871a89fdc7117815e5d51`，工作树干净。重新审计到上一轮失败标记：实例目录的 `rhythmc-maker-2.4.150.jar` 与 `.151.jar.pending` 实际都含 2.4.151；失败脚本只在校验阶段因后台 PowerShell 缺少 `Get-FileHash` 而退出。原 2.4.150 备份仍保留并校验。
+- JDK 25.0.1 执行 `gradlew.bat deploy --offline --build-cache --console=plain`：`BUILD SUCCESSFUL`（约 3 分 26 秒），全量 check 与 remapJar 回归通过；版本 2.4.151 → 2.4.152。84 个受管目录构建前后相同。产物 `build/libs/rhythmc-maker-2.4.152.jar`，29,005,516 字节，SHA-256 `60CC397ACCC4F516AEED23D710ACFC27AACF0B080D84A18AFDC64AA1822DB735`，Fabric ID `rhythmc_maker`、内嵌版本 2.4.152，新增/改动类检查通过。
+- 部署前对目标文件作一次独占打开检查，结果为可替换。以 .NET `SHA256` 计算并核验：构建与部署 JAR 均为 29,005,516 字节、SHA-256 `60CC397ACCC4F516AEED23D710ACFC27AACF0B080D84A18AFDC64AA1822DB735`；实例内元数据 `rhythmc_maker` / 2.4.152 与构建产物一致，mods 中 Maker `.jar` 仅此一个。部署路径 `F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.152.jar`。损坏命名包备份 `rhythmc-maker-2.4.151-before-2.4.152-20261212-210753.jar`，重复 pending 包备份 `rhythmc-maker-2.4.151-pending-before-2.4.152-20261212-210753.jar`；84 个受管目录路径不变。2.4.152 包含前轮轨道性能和时间轴 UI/导入改动。待提交/推送本轮版本与发布记录；未手动启动 PCL 实例。
