@@ -279,3 +279,4 @@
 - 已先复现基线回归失败（小 previous icon 5 raster colors），修复后 pixel regression 通过：四个传输符号和额外 chevron 每个仅一个前景颜色；比例 1/1.25/1.5/2 的几何对齐正确；ImDrawList flags 保持原值。截图位于隔离构建目录。
 - Release deploy --offline --build-cache: BUILD SUCCESSFUL in 2m 9s; complete check/remapJar including the new raster test passed. 2.4.149 -> 2.4.150; 75 directories stable; JAR 29001922 bytes SHA256 `DB6CC98AEFC5A2A5096C551AEF40CE5EA2F0C292175A6C36CEA49FAE54645BA6`.
 - 示例实例中 2.4.149 未占用，已备份校验并替换为 2.4.150。部署文件 29001922 字节，与 build/libs 产物哈希一致；Fabric ID/version 与新增 glyph class 均通过实包校验。
+- 像素级锐利图标源代码提交 8ac961f，测试在部署构建前先红后绿。
