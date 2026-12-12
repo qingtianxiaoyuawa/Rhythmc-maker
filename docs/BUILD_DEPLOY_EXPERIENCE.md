@@ -297,4 +297,4 @@
 - 基线 `26bd3c2c10145910064fa85abd9336c570d74ded`。统一时间轴播放控件命中区至 26px、修正播放三角视觉居中并将 Pause 纳入单色像素回归；特效 1.0/2.0 关闭确认提供“保存并退出 / 丢弃并退出 / 继续编辑”，保存采用异步完成后关闭；轨道编辑器统一丢弃按钮文案。音符编辑器每次编辑本身即提交保存并在待确认请求结束后关闭，没有可丢弃的未保存草稿，因此保留现有等待同步行为。
 - 3.0 一键导入改为系统原生文件选择器选择 `.rmcc` 后自动识别同目录资源。场景列表/信息栏改显示可确认的“本地 / 本地·已修改”，不再把游戏内 `playerVisible` 字段误称为线上发布状态；当前工程没有审核/已发布/上传状态数据源或发布 API，未伪造这些线上状态。
 - JDK 25.0.1 定向 `compileJava editorTimelineControlsRegression effectEditorPresentationRegression trackWorkspaceRegression chartImportRegression scenePackageRegression uiReadabilityRegression --offline --build-cache --console=plain`：`BUILD SUCCESSFUL`（20 秒）；六项定向回归通过，播放/暂停/停止/前后分拍及 chevron 均保持单色像素覆盖。随后新增 draftRecoveryRequired 状态检查，单独 `compileJava` 再次通过（7 秒）。
-- 本轮没有运行 `deploy`：上一条 2.4.151 替换状态为 `failed`，按规则等待用户确认，不重复修改实例目录。新源码尚未部署或实机验收。
+- 本轮没有运行 `deploy`：上一条 2.4.151 替换状态为 `failed`，按规则等待用户确认，不重复修改实例目录。UI 源码提交 `1bbd50a8d0097b09a6b6c5beb55cf8abe118a8f6` 已推送至 `origin/main` 并以 `ls-remote` 核验；源码尚未部署或实机验收。
