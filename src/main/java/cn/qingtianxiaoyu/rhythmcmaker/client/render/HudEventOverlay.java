@@ -81,6 +81,10 @@ public final class HudEventOverlay {
         if (timelineOpen()) events.cancelProgress(EDITOR_OPERATION); else events.completeProgress(EDITOR_OPERATION);
     }
 
+    public void trackState(String key, boolean wasBusy, String previousMessage, boolean busy, int percent, String message) {
+        TrackHudFeedback.apply(events, key, timelineOpen(), wasBusy, previousMessage, busy, percent, message);
+    }
+
     public void cancelTrackedProgress(String key) { events.cancelProgress(key); }
 
     public void updateTrackedProgress(String key, String title, String detail, int percent) {

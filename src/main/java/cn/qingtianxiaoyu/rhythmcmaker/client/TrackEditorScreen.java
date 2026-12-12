@@ -769,7 +769,9 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             if (my >= y && my < y + height) mouseRow = i;
             if (i % 2 == 0) draw.addRectFilled(left, y, right, y + height, 0xFF1C2026);
             draw.addLine(left, y + height, right, y + height, TIMELINE_RULE);
+            draw.pushClipRect(left, y, axis, y + height, true);
             draw.addText(left + 17, y + 3, TIMELINE_MUTED, channel.label());
+            draw.popClipRect();
         }
         draw.popClipRect();
         double snap = 1.0 / divisions;

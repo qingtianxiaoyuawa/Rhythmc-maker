@@ -93,8 +93,10 @@ final class TrackEditorClient {
     static void receive(MinecraftClient client, TrackEditorPackets.State packet) {
         if (!matches(client, packet.chart())) return;
         var previous = state;
-        boolean switching = previous != null && previous.busy() && previous.progress() >= 0;
-        boolean sidebarChanged = previous == null || previous.active() != packet.active()
+        boolean sameChart = previous != null && previous.chart().equals(packet.chart());
+        if (previous != null && !sameChart) HudEventOverlay.getInstance().cancelTrackedProgress(PROGRESS);
+        boolean switching = sameChart && previous.busy() && previous.progress() >= 0;
+        boolean sidebarChanged = !sameChart || previous.active() != packet.active()
                 || previous.revision() != packet.revision() || previous.divisions() != packet.divisions();
         if (!packet.document().isEmpty()) {
             var decoded = JSON.fromJson(packet.document(), ChartManifest.Track[].class);
@@ -111,24 +113,8 @@ final class TrackEditorClient {
         if (sidebarChanged) RhythmcMakerClient.requestSidebarRefresh();
         pendingUntil = 0;
         if (!tracks.isEmpty()) nextFetch = 0;
-        var hud = HudEventOverlay.getInstance();
-        if (packet.busy() && packet.progress() >= 0) {
-            hud.updateTrackedProgress(
-                    PROGRESS,
-                    packet.message().contains("BPM") ? "全谱 BPM" : "切换轨道",
-                    packet.message(),
-                    packet.progress());
-        } else if (switching && !packet.message().isBlank()) {
-            hud.finishTrackedProgress(
-                    PROGRESS,
-                    previous.message().contains("BPM")
-                            ? (packet.progress() == 100 ? "BPM 已更新" : "BPM 未更新")
-                            : packet.progress() == 100 ? "轨道切换完成" : "轨道切换失败",
-                    packet.message(),
-                    packet.progress() == 100);
-        } else if (!packet.message().isBlank()) {
-            hud.showToast(packet.progress() < 0 ? "轨道操作未完成" : "轨道编辑器", packet.message());
-        }
+        HudEventOverlay.getInstance().trackState(PROGRESS, switching, previous == null ? "" : previous.message(),
+                packet.busy(), packet.progress(), packet.message());
     }
 
     static String activeLabel(ChartManifest chart) {

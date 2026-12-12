@@ -49,6 +49,7 @@ final class HudEventQueue {
         for (Entry entry : entries) {
             if (key.equals(entry.key) && !entry.exiting && !entry.completed) {
                 entry.progress = 100;
+                if (successDetail != null) entry.detail = successDetail;
                 entry.completed = true;
                 entry.successTitle = successTitle;
                 entry.successDetail = successDetail;

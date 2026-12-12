@@ -21,6 +21,7 @@ final class NoteLaneTimeline {
     private final List<Mark> marks=new ArrayList<>();
     private final Map<String,Mark> byId=new HashMap<>();
     private final int[] levels=new int[5];
+    private final BitSet[] selectedLanes={new BitSet(),new BitSet(),new BitSet(),new BitSet(),new BitSet()};
     private List<Item> choices=List.of();
     Map<String,cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest.Note> overlay=Map.of();
     @FunctionalInterface interface HoldResize {
@@ -92,23 +93,39 @@ final class NoteLaneTimeline {
         if(hover && spatial && !io.getKeyCtrl() && sizing==null && !drag && !box && io.getMouseWheel()!=0){scroll=Math.clamp(scroll-io.getMouseWheel()*72,0,limit);io.setMouseWheel(0);}
         draw.addRectFilled(left,top,left+width,bottom,0xFF0D1117);draw.addRectFilled(left,top,right,rowsTop,0xFF171D26);
         draw.pushClipRect(left,rowsTop,right,bottom,true);
+        if (spatial) {
+            for (var lanes : selectedLanes) lanes.clear();
+            for (var id : selected) {
+                var mark = byId.get(id); if (mark == null) continue;
+                var item = mark.item; int lane = mark.level;
+                var note = overlay.get(id);
+                if (note != null) {
+                    item = new Item(note, overlay.getOrDefault(item.tail().id, item.tail()), NoteKind.of(note));
+                    if (item.kind() != NoteKind.HOLD_GROUP) lane = positionRow(item, layout);
+                }
+                selectedLanes[item.kind().ordinal()].set(lane);
+            }
+        }
         for(var kind:NoteKind.values()){int i=kind.ordinal();row[i]+=rowsTop-scroll;float y=row[i];
             String title=kind==NoteKind.HOLD_GROUP?"HOLD 组":kind.name();
             if(spatial){draw.addRectFilled(left,y,right,y+21,0xFF202A36);draw.addText(left+8,y+3,0xFF9FD7FF,title);row[i]+=21;
                 for(int n=0;n<levels[i];n++){float yy=row[i]+n*24;if(yy+24<rowsTop||yy>bottom)continue;
-                    if((n&1)==0)draw.addRectFilled(left,yy,right,yy+24,0xFF171D25);draw.addText(left+20,yy+5,0xFFB5BFCC,rowName(kind,n));draw.addLine(left,yy+24,right,yy+24,0xFF27303B);}
+                    if ((n&1)==0) draw.addRectFilled(left,yy,right,yy+24,0xFF171D25);
+                    boolean active = selectedLanes[i].get(n);
+                    if (active) { draw.addRectFilled(left,yy,right,yy+24,0x184CBFFF); draw.addRectFilled(left,yy+2,left+3,yy+22,0xFFBDD9FC); }
+                    draw.pushClipRect(left,yy,axis,yy+24,true);
+                    draw.addText(left+20,yy+3,active ? 0xFFFFFFFF : 0xFFCAD2DB,rowName(kind,n));
+                    draw.popClipRect(); draw.addLine(left,yy+24,right,yy+24,0xFF27303B);
+                }
             }else draw.addText(left+6,y+4,COLOR[i],title);
         }
-        if(spatial){var highlighted=new HashSet<Long>();for(var id:selected){var mark=byId.get(id);if(mark==null)continue;var item=mark.item;int n=mark.level;
-            if(overlay.containsKey(id)){var note=overlay.get(id);item=new Item(note,overlay.getOrDefault(item.tail().id,item.tail()),NoteKind.of(note));if(item.kind()!=NoteKind.HOLD_GROUP)n=positionRow(item,layout);}
-            int k=item.kind().ordinal();float y=row[k]+n*24;if(y+24<rowsTop||y>bottom||!highlighted.add((((long)k)<<32)|n))continue;
-            draw.addRectFilled(left,y,right,y+24,0x184CBFFF);draw.addRectFilled(left,y+2,left+3,y+22,0xFFBDD9FC);draw.addText(left+20,y+5,0xFFFFFFFF,rowName(item.kind(),n));}}
         draw.popClipRect();
         double step=Math.max(1d/div,Math.ceil(EditorTimelineControls.majorStep(span,right-axis)*div)/div);
         draw.pushClipRect(axis,top,right,bottom,true);
         double minor=Math.max(1d/div,Math.ceil(step*div/4)/div);
         for(double b=Math.ceil(start/minor)*minor;b<=start+span;b+=minor){float x=axis+(float)(b-start)*unit;draw.addLine(x,top+header,x,bottom,0xFF2C333D);}
-        for(double b=Math.ceil(start/step)*step;b<=start+span;b+=step){float x=axis+(float)(b-start)*unit;draw.addLine(x,top,x,bottom,0xFF4A5562);draw.addText(x+3,top+7,0xFFE0E6F0,label(b,div));}
+        for(double b=Math.ceil(start/step)*step;b<=start+span;b+=step){float x=axis+(float)(b-start)*unit;draw.addLine(x,top,x,bottom,0xFF4A5562);
+            draw.pushClipRect(x+2,top,x+(float)(step*unit)-2,rowsTop,true);draw.addText(x+3,top+7,0xFFE0E6F0,label(b,div));draw.popClipRect();}
         draw.popClipRect();draw.pushClipRect(axis,rowsTop,right,bottom,true);
         var hits=new ArrayList<Item>(); var boxed=new LinkedHashSet<String>();
         for(var mark:marks){var item=mark.item;int level=mark.level;

@@ -39,6 +39,7 @@ public final class SnapConfirmScreen extends Screen {
             ImGui.setNextWindowSizeConstraints(Math.min(280.0f, width), Math.min(200.0f, windowHeight),
                     Math.max(1.0f, displayWidth - 16.0f), Math.max(1.0f, displayHeight - 16.0f));
             if (ImGui.begin("音符吸附##snap-confirm", ImGuiWindowFlags.NoCollapse)) {
+                ImGuiRuntime.keepFloatingWindowVisible(displayWidth, displayHeight);
                 float footer = ImGui.getFrameHeightWithSpacing() * 2.0f + 8.0f;
                 boolean messageVisible = ImGui.beginChild("snap-message", -1.0f,
                         Math.max(1.0f, ImGui.getContentRegionAvailY() - footer), true);

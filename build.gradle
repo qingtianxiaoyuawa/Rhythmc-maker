@@ -505,3 +505,19 @@ tasks.register("editorStageViewRegression", JavaExec) {
     systemProperty "fabric.remapClasspathFile", file(".gradle/loom-cache/remapClasspath.txt").absolutePath
 }
 tasks.named("check") { dependsOn tasks.named("editorStageViewRegression") }
+
+tasks.register("trackHudFeedbackRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.render.TrackHudFeedbackRegression"
+}
+tasks.named("check") { dependsOn tasks.named("trackHudFeedbackRegression") }
+
+tasks.register("uiReadabilityRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.render.UiReadabilityRegression"
+}
+tasks.named("check") { dependsOn tasks.named("uiReadabilityRegression") }

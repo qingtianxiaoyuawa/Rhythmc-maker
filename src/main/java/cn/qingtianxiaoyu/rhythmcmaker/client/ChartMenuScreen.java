@@ -125,6 +125,7 @@ public final class ChartMenuScreen extends Screen {
         ImGui.setNextWindowSizeConstraints(Math.min(360.0f, width), Math.min(260.0f, windowHeight),
                 Math.max(1.0f, displayWidth - 16.0f), Math.max(1.0f, displayHeight - 16.0f));
         if (ImGui.begin("谱面菜单##chart-menu", ImGuiWindowFlags.NoCollapse)) {
+            ImGuiRuntime.keepFloatingWindowVisible(displayWidth, displayHeight);
             ImGui.text("谱面菜单");
             ImGui.separator();
             float availableWidth = ImGui.getContentRegionAvailX();

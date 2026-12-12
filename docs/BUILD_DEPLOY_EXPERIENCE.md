@@ -258,3 +258,14 @@
 - 补齐共享/真实/失效维度回归后，editorStageViewRegression、effectClipsRegression、trackTempoRegression、settingsHelpRegression 全部通过（BUILD SUCCESSFUL in 45s）；既有时间轴/面板性能门禁和全谱 BPM 回归保持不变。
 - 完整发布任务 `gradlew.bat deploy --offline --build-cache --console=plain`：BUILD SUCCESSFUL in 2m 43s，全量 check 与 remapJar 通过，2.4.147 → 2.4.148；75 个受管目录不变，JAR 28998786 字节，SHA-256 `2B2856671B888D6436381967288C6557FD6C4A51C24525470BF3585D88C56844`。
 - 2.4.147 已备份并校验，2.4.148 已安装到 PCL 示例实例；安装 JAR 的 SHA-256、大小、Fabric 模组 ID / 版本与构建产物一致，新摄像机/请求处理类存在，旧包所有文件条目与 20 个嵌套依赖保留。只在独立的 Minecraft 客户端世界做实机回归，未进入用户实际存档或多人场地。
+
+## 2.4.149 · 全界面文字清晰度与 BPM HUD 收尾
+
+- 基线 dc7628d / 2.4.148，17 个 Screen 均进入 ImGuiRuntime；另核对原版字体提供器、两个 WebGUI 页面、时间轴自绘文字和各上下文菜单。构建前原版 effectClipsRegression / 隐藏 GL 绘制截图通过（22 秒）。Minecraft Modding MCP 不可用，以当前 Fabric/Yarn 与 ImGui 1.86.1 Java 绑定和本地像素截图为依据。
+- 定向回放真实 HUD 路由（保留旧判断后以 javac/java 运行）：busy/0 → busy/100 已保存 → idle/100 空消息，旧版明确失败 saved BPM remained at 99；修正优先处理有消息的终态，空闲同步只收已有卡片，空消息忙碌快照不创建卡片。相同测试已转绿，含失败、编辑器内抑制及其他任务不受影响。
+- 四项定向回归通过（32 秒）；原/新字体 Unicode BMP 映射均为 29,369 个，未丢原有字形。首次独立 Fabric 客户端 UI 像素巡检实际截取 27 个交换缓冲区画面，覆盖全部 17 个 Screen 类；右上角回放 100% 后退出。发现缩窗后的谱面菜单沿用旧坐标、字体协议大写文件名不符合资源路径，已补齐可见位置约束并改为全小写。
+- 第二轮右键实测夹具首跑失败：仅在测试模组使用的 NoteGrid 探针未区分重载 draw，未命中目标；改为精确 JVM 描述符，不修改生产 Mixin。WebGUI 用固定大小 iframe 校验 180–360 像素 HUD 的六种组合，文字均在卡片边界内；直接用 Edge 外窗大小代替网页视口会产生假裁剪结论。
+- 更正测试专用 revision 反射读取的 Long 类型后重跑右键夹具（原 ClassCastException 不在模组内）。最终版 uiReadabilityRegression、trackHudFeedbackRegression 与原 hudEventQueueRegression 定向通过（34 秒），九种共享控件底色对正文对比度均不低于 4.5:1。
+- 用户要求回退字体后，在原版 MiSans Bold 默认提供器及 ImGui 字体上重跑 uiReadabilityRegression、trackHudFeedbackRegression、hudEventQueueRegression、editorStageViewRegression、effectEditorPresentationRegression、effectClipsRegression、trackTempoRegression 和 settingsHelpRegression：BUILD SUCCESSFUL in 1m 8s；原字体字形覆盖、对比主题、99% 收尾及播放/BPM门禁通过。
+- 2.4.149：按要求恢复 MiSans 候选后执行 gradlew.bat deploy --offline --build-cache --console=plain；BUILD SUCCESSFUL in 2m 33s，包括 uiReadability、BPM HUD 99%、HUD 队列和其余全量 check。75 个受管目录不变；JAR 29000738 字节，SHA-256 `B4C5FAC6F6B028E00BBE1DCE4D7B6AA95019B9DEC25B78BB07289F63DA28EE63`。
+- 2.4.148 已备份校验；2.4.149 已安装到 PCL 示例实例。包内 original default.json、misans-bold.ttf、editor.ttf 与 2.4.148 字节相同，MiSans 试验许可不在产物内，BPM HUD helper 存在。目标哈希 B4C5FAC6F6B028E00BBE1DCE4D7B6AA95019B9DEC25B78BB07289F63DA28EE63。未操作用户谱面或真实存档。

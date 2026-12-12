@@ -116,11 +116,11 @@ final class SceneEditScreen extends Screen {
                 return;
             }
             float displayWidth = ImGui.getIO().getDisplaySizeX(), displayHeight = ImGui.getIO().getDisplaySizeY();
-            float width = Math.max(520.0f, Math.min(displayWidth - 20.0f, displayWidth * .92f));
-            float height = Math.max(360.0f, Math.min(displayHeight - 20.0f, displayHeight * .92f));
+            float width = Math.max(1.0f, Math.min(displayWidth - 20.0f, Math.max(520.0f, displayWidth * .92f)));
+            float height = Math.max(1.0f, Math.min(displayHeight - 20.0f, Math.max(360.0f, displayHeight * .92f)));
             ImGui.setNextWindowPos((displayWidth - width) * .5f, (displayHeight - height) * .5f, ImGuiCond.Appearing);
             ImGui.setNextWindowSize(width, height, ImGuiCond.Appearing);
-            ImGui.setNextWindowSizeConstraints(460.0f, 320.0f, Math.max(480.0f, displayWidth - 8.0f), Math.max(340.0f, displayHeight - 8.0f));
+            ImGui.setNextWindowSizeConstraints(Math.min(460, width), Math.min(320, height), Math.max(1, displayWidth - 8), Math.max(1, displayHeight - 8));
             if (ImGui.begin("场景编辑器##scene-manager", ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoBackground)) {
                 fillCurrentWindow(0xF010131A);
                 ImGui.pushStyleColor(ImGuiCol.Text, 0xFFFFFFFF);

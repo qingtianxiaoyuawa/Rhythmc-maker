@@ -8,6 +8,7 @@ import imgui.ImGuiIO;
 import imgui.gl3.ImGuiImplGl3;
 import imgui.glfw.ImGuiImplGlfw;
 import imgui.flag.ImGuiConfigFlags;
+import imgui.flag.ImGuiCol;
 import net.minecraft.client.MinecraftClient;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
@@ -34,7 +35,7 @@ public final class ImGuiRuntime {
         if (initialized) return;
         ImGui.init();
         ImGui.createContext();
-        ImGui.styleColorsDark();
+        configureReadableStyle();
         ImGuiIO io = ImGui.getIO();
         io.addConfigFlags(ImGuiConfigFlags.DockingEnable);
         io.setConfigDockingAlwaysTabBar(true);
@@ -48,6 +49,25 @@ public final class ImGuiRuntime {
         }
         initializeRendererWithIsolatedTextureUpload();
         initialized = true;
+    }
+
+    /** Shared by all screens, their context menus, combos and tooltips; sizes and hit targets stay unchanged. */
+    static void configureReadableStyle() {
+        ImGui.styleColorsDark();
+        var style = ImGui.getStyle();
+        style.setColor(ImGuiCol.Text,         244, 247, 251, 255);
+        style.setColor(ImGuiCol.TextDisabled, 177, 190, 205, 255);
+        style.setDisabledAlpha(.72f);
+        style.setColor(ImGuiCol.WindowBg,      20,  25,  33, 248);
+        style.setColor(ImGuiCol.PopupBg,       28,  36,  47, 255);
+        style.setColor(ImGuiCol.Border,        77,  93, 112, 255);
+        style.setColor(ImGuiCol.FrameBg,       39,  51,  66, 255);
+        style.setColor(ImGuiCol.Button,        38,  65,  89, 255);
+        style.setColor(ImGuiCol.ButtonHovered, 48,  85, 117, 255);
+        style.setColor(ImGuiCol.ButtonActive,  49,  96, 133, 255);
+        style.setColor(ImGuiCol.Header,        39,  65,  87, 255);
+        style.setColor(ImGuiCol.HeaderHovered, 49,  84, 112, 255);
+        style.setColor(ImGuiCol.HeaderActive,  52,  95, 128, 255);
     }
 
     private static void initializeRendererWithIsolatedTextureUpload() {
@@ -107,9 +127,7 @@ public final class ImGuiRuntime {
     public static synchronized boolean beginFrame(MinecraftClient client) {
         initialize(client);
         if (frameOpen) return false;
-        ImGuiIO io = ImGui.getIO();
-        io.setDisplaySize(client.getWindow().getWidth(), client.getWindow().getHeight());
-        io.setDisplayFramebufferScale(client.getWindow().getScaleFactor(), client.getWindow().getScaleFactor());
+        // GLFW supplies logical window size and the actual per-axis framebuffer ratios.
         PLATFORM.newFrame();
         ImGui.newFrame();
         frameOpen = true;
@@ -154,6 +172,14 @@ public final class ImGuiRuntime {
         EditorFontAtlas.getInstance().release();
         initialized = false;
         drawDataPending = false;
+    }
+
+    /** Preserve saved window positions unless a smaller display would put controls outside it. */
+    public static void keepFloatingWindowVisible(float width, float height) {
+        if (ImGui.isWindowDocked() || ImGui.isMouseDown(0)) return;
+        float x = Math.clamp(ImGui.getWindowPosX(), 0, Math.max(0, width - ImGui.getWindowSizeX()));
+        float y = Math.clamp(ImGui.getWindowPosY(), 0, Math.max(0, height - ImGui.getWindowSizeY()));
+        if (x != ImGui.getWindowPosX() || y != ImGui.getWindowPosY()) ImGui.setWindowPos(x, y);
     }
 
     public static synchronized boolean isInitialized() {

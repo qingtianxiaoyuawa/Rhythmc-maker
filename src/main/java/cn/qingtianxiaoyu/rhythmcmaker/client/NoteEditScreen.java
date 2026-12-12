@@ -88,6 +88,7 @@ public final class NoteEditScreen extends Screen {
             ImGui.setNextWindowSizeConstraints(Math.min(260.0f, size.width()), Math.min(220.0f, size.height()),
                     Math.max(1.0f, displayWidth - 16.0f), Math.max(1.0f, displayHeight - 16.0f));
             if (ImGui.begin("修改音符##rhythmc-note", ImGuiWindowFlags.NoCollapse)) {
+                ImGuiRuntime.keepFloatingWindowVisible(displayWidth, displayHeight);
                 if (fieldsNeedRefresh && dragAnimation == null && !ImGui.isAnyItemActive()) {
                     refreshSelectedNote();
                     syncFields();

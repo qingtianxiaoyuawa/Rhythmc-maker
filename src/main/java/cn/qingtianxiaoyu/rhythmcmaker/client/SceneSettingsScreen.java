@@ -49,9 +49,7 @@ final class SceneSettingsScreen extends Screen {
             if (blockPreviewPage) ImGui.setNextWindowBgAlpha(0.0f);
             if (ImGui.begin("场景设置##scene-settings", ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoDocking)) {
                 if (ImGui.isWindowAppearing() || displayWidth != lastDisplayWidth || displayHeight != lastDisplayHeight) {
-                    float x = Math.max(0.0f, Math.min(ImGui.getWindowPosX(), displayWidth - ImGui.getWindowSizeX()));
-                    float y = Math.max(0.0f, Math.min(ImGui.getWindowPosY(), displayHeight - ImGui.getWindowSizeY()));
-                    if (x != ImGui.getWindowPosX() || y != ImGui.getWindowPosY()) ImGui.setWindowPos(x, y);
+                    ImGuiRuntime.keepFloatingWindowVisible(displayWidth, displayHeight);
                     lastDisplayWidth = displayWidth;
                     lastDisplayHeight = displayHeight;
                 }

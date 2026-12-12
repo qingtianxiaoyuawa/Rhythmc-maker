@@ -46,7 +46,7 @@ final class EffectVersionScreen extends Screen {
                     cn.qingtianxiaoyu.rhythmcmaker.client.render.ClipStyle.versionIcon(
                             draw, x + 8, y + 6, i == 2);
                     draw.addText(x + 50, y + 5, 0xfff2eeea, "特效编辑器 " + i + ".0");
-                    draw.addText(x + 50, y + 23, 0xffb7afa4, i == 1 ? "按拍点编辑事件" : "按片段编辑关键帧");
+                    draw.addText(x + 50, y + 23, 0xffd0c8be, i == 1 ? "按拍点编辑事件" : "按片段编辑关键帧");
                     draw.addLine(x + width - 17, y + 18, x + width - 13, y + 22, 0xffc7baac, 1.5f);
                     draw.addLine(x + width - 13, y + 22, x + width - 17, y + 26, 0xffc7baac, 1.5f);
                     if (clicked) choice = i;

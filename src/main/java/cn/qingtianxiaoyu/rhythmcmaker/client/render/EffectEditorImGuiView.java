@@ -610,8 +610,13 @@ public final class EffectEditorImGuiView {
             return;
         }
         ImGui.textColored(0xFF66CCFF, "特效库");
+        float available = ImGui.getContentRegionAvailX();
+        float labelWidth = toolbarTextWidth("每 Beat 分数") + ImGui.getStyle().getItemInnerSpacingX();
+        boolean stacked = available - labelWidth < 3 * ImGui.getFrameHeight();
+        if (stacked) ImGui.textUnformatted("每 Beat 分数");
+        ImGui.setNextItemWidth(Math.max(1, stacked ? available : available - labelWidth));
         if (ImGui.inputInt(
-                "每 Beat 分数",
+                "##effect-divisions",
                 divisionsField,
                 1,
                 1,
@@ -623,6 +628,7 @@ public final class EffectEditorImGuiView {
             }
             else divisionsField.set(chart.divisionsPerBeat);
         }
+        if (!stacked) { ImGui.sameLine(0, ImGui.getStyle().getItemInnerSpacingX()); ImGui.textUnformatted("每 Beat 分数"); }
         ImGui.textWrapped(status);
         ImGui.separator();
         for (EffectTypeDefinition definition : registry.definitions()) {
