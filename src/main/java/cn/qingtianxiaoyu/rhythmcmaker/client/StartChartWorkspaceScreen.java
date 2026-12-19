@@ -197,7 +197,7 @@ final class StartChartWorkspaceScreen extends Screen {
     }
 
     private void renderHeader() {
-        ImGui.text(pageTitle());
+        ImGui.textColored(0xFFFFCE95, pageTitle());
         ImGui.sameLine();
         if (page != Page.LIST && ImGui.button("返回##workspace-back") && !busy) closeOrBack();
         ImGui.sameLine();
@@ -230,6 +230,13 @@ final class StartChartWorkspaceScreen extends Screen {
             clearMessage();
             loadBackups();
         }
+        float next = ImGui.getItemRectMaxX() + ImGui.getStyle().getItemSpacingX();
+        ImGui.calcTextSize(measuredTextSize, "一键导入 3.0");
+        if (next + measuredTextSize.x + 2 * ImGui.getStyle().getFramePaddingX()
+                <= ImGui.getCursorScreenPosX() + ImGui.getContentRegionAvailX()) ImGui.sameLine();
+        ImGui.beginDisabled(busy);
+        if (ImGui.button("一键导入 3.0##library-native-import")) chooseImportRoot();
+        ImGui.endDisabled();
         ImGui.separator();
         renderLibraryPanels(false);
     }
@@ -292,18 +299,16 @@ final class StartChartWorkspaceScreen extends Screen {
         float cursorX = ImGui.getCursorPosX();
         float cursorY = ImGui.getCursorPosY();
         boolean clicked = ImGui.invisibleButton("##chart-row-" + id, rowWidth, rowHeight) && !busy;
-        fillPanel(rowX, rowY, rowWidth, rowHeight, active || clicked ? 0xA0353B48 : 0x60303844);
-        if (active || clicked) {
-            ImGui.getWindowDrawList().addRect(rowX, rowY, rowX + rowWidth, rowY + rowHeight, 0xFFB77BFF, 0, 0, 1.5f);
-        }
+        fillPanel(rowX, rowY, rowWidth, rowHeight, active || clicked ? 0xDF1D4161 : 0xC0202B3B);
+        ImGuiRuntime.libraryCard(rowX, rowY, rowWidth, rowHeight, active || clicked);
         if (currentDrawContext != null) drawCoverItem(coverId, rowX + 5, rowY + 8, 48.0f);
         float textWidth = Math.max(1.0f, rowWidth - 62.0f);
         ImGui.setCursorPos(cursorX + 58.0f, cursorY + 5.0f);
         ImGui.text(clipText(safe(song, "未命名"), textWidth));
         ImGui.setCursorPos(cursorX + 58.0f, cursorY + 23.0f);
-        ImGui.text(clipText(safe(difficulty, "—") + " · " + level, textWidth));
+        ImGui.textColored(0xFFFFCE95, clipText(safe(difficulty, "—") + " · " + level, textWidth));
         ImGui.setCursorPos(cursorX + 58.0f, cursorY + 42.0f);
-        ImGui.text(clipText("版本 " + safe(chartVersion, "1.0") + "   " + dateLabel, textWidth));
+        ImGui.textDisabled(clipText("版本 " + safe(chartVersion, "1.0") + "   " + dateLabel, textWidth));
         ImGui.setCursorPos(cursorX, cursorY + rowHeight + ImGui.getStyle().getItemSpacingY());
         return clicked;
     }
@@ -433,7 +438,7 @@ final class StartChartWorkspaceScreen extends Screen {
             ImGui.text("导入方式");
             ImInt selectedMode = new ImInt(importModeIndex);
             ImGui.setNextItemWidth(-1);
-            if (ImGui.combo("##import-mode", selectedMode, new String[]{"一键导入文件", "离散导入文件"})) importModeIndex = selectedMode.get();
+            if (ImGui.combo("##import-mode", selectedMode, new String[]{"一键导入 3.0", "离散导入文件"})) importModeIndex = selectedMode.get();
         }
         if (ImGui.button((importVersionIndex == 1 && importModeIndex == 0 ? "打开系统文件选择器" : "继续") + "##import-continue") && !busy) {
             if (importVersionIndex == 0) page = Page.IMPORT_2;
@@ -458,11 +463,14 @@ final class StartChartWorkspaceScreen extends Screen {
     private void renderImport3() {
         ImGui.textWrapped("上传的文件可逐项替换或清除；缺少必需文件时不会创建不完整谱面。");
         if (importModeIndex == 0) {
-            if (ImGui.button("选择 3.0 谱面文件##import3-root")) chooseImportRoot();
-            ImGui.sameLine(); ImGui.text(pathText(importRoot));
+            if (ImGui.button("选择 3.0 谱面文件…##import3-root")) chooseImportRoot();
             if (importRoot != null) {
                 ImGui.sameLine();
-                if (ImGui.smallButton("清除目录文件##import3-clear-root")) { importRoot = null; difficultyPath = null; manifestPath = null; layoutPath = null; audioPath = null; scenes.clear(); }
+                if (ImGui.smallButton("清除选择##import3-clear-root") && !busy) { importRoot = null; difficultyPath = null; manifestPath = null; layoutPath = null; audioPath = null; scenes.clear(); }
+                ImGui.textWrapped("难度文件：" + pathText(difficultyPath));
+                ImGui.textWrapped("谱面信息：" + pathText(manifestPath));
+                ImGui.textWrapped("歌曲文件：" + pathText(audioPath));
+                ImGui.textWrapped("布局文件：" + pathText(layoutPath));
             }
         } else {
             importPathRow("难度文件（必需）", difficultyPath, true, "难度文件|*.rmcc;*.json", path -> difficultyPath = path);
@@ -864,18 +872,21 @@ final class StartChartWorkspaceScreen extends Screen {
         var client = MinecraftClient.getInstance();
         Page requestPage = page;
         busy = true;
-        GenericFileChooser.choose("RhythMC 3.0 谱面|*.rmcc", difficultyPath, file -> {
+        GenericFileChooser.choose("RhythMC 3.0 谱面|*.rmcc", importRoot == null ? null : difficultyPath, file -> {
             if (client.currentScreen != this || page != requestPage) { busy = false; return; }
+            if (!extension(file).equals("rmcc")) { busy = false; message = "请选择 .rmcc 难度文件"; return; }
             Path root = file.toAbsolutePath().getParent();
             if (root == null) { busy = false; message = "无法从所选谱面文件确定资源目录"; return; }
             message = "正在查找同一目录下的谱面资源…";
             Thread.ofVirtual().name("rhythmc-maker-import-discovery").start(() -> {
                 try {
+                    if (!Files.isRegularFile(file)) throw new IOException("所选谱面文件不存在");
                     ImportResources resources = detectImportResources(root);
                     client.execute(() -> {
                         busy = false;
                         if (client.currentScreen != this || page != requestPage) return;
                         importRoot = root;
+                        importVersionIndex = 1;
                         importModeIndex = 0;
                         difficultyPath = file;
                         manifestPath = resources.manifest();
@@ -900,7 +911,9 @@ final class StartChartWorkspaceScreen extends Screen {
     private static ImportResources detectImportResources(Path root) throws IOException {
         Path manifest = null, layout = null, audio = null;
         List<Path> scenes = new ArrayList<>();
-        try (var paths = Files.walk(root)) {
+        // Maker exports put the song and manifest beside the difficulty and resources one level down.
+        boolean makerExport = Files.isRegularFile(root.resolve("export.json")) && Files.isRegularFile(root.resolve("manifest.yml"));
+        try (var paths = Files.walk(root, makerExport ? 2 : Integer.MAX_VALUE)) {
             // Prefer files beside the chosen difficulty over files farther down in the export tree.
             var discovered = paths.filter(Files::isRegularFile)
                     .sorted(Comparator.comparingInt(Path::getNameCount)

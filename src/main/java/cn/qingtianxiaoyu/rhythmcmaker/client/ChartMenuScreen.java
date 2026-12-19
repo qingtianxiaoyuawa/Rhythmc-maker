@@ -161,7 +161,7 @@ public final class ChartMenuScreen extends Screen {
         }
         ImGui.end();
     }
-    private void nav(String label, int target) { if (ImGui.selectable(label, page == target, 0, Math.max(1.0f, ImGui.getContentRegionAvailX()), 38.0f)) page = target; }
+    private void nav(String label, int target) { if (ImGuiRuntime.sidebarItem(label, page == target)) page = target; }
     private void quickPage(MinecraftClient client, ChartManifest chart) {
         ImGui.text("快捷传送"); ImGui.separator(); if (chart == null) { ImGui.text("当前未加载谱面"); return; }
         String[] modes = {"按 Beat 传送", "按歌曲时间传送"};

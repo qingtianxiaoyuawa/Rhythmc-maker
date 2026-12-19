@@ -992,40 +992,39 @@ public final class EffectEditorImGuiView {
         double maxVisibleBeat = minBeat + visibleBeatSpan;
         ImDrawList drawList = ImGui.getWindowDrawList();
         drawList.pushClipRect(left, top, timelineRight, top + height, true);
-        drawList.addRectFilled(left, top, timelineRight, top + height, 0xFF0D1117);
-        drawList.addRectFilled(left, top, timelineRight, rowsTop, 0xFF171D26);
-        drawList.addRectFilled(left, rowsTop, timelineLeft, rowsBottom, 0xFF12171E);
-        drawList.addLine(timelineLeft, top, timelineLeft, rowsBottom, 0xFF4D5968, 1.0f);
-        drawList.addLine(left, rowsTop, timelineRight, rowsTop, 0xFF4D5968, 1.0f);
+        EditorTimelineControls.canvas(drawList, left, top, timelineLeft, rowsTop, timelineRight, rowsBottom);
 
         double gridStep = 1.0 / chart.divisionsPerBeat;
         double majorStep = Math.max(gridStep, Math.ceil(EditorTimelineControls.majorStep(visibleBeatSpan, timelineWidth) / gridStep) * gridStep);
         double minorStep = Math.max(gridStep, Math.ceil(majorStep / 4.0 / gridStep) * gridStep);
-        double firstMinor = Math.floor(minBeat / minorStep) * minorStep;
-        for (double beat = firstMinor; beat <= maxVisibleBeat + minorStep * 0.5; beat += minorStep) {
-            if (beat < -0.0001) continue;
+        double firstMinor = Math.ceil(minBeat / minorStep) * minorStep;
+        drawList.pushClipRect(timelineLeft, top, timelineRight, rowsBottom, true);
+        for (double beat = firstMinor; beat <= maxVisibleBeat; beat += minorStep) {
             float markerX = timelineBeatToX(beat, minBeat, maxVisibleBeat, timelineLeft, timelineWidth);
-            boolean major = Math.abs(beat / majorStep - Math.rint(beat / majorStep)) < 1.0e-5;
-            int colour = major ? 0xFF536071 : 0xFF2B333F;
-            drawList.addLine(markerX, top, markerX, rowsBottom, colour, major ? 1.0f : 0.5f);
-            if (major && markerX >= timelineLeft - 40.0f && markerX <= timelineRight + 4.0f) {
-                String label = formatBeatPosition(beat);
-                drawList.addText(markerX + 4.0f, top + 7.0f, 0xFFD5DCE5, label);
-            }
+            drawList.addLine(markerX, rowsTop, markerX, rowsBottom, EditorTimelineControls.GRID);
         }
+        float labelWidth = (float) (majorStep * timelineWidth / visibleBeatSpan);
+        for (double beat = Math.ceil(minBeat / majorStep) * majorStep; beat <= maxVisibleBeat; beat += majorStep) {
+            float markerX = timelineBeatToX(beat, minBeat, maxVisibleBeat, timelineLeft, timelineWidth);
+            drawList.addLine(markerX, top, markerX, rowsBottom, EditorTimelineControls.RULE);
+            if (labelWidth < 10) continue;
+            drawList.pushClipRect(markerX + 2, top, markerX + labelWidth - 2, rowsTop, true);
+            drawList.addText(markerX + 4, top + 7, 0xFFF5E5D5, formatBeatPosition(beat));
+            drawList.popClipRect();
+        }
+        drawList.popClipRect();
 
         List<TimelineHit> hits = new ArrayList<>();
         float rowY = rowsTop;
         for (TimelineRow row : rows) {
             if (row.groupHeader()) {
-                drawList.addRectFilled(left, rowY, timelineRight, rowY + 21.0f, 0xFF202A36);
-                drawList.addText(left + 8.0f, rowY + 4.0f, 0xFF9FD7FF, displayText(row.groupLabel()));
-                drawList.addLine(left, rowY + 20.0f, timelineRight, rowY + 20.0f, 0xFF3A4654, 1.0f);
+                EditorTimelineControls.group(drawList, left, rowY, timelineLeft, timelineRight, 21,
+                        displayText(row.groupLabel()), EditorTimelineControls.ACCENT);
                 rowY += 21.0f;
                 continue;
             }
             float rowBottom = rowY + timelineRowHeight(row);
-            drawList.addLine(left, rowBottom, timelineRight, rowBottom, 0xFF27303B, 1.0f);
+            drawList.addLine(left, rowBottom, timelineRight, rowBottom, EditorTimelineControls.RULE, 1.0f);
             int labelColour = row.eventIndex() == selectedIndex ? 0xFFFFFFFF : 0xFFB5BFCC;
             if (second) {
                 drawList.pushClipRect(left, rowY, timelineLeft - 4, rowBottom, true);
@@ -1147,9 +1146,7 @@ public final class EffectEditorImGuiView {
 
         float playheadX = timelineBeatToX(playhead[0], minBeat, maxVisibleBeat, timelineLeft, timelineWidth);
         playheadX = Math.max(timelineLeft, Math.min(timelineRight, playheadX));
-        drawList.addLine(playheadX, top, playheadX, rowsBottom, 0xFFFFFFFF, 1.5f);
-        EditorTimelineControls.sharpTriangle(drawList, playheadX - 6.0f, top + 1.0f,
-                playheadX + 6.0f, top + 1.0f, playheadX, top + 11.0f, 0xFFFFFFFF);
+        EditorTimelineControls.playhead(drawList, playheadX, top, rowsBottom);
         if (selectionDragging) {
             float selectionLeft = Math.min(selectionStartX, selectionEndX);
             float selectionTop = Math.min(selectionStartY, selectionEndY);
@@ -1160,11 +1157,9 @@ public final class EffectEditorImGuiView {
         }
 
         float footerTop = top + height - footerHeight;
-        drawList.addRectFilled(left, footerTop, timelineRight, top + height, 0xFF151B23);
-        drawList.addRectFilled(timelineLeft, footerTop + 6.0f, timelineRight, footerTop + 14.0f, 0xFF303A47);
         float rangeLeft = (float) (timelineLeft + timelineWidth * timelineZoomMin);
         float rangeRight = (float) (timelineLeft + timelineWidth * timelineZoomMax);
-        drawList.addRectFilled(rangeLeft, footerTop + 4.0f, rangeRight, footerTop + 16.0f, 0xFF61A7D8);
+        EditorTimelineControls.rangeBar(drawList, left, timelineLeft, timelineRight, footerTop, top + height, rangeLeft, rangeRight);
         drawList.addText(left + 8.0f, footerTop + 4.0f, 0xFF9CA9B8,
                 String.format(Locale.ROOT, "%.0f%%", (1.0 / zoomSpan) * 100.0));
         drawList.popClipRect();

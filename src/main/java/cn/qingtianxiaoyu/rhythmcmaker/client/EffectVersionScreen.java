@@ -41,8 +41,8 @@ final class EffectVersionScreen extends Screen {
                     boolean clicked = ImGui.button("##effect-version-" + i, width, 45);
                     var draw = ImGui.getWindowDrawList();
                     boolean hot = ImGui.isItemHovered() || ImGui.isItemFocused();
-                    draw.addRectFilled(x, y, x + width, y + 45, hot ? 0xff463d32 : 0xff352e27, 6);
-                    draw.addRect(x, y, x + width, y + 45, hot ? 0xffb6ac8b : 0xff484037, 6);
+                    draw.addRectFilled(x, y, x + width, y + 45, hot ? 0xff533a25 : 0xff302319, 6);
+                    draw.addRect(x, y, x + width, y + 45, hot ? 0xffffc47c : 0xff473627, 6);
                     cn.qingtianxiaoyu.rhythmcmaker.client.render.ClipStyle.versionIcon(
                             draw, x + 8, y + 6, i == 2);
                     draw.addText(x + 50, y + 5, 0xfff2eeea, "特效编辑器 " + i + ".0");

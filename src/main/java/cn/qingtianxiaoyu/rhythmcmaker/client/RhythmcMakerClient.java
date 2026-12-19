@@ -1312,7 +1312,8 @@ public final class RhythmcMakerClient implements ClientModInitializer {
 
     private static boolean isHudProgressLabel(String label) {
         return label.equals("正在保存场景") || label.equals("正在生成场景")
-                || label.equals("正在生成制谱器轨道") || label.equals("正在调整制谱器轨道");
+                || label.equals("正在生成制谱器轨道") || label.equals("正在调整制谱器轨道")
+                || label.equals("正在同步轨道音符");
     }
     public static void sendChartCommand(String command) { sendCommand(MinecraftClient.getInstance(), command); }
     private static void sendCommand(MinecraftClient client, String command) { if (client.player != null) client.player.networkHandler.sendChatCommand(command); }

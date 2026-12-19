@@ -91,7 +91,7 @@ final class NoteLaneTimeline {
             if(!Objects.equals(stretchBeat,target)){stretchBeat=target;resize.update(endpoint,target,false);}
         }
         if(hover && spatial && !io.getKeyCtrl() && sizing==null && !drag && !box && io.getMouseWheel()!=0){scroll=Math.clamp(scroll-io.getMouseWheel()*72,0,limit);io.setMouseWheel(0);}
-        draw.addRectFilled(left,top,left+width,bottom,0xFF0D1117);draw.addRectFilled(left,top,right,rowsTop,0xFF171D26);
+        EditorTimelineControls.canvas(draw,left,top,axis,rowsTop,right,bottom);
         draw.pushClipRect(left,rowsTop,right,bottom,true);
         if (spatial) {
             for (var lanes : selectedLanes) lanes.clear();
@@ -108,14 +108,14 @@ final class NoteLaneTimeline {
         }
         for(var kind:NoteKind.values()){int i=kind.ordinal();row[i]+=rowsTop-scroll;float y=row[i];
             String title=kind==NoteKind.HOLD_GROUP?"HOLD 组":kind.name();
-            if(spatial){draw.addRectFilled(left,y,right,y+21,0xFF202A36);draw.addText(left+8,y+3,0xFF9FD7FF,title);row[i]+=21;
+            if(spatial){EditorTimelineControls.group(draw,left,y,axis,right,21,title,COLOR[i]);row[i]+=21;
                 for(int n=0;n<levels[i];n++){float yy=row[i]+n*24;if(yy+24<rowsTop||yy>bottom)continue;
-                    if ((n&1)==0) draw.addRectFilled(left,yy,right,yy+24,0xFF171D25);
+                    if ((n&1)==0) draw.addRectFilled(left,yy,right,yy+24,0x552F231B);
                     boolean active = selectedLanes[i].get(n);
-                    if (active) { draw.addRectFilled(left,yy,right,yy+24,0x184CBFFF); draw.addRectFilled(left,yy+2,left+3,yy+22,0xFFBDD9FC); }
+                    if (active) { draw.addRectFilled(left,yy,right,yy+24,0x32FFB055); draw.addRectFilled(left,yy+2,left+3,yy+22,COLOR[i]); }
                     draw.pushClipRect(left,yy,axis,yy+24,true);
                     draw.addText(left+20,yy+3,active ? 0xFFFFFFFF : 0xFFCAD2DB,rowName(kind,n));
-                    draw.popClipRect(); draw.addLine(left,yy+24,right,yy+24,0xFF27303B);
+                    draw.popClipRect(); draw.addLine(left,yy+24,right,yy+24,EditorTimelineControls.RULE);
                 }
             }else draw.addText(left+6,y+4,COLOR[i],title);
         }
@@ -123,8 +123,8 @@ final class NoteLaneTimeline {
         double step=Math.max(1d/div,Math.ceil(EditorTimelineControls.majorStep(span,right-axis)*div)/div);
         draw.pushClipRect(axis,top,right,bottom,true);
         double minor=Math.max(1d/div,Math.ceil(step*div/4)/div);
-        for(double b=Math.ceil(start/minor)*minor;b<=start+span;b+=minor){float x=axis+(float)(b-start)*unit;draw.addLine(x,top+header,x,bottom,0xFF2C333D);}
-        for(double b=Math.ceil(start/step)*step;b<=start+span;b+=step){float x=axis+(float)(b-start)*unit;draw.addLine(x,top,x,bottom,0xFF4A5562);
+        for(double b=Math.ceil(start/minor)*minor;b<=start+span;b+=minor){float x=axis+(float)(b-start)*unit;draw.addLine(x,top+header,x,bottom,EditorTimelineControls.GRID);}
+        for(double b=Math.ceil(start/step)*step;b<=start+span;b+=step){float x=axis+(float)(b-start)*unit;draw.addLine(x,top,x,bottom,EditorTimelineControls.RULE);
             draw.pushClipRect(x+2,top,x+(float)(step*unit)-2,rowsTop,true);draw.addText(x+3,top+7,0xFFE0E6F0,label(b,div));draw.popClipRect();}
         draw.popClipRect();draw.pushClipRect(axis,rowsTop,right,bottom,true);
         var hits=new ArrayList<Item>(); var boxed=new LinkedHashSet<String>();
@@ -135,18 +135,23 @@ final class NoteLaneTimeline {
             float x=axis+(float)(item.start()+offset-start)*unit, end=axis+(float)(item.end()+offset-start)*unit;
             int k=item.kind().ordinal(),color=COLOR[k]; float y=row[k]+12+(spatial?24:13)*level; if(y+7<rowsTop||y-7>bottom)continue;
             float l=x-5,r=x+5;
-            if(item.kind()==NoteKind.HOLD_GROUP){l=x;r=Math.max(x+3,end);draw.addRectFilled(l,y-5,r,y+5,color,3);
+            if(item.kind()==NoteKind.HOLD_GROUP){l=x;r=Math.max(x+3,end);draw.addRectFilled(l,y-5,r,y+5,0xFF794C27,4);
+                draw.addRect(l,y-5,r,y+5,color,4);
                 if(on){draw.addRect(l-1,y-6,r+1,y+6,0xFFFFFFFF,3,0,2);
                     if(selected.size()==1 && r-l>=12){draw.addLine(l+3,y-3,l+3,y+3,0xFFFFFFFF);draw.addLine(r-3,y-3,r-3,y+3,0xFFFFFFFF);}}
-            }else{draw.addCircleFilled(x,y,5,color,16);if(on)draw.addCircle(x,y,7,0xFFFFFFFF,16,2);}
+            }else{
+                // A second stroked circle per dot overflows 16-bit draw lists on dense charts.
+                draw.addCircleFilled(x,y,5,color,12);
+                if(on)draw.addCircle(x,y,7,0xFFFFFFFF,16,2);
+            }
             if(hover && my>=rowsTop && my<bottom && mx>=axis && mx>=l-2 && mx<=r+2 && Math.abs(my-y)<=7)hits.add(item);
             if(box && l<=Math.max(anchorX,mx)&&r>=Math.min(anchorX,mx)&&y-5<=Math.max(anchorY,my)&&y+5>=Math.min(anchorY,my))boxed.add(item.id());
         }
         if(box){draw.addRectFilled(Math.min(anchorX,mx),Math.min(anchorY,my),Math.max(anchorX,mx),Math.max(anchorY,my),0x445C9EFF);draw.addRect(Math.min(anchorX,mx),Math.min(anchorY,my),Math.max(anchorX,mx),Math.max(anchorY,my),0xFFFFFFFF);}
         draw.popClipRect();draw.pushClipRect(axis,top,right,bottom,true);
-        float h=axis+(float)(head-start)*unit;draw.addLine(h,top+7,h,bottom,0xFFFFFFFF);EditorTimelineControls.sharpTriangle(draw,h-5,top,h+5,top,h,top+8,0xFFFFFFFF);draw.popClipRect();
-        draw.addRectFilled(left,bottom,left+width,bottom+footer,0xFF151B23);draw.addText(left+8,bottom+3,0xFFB6C1CC,String.format(Locale.ROOT,"%.0f%%",100/range.span()));
-        draw.addRectFilled(axis,bottom+6,right,bottom+13,0xFF343E49);draw.addRectFilled(axis+(float)range.left()*(right-axis),bottom+4,axis+(float)(range.left()+range.span())*(right-axis),bottom+15,0xFFB78853);
+        float h=axis+(float)(head-start)*unit;EditorTimelineControls.playhead(draw,h,top,bottom);draw.popClipRect();
+        EditorTimelineControls.rangeBar(draw,left,axis,right,bottom,bottom+footer,axis+(float)range.left()*(right-axis),axis+(float)(range.left()+range.span())*(right-axis));
+        draw.addText(left+8,bottom+3,0xFFDBCBBA,String.format(Locale.ROOT,"%.0f%%",100/range.span()));
         if(!editable)return;
         if(spatial && limit>0){float track=bottom-rowsTop, thumb=Math.min(track,Math.max(16,track*track/(track+limit))), travel=Math.max(1,track-thumb),sy=rowsTop+travel*scroll/limit;
             draw.addRectFilled(right+2,rowsTop,left+width,bottom,0xFF232830);draw.addRectFilled(right+3,sy,left+width-1,sy+thumb,0xFF59616C,3);

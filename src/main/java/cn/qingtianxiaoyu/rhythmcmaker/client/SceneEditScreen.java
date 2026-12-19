@@ -264,11 +264,10 @@ final class SceneEditScreen extends Screen {
             float rowHeight = 96.0f;
             float rowX = ImGui.getCursorScreenPosX(), rowY = ImGui.getCursorScreenPosY();
             float cursorX = ImGui.getCursorPosX(), cursorY = ImGui.getCursorPosY();
-            if (ImGui.invisibleButton("##scene-card", rowWidth, rowHeight)) selected = scene;
-            fillPanel(rowX, rowY, rowWidth, rowHeight, active ? 0xA0353B48 : 0x60303844);
+            if (ImGui.invisibleButton("##scene-card", rowWidth, rowHeight)) { selected = scene; active = true; }
+            fillPanel(rowX, rowY, rowWidth, rowHeight, active ? 0xDF1D4161 : 0xC0202B3B);
+            ImGuiRuntime.libraryCard(rowX, rowY, rowWidth, rowHeight, active);
             var draw = ImGui.getWindowDrawList();
-            if (active) draw.addRect(rowX, rowY, rowX + rowWidth, rowY + rowHeight,
-                    0xFFB77BFF, 0.0f, 0, 1.5f);
             float thumbWidth = Math.max(76.0f, Math.min(112.0f, rowWidth * .15f));
             float thumbHeight = thumbWidth * 9.0f / 16.0f;
             float thumbX = rowX + 10.0f, thumbY = rowY + (rowHeight - thumbHeight) * .5f;

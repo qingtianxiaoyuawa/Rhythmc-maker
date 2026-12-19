@@ -9,7 +9,9 @@ import cn.qingtianxiaoyu.rhythmcmaker.chart.playback.PlaybackCoordinates;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 public final class HoldGroupModel {
@@ -24,9 +26,11 @@ public final class HoldGroupModel {
     }
 
     public void initializeRoles(ChartManifest chart) {
-        if (chart.notes == null) return;
-        for (GroupKey key : groups(chart)) {
-            List<ChartManifest.Note> members = realMembers(chart, key);
+        initializeRoles(indexGroups(chart));
+    }
+
+    private void initializeRoles(Map<GroupKey, List<ChartManifest.Note>> groups) {
+        for (var members : groups.values()) {
             if (members.size() == 1) {
                 if (members.getFirst().holdRole == HoldRole.SINGLE) members.getFirst().holdRole = HoldRole.HEAD;
                 continue;
@@ -39,8 +43,16 @@ public final class HoldGroupModel {
     }
 
     public void reconcile(ChartManifest chart) {
-        initializeRoles(chart);
-        for (GroupKey key : groups(chart)) reconcileGroup(chart, key.trackId(), key.groupId());
+        var groups = indexGroups(chart);
+        if (groups.isEmpty()) return;
+        initializeRoles(groups);
+        var result = new ArrayList<ChartManifest.Note>(chart.notes.size());
+        for (var n : chart.notes) {
+            if (n == null || !n.visualOnly || !groups.containsKey(new GroupKey(n.trackId, n.holdGroup))) result.add(n);
+        }
+        var timing = ChartTiming.prepare(chart);
+        groups.forEach((key, members) -> appendFills(key.trackId(), key.groupId(), members, timing, result));
+        chart.notes = result;
     }
 
     public void reconcileGroup(ChartManifest chart, int trackId, int groupId) {
@@ -48,7 +60,14 @@ public final class HoldGroupModel {
         GroupKey key = new GroupKey(trackId, groupId);
         List<ChartManifest.Note> members = realMembers(chart, key);
         List<ChartManifest.Note> generated = new ArrayList<>();
-        ChartTiming.Prepared timing = ChartTiming.prepare(chart);
+        appendFills(trackId, groupId, members, ChartTiming.prepare(chart), generated);
+        chart.notes = new ArrayList<>(chart.notes.stream().filter(note -> note == null || !note.visualOnly
+                || note.trackId != trackId || note.holdGroup != groupId).toList());
+        chart.notes.addAll(generated);
+    }
+
+    private void appendFills(int trackId, int groupId, List<ChartManifest.Note> members,
+                             ChartTiming.Prepared timing, List<ChartManifest.Note> generated) {
         for (int pair = 0; pair + 1 < members.size(); pair++) {
             ChartManifest.Note start = members.get(pair);
             ChartManifest.Note end = members.get(pair + 1);
@@ -68,9 +87,6 @@ public final class HoldGroupModel {
                 generated.add(fill);
             }
         }
-        chart.notes = new ArrayList<>(chart.notes.stream().filter(note -> note == null || !note.visualOnly
-                || note.trackId != trackId || note.holdGroup != groupId).toList());
-        chart.notes.addAll(generated);
     }
 
     public void moveInterior(ChartManifest chart, ChartManifest.Note endpoint, double previousHeadBeat, double previousTailBeat) {
@@ -110,9 +126,17 @@ public final class HoldGroupModel {
         return HoldGroupRules.members(chart, key.trackId(), key.groupId()).stream().filter(note -> !note.visualOnly).toList();
     }
 
-    private List<GroupKey> groups(ChartManifest chart) {
-        return chart.notes.stream().filter(note -> note != null && note.type == 2 && note.holdGroup >= 0)
-                .map(note -> new GroupKey(note.trackId, note.holdGroup)).distinct().toList();
+    private Map<GroupKey, List<ChartManifest.Note>> indexGroups(ChartManifest chart) {
+        var groups = new LinkedHashMap<GroupKey, List<ChartManifest.Note>>();
+        if (chart.notes == null) return groups;
+        for (var note : chart.notes) {
+            if (note == null || note.type != 2 || note.holdGroup < 0) continue;
+            // Even an orphaned visual group must participate so reconcile removes its obsolete fills.
+            var members = groups.computeIfAbsent(new GroupKey(note.trackId, note.holdGroup), ignored -> new ArrayList<>());
+            if (!note.visualOnly) members.add(note);
+        }
+        for (var members : groups.values()) members.sort(Comparator.comparingDouble(n -> n.beat));
+        return groups;
     }
 
     private record GroupKey(int trackId, int groupId) {}

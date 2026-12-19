@@ -90,8 +90,7 @@ public final class SettingsImGuiView {
     }
 
     private void sidebarButton(String label, int targetPage) {
-        float itemWidth = Math.max(1.0f, ImGui.getContentRegionAvailX());
-        if (ImGui.selectable(label, page == targetPage, 0, itemWidth, 38.0f)) page = targetPage;
+        if (ImGuiRuntime.sidebarItem(label, page == targetPage)) page = targetPage;
     }
 
     private void renderPage() {

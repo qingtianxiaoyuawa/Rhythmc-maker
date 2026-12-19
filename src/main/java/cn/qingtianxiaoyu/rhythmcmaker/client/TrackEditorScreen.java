@@ -59,10 +59,9 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
     private static final String TIMELINE = "轨道时间轴##track-timeline";
     private static final float TOOLBAR_HEIGHT = 46;
     private static final int PANEL_BG = 0xFF171D26;
-    private static final int TIMELINE_GOLD = 0xFF4DB7FF;
-    private static final int TIMELINE_GROUP = 0xFF243449;
-    private static final int TIMELINE_MUTED = 0xFF8DAAC5;
-    private static final int TIMELINE_RULE = 0xFF2B3948;
+    private static final int TIMELINE_GOLD = EditorTimelineControls.ACCENT;
+    private static final int TIMELINE_MUTED = 0xFFDBCBBA;
+    private static final int TIMELINE_RULE = EditorTimelineControls.RULE;
     private static final String[] EASINGS = easingNames();
     private static final String DELETE_TRACK = "删除轨道？##track-delete";
     private static final String DISCARD = "保存轨道改动？##track-discard";
@@ -747,10 +746,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         ImGui.invisibleButton("##track-event-canvas", width, bottom + footer - top);
         boolean hovered = interactive && ImGui.isItemHovered();
         var draw = ImGui.getWindowDrawList();
-        draw.addRectFilled(left, top, right, bottom, 0xFF17191D);
-        draw.addRectFilled(left, top, right, rowsTop, 0xFF171D26);
-        draw.addLine(left, rowsTop, right, rowsTop, TIMELINE_RULE);
-        draw.addLine(axis, top, axis, bottom, TIMELINE_RULE);
+        EditorTimelineControls.canvas(draw, left, top, axis, rowsTop, right, bottom);
         float mx = ImGui.getMousePosX(), my = ImGui.getMousePosY();
         double beat = Math.clamp(Math.round((start + (mx - axis) / unit) * divisions) / (double) divisions, 0, total);
         draw.pushClipRect(left, rowsTop, right, bottom, true);
@@ -763,11 +759,11 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             var channel = ROWS[i];
             float y = rowsTop + i * height + (1 + i / 3) * category - rowScroll;
             if (i % 3 == 0) {
-                draw.addRectFilled(left, y - category, right, y, TIMELINE_GROUP);
-                draw.addText(left + 7, y - category + 2, TIMELINE_GOLD, GROUPS[i / 3]);
+                EditorTimelineControls.group(draw, left, y - category, axis, right, category, GROUPS[i / 3], EditorTimelineControls.ACCENT);
             }
             if (my >= y && my < y + height) mouseRow = i;
-            if (i % 2 == 0) draw.addRectFilled(left, y, right, y + height, 0xFF1C2026);
+            if (i % 2 == 0) draw.addRectFilled(left, y, right, y + height, 0x552F231B);
+            if (hovered && i == mouseRow) draw.addRectFilled(left, y, right, y + height, 0x305F402A);
             draw.addLine(left, y + height, right, y + height, TIMELINE_RULE);
             draw.pushClipRect(left, y, axis, y + height, true);
             draw.addText(left + 17, y + 3, TIMELINE_MUTED, channel.label());
@@ -779,7 +775,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         double gridStep = Math.max(snap, Math.ceil(labelStep / (4 * snap)) * snap);
         for (double b = Math.ceil(start / gridStep) * gridStep; b <= end; b += gridStep) {
             float x = axis + (float)(b - start) * unit;
-            draw.addLine(x, rowsTop, x, bottom, 0xFF242D37);
+            draw.addLine(x, rowsTop, x, bottom, EditorTimelineControls.GRID);
         }
         draw.pushClipRect(axis, top, right, rowsTop, true);
         for (double b = Math.ceil(start / labelStep) * labelStep; b <= end; b += labelStep) {
@@ -820,7 +816,8 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
                 if (e.startBeat > end || e.endBeat < start) continue;
                 float x1 = axis + (float)(e.startBeat - start) * unit, x2 = axis + (float)(e.endBeat - start) * unit;
                 if (e.startBeat == e.endBeat) x2 = x1 + 2;
-                draw.addRectFilled(x1, y + 3, x2, y + height - 3, ImGui.getColorU32(ImGuiCol.ButtonActive), 4);
+                draw.addRectFilled(x1, y + 3, x2, y + height - 3, selected.contains(e) ? 0xFF98602A : 0xFF704423, 4);
+                if (x2 - x1 > 8) draw.addRectFilled(x1 + 2, y + 6, x1 + 4, y + height - 6, EditorTimelineControls.ACCENT, 1);
                 if (selected.contains(e)) draw.addRect(x1, y + 3, x2, y + height - 3, 0xFFFFFFFF, 4, 0, 2);
                 if (x2 - x1 > 15) {
                     draw.pushClipRect(x1 + 3, y, x2 - 2, y + height, true);
@@ -842,14 +839,11 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         draw.pushClipRect(axis, top, right, bottom, true);
         float head = axis + (float)(playhead - start) * unit;
         if (head >= axis && head <= right) {
-            draw.addLine(head, top + 7, head, bottom, 0xFFFFFFFF);
-            EditorTimelineControls.sharpTriangle(draw, head - 6, top, head + 6, top, head, top + 9, 0xFFFFFFFF);
+            EditorTimelineControls.playhead(draw, head, top, bottom);
         }
         draw.popClipRect();
-        draw.addRectFilled(left, bottom, right, bottom + footer, 0xFF1E2329);
-        draw.addRectFilled(axis, bottom + 6, right, bottom + 14, TIMELINE_GROUP);
-        draw.addRectFilled(axis + (float) range.left() * (right - axis), bottom + 4,
-                axis + (float) (range.left() + range.span()) * (right - axis), bottom + 16, TIMELINE_GOLD);
+        EditorTimelineControls.rangeBar(draw, left, axis, right, bottom, bottom + footer,
+                axis + (float) range.left() * (right - axis), axis + (float) (range.left() + range.span()) * (right - axis));
         draw.addText(left + 8, bottom + 3, 0xFFB6C1CC, String.format(Locale.ROOT, "%.0f%%", 100 / range.span()));
         if (!interactive) { dragging = null; groupDrag = null; box = rulerDrag = rangeDrag = false; return; }
         var io = ImGui.getIO();

@@ -55,19 +55,74 @@ public final class ImGuiRuntime {
     static void configureReadableStyle() {
         ImGui.styleColorsDark();
         var style = ImGui.getStyle();
-        style.setColor(ImGuiCol.Text,         244, 247, 251, 255);
-        style.setColor(ImGuiCol.TextDisabled, 177, 190, 205, 255);
+        style.setWindowRounding(9);
+        style.setPopupRounding(8);
+        style.setChildRounding(6);
+        style.setFrameRounding(5);
+        style.setGrabRounding(4);
+        style.setTabRounding(5);
+        style.setScrollbarRounding(6);
+        style.setColor(ImGuiCol.Text,         239, 245, 253, 255);
+        style.setColor(ImGuiCol.TextDisabled, 163, 180, 202, 255);
         style.setDisabledAlpha(.72f);
-        style.setColor(ImGuiCol.WindowBg,      20,  25,  33, 248);
-        style.setColor(ImGuiCol.PopupBg,       28,  36,  47, 255);
-        style.setColor(ImGuiCol.Border,        77,  93, 112, 255);
-        style.setColor(ImGuiCol.FrameBg,       39,  51,  66, 255);
-        style.setColor(ImGuiCol.Button,        38,  65,  89, 255);
-        style.setColor(ImGuiCol.ButtonHovered, 48,  85, 117, 255);
-        style.setColor(ImGuiCol.ButtonActive,  49,  96, 133, 255);
-        style.setColor(ImGuiCol.Header,        39,  65,  87, 255);
-        style.setColor(ImGuiCol.HeaderHovered, 49,  84, 112, 255);
-        style.setColor(ImGuiCol.HeaderActive,  52,  95, 128, 255);
+        style.setColor(ImGuiCol.WindowBg,      16,  22,  32, 252);
+        style.setColor(ImGuiCol.PopupBg,       24,  33,  47, 255);
+        style.setColor(ImGuiCol.Border,        57,  73,  95, 235);
+        style.setColor(ImGuiCol.Separator,     52,  68,  90, 208);
+        style.setColor(ImGuiCol.TitleBg,       23,  31,  44, 255);
+        style.setColor(ImGuiCol.TitleBgActive, 30,  46,  67, 255);
+        style.setColor(ImGuiCol.MenuBarBg,     22,  30,  44, 255);
+        style.setColor(ImGuiCol.FrameBg,       31,  42,  58, 255);
+        style.setColor(ImGuiCol.FrameBgHovered,41,  60,  81, 255);
+        style.setColor(ImGuiCol.FrameBgActive, 38,  72, 103, 255);
+        style.setColor(ImGuiCol.Button,        39,  59,  82, 255);
+        style.setColor(ImGuiCol.ButtonHovered, 41,  82, 121, 255);
+        style.setColor(ImGuiCol.ButtonActive,  31,  99, 155, 255);
+        style.setColor(ImGuiCol.Header,        31,  67, 100, 255);
+        style.setColor(ImGuiCol.HeaderHovered, 39,  79, 115, 255);
+        style.setColor(ImGuiCol.HeaderActive,  34,  93, 145, 255);
+        style.setColor(ImGuiCol.CheckMark,    125, 208, 255, 255);
+        style.setColor(ImGuiCol.SliderGrab,    95, 184, 255, 255);
+        style.setColor(ImGuiCol.SliderGrabActive,153, 221, 255, 255);
+        style.setColor(ImGuiCol.Tab,           26,  36,  51, 255);
+        style.setColor(ImGuiCol.TabHovered,    42,  78, 112, 255);
+        style.setColor(ImGuiCol.TabActive,     34,  84, 129, 255);
+        style.setColor(ImGuiCol.TabUnfocused,  21,  29,  41, 255);
+        style.setColor(ImGuiCol.TabUnfocusedActive, 36, 54, 76, 255);
+        style.setColor(ImGuiCol.TableHeaderBg, 31,  43,  60, 255);
+        style.setColor(ImGuiCol.TableBorderLight, 46, 58, 75, 180);
+        style.setColor(ImGuiCol.TableBorderStrong, 63, 78, 97, 220);
+        style.setColor(ImGuiCol.ScrollbarBg,   11,  16,  24, 140);
+        style.setColor(ImGuiCol.ScrollbarGrab, 64,  83, 106, 255);
+        style.setColor(ImGuiCol.ScrollbarGrabHovered, 83, 123, 158, 255);
+        style.setColor(ImGuiCol.ScrollbarGrabActive, 99, 170, 223, 255);
+        style.setColor(ImGuiCol.ModalWindowDimBg, 4, 9, 17, 175);
+    }
+
+    public static boolean sidebarItem(String label, boolean selected) {
+        var style = ImGui.getStyle();
+        float oldX = style.getSelectableTextAlignX(), oldY = style.getSelectableTextAlignY();
+        float left = ImGui.getCursorScreenPosX(), top = ImGui.getCursorScreenPosY();
+        style.setSelectableTextAlign(.12f, .5f);
+        try {
+            boolean clicked = ImGui.selectable(label, selected, 0, Math.max(1, ImGui.getContentRegionAvailX()), 38);
+            if (selected || ImGui.isItemHovered()) {
+                ImGui.getWindowDrawList().addRectFilled(left - 3, top + 7, left, top + 31,
+                        selected ? 0xFFFFCA80 : 0xFFBF9062, 1);
+            }
+            return clicked;
+        } finally {
+            style.setSelectableTextAlign(oldX, oldY);
+        }
+    }
+
+    /** The cover item is drawn by Minecraft under ImGui; keep that part of the card transparent. */
+    public static void libraryCard(float x, float y, float width, float height, boolean selected) {
+        var draw = ImGui.getWindowDrawList();
+        boolean hot = ImGui.isItemHovered() || ImGui.isItemFocused();
+        draw.addRect(x, y, x + width, y + height, selected ? 0xFFFFBB6C : hot ? 0xFFAD8258 : 0xFF433325, 7);
+        if (selected || hot) draw.addRectFilled(x, y + 9, x + 3, y + height - 9,
+                selected ? 0xFFFFCA80 : 0xFFBF9062, 2);
     }
 
     private static void initializeRendererWithIsolatedTextureUpload() {

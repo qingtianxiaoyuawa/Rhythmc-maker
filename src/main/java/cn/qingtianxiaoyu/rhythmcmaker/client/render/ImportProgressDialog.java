@@ -47,9 +47,9 @@ public final class ImportProgressDialog {
         ImGui.setNextWindowPos((displayWidth - width) * 0.5f, (displayHeight - height) * 0.5f, ImGuiCond.Always);
         ImGui.setNextWindowSize(width, height, ImGuiCond.Always);
         boolean visible = ImGui.begin(windowId, ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoResize
-                | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse);
+                | ImGuiWindowFlags.NoMove);
         if (visible) {
-            ImGui.text(title);
+            ImGui.textColored(failure == null ? 0xFFFFCE95 : 0xFF9296FF, title);
             ImGui.separator();
             ImGui.text("当前类型：" + stageLabel);
             renderProgressBar(percent, failure != null);
@@ -77,11 +77,11 @@ public final class ImportProgressDialog {
         float width = Math.max(1.0f, ImGui.getContentRegionAvailX());
         float height = 18.0f;
         ImGui.invisibleButton("##chart-import-progress-bar", width, height);
-        ImGui.getWindowDrawList().addRectFilled(x, y, x + width, y + height, 0xFF26384D, 4.0f);
+        ImGui.getWindowDrawList().addRectFilled(x, y + 4, x + width, y + height - 4, 0xFF413123, 5.0f);
         float filled = width * Math.max(0, Math.min(100, percent)) / 100.0f;
         if (filled > 0.0f) {
-            int color = failed ? 0xFFE05A67 : 0xFF4D9EFF;
-            ImGui.getWindowDrawList().addRectFilled(x, y, x + filled, y + height, color, 4.0f);
+            int color = failed ? 0xFF7778FF : percent == 100 ? 0xFFABD76A : 0xFFFFB565;
+            ImGui.getWindowDrawList().addRectFilled(x, y + 4, x + filled, y + height - 4, color, 5.0f);
         }
     }
 }
