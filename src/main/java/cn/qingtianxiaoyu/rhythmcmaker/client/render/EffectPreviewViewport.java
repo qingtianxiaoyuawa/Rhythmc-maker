@@ -26,6 +26,11 @@ public final class EffectPreviewViewport {
         this.height = height;
     }
 
+    public float right() { return left + width; }
+    public float top() { return top; }
+    public float width() { return width; }
+    public float height() { return height; }
+
     public boolean contains(float mouseX, float mouseY) {
         return width > 0 && height > 0 && mouseX >= left && mouseX < left + width
                 && mouseY >= top && mouseY < top + height;

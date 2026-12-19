@@ -52,6 +52,19 @@ public final class EditorStageViewRegression {
         var tracks = StagePreviewDraft.prepare(chart, true, json.toJson(List.of(t)));
         var score = new PlaybackScore(tracks, 1);
         check(score.travel(0,2,4)==0 && score.travel(0,4,5)>0 && tracks.tracks.get(1).id==3 && tracks.notes.size()==2 && tracks.effects.equals(chart.effects), "stage omitted other tracks, FX or speed gaps");
+        var classic = StagePreviewDraft.refresh(chart,false,"{\"classic\":[]}");
+        check(classic.effects.size()==1 && EffectClips.type(classic.effects.getFirst()).equals("TITLE"),"classic refresh erased 2.0");
+        var update = StagePreviewDraft.refresh(chart,false,json.toJson(List.of(d)));
+        check(update.effects.equals(fx.effects) && update.notes.isEmpty(),"live refresh must not rebuild notes");
+        var light = StagePreviewDraft.refresh(chart,true,json.toJson(List.of(t)));
+        check(light.notes.isEmpty() && new PlaybackScore(light,1).travel(0,2,4)==0,"live speed overlay");
+        var runtime = cn.qingtianxiaoyu.rhythmcmaker.client.playback.PlaybackRuntime.running(0,1_000_000_000L,1,
+                List.of(.25),List.of(.25,.75),0);
+        check(runtime.advance(1_500_000_000L,10,10).frame().noteIndexes().equals(List.of(0)),"first note");
+        runtime.replaceEffects(List.of(.1,.5,.75),.5);
+        var step = runtime.advance(1_900_000_000L,10,10);
+        check(Math.abs(step.sourceSeconds()-.9)<1e-6 && step.frame().noteIndexes().equals(List.of(1))
+                && step.frame().effectIndexes().equals(List.of(2)),"refresh reset clock or replayed history");
         tracks.notes.get(0).z = -400; fx.effects.clear();
         try { StagePreviewDraft.prepare(chart,true,json.toJson(List.of(t,t))); throw new AssertionError("duplicate track accepted"); } catch (IllegalArgumentException expected) { }
         check(json.toJson(chart).equals(original), "preview mutated authoritative chart");

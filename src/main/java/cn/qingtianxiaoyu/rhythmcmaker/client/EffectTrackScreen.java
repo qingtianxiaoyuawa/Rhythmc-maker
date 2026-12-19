@@ -57,6 +57,7 @@ public final class EffectTrackScreen extends Screen {
         if (!ImGuiRuntime.beginFrame(client)) return;
         try {
             editor.render(client);
+            EditorStageCamera.frame(editor.viewport(),editor.isInputLocked() || editor.blocksStageShortcut(),editor.stageRevision());
         } finally {
             ImGuiRuntime.endFrame();
             if (client.currentScreen != this) ImGuiRuntime.discardPendingDrawData();
@@ -99,6 +100,7 @@ public final class EffectTrackScreen extends Screen {
 
     @Override
     public boolean keyPressed(KeyInput input) {
+        if (EditorStageCamera.control(input)) return true;
         if (input.isEscape()) {
             if (ClientSceneAccess.operationBusy()) {
                 ClientChartAccess.status("场景操作正在进行，请完成后再退出特效编辑器");
@@ -107,7 +109,7 @@ public final class EffectTrackScreen extends Screen {
             closeEditor();
             return true;
         }
-        if (second && EditorStageCamera.press(input, editor.isInputLocked() || editor.blocksStageShortcut())) return true;
+        if (EditorStageCamera.press(input, editor.isInputLocked() || editor.blocksStageShortcut())) return true;
         if (editor.isInputLocked()) return true;
         editor.handlePlaybackKey(input);
         return true;
@@ -115,7 +117,7 @@ public final class EffectTrackScreen extends Screen {
 
     @Override
     public boolean keyReleased(KeyInput input) {
-        if (second) EditorStageCamera.release(input.key());
+        EditorStageCamera.release(input.key());
         editor.handlePlaybackKeyRelease(input);
         return true;
     }
@@ -172,6 +174,7 @@ public final class EffectTrackScreen extends Screen {
     }
 
     boolean secondVersion() { return second; }
+    long stageRevision() { return editor.stageRevision(); }
     String stageDraft() { return editor.stageDraft(); }
     void stageMessage(String text) { editor.setStageMessage(text); }
 

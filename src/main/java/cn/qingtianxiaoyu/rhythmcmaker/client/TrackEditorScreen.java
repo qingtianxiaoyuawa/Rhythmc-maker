@@ -71,8 +71,23 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
     private final Set<Point> selected = new LinkedHashSet<>();
     private final ImString name = new ImString(200);
     private TrackPoints points;
-    private List<Point> clipboard = List.of();
-    private int copiedCurve = -1, curveFilter;
+    private static List<Point> clipboard = List.of();
+    private static int copiedCurve = -1;
+    private boolean createHeld, createRequested;
+    private long stageRevision, noticeUntil;
+    private String notice = "";
+    private boolean popupOpen;
+    private void notifyTimeline(String text) {
+        notice = text;
+        noticeUntil = System.nanoTime() + 1_800_000_000L;
+    }
+    private void modified() { dirty = true; stageRevision++; }
+    long stageRevision() { return stageRevision; }
+    ChartManifest.Track cameraTrack(int id) {
+        if (draft != null && draft.id == id) return draft;
+        return drafts.get(id);
+    }
+    private int curveFilter;
     private TrackEventChannel pendingConvert, converting;
     private final cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.TimelineRange range = new cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.TimelineRange();
     private int rowScroll;
@@ -116,9 +131,11 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
 
     public double idleCameraBeat() { return playhead; }
 
+    private static final com.google.gson.Gson STAGE_JSON = new com.google.gson.Gson();
+
     String stageDraft() {
         remember();
-        return drafts.isEmpty() ? "" : new com.google.gson.Gson().toJson(drafts.values());
+        return drafts.isEmpty() ? "" : STAGE_JSON.toJson(drafts.values());
     }
 
     void stageMessage(String text) { message = text; }
@@ -232,12 +249,15 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             if (ImGui.begin(INSPECTOR) && draft != null) renderInspector();
             ImGui.end();
             renderTimelinePanel(locked);
+            createRequested = false;
+            EditorStageCamera.frame(viewport, locked || converting != null || deleteId >= 0 && ImGui.isPopupOpen(DELETE_TRACK), stageRevision);
             ImGui.endDisabled();
             // Keep the popup owner stable across dock changes.
             ImGui.setNextWindowPos(0, 0, ImGuiCond.Always);
             ImGui.setNextWindowSize(1, 1, ImGuiCond.Always);
             if (ImGui.begin("##track-dialog-owner", ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoInputs
                     | ImGuiWindowFlags.NoDocking | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoSavedSettings)) renderDialogs();
+            popupOpen = ImGui.isPopupOpen("",imgui.flag.ImGuiPopupFlags.AnyPopup);
             ImGui.end();
         } finally { ImGuiRuntime.popEditorStyle(); }
     }
@@ -355,7 +375,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
                 if (ImGui.button("确认转换") && !stale && !TrackEditorClient.busy()) {
                     try {
                         points.convert(converting, divisions(), this::checkpoint);
-                        selected.clear(); dirty = true; message = "";
+                        selected.clear(); modified(); message = "";
                     } catch (IllegalArgumentException invalid) { message = invalid.getMessage(); }
                     ImGui.closeCurrentPopup();
                 }
@@ -498,13 +518,13 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
                     draft.entrance.preset = presets.get(entrance.get());
                     draft.entrance.definition = chart == null || chart.noteAnimations == null ? null : chart.noteAnimations.get(draft.entrance.preset);
                 }
-                dirty = true;
+                modified();
             }
             if (draft.entrance != null) {
                 var e = draft.entrance;
                 e.lead = number("提前拍数", e.lead); e.duration = number("持续拍数", e.duration);
                 var hidden = new imgui.type.ImBoolean(e.hideBeforeStart);
-                if (ImGui.checkbox("入场前隐藏", hidden)) { checkpoint(); e.hideBeforeStart = hidden.get(); dirty = true; }
+                if (ImGui.checkbox("入场前隐藏", hidden)) { checkpoint(); e.hideBeforeStart = hidden.get(); modified(); }
             }
             section("轨道操作");
             ImGui.beginDisabled(dirty);
@@ -533,7 +553,11 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             boolean last = points.row(p.channel).getLast() == p;
             if (last) ImGui.textWrapped("末点保持当前值，新增下一点后启用此曲线。");
             ImGui.beginDisabled(last);
-            if (ImGui.button(EASINGS[p.curve] + "  ▾##curve", -1, 0)) ImGui.openPopup("##track-curves");
+            if (ImGui.button(EASINGS[p.curve] + "##curve", -1, 0)) ImGui.openPopup("##track-curves");
+            float arrowX = ImGui.getItemRectMaxX() - 13;
+            float arrowY = (ImGui.getItemRectMinY() + ImGui.getItemRectMaxY()) / 2;
+            EditorTimelineControls.sharpTriangle(ImGui.getWindowDrawList(), arrowX - 4, arrowY - 2,
+                    arrowX + 4, arrowY - 2, arrowX, arrowY + 3, last ? 0xff877d72 : 0xffeadacc);
             curvePicker(p);
             drawEasing(p.curve);
             ImGui.endDisabled();
@@ -568,12 +592,12 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
     private void recordNumericEdit() {
         // A multi-digit entry updates the draft live but remains a single undo step.
         if (!numericEditRecorded) { checkpoint(); numericEditRecorded = true; }
-        dirty = true;
+        modified();
     }
 
     private void changed(Point p) {
         points.commit(p.channel);
-        dirty = true; message = "";
+        modified(); message = "";
     }
 
     private boolean component(String id, ImInt n, float width) {
@@ -650,7 +674,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         sliderValue.set(Math.clamp(Math.rint(sliderValue.get() * 10) / 10, limits.min(), limits.max()));
         if (sliderValue.get() == current) return current;
         if (!sliderRecorded) { checkpoint(); sliderRecorded = true; }
-        dirty = true; message = "";
+        modified(); message = "";
         return sliderValue.get();
     }
 
@@ -766,7 +790,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
     private void copySelected() {
         if (selected.isEmpty()) return;
         clipboard = TrackPoints.copyOf(selected);
-        message = "已复制 " + clipboard.size() + " 个点";
+        notifyTimeline("已复制 " + clipboard.size() + " 个点");
     }
 
     private void pasteAt(double beat) {
@@ -775,8 +799,9 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             var pasted = points.paste(clipboard, beat, divisions(), this::checkpoint);
             tempoOpen = false;
             selected.clear(); selected.addAll(pasted);
-            dirty = true; message = "";
-        } catch (IllegalArgumentException invalid) { message = invalid.getMessage(); }
+            modified(); message = "";
+            notifyTimeline("已粘贴 " + pasted.size() + " 个点");
+        } catch (IllegalArgumentException invalid) { notifyTimeline(invalid.getMessage()); }
     }
 
     private void setCurve(int curve) {
@@ -788,7 +813,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             changed.add(p);
         }
         points.commit(changed);
-        dirty = true; message = "";
+        modified(); message = "";
     }
 
     private int divisions() { return Math.clamp(divisionsSeen, 1, 32); }
@@ -954,6 +979,11 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         EditorTimelineControls.rangeBar(draw, left, axis, right, bottom, bottom + footer,
                 axis + (float) range.left() * (right - axis), axis + (float) (range.left() + range.span()) * (right - axis));
         draw.addText(left + 8, bottom + 3, 0xFFB6C1CC, String.format(Locale.ROOT, "%.0f%%", 100 / range.span()));
+        if (System.nanoTime() < noticeUntil) {
+            float x = Math.max(left+4,right-textWidth(notice)-22);
+            draw.addRectFilled(x, top+2, right-4, top+ImGui.getTextLineHeight()+10, 0xf03b291b, 5);
+            draw.addText(x+7,top+6,0xfff6efe5,notice);
+        }
         if (!interactive) { dragging = null; drag = null; box = rulerDrag = rangeDrag = false; return; }
         var io = ImGui.getIO();
         if (hovered && ImGui.isMouseClicked(0) && mx >= axis && my >= bottom) {
@@ -987,6 +1017,15 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         if (onRows && (ImGui.isMouseClicked(0) || ImGui.isMouseClicked(1))) tempoOpen = false;
         if (onRows && points.locked(ROWS[mouseRow]) && (ImGui.isMouseClicked(0) || ImGui.isMouseClicked(1))) {
             pendingConvert = ROWS[mouseRow];
+            return;
+        }
+        if (onRows && createRequested && !io.getWantTextInput() && !ImGui.isMouseDown(0)) {
+            tempoOpen = false;
+            var channel = ROWS[mouseRow];
+            if (points.locked(channel)) { message = "请先确认旧事件转换"; return; }
+            if (hit == null) for (var p : points.row(channel)) if (Math.abs(p.beat - beat) < 1e-9) { hit = p; break; }
+            if (hit == null) addEvent(channel, beat);
+            else { selected.clear(); selected.add(hit); }
             return;
         }
         if (onRows && ImGui.isMouseClicked(1)) {
@@ -1031,7 +1070,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
                     drag.move(delta, divisions, () -> {
                         if (!dragRecorded) { checkpoint(); dragRecorded = true; }
                     });
-                    appliedDragDelta = delta; dirty = true; message = "";
+                    appliedDragDelta = delta; modified(); message = "";
                 } catch (IllegalArgumentException invalid) { message = invalid.getMessage(); }
             } else message = "";
         }
@@ -1054,6 +1093,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
     private void pointMenus() {
         if (ImGui.beginPopup("##track-event-actions")) {
             if (ImGui.menuItem("复制所选事件  Ctrl+C")) copySelected();
+            pasteMenu();
             if (selected.size() == 1) {
                 var point = selected.iterator().next();
                 if (ImGui.menuItem("复制曲线 · " + EASINGS[point.curve])) copiedCurve = point.curve;
@@ -1070,9 +1110,19 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         }
         if (ImGui.beginPopup("##new-track-event")) {
             if (ImGui.menuItem("新建事件 · " + ROWS[contextChannel].label())) addEvent(ROWS[contextChannel], contextBeat);
-            if (!clipboard.isEmpty() && ImGui.menuItem("在此粘贴 · 保留原通道")) pasteAt(contextBeat);
+            pasteMenu();
             ImGui.endPopup();
         }
+    }
+
+    private void pasteMenu() {
+        if (clipboard.isEmpty()) return;
+        int lane = clipboard.stream().mapToInt(p -> java.util.Arrays.asList(ROWS).indexOf(p.channel)).min().orElse(-1);
+        if (lane < 0) return;
+        ImGui.beginDisabled(lane != contextChannel);
+        if (ImGui.menuItem("在此粘贴 · 保留原通道")) pasteAt(contextBeat);
+        ImGui.endDisabled();
+        if (lane != contextChannel) ImGui.textDisabled("请在" + ROWS[lane].label() + "行粘贴");
     }
 
     private boolean rulerDrag;
@@ -1146,7 +1196,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         checkpoint();
         for (var ch : ROWS) points.row(ch).removeIf(p -> !p.fixed() && selected.contains(p));
         points.commit(removed);
-        selected.clear(); dirty = true; message = "";
+        selected.clear(); modified(); message = "";
     }
 
     private boolean hasHistory(java.util.Map<Integer, java.util.ArrayDeque<ChartManifest.Track>> history) {
@@ -1167,24 +1217,28 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         draft = from.get(draft.id).pop();
         name.set(draft.name);
         reloadPoints();
-        dirty = true;
+        modified();
     }
 
     @Override public boolean keyPressed(KeyInput input) {
+        if (EditorStageCamera.control(input)) return true;
         if (converting != null || pendingConvert != null) {
             if (input.isEscape()) converting = pendingConvert = null;
             return true;
         }
         if (input.isEscape()) { close(); return true; }
         boolean locked = TrackEditorClient.busy() || stale || closeRequested || draft == null;
-        if (EditorStageCamera.press(input, locked)) return true;
+        if (popupOpen || EditorStageCamera.press(input, locked)) return true;
         if (!ImGuiRuntime.isInitialized() || locked) return true;
         var io = ImGui.getIO();
         if (io.getWantTextInput() || ImGui.isAnyItemActive()) return true;
         int key = input.key(), mods = input.modifiers();
         boolean control = (mods & GLFW.GLFW_MOD_CONTROL) != 0;
         boolean shift = (mods & GLFW.GLFW_MOD_SHIFT) != 0;
-        if (control && key == GLFW.GLFW_KEY_Z && !shift) restore(undo, redo);
+        if (key == GLFW.GLFW_KEY_R && (mods & (GLFW.GLFW_MOD_CONTROL | GLFW.GLFW_MOD_SUPER | GLFW.GLFW_MOD_ALT | GLFW.GLFW_MOD_SHIFT)) == 0) {
+            if (!createHeld) createRequested = true;
+            createHeld = true;
+        } else if (control && key == GLFW.GLFW_KEY_Z && !shift) restore(undo, redo);
         else if (control && (key == GLFW.GLFW_KEY_Y || key == GLFW.GLFW_KEY_Z)) restore(redo, undo);
         else if (control && key == GLFW.GLFW_KEY_C) copySelected();
         else if (control && key == GLFW.GLFW_KEY_V) pasteAt(playhead);
@@ -1197,7 +1251,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         }
         return true;
     }
-    @Override public boolean keyReleased(KeyInput input) { EditorStageCamera.release(input.key()); if (input.key() == GLFW.GLFW_KEY_SPACE) spaceDown = false; return true; }
+    @Override public boolean keyReleased(KeyInput input) { EditorStageCamera.release(input.key()); if (input.key() == GLFW.GLFW_KEY_R) createHeld = false; if (input.key() == GLFW.GLFW_KEY_SPACE) spaceDown = false; return true; }
     @Override public boolean charTyped(net.minecraft.client.input.CharInput input) { return true; }
     @Override public boolean shouldPause() { return false; }
     @Override public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {}

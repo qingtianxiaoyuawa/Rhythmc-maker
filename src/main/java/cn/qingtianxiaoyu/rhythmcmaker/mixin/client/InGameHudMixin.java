@@ -34,6 +34,11 @@ abstract class InGameHudMixin {
                 renderStatusEffectOverlay(context, tickCounter);
                 renderTitleAndSubtitle(context, tickCounter);
                 renderChat(context, tickCounter); // MESSAGE effects use vanilla chat, not a Maker toast.
+                // The central viewport crops the framebuffer symmetrically; use the vanilla sprite and blend pipeline.
+                if (cn.qingtianxiaoyu.rhythmcmaker.client.StageFlight.captured())
+                    context.drawGuiTexture(net.minecraft.client.gl.RenderPipelines.CROSSHAIR,
+                            net.minecraft.util.Identifier.ofVanilla("hud/crosshair"),
+                            (context.getScaledWindowWidth()-15)/2,(context.getScaledWindowHeight()-15)/2,15,15);
             }
             callback.cancel();
         }

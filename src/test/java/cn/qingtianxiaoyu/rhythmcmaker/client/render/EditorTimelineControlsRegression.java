@@ -94,6 +94,27 @@ public final class EditorTimelineControlsRegression {
             }
             System.out.println("Pixel-snapped timeline controls: transport icons and version chevron render with crisp, single-color pixel coverage");
             renderTimelineDots(renderer);
+            TimelineDot.upload();
+            try {
+                ImGui.newFrame();
+                int[] colors = {0xff55d8ff,0xfff0a052,0xff595aef};
+                for (int i=0;i<6;i++)
+                    TimelineDot.note(ImGui.getForegroundDrawList(),24+i*44,32,colors[i/2],i%2==1,3000);
+                ImGui.render();
+                GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+                renderer.renderDrawData(ImGui.getDrawData());
+                GL11.glReadPixels(0,0,280,64,GL11.GL_RGBA,GL11.GL_UNSIGNED_BYTE,pixels);
+                for (int i=0;i<6;i++) {
+                    int center=(32*280+24+i*44)*4;
+                    for(int k=0;k<3;k++) {
+                        require((pixels.get(center+k)&255)==((colors[i/2]>>8*k)&255),"note color");
+                        require((pixels.get(center+10*4+k)&255)==(i%2==1?255:0),"selection ring");
+                    }
+                    for (int dx : new int[]{-9,8}) require((pixels.get(center+dx*4)&255)>40,"note diameter");
+                    require(pixels.get(center+9*4)==0,"note rim extends beyond diameter");
+                }
+            } finally { TimelineDot.dispose(); }
+            System.out.println("Note atlas raster regression passed");
         } finally { renderer.dispose(); ImGui.destroyContext(); GLFW.glfwDestroyWindow(window); GLFW.glfwTerminate(); }
     }
 }

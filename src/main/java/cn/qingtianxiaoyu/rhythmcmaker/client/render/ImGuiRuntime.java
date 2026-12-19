@@ -174,6 +174,7 @@ public final class ImGuiRuntime {
         try {
             RENDERER.init(GLSL_VERSION);
             configureFontTexture();
+            TimelineDot.upload();
         } finally {
             GL33.glBindSampler(0, previousSampler);
             GL15.glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, previousPixelUnpackBuffer);
@@ -214,6 +215,7 @@ public final class ImGuiRuntime {
         if (frameOpen) return false;
         // GLFW supplies logical window size and the actual per-axis framebuffer ratios.
         PLATFORM.newFrame();
+        cn.qingtianxiaoyu.rhythmcmaker.client.StageFlight.routeWheel();
         ImGui.newFrame();
         frameOpen = true;
         return true;
@@ -251,6 +253,7 @@ public final class ImGuiRuntime {
             frameOpen = false;
         }
         saveWindowSettings();
+        TimelineDot.dispose();
         RENDERER.dispose();
         PLATFORM.dispose();
         ImGui.destroyContext();

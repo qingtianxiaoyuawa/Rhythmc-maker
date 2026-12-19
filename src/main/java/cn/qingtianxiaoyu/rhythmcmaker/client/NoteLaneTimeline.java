@@ -8,6 +8,7 @@ import cn.qingtianxiaoyu.rhythmcmaker.common.note.EditorBeat;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest.Note;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.TimelineRange;
 import cn.qingtianxiaoyu.rhythmcmaker.client.render.EditorTimelineControls;
+import cn.qingtianxiaoyu.rhythmcmaker.client.render.TimelineDot;
 import imgui.ImGui;
 import imgui.flag.ImGuiMouseCursor;
 import java.util.*;
@@ -27,6 +28,8 @@ final class NoteLaneTimeline {
     @FunctionalInterface interface HoldResize {
         void update(Note endpoint, EditorBeat beat, boolean commit);
     }
+    private record SelectedDot(float x, float y, int color) {}
+    private final List<SelectedDot> selectedDots = new ArrayList<>();
     private Item sizing;
     private boolean headEdge;
     private EditorBeat stretchBeat;
@@ -75,7 +78,7 @@ final class NoteLaneTimeline {
         boolean spatial=layout!=null; float axis=left+Math.min(width*.24f,spatial?240:138),right=left+width-(spatial?12:0),header=spatial?34:30,footer=20,rowsTop=top+header;
         float bottom=spatial?Math.max(rowsTop+1,top+ImGui.getContentRegionAvailY()-footer):rowsTop;
         float[] row=new float[5];float content=0;
-        for(int i=0;i<5;i++){row[i]=content;content+=spatial?21+levels[i]*24:Math.max(24,levels[i]*13+6);}
+        for(int i=0;i<5;i++){row[i]=content;content+=spatial?21+levels[i]*24:Math.max(24,levels[i]*24);}
         if(!spatial)bottom+=content;
         float limit=spatial?Math.max(0,content-24):0;
         scroll=Math.clamp(scroll,0,limit);
@@ -126,27 +129,31 @@ final class NoteLaneTimeline {
         for(double b=Math.ceil(start/minor)*minor;b<=start+span;b+=minor){float x=axis+(float)(b-start)*unit;draw.addLine(x,top+header,x,bottom,EditorTimelineControls.GRID);}
         for(double b=Math.ceil(start/step)*step;b<=start+span;b+=step){float x=axis+(float)(b-start)*unit;draw.addLine(x,top,x,bottom,EditorTimelineControls.RULE);
             draw.pushClipRect(x+2,top,x+(float)(step*unit)-2,rowsTop,true);draw.addText(x+3,top+7,0xFFE0E6F0,label(b,div));draw.popClipRect();}
-        draw.popClipRect();draw.pushClipRect(axis,rowsTop,right,bottom,true);
+        draw.popClipRect();draw.pushClipRect(axis-12,rowsTop,right+12,bottom,true);
         var hits=new ArrayList<Item>(); var boxed=new LinkedHashSet<String>();
+        selectedDots.clear();
         for(var mark:marks){var item=mark.item;int level=mark.level;
             if(!overlay.isEmpty()&&overlay.containsKey(item.id())){var h=overlay.get(item.id());item=new Item(h,overlay.getOrDefault(item.tail().id,item.tail()),NoteKind.of(h));if(spatial&&item.kind()!=NoteKind.HOLD_GROUP)level=positionRow(item,layout);}
             boolean on=selected.contains(item.id()); double offset=drag&&on?delta:0;
             if(item.end()+offset<start-.2/unit || item.start()+offset>start+span+.2/unit)continue;
             float x=axis+(float)(item.start()+offset-start)*unit, end=axis+(float)(item.end()+offset-start)*unit;
-            int k=item.kind().ordinal(),color=COLOR[k]; float y=row[k]+12+(spatial?24:13)*level; if(y+7<rowsTop||y-7>bottom)continue;
-            float l=x-5,r=x+5;
+            int k=item.kind().ordinal(),color=COLOR[k]; float y=row[k]+12+24*level; if(y+12<rowsTop||y-12>bottom)continue;
+            float l=x-9,r=x+9;
             if(item.kind()==NoteKind.HOLD_GROUP){l=x;r=Math.max(x+3,end);draw.addRectFilled(l,y-5,r,y+5,0xFF794C27,4);
                 draw.addRect(l,y-5,r,y+5,color,4);
                 if(on){draw.addRect(l-1,y-6,r+1,y+6,0xFFFFFFFF,3,0,2);
                     if(selected.size()==1 && r-l>=12){draw.addLine(l+3,y-3,l+3,y+3,0xFFFFFFFF);draw.addLine(r-3,y-3,r-3,y+3,0xFFFFFFFF);}}
             }else{
-                // A second stroked circle per dot overflows 16-bit draw lists on dense charts.
-                draw.addCircleFilled(x,y,5,color,12);
-                if(on)draw.addCircle(x,y,7,0xFFFFFFFF,16,2);
+                if (on) selectedDots.add(new SelectedDot(x,y,color));
+                else TimelineDot.note(draw,x,y,color,false,marks.size());
             }
-            if(hover && my>=rowsTop && my<bottom && mx>=axis && mx>=l-2 && mx<=r+2 && Math.abs(my-y)<=7)hits.add(item);
+            boolean hold = item.kind()==NoteKind.HOLD_GROUP;
+            if(hover && my>=rowsTop && my<bottom && mx>=axis-12 && mx<=right+12
+                    && (hold ? mx>=l-2 && mx<=r+2 && Math.abs(my-y)<=7 : Math.hypot(mx-x,my-y)<=TimelineDot.HIT))hits.add(item);
             if(box && l<=Math.max(anchorX,mx)&&r>=Math.min(anchorX,mx)&&y-5<=Math.max(anchorY,my)&&y+5>=Math.min(anchorY,my))boxed.add(item.id());
         }
+        // Draw the white selection ring above unselected notes on dense or overlapping beats.
+        for (var dot : selectedDots) TimelineDot.note(draw,dot.x,dot.y,dot.color,true,marks.size());
         if(box){draw.addRectFilled(Math.min(anchorX,mx),Math.min(anchorY,my),Math.max(anchorX,mx),Math.max(anchorY,my),0x445C9EFF);draw.addRect(Math.min(anchorX,mx),Math.min(anchorY,my),Math.max(anchorX,mx),Math.max(anchorY,my),0xFFFFFFFF);}
         draw.popClipRect();draw.pushClipRect(axis,top,right,bottom,true);
         float h=axis+(float)(head-start)*unit;EditorTimelineControls.playhead(draw,h,top,bottom);draw.popClipRect();
@@ -173,7 +180,7 @@ final class NoteLaneTimeline {
         if(hit!=null&&!drag&&!box&&sizing==null){ImGui.setMouseCursor(edge==0?ImGuiMouseCursor.Hand:ImGuiMouseCursor.ResizeEW);ImGui.setTooltip(hit.kind().label()+" · "+label(hit.start(),div)+(hits.size()>1?"\n右键选择重叠音符":""));}
         if(hover && ImGui.isMouseClicked(1)&&hits.size()>1){choices=List.copyOf(hits);ImGui.openPopup("##same-beat-notes");}
         if(ImGui.beginPopup("##same-beat-notes")){for(var it:choices)if(ImGui.menuItem(it.kind().name()+"  X="+it.head().x+" Y="+it.head().y+"  "+label(it.start(),div)+"##"+it.id())){if(!io.getKeyCtrl())selected.clear();selected.add(it.id());}ImGui.endPopup();}
-        if(hover&&mx>=axis&&mx<=right&&ImGui.isMouseClicked(0)){
+        if(hover&&mx>=axis-12&&mx<=right&&ImGui.isMouseClicked(0)){
             anchorX=mx;anchorY=my;delta=0;moved=false;
             if(my<top+header)ruler=true;
             else if(my>=bottom){pan=true;grab=frac>=range.left()&&frac<=range.left()+range.span()?frac-range.left():range.span()/2;}

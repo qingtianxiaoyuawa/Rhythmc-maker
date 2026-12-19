@@ -18,14 +18,45 @@ public final class StagePreviewDraft {
 
     public static ChartManifest prepare(ChartManifest source, boolean track, String document) {
         if (document.length() > TrackEditorPackets.MAX_DOCUMENT) throw new IllegalArgumentException("预览草稿过大，请先保存");
-        var chart = NoteEditorDraft.liveSnapshot(source);
+        return apply(NoteEditorDraft.liveSnapshot(source), track, document);
+    }
+
+    /** Overlay for a running stage. No copying notes, editor world indexes, or unrelated channels. */
+    public static ChartManifest refresh(ChartManifest source, boolean track, String document) {
+        if (document.length() > TrackEditorPackets.MAX_DOCUMENT) throw new IllegalArgumentException("预览草稿过大");
+        var chart = new ChartManifest();
+        chart.bpm = source.bpm;
+        chart.bpms = source.bpms;
+        chart.offsetMillis = source.offsetMillis;
+        chart.divisionsPerBeat = source.divisionsPerBeat;
+        chart.tracks = new ArrayList<>(source.tracks);
+        chart.speedEvents = source.speedEvents;
+        if (!track) {
+            chart.initialTime = source.initialTime;
+            chart.effects = new ArrayList<>(source.effects);
+            var layout = source.effectEditorLayout;
+            if (layout != null) {
+                // EffectClips.save replaces groups/second on its outer layout. Never use the saved owner.
+                chart.effectEditorLayout = new cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectEditorLayout();
+                chart.effectEditorLayout.groups = layout.groups;
+                chart.effectEditorLayout.second = layout.second;
+            }
+        }
+        return apply(chart, track, document);
+    }
+
+    private static ChartManifest apply(ChartManifest chart, boolean track, String document) {
         if (document.isEmpty()) return chart;
-        var edits = JsonParser.parseString(document).getAsJsonArray();
+        var root = JsonParser.parseString(document);
+        boolean classic = !track && root.isJsonObject();
+        var edits = classic ? root.getAsJsonObject().getAsJsonArray("classic") : root.getAsJsonArray();
+        if (edits == null) throw new IllegalArgumentException("无效的预览草稿");
         if (!track) {
             var effects = new ArrayList<JsonObject>(edits.size());
             for (var entry : edits) effects.add(entry.getAsJsonObject());
             // Compiles 2.0 strips and leaves unrelated 1.0 effects in the same official stream.
-            EffectClips.save(chart, true, effects, null);
+            EffectClips.save(chart, !classic, effects, classic
+                    ? new cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectEditorLayout() : null);
             return chart;
         }
         if (edits.size() > chart.tracks.size()) throw new IllegalArgumentException("轨道草稿已失效");

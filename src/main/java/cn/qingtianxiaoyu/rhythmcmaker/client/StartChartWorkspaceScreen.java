@@ -230,13 +230,6 @@ final class StartChartWorkspaceScreen extends Screen {
             clearMessage();
             loadBackups();
         }
-        float next = ImGui.getItemRectMaxX() + ImGui.getStyle().getItemSpacingX();
-        ImGui.calcTextSize(measuredTextSize, "一键导入 3.0");
-        if (next + measuredTextSize.x + 2 * ImGui.getStyle().getFramePaddingX()
-                <= ImGui.getCursorScreenPosX() + ImGui.getContentRegionAvailX()) ImGui.sameLine();
-        ImGui.beginDisabled(busy);
-        if (ImGui.button("一键导入 3.0##library-native-import")) chooseImportRoot();
-        ImGui.endDisabled();
         ImGui.separator();
         renderLibraryPanels(false);
     }

@@ -92,6 +92,34 @@ public final class EffectClipFrames {
         };
     }
 
+    /** New keys take their value from the incoming segment, not always the clip's first value. */
+    public static JsonElement sample(JsonObject d, String channel, double at, long timeOrigin) {
+        var properties = d.getAsJsonObject("properties");
+        boolean clock = channel.equals("time");
+        JsonElement from = clock ? new JsonPrimitive((long)number(d,"startTime",timeOrigin)) : initial(properties,channel);
+        JsonElement to = clock ? properties.get("time") : null;
+        double start = 0, end = span(d);
+        String curve = clock ? "linear" : "step";
+        for (var element : d.getAsJsonArray("frames")) {
+            var key = element.getAsJsonObject();
+            if (!channel.equals(key.get("channel").getAsString())) continue;
+            double t = number(key,"at",0);
+            if (t <= at && t >= start) { start = t; from = key.get("value"); }
+            else if (t > at && t <= end) { end = t; to = key.get("value"); curve = key.get("curve").getAsString(); }
+        }
+        if (to == null || "step".equals(curve) || end <= start || !numeric(channel)) return from.deepCopy();
+        double f = eased(Math.clamp((at-start)/(end-start),0,1),curve);
+        if (clock) return new JsonPrimitive(TimeFade.at(from.getAsLong(),to.getAsLong(),
+                TimeFade.Direction.parse(properties.has("direction") ? properties.get("direction").getAsString() : "CLOCKWISE"),f));
+        var value = mix(from,to,f,channel.equals("color") || channel.equals("targetOpacity"));
+        if (channel.equals("targetOpacity")) return new JsonPrimitive(Math.clamp(value.getAsInt(),0,255));
+        if (channel.equals("scale")) {
+            var axes = value.getAsJsonArray();
+            for (int i=0;i<axes.size();i++) axes.set(i,new JsonPrimitive(Math.max(0,axes.get(i).getAsDouble())));
+        }
+        return value;
+    }
+
     private static double eased(double f, String curve) {
         if (curve.startsWith("studio:"))
             return officialEase(Integer.parseInt(curve.substring(7)), f);

@@ -9,7 +9,13 @@ import java.util.List;
  * events that have already been consumed.
  */
 public final class PlaybackFrameScheduler {
-    private final List<Double> effectTimes;
+    private List<Double> effectTimes;
+
+    /** Resample persistent FX at the current source time without consuming any note events. */
+    void replaceEffects(List<Double> times, double now) {
+        effectTimes = List.copyOf(times);
+        nextEffectIndex = upperBound(effectTimes, now);
+    }
     private final List<Double> noteTimes;
     private int nextEffectIndex;
     private int nextNoteDemandIndex;

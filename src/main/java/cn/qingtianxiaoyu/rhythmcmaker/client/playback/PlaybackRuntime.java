@@ -115,6 +115,10 @@ public final class PlaybackRuntime {
         return discontinuity;
     }
 
+    public synchronized void replaceEffects(List<Double> times, double now) {
+        scheduler.replaceEffects(times, now);
+    }
+
     public synchronized void resetEvents(double songSeconds) {
         scheduler.reset(songSeconds);
     }

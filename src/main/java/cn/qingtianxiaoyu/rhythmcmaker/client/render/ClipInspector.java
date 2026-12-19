@@ -117,6 +117,9 @@ final class ClipInspector {
     }
 
     private JsonObject owner, selected;
+    private java.util.function.ToLongFunction<JsonObject> timeOrigin = d -> 0;
+
+    void timeOrigin(java.util.function.ToLongFunction<JsonObject> origin) { timeOrigin = origin; }
 
     void focus(JsonObject d, JsonObject k) {
         owner = d;
@@ -204,7 +207,8 @@ final class ClipInspector {
                         : previous && EffectClipFrames.studioCurve(EffectClips.type(d), ch)
                                 ? "studio:0"
                                 : "step");
-        k.add("value", EffectClipFrames.initial(d.getAsJsonObject("properties"), ch));
+        k.add("value", EffectClipFrames.sample(d,ch,absolute - EffectClips.number(d,"beat",0),
+                ch.equals("time") ? timeOrigin.applyAsLong(d) : 0));
         before.run();
         d.getAsJsonArray("frames").add(k);
         focus(d, k);

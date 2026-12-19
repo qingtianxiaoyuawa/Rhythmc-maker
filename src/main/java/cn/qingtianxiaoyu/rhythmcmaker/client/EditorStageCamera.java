@@ -14,11 +14,37 @@ final class EditorStageCamera {
     private static int serial;
     private static boolean held, wanted, active;
     private static String lastDraft;
+    private static long sentRevision = -1, nextUpdate, sentAt;
+    private static boolean pending, editing;
+    private static long interval = 33_000_000L;
     private EditorStageCamera() {}
 
     static boolean active() { return active; }
     static boolean requested() { return wanted || active; }
-    static void clear() { ++serial; active = wanted = false; lastDraft = null; held = false; }
+    static void clear() {
+        ++serial; active = wanted = pending = editing = held = false;
+        lastDraft = null; sentRevision = -1; nextUpdate = 0; interval = 33_000_000L;
+        StageFlight.close();
+    }
+
+    static boolean control(KeyInput key) { return StageFlight.key(key); }
+
+    /** At most one live revision in flight. Coalesce intermediate samples, never the release sample. */
+    static void frame(cn.qingtianxiaoyu.rhythmcmaker.client.render.EffectPreviewViewport view,
+                      boolean locked, long revision) {
+        if (!active || !wanted) return;
+        StageFlight.frame(view,locked,revision);
+        boolean continuous = ImGui.isMouseDown(0) || ImGui.getIO().getWantTextInput();
+        boolean finished = editing && !continuous;
+        editing = continuous;
+        if (finished) nextUpdate = 0;
+        if (pending || revision == sentRevision || locked) return;
+        long now = System.nanoTime();
+        if (continuous && now < nextUpdate) return;
+        nextUpdate = now + interval;
+        sentRevision = revision;
+        request(true,true);
+    }
     static void release(int key) { if (key == GLFW.GLFW_KEY_B) held = false; }
 
     static boolean press(KeyInput key, boolean locked) {
@@ -37,23 +63,28 @@ final class EditorStageCamera {
         var client = MinecraftClient.getInstance();
         var screen = client.currentScreen;
         boolean track = screen instanceof TrackEditorScreen;
-        if (!track && !(screen instanceof EffectTrackScreen fx && fx.secondVersion())) return false;
+        if (!track && !(screen instanceof EffectTrackScreen)) return false;
         var chart = ClientChartAccess.resolveActiveChart();
         if (chart == null || !ClientPlayNetworking.canSend(EditorStageView.Request.ID)) {
             message("播放区域预览不可用，请检查谱面和服务端版本"); return false;
         }
         try {
+            long revision = track ? ((TrackEditorScreen)screen).stageRevision() : ((EffectTrackScreen)screen).stageRevision();
+            if (onlyIfChanged && revision == sentRevision && pending) return true;
             String draft = !stage ? "" : track ? ((TrackEditorScreen) screen).stageDraft() : ((EffectTrackScreen) screen).stageDraft();
+            sentRevision = revision;
             if (onlyIfChanged && draft.equals(lastDraft)) return true;
             if (draft.length() > TrackEditorPackets.MAX_DOCUMENT) throw new IllegalArgumentException("草稿过大，请先保存再预览");
             if (!RhythmcMakerClient.isEffectEditorPreviewPrepared()) RhythmcMakerClient.prepareEffectEditorPreview();
             if (!RhythmcMakerClient.isEffectEditorPreviewPrepared()) return false;
-            RhythmcMakerClient.flushEffectEditorPreviewSeek();
+            if (!onlyIfChanged) RhythmcMakerClient.flushEffectEditorPreviewSeek();
+            if (!stage) StageFlight.close();
             ClientPlayNetworking.send(new EditorStageView.Request(chart.id, ++serial, stage, track,
                     track && TrackEditorClient.state != null ? TrackEditorClient.state.revision() : -1,
                     RhythmcMakerClient.effectEditorCurrentBeat(), RhythmcMakerClient.stageAudioRunning(),
                     RhythmcMakerClient.getPlaybackPitchPercent() / 100.0, draft));
             wanted = stage; lastDraft = stage ? draft : null;
+            pending = true; sentAt = System.nanoTime();
             return true;
         } catch (RuntimeException e) {
             message(e.getMessage() == null ? "无法预览当前草稿" : e.getMessage()); return false;
@@ -62,13 +93,18 @@ final class EditorStageCamera {
 
     static void receive(MinecraftClient client, EditorStageView.State reply) {
         if (reply.serial() != serial || !TrackEditorClient.matches(client, reply.chart()) || !RhythmcMakerClient.isEffectEditorPreviewPrepared()) return;
+        boolean refreshing = active && wanted && reply.stage();
+        pending = false;
+        if (refreshing) interval = Math.clamp((System.nanoTime()-sentAt)/2, 33_000_000L, 160_000_000L);
         boolean lostSession = active && wanted && !reply.stage();
         active = wanted = reply.stage();
         if (lostSession) {
             RhythmcMakerClient.stopEffectEditorPreview();
             RhythmcMakerClient.prepareEffectEditorPreview();
         }
+        if (!active) StageFlight.close();
         if (!active || !reply.error().isEmpty()) lastDraft = null;
+        if (refreshing && reply.error().isEmpty()) return;
         message(!reply.error().isEmpty() ? reply.error() : active ? "播放区域视角 · 再按 B 返回编辑视角" : "已返回编辑视角");
     }
 

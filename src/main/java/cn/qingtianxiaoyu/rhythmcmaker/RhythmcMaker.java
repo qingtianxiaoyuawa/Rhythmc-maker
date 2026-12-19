@@ -5034,26 +5034,29 @@ private static void showSceneBoundary(MinecraftServer server) {
                     throw new IllegalArgumentException("轨道已变化，等同步后再预览");
                 var source = cachedChart(world.getServer(), request.chart());
                 if (source == null) throw new IllegalArgumentException("谱面不存在");
-                var preview = StagePreviewDraft.prepare(source, request.track(), request.draft());
-                if (stage != null) stopPlayback(world.getServer(), player, false);
-                try {
-                    var original = EFFECT_PREVIEW_PLAYERS.computeIfAbsent(id, k -> new EffectPreviewPlayerState(world, player));
-                    var potions = player.getStatusEffects().stream().map(net.minecraft.entity.effect.StatusEffectInstance::new).toList();
-                    acquirePlaybackChunkTickets(id, world);
-                    var next = new PlaybackSession(id, world, original.returnX, original.returnY, original.returnZ,
-                            original.returnYaw, original.returnPitch, preview, 0, System.nanoTime(), "formal", request.rate(), potions);
-                    next.editorReturnPreview = scroll;
-                    next.editorViewSerial = request.serial();
-                    SCROLL_JUDGEMENT_SESSIONS.remove(id);
-                    PLAYBACK_SESSIONS.put(id, next);
-                    player.changeGameMode(GameMode.SPECTATOR);
-                    next.teleportToOpeningStage(player);
-                    next.seekEditorStage(player, beat);
-                    if (request.running()) next.resumeEditorStage(player, next.score.secondsAt(beat), request.rate());
-                } catch (RuntimeException failure) {
-                    if (editorStageSession(player) != null) stopPlayback(world.getServer(), player, false);
-                    returnToEditorView(player, scroll, beat, request.running(), request.rate());
-                    throw failure;
+                if (stage != null) {
+                    stage.refreshEditorDraft(player, StagePreviewDraft.refresh(source, request.track(), request.draft()), request.track());
+                } else {
+                    var preview = StagePreviewDraft.prepare(source, request.track(), request.draft());
+                    try {
+                        var original = EFFECT_PREVIEW_PLAYERS.computeIfAbsent(id, k -> new EffectPreviewPlayerState(world, player));
+                        var potions = player.getStatusEffects().stream().map(net.minecraft.entity.effect.StatusEffectInstance::new).toList();
+                        acquirePlaybackChunkTickets(id, world);
+                        var next = new PlaybackSession(id, world, original.returnX, original.returnY, original.returnZ,
+                                original.returnYaw, original.returnPitch, preview, 0, System.nanoTime(), "formal", request.rate(), potions);
+                        next.editorReturnPreview = scroll;
+                        next.editorViewSerial = request.serial();
+                        SCROLL_JUDGEMENT_SESSIONS.remove(id);
+                        PLAYBACK_SESSIONS.put(id, next);
+                        player.changeGameMode(GameMode.SPECTATOR);
+                        next.teleportToOpeningStage(player);
+                        next.seekEditorStage(player, beat);
+                        if (request.running()) next.resumeEditorStage(player, next.score.secondsAt(beat), request.rate());
+                    } catch (RuntimeException failure) {
+                        if (editorStageSession(player) != null) stopPlayback(world.getServer(), player, false);
+                        returnToEditorView(player, scroll, beat, request.running(), request.rate());
+                        throw failure;
+                    }
                 }
             }
         } catch (IOException | RuntimeException failure) {
@@ -5361,6 +5364,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             session.playedTapSoundThisTick = false;
             session.playedLookSoundThisTick = false;
             session.currentPlaybackBeat = session.score.beatAt(songTime);
+            if (session.editorReturnPreview != null) session.lastStageSample = songTime;
             session.emitWeatherParticles(player);
             if (session.formal && !frozenPreview) {
                 PlaybackFrameScheduler.Frame frame = runtimeStep.frame();
@@ -6064,6 +6068,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         private ScrollJudgementSession editorReturnPreview;
         private int editorViewSerial;
         private double editorStartEdge = Double.NaN;
+        private double lastStageSample;
 
         private boolean resumeEditorStage(ServerPlayerEntity player, double seconds, double rate) {
             if (!runtime.isPaused()) return false;
@@ -6101,7 +6106,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         private final double returnX, returnY, returnZ;
         private final float returnYaw, returnPitch;
         private final ChartManifest chart;
-        private final PlaybackScore score;
+        private PlaybackScore score;
         private final PlaybackDiagnostics diagnostics = new PlaybackDiagnostics();
         private boolean sceneChanged;
         private String activeSceneId = "";
@@ -6120,7 +6125,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         private final Map<String, HoldInterval> holdIntervalsById = new java.util.HashMap<>();
         private final Set<String> activeHoldIntervalIds = new java.util.HashSet<>();
         private final java.util.List<JsonObject> effects;
-        private final java.util.List<JsonObject> timeEffects;
+        private java.util.List<JsonObject> timeEffects;
         private final java.util.IdentityHashMap<JsonObject,Long> timeOrigins = new java.util.IdentityHashMap<>();
         private final java.util.List<Double> effectTimes;
         private final java.util.List<String> effectTypes;
@@ -6153,7 +6158,8 @@ private static void showSceneBoundary(MinecraftServer server) {
         private final Map<String, ChartManifest.Note> notesById = new java.util.HashMap<>();
         private final Map<String, Double> noteTimes = new java.util.HashMap<>();
 
-        private final double endSeconds;
+        private double endSeconds;
+        private final double noteEndSeconds;
         private final java.util.List<net.minecraft.entity.effect.StatusEffectInstance> originalStatusEffects;
         private final Map<net.minecraft.util.Identifier, net.minecraft.entity.effect.StatusEffectInstance> originalStatusEffectsById = new java.util.HashMap<>();
         private final long originalStatusEffectsCapturedAtTick;
@@ -6177,6 +6183,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         private boolean playedTapSoundThisTick;
         private boolean playedLookSoundThisTick;
         private void rebuildAtSongTime(ServerPlayerEntity player, double corrected) {
+            lastStageSample = corrected;
             currentPlaybackBeat = score.beatAt(corrected);
             long rebuildStarted = System.nanoTime();
             clearEditorFireworks();
@@ -6274,6 +6281,136 @@ private static void showSceneBoundary(MinecraftServer server) {
             if (!title.isBlank()) player.networkHandler.sendPacket(new net.minecraft.network.packet.s2c.play.TitleS2CPacket(EffectTextFormatter.getInstance().text(title, 0xFFFFFF)));
             if (!subtitle.isBlank()) player.networkHandler.sendPacket(new net.minecraft.network.packet.s2c.play.SubtitleS2CPacket(EffectTextFormatter.getInstance().text(subtitle, 0xFFFFFF)));
         }
+        private void indexEffects(List<JsonObject> source) {
+            effects.clear(); effects.addAll(source);
+            timeOrigins.clear();
+            this.effects.sort(java.util.Comparator.comparingDouble(this::effectSeconds));
+            this.timeEffects = this.effects.stream().filter(effect -> effectType(effect).equals("TIME")).toList();
+            long previousTime=openingTime(chart.initialTime, originalWorldTimeOfDay);
+            for(int i=0;i<timeEffects.size();i++) {
+                JsonObject event=timeEffects.get(i);timeOrigins.put(event,previousTime);
+                if(i+1<timeEffects.size()) {
+                    long target=effectLong(event,"time",effectLong(event,"timeOfDay",previousTime));
+                    double duration=effectDouble(event,"durationBeats",0);
+                    double elapsed=effectDouble(timeEffects.get(i+1),"beat",0)-effectDouble(event,"beat",0);
+                    previousTime=duration>0?TimeFade.at(previousTime,target,TimeFade.Direction.parse(effectString(event,"direction","CLOCKWISE")),elapsed/duration):TimeFade.wrap(target);
+                }
+            }
+            effectTimes.clear();
+            effectTypes.clear();
+            for (JsonObject effect : this.effects) {
+                this.effectTimes.add(effectSeconds(effect));
+                this.effectTypes.add(effectType(effect));
+            }
+        }
+
+        private Map<String,List<JsonObject>> stateAt(double seconds) {
+            var state = new java.util.HashMap<String,List<JsonObject>>();
+            for (int i = 0; i < effects.size() && effectTimes.get(i) <= seconds; i++) {
+                String key = effectTypes.get(i);
+                if (cn.qingtianxiaoyu.rhythmcmaker.client.playback.PersistentEffectStateFold.isTextStateType(key)) key = "TEXT";
+                else if (key.equals("CLEAR_EFFECT")) key = "EFFECT";
+                else if (key.equals("CHANGE_ARENA")) key = "ARENA";
+                state.computeIfAbsent(key, unused -> new java.util.ArrayList<>()).add(effects.get(i));
+            }
+            return state;
+        }
+
+        /** Keep the clock, audio, player, note cursors, tickets and entity pools in place. */
+        private void refreshEditorDraft(ServerPlayerEntity player, ChartManifest draft, boolean track) throws IOException {
+            if (editorReturnPreview == null) throw new IllegalStateException("非编辑器播放");
+            lastDisplayUpdateTick = Long.MIN_VALUE;
+            if (track) {
+                var updated = new PlaybackScore(draft, config.playerSpeed);
+                for (var next : draft.tracks) {
+                    var previous = ChartTrackRules.find(chart, next.id);
+                    if (previous == null || previous.unitSpeedInGaps != next.unitSpeedInGaps ||
+                            cn.qingtianxiaoyu.rhythmcmaker.chart.playback.EditorSpeedCoverage.changed(previous.speedEvents,next.speedEvents)) {
+                        notePositions.clear(); sourceTrackPositions.clear(); visualTrackPositions.clear();
+                        clearHoldDisplays(); holdPaths.clear();
+                        break;
+                    }
+                }
+                score = updated;
+                chart.tracks = draft.tracks;
+                chart.speedEvents = draft.speedEvents;
+                frameTracks.clear(); textDisplayPoseBuffers.clear();
+                return;
+            }
+            // Reindex at the last rendered sample. Using wall time here would swallow
+            // messages, fireworks and state changes due between consecutive server ticks.
+            double seconds = runtime.isRunning() ? lastStageSample : runtime.currentSeconds(System.nanoTime());
+            currentPlaybackBeat = score.beatAt(seconds);
+            var before = stateAt(seconds);
+            indexEffects(draft.effects);
+            chart.effects = draft.effects;
+            endSeconds = Math.max(noteEndSeconds, effectTimes.isEmpty() ? 0 : effectTimes.getLast()) + .1;
+            runtime.replaceEffects(effectTimes,seconds);
+            var after = stateAt(seconds);
+            Set<String> changed = new java.util.HashSet<>(before.keySet());
+            changed.addAll(after.keySet());
+            changed.removeIf(k -> java.util.Objects.equals(before.get(k),after.get(k)));
+            for (var key : changed) {
+                var group = after.getOrDefault(key,List.of());
+                JsonObject last = group.isEmpty() ? null : group.getLast();
+                switch (key) {
+                    case "TITLE" -> {
+                        player.networkHandler.sendPacket(new net.minecraft.network.packet.s2c.play.ClearTitleS2CPacket(true));
+                        if (last != null) applyTitleAt(player,last,seconds);
+                    }
+                    case "TEXT" -> {
+                        textDisplays.values().forEach(this::releaseTextDisplay);
+                        textDisplays.clear(); textDisplayAnchors.clear(); textDisplayTracks.clear();
+                        textDisplayLastPoses.clear(); textDisplaySyncUntilSeconds.clear(); textDisplayExpiresAtSeconds.clear();
+                        initializeTextDisplays(seconds);
+                        updateTextDisplays(seconds,seconds,true);
+                    }
+                    case "EFFECT" -> {
+                        resetChartPotionEffects(player);
+                        for (var item : group) {
+                            if (effectType(item).equals("EFFECT")) applyPotionProxy(player,item,seconds);
+                            else clearPotionEffect(player,item);
+                        }
+                    }
+                    case "HIDE_NOTES" -> {
+                        clearHiddenNoteFilter();
+                        if (last != null) updateHiddenNotes(last);
+                        applyVisualState();
+                    }
+                    case "GLOW_COLOR" -> {
+                        if (last != null) applyGlowColor(last);
+                        else {
+                            observerGlowColor = initialGlowFormatting(chart.initialGlowColor == null ? "" : chart.initialGlowColor);
+                            if (glowTeams.containsKey(1)) glowTeams.get(1).setColor(observerGlowColor);
+                            updateGlowTeam();
+                        }
+                    }
+                    case "JUDGE_FRAME_COLOR" -> {
+                        judgeFrameColor = last == null ? SceneManifest.DEFAULT_FRAME_COLOR : requestedJudgeFrameColor(last);
+                        applyCurrentJudgeFrameColor();
+                    }
+                    case "ARENA" -> {
+                        cancelPlaybackSceneImports(this);
+                        if (last == null) queueArenaScene(openingSceneId(chart)); else applyArena(last);
+                    }
+                    case "TIME" -> {
+                        if (last == null) {
+                            resetWorldTime(player);
+                            if (chart.initialTime != null && !chart.initialTime.isBlank() && !"不设置".equals(chart.initialTime)) {
+                                worldTime = TimeFade.wrap(openingTime(chart.initialTime,originalWorldTimeOfDay));
+                                updateTimeEffect(player,currentPlaybackBeat);
+                            }
+                        } else { applyTime(player,last); updateTimeEffect(player,currentPlaybackBeat); }
+                    }
+                    case "WEATHER" -> {
+                        resetWorldWeather();
+                        if (last != null) applyWeather(last); else applyInitialWeather();
+                    }
+                    default -> { /* Never replay messages and fireworks from the past. */ }
+                }
+            }
+        }
+
         private PlaybackSession(UUID ownerId, ServerWorld world, double returnX, double returnY, double returnZ, float returnYaw, float returnPitch, ChartManifest chart, double startSeconds, long startNanos, String mode, double rate, java.util.List<net.minecraft.entity.effect.StatusEffectInstance> originalStatusEffects) {
             this.ownerId = ownerId;
             this.world = world;
@@ -6308,25 +6445,10 @@ private static void showSceneBoundary(MinecraftServer server) {
             }
             this.notes = new java.util.ArrayList<>(HoldGroupModel.getInstance().runtimeNotes(chart));
             if (trackOnly) this.notes.removeIf(note -> note.trackId != playbackTrackId);
-            this.effects = new java.util.ArrayList<>(trackOnly || chart.effects == null ? List.of() : chart.effects);
-            this.effects.sort(java.util.Comparator.comparingDouble(this::effectSeconds));
-            this.timeEffects = this.effects.stream().filter(effect -> effectType(effect).equals("TIME")).toList();
-            long previousTime=openingTime(chart.initialTime, originalWorldTimeOfDay);
-            for(int i=0;i<timeEffects.size();i++) {
-                JsonObject event=timeEffects.get(i);timeOrigins.put(event,previousTime);
-                if(i+1<timeEffects.size()) {
-                    long target=effectLong(event,"time",effectLong(event,"timeOfDay",previousTime));
-                    double duration=effectDouble(event,"durationBeats",0);
-                    double elapsed=effectDouble(timeEffects.get(i+1),"beat",0)-effectDouble(event,"beat",0);
-                    previousTime=duration>0?TimeFade.at(previousTime,target,TimeFade.Direction.parse(effectString(event,"direction","CLOCKWISE")),elapsed/duration):TimeFade.wrap(target);
-                }
-            }
-            this.effectTimes = new java.util.ArrayList<>(this.effects.size());
-            this.effectTypes = new java.util.ArrayList<>(this.effects.size());
-            for (JsonObject effect : this.effects) {
-                this.effectTimes.add(effectSeconds(effect));
-                this.effectTypes.add(effectType(effect));
-            }
+            effects = new java.util.ArrayList<>();
+            effectTimes = new java.util.ArrayList<>();
+            effectTypes = new java.util.ArrayList<>();
+            indexEffects(trackOnly || chart.effects == null ? List.of() : chart.effects);
             this.notes.removeIf(note -> note == null || note.id == null || !Double.isFinite(note.beat));
             this.notes.sort(java.util.Comparator.comparingDouble(note -> note.beat));
             for (ChartManifest.Note note : this.notes) {
@@ -6347,7 +6469,8 @@ private static void showSceneBoundary(MinecraftServer server) {
             this.currentPlaybackBeat = initialBeat;
             holdPlayback.reset(holdIntervals, Math.nextDown(initialBeat));
             reconcileActiveHolds(initialBeat);
-            this.endSeconds = calculateEndSeconds();
+            noteEndSeconds = calculateNoteEndSeconds();
+            this.endSeconds = Math.max(noteEndSeconds, effectTimes.isEmpty() ? 0 : effectTimes.getLast()) + .1;
             this.runtime = cn.qingtianxiaoyu.rhythmcmaker.client.playback.PlaybackRuntime.running(
                     startSeconds, startNanos, rate, this.effectTimes,
                     this.notes.stream().map(note -> noteTimes.get(note.id)).toList(),
@@ -6815,6 +6938,9 @@ private static void showSceneBoundary(MinecraftServer server) {
             if (!glow.isEmpty() && !glow.equals("不设置")) {
                 observerGlowColor = initialGlowFormatting(glow);
             }
+            applyInitialWeather();
+        }
+        private void applyInitialWeather() {
             String weather = chart.initialWeather == null ? "" : chart.initialWeather.trim().toUpperCase(java.util.Locale.ROOT);
             if (!weather.isEmpty() && !weather.equals("不设置")) {
                 WeatherOptions.Option option = WeatherOptions.parse(weather);
@@ -6942,14 +7068,13 @@ private static void showSceneBoundary(MinecraftServer server) {
                     player.getX(), player.getY() + 6.0, player.getZ(), count,
                     4.5, 1.0, 4.5, 0.01);
         }
-        private double calculateEndSeconds() {
+        private double calculateNoteEndSeconds() {
             double end = chart.durationSeconds;
             for (double noteTime : noteTimes.values()) if (Double.isFinite(noteTime)) end = Math.max(end, noteTime);
             for (HoldInterval interval : holdIntervals) {
                 end = Math.max(end, score.secondsAt(interval.endBeat()));
             }
-            for (double effectTime : effectTimes) end = Math.max(end, effectTime);
-            return Math.max(0.0, end) + 0.1;
+            return Math.max(0.0, end);
         }
         private double effectSeconds(JsonObject effect) {
             if (effect == null || !effect.has("beat")) return Double.POSITIVE_INFINITY;
