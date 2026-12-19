@@ -417,3 +417,25 @@
 - Q1–Q78 明细见 joint_maker/audit+20261220-2.4.161-studio.md。完整构建 2m11s，12 万音符索引回归 201ms；非实机耗时。官方同轨共用入场时长限制仍在；精确播放起点仅存于 Maker。未改构建脚本、官方事件格式、模组 ID 或网络协议。
 - 产物 build/libs/rhythmc-maker-2.4.161.jar，目标 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.161.jar。已部署，元数据、关键类、字节数 29170409 和 SHA-256 587833C5A84A8DE84048D2D118A97C9A99CFC71E5677CA058F9F047589225130 一致。备份 F:\b晴天小雨awa\project\Rhythmc maker\backups\releases\rhythmc-maker-2.4.160-before-2.4.161-20261220-041156.jar（CA549421AF5357DCB12D9B5456924AE7A2F990D58EB35D4C6ED8D1931B2622A8）；保留 10 份含禁用包。
 - 本地代码 1893864b51bdc914262fac9034a8ad57b0ca300d，推送 origin/main：SSH 公钥被拒，HTTPS 连接中断，代码首次推送未成功。未启动 PCL，未实机验证游戏交互、长谱帧率、外部官方播放器。
+- JDK 25.0.1 gradlew.bat effectClipsRegression --offline --build-cache --console=plain ：失败，退出码 1。
+
+## 2026-12-20 · 2.4.161 实机检查准备 / 原生交互回归
+- 新增的原生 ImGui 交互断言首次失败 context menu dropped selected keys：右键进入事件菜单前调用 select 清除了 Inspector，每次又按单个拍位重新 focus；快照也只保留拍位，不能精确还原跨拍分轴多选。
+- JDK 25.0.1 gradlew.bat effectClipsRegression effectEditorPresentationRegression --offline --build-cache --console=plain ：通过。
+- JDK 25.0.1 gradlew.bat effectClipsRegression --offline --build-cache --console=plain ：失败，退出码 1。
+- 原生 ImGui 曲线测试复现 handle click rewrote curve without dragging：按下即写入默认贝塞尔并入栈。改为超过拖动阈值、第一次实际写入前才记历史，单击保持原曲线。
+- JDK 25.0.1 gradlew.bat effectClipsRegression effectEditorPresentationRegression --offline --build-cache --console=plain ：通过。
+- JDK 25.0.1 gradlew.bat deploy --offline --build-cache --console=plain ：通过。
+- deploy 自动递增 2.4.161 → 2.4.162。实例 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.162.jar 已校验：版本、内嵌 rhythmc_maker 元数据、关键类及帮助页编译内容均通过；29172836 字节，SHA256 B9B0C0F5619788032A24113BCE912FA040B4BF33EC5602D565023F915626C6D5。主工程 backups/releases/ 备份 rhythmc-maker-2.4.161-before-2.4.162-20261220-043742.jar 核验通过，已更新 10 份保留清单。
+- 以 8e47404 为基线。JDK 25.0.1 gradlew.bat deploy --offline --build-cache --console=plain 递增 2.4.161 → 2.4.162，完整构建、回归通过，Polymer 可选类警告未阻断。受管目录 76 项未改变。
+- 回归链 EffectClipsRegression → StudioEditingRegression → StudioWorkspaceRegression → StudioAuditRegression；另从 ImGui 上下文调用新增 StudioInteractionRegression。以下都是自动检查，未替代实例内验收。未修改官方谱面格式、协议或原有布局。
+- UI：1280×720 和 920×517 对照 1.0/2.0 三窗几何及中部留白；不是游戏截图比对。
+- 第一阶段：裁剪、复原、伸缩、磁吸优先级、自由拖移模型。靠边滚动、吸附线和长条可读性待实机。
+- 第二阶段：原生点击、拖动和右键；修复关键帧右键丢失多选、撤销快照丢失分轴信息、粘贴误选同拍其他属性。验证快照还原及删除粘贴帧不破坏原帧。
+- 第三阶段：TextDisplay 分割前后采样、绑定/解绑、世界时间瞬切、标题合并回读；修正 Ctrl 增减选时编组成员选择不一致。编组拖动与分割点画面连续性待实机。
+- 第四阶段：原生 ImGui 控制柄单击、连续拖动、历史计数、曲线编译；修复单击误写曲线。验证分轴、自适应采样及官方事件展开，曲线叠加可读性待实机。
+- 第五阶段：检查锁定、行高、别名和展开状态回读、预览过滤不污染谱面；隐藏/独奏切换的实际舞台表现待验。
+- 第六阶段：逐个放置 16 个内置预设，保存并调用官方格式导出编码、回读确认 2.0 归属；非外部播放器回放。分类卡片、映射弹窗、拖放冲突反馈待实机。
+- 播放：TextDisplay 跳转状态、天气时间策略与播放时钟为逻辑回归；尚未在游戏中观测 B 舞台和正常播放、暂停、跳转、淡入淡出及实体残留。
+- 产物 build/libs/rhythmc-maker-2.4.162.jar，目标 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.162.jar。已部署，元数据、关键类、字节数 29172836 和 SHA-256 B9B0C0F5619788032A24113BCE912FA040B4BF33EC5602D565023F915626C6D5 一致。备份 F:\b晴天小雨awa\project\Rhythmc maker\backups\releases\rhythmc-maker-2.4.161-before-2.4.162-20261220-043742.jar（587833C5A84A8DE84048D2D118A97C9A99CFC71E5677CA058F9F047589225130）；保留 10 份含禁用包。
+- 本地代码 e6181d78848bfba11534423a6b572b958ce98070，推送 origin/main：SSH 公钥被拒，HTTPS 无可用认证，未推送。PCL 已还原、选中 Rhythmc 3.0，检测到用户输入后暂停，启动点击未派发，未实机验证游戏交互、长谱帧率、外部官方播放器。
