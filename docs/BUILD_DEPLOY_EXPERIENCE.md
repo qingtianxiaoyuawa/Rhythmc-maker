@@ -337,3 +337,21 @@
 - 发布构建自动递增 2.4.154 → 2.4.155；完整构建 192s 通过，目录集合无变化。非致命的可选 Polymer Mixin 目标类缺失警告。无新增编译故障。版本、元数据、帮助页常量与关键类核验通过。F:\b晴天小雨awa\project\Rhythmc maker\.ai_generated_util_file\worktrees\chart-export-menu\build\libs\rhythmc-maker-2.4.155.jar；SHA-256 A54249B27429BD88A0AE958AA28635A2FA69CEAFDA06662A8D7ED7D7CA2ADEB4。
 - 即时替换时 2.4.154 独占检测失败。已在主根唯一备份目录校验备份并维护 10 份清单。目标 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.155.jar；pending replace；旧包被占用，尚未完成部署。 按规则启动 F:\b晴天小雨awa\project\Rhythmc maker\tools\deployment\replace-2.4.155-20261219-230905.ps1（PID 23136，等待上限 7200 秒；同名 .json 和 .log），2 秒内确认进程、标记及首次日志。未强杀游戏。下轮复核状态与实例哈希。
 - 本地代码提交 4c793150727a306cc707f69fd71451b4060ada87，origin/main 推送失败（SSH 公钥被拒，HTTPS 连接断开）。未实机验收多比例缩放、物品层和全部窗口。
+
+## 2.4.156 · 轨道事件点与曲线
+- 上次待替换在 23:11:57 完成；已复验实例 JAR 2.4.155 哈希、ID 及版本，删除 done 标记，不改写历史记录。基线 1ea6868，按 Q1–25（禁止跨行）执行；受管子目录 76 项。
+- JDK 25.0.1 gradlew.bat trackEditingRegression trackTempoRegression trackPresentationRegression trackWorkspaceRegression editorTimelineControlsRegression effectEditorPresentationRegression settingsHelpRegression chartImportRegression --offline --build-cache --console=plain ：通过。
+- JDK 25.0.1 gradlew.bat trackEditingRegression --offline --build-cache --console=plain ：通过。
+- JDK 25.0.1 gradlew.bat trackEditingRegression trackTempoRegression trackPresentationRegression trackWorkspaceRegression editorTimelineControlsRegression effectEditorPresentationRegression settingsHelpRegression chartImportRegression --offline --build-cache --console=plain ：通过。
+- JDK 25.0.1 gradlew.bat trackEditingRegression editorTimelineControlsRegression --offline --build-cache --console=plain ：通过。
+- JDK 25.0.1 gradlew.bat deploy --offline --build-cache --console=plain ：失败，退出码 1。
+- 首次 deploy 80s 在 effectClipsRegression 失败：特效 2.0 全轴内缩导致长片段右击 3.25 拍的坐标偏移。已恢复 2.4.155，未部署；改为保持原标尺坐标，仅为离散点留出文字与命中空间。
+- JDK 25.0.1 gradlew.bat effectClipsRegression --offline --build-cache --console=plain ：通过。
+- JDK 25.0.1 gradlew.bat deploy --offline --build-cache --console=plain ：通过。
+- 可复用经验：共用圆点外观，不要改变已有片段坐标系；除表现回归外必须跑 effectClipsRegression 的原生右键命中检查。导入时逐通道重新展开比对，外部已改数据优先，不能直接以 layout 覆盖官方段。
+- JDK 25.0.1，定向回归覆盖全部 34 种缓动、冲突原子性、旧谱及新版往返、单通道外部修改、离屏圆点像素。首次构建定位到特效时间轴横向内缩影响长条右击拍点，恢复原轴坐标；effectClipsRegression 独立通过后，gradlew.bat deploy --offline --build-cache --console=plain 自动递增 2.4.155 → 2.4.156，完整构建 165s 通过。可选 Polymer 类加载警告不影响结果。受管子目录 76 项未变。
+- 新包 29,032,707 字节，SHA-256 25C634D2B5646B101EEFF28086ADA4B58B0AEC8B8A01864B38DEE29FB3A5358F，内嵌 rhythmc_maker 2.4.156、关键类及帮助内容通过。实例旧包为 2.4.155，最新日志未抽取到明确加载版本；独占检测失败，未强制删除。备份 backups/releases/rhythmc-maker-2.4.155-before-2.4.156-20261220-001208.jar，SHA-256 A54249B27429BD88A0AE958AA28635A2FA69CEAFDA06662A8D7ED7D7CA2ADEB4 已核，保留 10 份并更新清单。
+- 源：F:\b晴天小雨awa\project\Rhythmc maker\.ai_generated_util_file\worktrees\chart-export-menu\build\libs\rhythmc-maker-2.4.156.jar
+- 目标：F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.156.jar
+- 部署待替换（pending replace），进程 8384，00:12:24 启动，限 2 小时。脚本 F:\b晴天小雨awa\project\Rhythmc maker\tools\deployment\replace-2.4.156-20261220-001208.ps1；同目录标记 replace-2.4.156-20261220-001208.json、日志 replace-2.4.156-20261220-001208.log。下次复验目标哈希和元数据。
+- 代码提交 c4d9ad2d5342e8d4799c1c233d6c385c7f9ce203。推送 origin/main 未完成：SSH 公钥被拒，HTTPS 无可用身份验证；未强推。未实机验证游戏内拖动、曲线选择、不同 GUI 缩放、B 键预览或官方客户端加载。
