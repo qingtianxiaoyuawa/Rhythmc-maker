@@ -422,6 +422,7 @@ public final class EffectClipsRegression {
                         }
                     }
                 }
+                StudioInteractionRegression.run();
             } finally {
                 ImGui.destroyContext();
             }

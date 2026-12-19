@@ -8,6 +8,7 @@ import java.util.*;
 final class StudioCurvePanel {
     private JsonObject target;
     private int axis=-1,drag=-1;
+    private boolean dragRecorded;
     private int overlays;
     private long generation, cachedGeneration=-1;
     private int cachedMask=-1,cachedPrimary=-1;
@@ -126,15 +127,17 @@ final class StudioCurvePanel {
         if(ImGui.isItemHovered()&&ImGui.isMouseClicked(0)){
             if(Math.hypot(mx-px,my-py)<12)drag=0;
             else if(Math.hypot(mx-qx,my-qy)<12)drag=1;
-            if(drag>=0)before.run();
+            dragRecorded=false;
         }
         if(!ImGui.isMouseDown(0))drag=-1;
         if(reset)set(StudioBezier.DEFAULT.encode(),axes,before,changed);
-        else if(drag>=0){
+        else if(drag>=0&&ImGui.isMouseDragging(0)){
             double a=Math.clamp((mx-x)/w,0,1),b=Math.clamp(2-3*(my-y)/h,-1,2);
             var next=drag==0?new StudioBezier(Math.min(a,control.x2()),b,control.x2(),control.y2()):
                     new StudioBezier(control.x1(),control.y1(),Math.max(a,control.x1()),b);
-            set(next.encode(),axes,()->{},changed);
+            set(next.encode(),axes,()->{
+                if(!dragRecorded){before.run();dragRecorded=true;}
+            },changed);
         }
         return true;
     }

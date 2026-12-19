@@ -134,6 +134,34 @@ final class ClipInspector {
     boolean picked(JsonObject d,JsonObject key){return focused(d)&&picked.contains(key);}
     Set<JsonObject> selection(){return picked;}
 
+    // Frame objects belong to a single draft. History stores offsets into its matching deep copy.
+    record Selection(List<Integer> indices, int anchor, boolean individual) {}
+    Selection snapshot(JsonObject d){
+        if(!focused(d))return null;
+        var frames=d.getAsJsonArray("frames");
+        var indices=new ArrayList<Integer>();
+        int anchor=-1;
+        for(int i=0;i<frames.size();i++){
+            var item=frames.get(i).getAsJsonObject();
+            if(item==selected)anchor=i;
+            if(picked.contains(item))indices.add(i);
+        }
+        return anchor<0?null:new Selection(List.copyOf(indices),anchor,individual);
+    }
+    void restore(JsonObject d,Selection saved){
+        blur();
+        if(d==null||saved==null)return;
+        var frames=d.getAsJsonArray("frames");
+        owner=d;individual=saved.individual();selected=frames.get(saved.anchor()).getAsJsonObject();
+        for(int i:saved.indices())picked.add(frames.get(i).getAsJsonObject());
+        resetBatch();
+    }
+    void selectPasted(JsonObject d,List<JsonObject> keys){
+        blur();resetBatch();
+        owner=d;selected=keys.getFirst();picked.addAll(keys);
+        individual=keys.size()==1||keys.stream().anyMatch(k->!same(at(),EffectClips.number(k,"at",0)));
+    }
+
     void pick(JsonObject d,JsonObject k,boolean one,boolean extend){
         resetBatch();
         if(!extend||owner!=d)picked.clear();

@@ -48,7 +48,7 @@ final class EffectClipboard {
         frames.sort(Comparator.comparingDouble(k->EffectClips.number(k,"at",0)));
     }
 
-    JsonObject pasteFrame(ChartManifest chart, JsonObject d, double beat, Runnable before) {
+    List<JsonObject> pasteFrame(ChartManifest chart, JsonObject d, double beat, Runnable before) {
         if (!hasFrame() || !EffectClips.type(d).equals(frameType)) throw new IllegalArgumentException("需要相同类型的关键帧");
         double at = beat - EffectClips.number(d,"beat",0);
         double first=EffectClips.number(frames.getFirst(),"at",0);
@@ -64,7 +64,8 @@ final class EffectClipboard {
         }
         before.run();
         copies.forEach(d.getAsJsonArray("frames")::add);
-        return copies.getFirst();
+        d.getAsJsonArray("frames").asList().sort(Comparator.comparingDouble(k->EffectClips.number(k.getAsJsonObject(),"at",0)));
+        return copies;
     }
 
     void copy(ChartManifest chart, List<JsonObject> data, EffectTrackLayoutModel model, Set<Integer> selection,

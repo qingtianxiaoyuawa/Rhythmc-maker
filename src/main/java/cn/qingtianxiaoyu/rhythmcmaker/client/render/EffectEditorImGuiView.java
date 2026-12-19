@@ -198,7 +198,7 @@ public final class EffectEditorImGuiView {
             List<EffectEditorLayout.KeyframePosition> keyframes,
             int selectedIndex,
             List<Integer> selectedIndices,
-            double frameAt) {}
+            ClipInspector.Selection frameSelection) {}
 
     private record DragOrigin(int eventIndex, double beat, String trackId) {
     }
@@ -470,7 +470,7 @@ public final class EffectEditorImGuiView {
                 keyframes,
                 selectedIndex,
                 List.copyOf(selectedIndices),
-                clipInspector.focused(selectedEvent()) ? clipInspector.at() : Double.NaN);
+                clipInspector.snapshot(selectedEvent()));
     }
 
     private void beforeParameterMutation() {
@@ -503,10 +503,7 @@ public final class EffectEditorImGuiView {
             selectedIndex = snapshot.selectedIndex();
             selectedIndices.clear();
             selectedIndices.addAll(snapshot.selectedIndices());
-            if (selectedEvent() != null && Double.isFinite(snapshot.frameAt())) {
-                var k = ClipInspector.atBeat(selectedEvent(), snapshot.frameAt(), null);
-                if (k != null) clipInspector.focus(selectedEvent(), k);
-            }
+            clipInspector.restore(selectedEvent(),snapshot.frameSelection());
             cachedTimelineRows = null;
             bufferIndex = Integer.MIN_VALUE;
             syncBuffers();
@@ -1797,17 +1794,16 @@ public final class EffectEditorImGuiView {
                                             minBeat,
                                             maxVisibleBeat);
                         }
-                        if (!selectedIndices.contains(hit.marker().eventIndex())) select(hit.marker().eventIndex());
-                        if (second && hit.marker().kind() == TimelineMarkerKind.KEYFRAME) {
-                            var d = workingEffects.get(hit.marker().eventIndex());
+                        int owner=hit.marker().eventIndex();
+                        if(second&&hit.marker().kind()==TimelineMarkerKind.KEYFRAME){
+                            var d=workingEffects.get(owner);
+                            var key=d.getAsJsonArray("frames").get(hit.marker().keyframeIndex()).getAsJsonObject();
+                            if(!clipInspector.picked(d,key)){
+                                select(owner);
+                                clipInspector.pick(d,key,hit.marker().channelIndex()>0,false);
+                            }
                             selectedIndices.clear();
-                            clipInspector.focus(
-                                    d,
-                                    d.getAsJsonArray("frames")
-                                            .get(hit.marker().keyframeIndex())
-                                            .getAsJsonObject());
-                            if(hit.marker().channelIndex()>0)clipInspector.pick(d,d.getAsJsonArray("frames").get(hit.marker().keyframeIndex()).getAsJsonObject(),true,false);
-                        }
+                        }else if(!selectedIndices.contains(owner))select(owner);
                         ImGui.openPopup("特效操作##event-context");
                     } else {
                         ImGui.openPopup("新增特效##create-context");
@@ -2377,8 +2373,9 @@ public final class EffectEditorImGuiView {
                 }
             }
             if (second && clipInspector.focused(selectedEvent())) {
-                if (ImGui.menuItem("复制关键帧")) copySelectedEffects();
-                if (ImGui.menuItem("删除此关键帧")
+                boolean many=clipInspector.selection().size()>1;
+                if (ImGui.menuItem(many?"复制所选关键帧":"复制关键帧")) copySelectedEffects();
+                if (ImGui.menuItem(many?"删除所选关键帧":"删除此关键帧")
                         && clipInspector.removeFrame(selectedEvent(), this::rememberForUndo)) {
                     modified();
                     cachedTimelineRows = null;
@@ -3096,8 +3093,8 @@ public final class EffectEditorImGuiView {
         if (index < 0 || index >= workingEffects.size()) return;
         var d = workingEffects.get(index);
         try {
-            var key = clipboard.pasteFrame(chart,d,beat,this::rememberForUndo);
-            select(index); clipInspector.focus(d,key);
+            var keys = clipboard.pasteFrame(chart,d,beat,this::rememberForUndo);
+            select(index); clipInspector.selectPasted(d,keys);
             selectedIndices.clear(); cachedTimelineRows = null; modified();
             showDeletionNotice("已粘贴关键帧");
         } catch (IllegalArgumentException invalid) { showDeletionNotice(invalid.getMessage()); }
@@ -3169,12 +3166,15 @@ public final class EffectEditorImGuiView {
         clipInspector.blur();
         if (chart == null || index < 0 || index >= workingEffects.size()) return;
         if (selectedIndices.contains(index)) {
-            selectedIndices.remove(index);
-            if (selectedIndex == index) {
+            String group=second?StudioEdit.group(workingEffects.get(index)):"";
+            if(group.isEmpty())selectedIndices.remove(index);
+            else selectedIndices.removeIf(i->group.equals(StudioEdit.group(workingEffects.get(i))));
+            if (!selectedIndices.contains(selectedIndex)) {
                 selectedIndex = selectedIndices.isEmpty() ? -1 : selectedIndices.iterator().next();
             }
         } else {
             selectedIndices.add(index);
+            includeGroups();
             selectedIndex = index;
         }
         bufferIndex = Integer.MIN_VALUE;
