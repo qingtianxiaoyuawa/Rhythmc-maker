@@ -232,12 +232,12 @@ final class StudioLibrary {
     private void tile(String label,JsonObject preset,boolean own,ChartManifest chart,List<JsonObject> data,
                       EffectTrackLayoutModel layout,Set<Integer> selected){
         String type=StudioPresets.icon(preset);
-        if(!matches(type,label))return;
         ImGui.pushID(label);
         try{
             EffectLibraryTile.draw(type,label,true);
             if(ImGui.isItemHovered()){
-                ImGui.setTooltip(label+" · 双击插入 / 拖到时间轴 / 右键更多");
+                if(!ImGui.isMouseClicked(1)&&!ImGui.isPopupOpen("预设操作"))
+                    ImGui.setTooltip(label+" · 双击插入 / 拖到时间轴 / 右键更多");
                 if(ImGui.isMouseDoubleClicked(0))placement(preset,false);
                 if(ImGui.isMouseClicked(1))ImGui.openPopup("预设操作");
             }
@@ -312,6 +312,23 @@ final class StudioLibrary {
         var all=new ArrayList<JsonObject>();
         if(local!=null)for(var e:local.entrySet())all.add(e.getValue().getAsJsonObject());
         all.addAll(factory);
+        if(!filter.get().isBlank()){
+            // A collapsed category must not hide matches. Do not change its saved open state.
+            ImGui.pushID("preset-search");
+            int matches=0;
+            for(var preset:all){
+                String title=preset.get("name").getAsString();
+                if(!matches(StudioPresets.icon(preset),title+" "+StudioPresets.category(preset)))continue;
+                boolean own=local!=null&&local.get(title)==preset;
+                ImGui.pushID(own?"local":"builtin");
+                tile(title,preset,own,chart,data,layout,selected);
+                ImGui.popID();
+                matches++;
+            }
+            if(matches==0)ImGui.textDisabled("没有匹配的预设");
+            ImGui.popID();
+            return true;
+        }
         var used=new ArrayList<JsonObject>();
         for(String id:recent)for(var p:all)if(id.equals(ref(p)))used.add(p);
         cards("最近使用",used,chart,data,layout,selected);

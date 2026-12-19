@@ -101,7 +101,7 @@ final class StudioCurvePanel {
         if(end-last>512){ImGui.textDisabled("区间过长，请先分段");return true;}
         calculate(d,ch,axes,last,end,primary,mask,vector);
         ImGui.textDisabled(String.format(Locale.ROOT,"%.3f → %.3f beat · (%.2f, %.2f) (%.2f, %.2f) · %s",
-                StudioEdit.start(d)+last,StudioEdit.start(d)+end,control.x1(),control.y1(),control.x2(),control.y2(),estimate));
+                1+StudioEdit.start(d)+last,1+StudioEdit.start(d)+end,control.x1(),control.y1(),control.x2(),control.y2(),estimate));
         float x=ImGui.getCursorScreenPosX()+10,y=ImGui.getCursorScreenPosY()+5;
         float w=Math.max(10,ImGui.getContentRegionAvailX()-20),h=Math.max(10,ImGui.getContentRegionAvailY()-14);
         ImGui.invisibleButton("##curve-plot",w+20,h+10);

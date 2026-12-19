@@ -568,8 +568,9 @@ final class ClipInspector {
         }
         if(picked.size()>1 && (individual||picked.stream().anyMatch(k->!same(at(),EffectClips.number(k,"at",0)))))return multi(d,before);
         double relative = at();
-        var beat=new ImDouble(start+relative);
-        if(ImGui.inputDouble("拍点",beat,0,0,"%.4f")&&Double.isFinite(beat.get())&&shift(d,selected,beat.get(),before)){sort(d);return true;}
+        // Match the one-based ruler. Internal clip offsets remain zero-based.
+        var beat=new ImDouble(1+start+relative);
+        if(ImGui.inputDouble("拍点",beat,0,0,"%.4f")&&Double.isFinite(beat.get())&&shift(d,selected,beat.get()-1,before)){sort(d);return true;}
         boolean changed = false;
         ImGui.textDisabled(String.format(Locale.ROOT, "关键帧 · 第 %.3f 拍", 1 + start + relative));
         for (String ch : channels) {

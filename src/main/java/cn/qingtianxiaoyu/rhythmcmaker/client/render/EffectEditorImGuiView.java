@@ -360,8 +360,26 @@ public final class EffectEditorImGuiView {
         viewport.drawPreview();
     }
 
+    // The ruler, transport, tab and footer alone take ~120px. Keep space for the
+    // category, clip and expanded property rows at the launcher's 854x480 size.
+    private static float minimumTimelineHeight(float height) {
+        return Math.min(252f, height * .60f);
+    }
+
     private void initializeDefaultDockLayout(int dockspaceId, float width, float height) {
-        if (dockNodeAccess.hasCentralDockspace(dockspaceId)) return;
+        if (dockNodeAccess.hasCentralDockspace(dockspaceId)) {
+            // Repair undersized saved bottom splits only; never redock floating/custom panels.
+            if (timelineDockNodeId != 0) {
+                var root = imgui.internal.ImGui.dockBuilderGetNode(dockspaceId);
+                var bottom = root.getChildNodeSecond();
+                if (root.getSplitAxis() == 1 && dockNodeAccess.exists(bottom)
+                        && bottom.getID() == timelineDockNodeId
+                        && bottom.getSizeRefY() < minimumTimelineHeight(height)) {
+                    bottom.setSizeRef(bottom.getSizeRefX(), minimumTimelineHeight(height));
+                }
+            }
+            return;
+        }
         if (dockNodeAccess.exists(dockspaceId)) imgui.internal.ImGui.dockBuilderRemoveNode(dockspaceId);
 
         int previousDockspaceId = ImGui.getID("##effect-editor-dockspace-node");
@@ -377,7 +395,8 @@ public final class EffectEditorImGuiView {
 
         ImInt timelineNode = new ImInt();
         ImInt mainNode = new ImInt();
-        imgui.internal.ImGui.dockBuilderSplitNode(dockspaceId, ImGuiDir.Down, 0.30f, timelineNode, mainNode);
+        float ratio = Math.max(.30f, minimumTimelineHeight(height) / Math.max(1f, height));
+        imgui.internal.ImGui.dockBuilderSplitNode(dockspaceId, ImGuiDir.Down, ratio, timelineNode, mainNode);
 
         ImInt libraryNode = new ImInt();
         ImInt centerAndInspectorNode = new ImInt();
@@ -842,6 +861,7 @@ public final class EffectEditorImGuiView {
             ImGui.end();
             return;
         }
+        timelineDockNodeId = ImGui.getWindowDockID();
         if(!second)drawTimelineControls();
         double maxBeat = timelineMaxBeat();
         if (RhythmcMakerClient.isEffectEditorPreviewPrepared()) {
@@ -1475,6 +1495,7 @@ public final class EffectEditorImGuiView {
         double visibleBeatSpan = Math.max(1.0e-6, (timelineZoomMax - timelineZoomMin) * maxBeat);
         double maxVisibleBeat = minBeat + visibleBeatSpan;
         ImDrawList drawList = ImGui.getWindowDrawList();
+        boolean allowTooltip = !timelinePopupOpen() && !ImGui.isMouseClicked(1);
         drawList.pushClipRect(left, top, timelineRight + inset, top + height, true);
         EditorTimelineControls.canvas(drawList, left, top, timelineLeft, rowsTop, timelineRight, rowsBottom);
         double songEnd=cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.limit(chart);
@@ -1527,7 +1548,7 @@ public final class EffectEditorImGuiView {
                 if(hot){
                     rowButtons(drawList,right,middle,track.locked,muted.contains(track.id),solo.contains(track.id));
                     float dx=right-ImGui.getMousePosX();
-                    if(dx<=55)ImGui.setTooltip(dx>37?"锁定 / 解锁":dx>19?"隐藏 / 恢复预览":"独奏 / 取消独奏");
+                    if(allowTooltip&&dx<=55)ImGui.setTooltip(dx>37?"锁定 / 解锁":dx>19?"隐藏 / 恢复预览":"独奏 / 取消独奏");
                 }
                 drawList.pushClipRect(left,rowY,Math.max(left+1,right-(hot?57:4)),rowBottom,true);
                 drawList.addText(left+(row.eventIndex()==-3?49:34),middle-ImGui.getTextLineHeight()*.5f,labelColour,
@@ -1601,7 +1622,7 @@ public final class EffectEditorImGuiView {
                     }
                 }
                 boolean dot = second && marker.kind() == TimelineMarkerKind.EVENT && len == 0;
-                if (!dot && Math.abs(ImGui.getMousePosX() - markerX) < 9 && Math.abs(ImGui.getMousePosY() - markerY) < 9) {
+                if (allowTooltip && !dot && Math.abs(ImGui.getMousePosX() - markerX) < 9 && Math.abs(ImGui.getMousePosY() - markerY) < 9) {
                     int denominator = marker.kind() == TimelineMarkerKind.EVENT
                             ? layoutModel.position(marker.eventIndex()).denominator : second ? chart.divisionsPerBeat : keyframePosition(marker).denominator;
                     ImGui.setTooltip(
@@ -1671,7 +1692,7 @@ public final class EffectEditorImGuiView {
             for (var h : hits) if (h.dot() && selectedIndices.contains(h.marker().eventIndex()))
                 drawTimelineMarker(drawList, h.marker(), h.x(), h.y());
             var hover = findTimelineHit(ImGui.getMousePosX(), ImGui.getMousePosY(), hits);
-            if (hover != null && hover.dot()) {
+            if (allowTooltip && hover != null && hover.dot()) {
                 var m = hover.marker();
                 ImGui.setTooltip(clipLabel(workingEffects.get(m.eventIndex())) + "\n"
                         + new EffectEditorLayout.Position("", m.beat(), layoutModel.position(m.eventIndex()).denominator).label());
@@ -1756,7 +1777,9 @@ public final class EffectEditorImGuiView {
             }
             return;
         }
-        if (hovered && mouseY < footerTop && (ImGui.isMouseClicked(0) || ImGui.isMouseClicked(1))
+        // A ruler seek chooses the paste/split time, not a different clip.
+        if (hovered && mouseY < footerTop && (!second || mouseY >= rowsTop)
+                && (ImGui.isMouseClicked(0) || ImGui.isMouseClicked(1))
                 && (!contentHovered || findTimelineHit(mouseX, mouseY, hits) == null)) clearEffectSelection();
         if (hovered && ImGui.isMouseClicked(1)) {
             contextKeyEvent = -1;

@@ -14,6 +14,79 @@ final class StudioInteractionRegression {
         return field.get(view);
     }
 
+    private static void click(Runnable frame,float x,float y) {
+        var io=ImGui.getIO();
+        io.setMousePos(x,y);frame.run();
+        io.setMouseDown(0,true);frame.run();
+        io.setMouseDown(0,false);frame.run();
+    }
+
+    private static void searchResults() throws Exception {
+        var library=new StudioLibrary();
+        var c=chart();
+        // Do not access the user's preset files or the scene server in the native test.
+        var fixture=Map.of("loaded",true,"presets",true,"factory",StudioPresets.builtins(c));
+        for(var entry:fixture.entrySet()){
+            var f=StudioLibrary.class.getDeclaredField(entry.getKey());
+            f.setAccessible(true);
+            f.set(library,entry.getValue());
+        }
+        var filter=StudioLibrary.class.getDeclaredField("filter");
+        filter.setAccessible(true);
+        var input=(imgui.type.ImString)filter.get(library);
+        float[] heights=new float[3];
+        String[] queries={"nothingMatchesThis","title","标题"};
+        for(int i=0;i<queries.length;i++){
+            input.set(queries[i]);
+            ImGui.newFrame();
+            ImGui.setNextWindowSize(320,420);
+            ImGui.begin("Preset search QA");
+            library.render(c,List.of(),new EffectTrackLayoutModel(null,true),Set.of(),0,x->{},x->{});
+            heights[i]=ImGui.getCursorPosY();
+            ImGui.end();
+            ImGui.render();
+        }
+        check(heights[1]>heights[0]+60&&heights[2]>=heights[1],"preset search by type and category");
+    }
+
+    static void compactDock() throws Exception {
+        var io=ImGui.getIO();
+        var c=chart();
+        var d=clip(c,"TEXT_DISPLAY",2);
+        key(d,"position.Y",1.5,"4","studio:3");
+        EffectClips.save(c,true,List.of(d),new EffectEditorLayout());
+        var view=new EffectEditorImGuiView(c,()->{},()->{},()->{},()->{},x->{},x->{},x->{},x->{},true);
+        Runnable frame=()->{ImGui.newFrame();view.render(null);ImGui.render();};
+        try {
+            io.setDisplaySize(854,480);
+            for(int j=0;j<5;j++)frame.run();
+            float top=field(view,"timelineBoundsTop").floatValue();
+            float bottom=field(view,"timelineBoundsBottom").floatValue();
+            check(bottom-top>=34+21+42+20,"854x480 has no usable event row: "+(bottom-top));
+            float left=field(view,"timelineBoundsLeft").floatValue();
+            float right=field(view,"timelineBoundsRight").floatValue();
+            float buttons=left+Math.clamp((right-left)*.26f,96f,240f)-TimelineDot.HIT;
+            float row=top+34+21+21;
+            click(frame,buttons-28,row);
+            check(view.stageDraft().equals("[]"),"hidden track contributed to stage draft");
+            click(frame,buttons-10,row);
+            check(!((Set<?>)read(view,"solo")).isEmpty()&&view.stageDraft().contains("TEXT_DISPLAY"),"solo failed to unmute");
+            click(frame,buttons-46,row);
+            var layout=(EffectTrackLayoutModel)read(view,"layoutModel");
+            check(layout.locked(layout.position(0).trackId),"lock hit area");
+            check(EffectClips.read(c,true).size()==1,"preview modified saved chart");
+            int dockId=field(view,"timelineDockNodeId").intValue();
+            var dock=imgui.internal.ImGui.dockBuilderGetNode(dockId);
+            dock.setSizeRef(dock.getSizeRefX(),130);
+            for(int j=0;j<4;j++)frame.run();
+            check(field(view,"timelineAvailableRowsHeight").floatValue()>=63,"small saved timeline not repaired");
+        } finally {
+            io.setDisplaySize(1280,720);
+            io.setMousePos(-1,-1);
+            view.dispose();
+        }
+    }
+
     private static void curveInput() {
         var c=chart();
         var d=clip(c,"TEXT_DISPLAY",2);
@@ -77,6 +150,7 @@ final class StudioInteractionRegression {
         EffectClips.save(c,true,List.of(d),new EffectEditorLayout());
         var io=ImGui.getIO();
         io.setDisplaySize(1280,720);
+        searchResults();
         curveInput();
         var view=new EffectEditorImGuiView(c,()->{},()->{},()->{},()->{},x->{},x->{},x->{},x->{},true);
         Runnable frame=()->{ImGui.newFrame();view.render(null);ImGui.render();};
@@ -93,6 +167,10 @@ final class StudioInteractionRegression {
             check(inspector.focused(draft)&&inspector.at()==.5,"native axis pick");
             inspector.pick(draft,ClipInspector.atBeat(draft,1.5,"position.Y"),true,true);
             check(inspector.selection().size()==2,"create multiple selection");
+            click(frame,x+30,top+12);
+            check(view.playheadBeat()>2&&inspector.selection().size()==2&&inspector.focused(draft),
+                    "ruler seek cleared paste destination");
+            io.setMousePos(x,y);frame.run();
             io.setMouseDown(1,true);frame.run();io.setMouseDown(1,false);frame.run();
             check(inspector.selection().size()==2,"context menu dropped selected keys");
             var saved=inspector.snapshot(draft);
