@@ -18,6 +18,7 @@ public final class WebSidebarHud {
     private static final String RESOURCE = "/assets/rhythmc_maker/textures/gui/sidebar.html";
     private static final String DATA_PREFIX = "data:text/html;base64,";
     private WebBrowser browser;
+    private final HudReadiness readiness=new HudReadiness();
     private boolean loaded;
     private int pixelWidth;
     private int pixelHeight;
@@ -50,13 +51,21 @@ public final class WebSidebarHud {
     public void render(DrawContext context, String identity, Content content) {
         int screenWidth = context.getScaledWindowWidth();
         int screenHeight = context.getScaledWindowHeight();
-        if (screenWidth < 72 || screenHeight < 48 || !WebBrowser.ready()) return;
+        if (screenWidth < 72 || screenHeight < 48) return;
 
         int scale = Math.max(1, (int) MinecraftClient.getInstance().getWindow().getScaleFactor());
         int margin = Math.max(2, 10 / scale);
         int width = width(screenWidth, scale, margin);
         int height = Math.min(screenHeight - 2 * margin, viewportHeight(content.hubContent(), !content.editingTrack().isEmpty(), scale));
-        if (browser == null) browser = WebBrowser.create(pageUrl(), true);
+        if(!readiness.ready(browser,loaded,this::close)){
+            HudReadiness.card(context,margin,Math.min(screenWidth-2*margin,Math.max(156,width)),margin,
+                    content.status()+"  "+content.currentTime()+" / "+content.totalTime(),readiness.phase(),-1);
+            if(browser==null&&readiness.canOpen()){
+                try {browser=WebBrowser.create(pageUrl(),true);}
+                catch(RuntimeException unavailable){readiness.failed();}
+            }
+            if(browser==null||!WebBrowser.ready())return;
+        }
 
         if (pixelWidth != width * scale || pixelHeight != height * scale) {
             pixelWidth = width * scale;

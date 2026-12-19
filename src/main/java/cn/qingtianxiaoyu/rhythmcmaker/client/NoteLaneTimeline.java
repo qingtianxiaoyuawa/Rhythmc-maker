@@ -16,6 +16,8 @@ import java.util.function.DoubleConsumer;
 
 /** A simultaneous chord still has one selectable point per note; overlapping Hold groups get sub-rows. */
 final class NoteLaneTimeline {
+    double songEnd=1_000_000;
+    private static int height(int i){return i==NoteKind.HOLD_GROUP.ordinal()?34:24;}
     private static final int[] COLOR={0xFF55D8FF,0xFF55D8FF,0xFFF0A052,0xFF595AEF,0xFFF0A052};
     final TimelineRange range=new TimelineRange();
     private record Mark(Item item,int level) {}
@@ -78,7 +80,7 @@ final class NoteLaneTimeline {
         boolean spatial=layout!=null; float axis=left+Math.min(width*.24f,spatial?240:138),right=left+width-(spatial?12:0),header=spatial?34:30,footer=20,rowsTop=top+header;
         float bottom=spatial?Math.max(rowsTop+1,top+ImGui.getContentRegionAvailY()-footer):rowsTop;
         float[] row=new float[5];float content=0;
-        for(int i=0;i<5;i++){row[i]=content;content+=spatial?21+levels[i]*24:Math.max(24,levels[i]*24);}
+        for(int i=0;i<5;i++){row[i]=content;content+=spatial?21+levels[i]*height(i):Math.max(24,levels[i]*height(i));}
         if(!spatial)bottom+=content;
         float limit=spatial?Math.max(0,content-24):0;
         scroll=Math.clamp(scroll,0,limit);
@@ -91,10 +93,14 @@ final class NoteLaneTimeline {
             moved=true;
             var endpoint=headEdge?sizing.head():sizing.tail();
             var target=stretchTarget(sizing,headEdge,(mx-anchorX)/stretchUnit,stretchDiv);
+            if(target!=null&&target.value()>songEnd+1e-7&&target.value()>endpoint.beat)target=null;
             if(!Objects.equals(stretchBeat,target)){stretchBeat=target;resize.update(endpoint,target,false);}
         }
         if(hover && spatial && !io.getKeyCtrl() && sizing==null && !drag && !box && io.getMouseWheel()!=0){scroll=Math.clamp(scroll-io.getMouseWheel()*72,0,limit);io.setMouseWheel(0);}
         EditorTimelineControls.canvas(draw,left,top,axis,rowsTop,right,bottom);
+        if(songEnd<start+span)draw.addRectFilled(Math.max(axis,axis+(float)(songEnd-start)*unit),top,right,bottom,0x85070707);
+        if(hover&&ImGui.isMouseDragging(2))range.pan(range.left()-io.getMouseDeltaX()/Math.max(1,right-axis)*range.span());
+        if(hover&&my>=bottom&&ImGui.isMouseDoubleClicked(0))range.zoom(0,-100,1);
         draw.pushClipRect(left,rowsTop,right,bottom,true);
         if (spatial) {
             for (var lanes : selectedLanes) lanes.clear();
@@ -112,13 +118,14 @@ final class NoteLaneTimeline {
         for(var kind:NoteKind.values()){int i=kind.ordinal();row[i]+=rowsTop-scroll;float y=row[i];
             String title=kind==NoteKind.HOLD_GROUP?"HOLD 组":kind.name();
             if(spatial){EditorTimelineControls.group(draw,left,y,axis,right,21,title,COLOR[i]);row[i]+=21;
-                for(int n=0;n<levels[i];n++){float yy=row[i]+n*24;if(yy+24<rowsTop||yy>bottom)continue;
-                    if ((n&1)==0) draw.addRectFilled(left,yy,right,yy+24,0x552F231B);
+                int h=height(i);
+                for(int n=0;n<levels[i];n++){float yy=row[i]+n*h;if(yy+h<rowsTop||yy>bottom)continue;
+                    if ((n&1)==0) draw.addRectFilled(left,yy,right,yy+h,0x552F231B);
                     boolean active = selectedLanes[i].get(n);
-                    if (active) { draw.addRectFilled(left,yy,right,yy+24,0x32FFB055); draw.addRectFilled(left,yy+2,left+3,yy+22,COLOR[i]); }
-                    draw.pushClipRect(left,yy,axis,yy+24,true);
-                    draw.addText(left+20,yy+3,active ? 0xFFFFFFFF : 0xFFCAD2DB,rowName(kind,n));
-                    draw.popClipRect(); draw.addLine(left,yy+24,right,yy+24,EditorTimelineControls.RULE);
+                    if (active) { draw.addRectFilled(left,yy,right,yy+h,0x32FFB055); draw.addRectFilled(left,yy+2,left+3,yy+h-2,COLOR[i]); }
+                    draw.pushClipRect(left,yy,axis,yy+h,true);
+                    draw.addText(left+20,yy+(h-ImGui.getTextLineHeight())/2,active ? 0xFFFFFFFF : 0xFFCAD2DB,rowName(kind,n));
+                    draw.popClipRect(); draw.addLine(left,yy+h,right,yy+h,EditorTimelineControls.RULE);
                 }
             }else draw.addText(left+6,y+4,COLOR[i],title);
         }
@@ -137,20 +144,28 @@ final class NoteLaneTimeline {
             boolean on=selected.contains(item.id()); double offset=drag&&on?delta:0;
             if(item.end()+offset<start-.2/unit || item.start()+offset>start+span+.2/unit)continue;
             float x=axis+(float)(item.start()+offset-start)*unit, end=axis+(float)(item.end()+offset-start)*unit;
-            int k=item.kind().ordinal(),color=COLOR[k]; float y=row[k]+12+24*level; if(y+12<rowsTop||y-12>bottom)continue;
+            int k=item.kind().ordinal(),color=COLOR[k]; float y=row[k]+height(k)*(.5f+level); if(y+12<rowsTop||y-12>bottom)continue;
             float l=x-9,r=x+9;
-            if(item.kind()==NoteKind.HOLD_GROUP){l=x;r=Math.max(x+3,end);draw.addRectFilled(l,y-5,r,y+5,0xFF794C27,4);
-                draw.addRect(l,y-5,r,y+5,color,4);
-                if(on){draw.addRect(l-1,y-6,r+1,y+6,0xFFFFFFFF,3,0,2);
-                    if(selected.size()==1 && r-l>=12){draw.addLine(l+3,y-3,l+3,y+3,0xFFFFFFFF);draw.addLine(r-3,y-3,r-3,y+3,0xFFFFFFFF);}}
+            if(item.kind()==NoteKind.HOLD_GROUP){
+                l=x;r=Math.max(x+3,end);
+                boolean over=hover&&mx>=l-2&&mx<=r+2&&Math.abs(my-y)<=14;
+                draw.addRectFilled(l,y-13,r,y+13,over?0xffb76936:0xff905128,5);
+                draw.addRect(l,y-13,r,y+13,on?0xffffffff:color,5,0,on?2:1);
+                if(r-l>54){
+                    draw.pushClipRect(l+7,y-12,r-7,y+12,true);
+                    draw.addText(l+9,y-ImGui.getTextLineHeight()/2,0xffffffff,
+                            r-l>145?String.format(Locale.ROOT,"HOLD  ·  %.2f Beat",item.end()-item.start()):"HOLD");
+                    draw.popClipRect();
+                }
+                if((on||over)&&r-l>=12){draw.addLine(l+4,y-6,l+4,y+6,0xffffffff,2);draw.addLine(r-4,y-6,r-4,y+6,0xffffffff,2);}
             }else{
                 if (on) selectedDots.add(new SelectedDot(x,y,color));
                 else TimelineDot.note(draw,x,y,color,false,marks.size());
             }
             boolean hold = item.kind()==NoteKind.HOLD_GROUP;
             if(hover && my>=rowsTop && my<bottom && mx>=axis-12 && mx<=right+12
-                    && (hold ? mx>=l-2 && mx<=r+2 && Math.abs(my-y)<=7 : Math.hypot(mx-x,my-y)<=TimelineDot.HIT))hits.add(item);
-            if(box && l<=Math.max(anchorX,mx)&&r>=Math.min(anchorX,mx)&&y-5<=Math.max(anchorY,my)&&y+5>=Math.min(anchorY,my))boxed.add(item.id());
+                    && (hold ? mx>=l-2 && mx<=r+2 && Math.abs(my-y)<=14 : Math.hypot(mx-x,my-y)<=TimelineDot.HIT))hits.add(item);
+            if(box && l<=Math.max(anchorX,mx)&&r>=Math.min(anchorX,mx)&&y-(hold?13:9)<=Math.max(anchorY,my)&&y+(hold?13:9)>=Math.min(anchorY,my))boxed.add(item.id());
         }
         // Draw the white selection ring above unselected notes on dense or overlapping beats.
         for (var dot : selectedDots) TimelineDot.note(draw,dot.x,dot.y,dot.color,true,marks.size());

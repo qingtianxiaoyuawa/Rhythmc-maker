@@ -110,8 +110,8 @@ final class NoteWorkspaceScreen extends Screen implements TrackPreviewScreen {
         ClientPlayNetworking.send(new NoteWorkspacePackets.Request(request,chartId,track,revision,Action.FETCH,""));
     }
     private void index(){
-        items=view.items();var index=new HashMap<String,Item>();var chart=ClientChartAccess.activeChart();total=Math.max(1,chart==null?1:chart.totalBeats);
-        for(var it:items){index.put(it.id(),it);total=Math.max(total,it.end());}total=Math.min(1_000_000,Math.ceil(total)+4);
+        items=view.items();var index=new HashMap<String,Item>();var chart=ClientChartAccess.activeChart();total=1;lane.songEnd=cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.limit(chart);
+        for(var it:items){index.put(it.id(),it);total=Math.max(total,it.end());}total=cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.canvas(chart,total);
         byId=index;selected.retainAll(index.keySet());lane.reset(items,EditorTrackLayout.of(chart));bounds=null;
     }
     private void dispatch(){
@@ -229,7 +229,8 @@ final class NoteWorkspaceScreen extends Screen implements TrackPreviewScreen {
                 try {
                     timelineFocused=timelineVisible&&ImGui.isWindowFocused(ImGuiFocusedFlags.RootAndChildWindows);
                     if(timelineVisible){transport();lane.draw(total,divisions(),beat,selected,!confirmClose&&!waiting()&&revision>=0,this::seek,
-                            d->submit(Action.LIVE_SHIFT,operation(selected,d)),this::stretchHold);}
+                            d->{if(d<=0||selected.stream().allMatch(id->byId.get(id).end()+d<=lane.songEnd+1e-7))
+                                submit(Action.LIVE_SHIFT,operation(selected,d));},this::stretchHold);}
                 } finally { ImGui.end(); }
             }finally{ImGuiRuntime.popEditorStyle();}
         }finally{closeDialogThisFrame=false;ImGuiRuntime.endFrame();if(client.currentScreen!=this)ImGuiRuntime.discardPendingDrawData();}
@@ -266,7 +267,7 @@ final class NoteWorkspaceScreen extends Screen implements TrackPreviewScreen {
         if(EditorTimelineControls.button("note-next","下一分拍",EditorTimelineControls.NEXT))seek(beat+1d/divisions());ImGui.sameLine();
         ImGui.text("音高");ImGui.sameLine();ImGui.setNextItemWidth(78);ImGui.inputDouble("##note-pitch",pitch,0,0,"%.1f");if(ImGui.isItemDeactivatedAfterEdit()){RhythmcMakerClient.setPlaybackPitchPercent(pitch.get());pitch.set(RhythmcMakerClient.getPlaybackPitchPercent());}
         ImGui.sameLine();ImGui.text("%");ImGui.endDisabled();ImGui.text(NoteLaneTimeline.label(beat,divisions()));}
-    private void seek(double value){beat=Math.clamp(value,0,total);lane.range.reveal(beat,total);RhythmcMakerClient.seekEffectEditorPreview(beat);}
+    private void seek(double value){beat=Math.clamp(value,0,Math.min(total,lane.songEnd));lane.range.reveal(beat,total);RhythmcMakerClient.seekEffectEditorPreview(beat);}
     private static final String[] AXES={"X","Y","Z"};
     private static final class Form {
         final ImInt type; final ImDouble x,y,delay;final ImBoolean disabled;final ImDouble[] transform;
@@ -341,7 +342,7 @@ final class NoteWorkspaceScreen extends Screen implements TrackPreviewScreen {
             if(changed)preview(Action.LIVE_SET,f.edit(n.id));if(finish)submit(Action.LIVE_SET,f.edit(n.id));
         }finally{ImGui.popID();}
     }
-    @Override public boolean keyPressed(KeyInput input){if(input.isEscape()){close();return true;}if(waiting()||revision<0||!ImGuiRuntime.isInitialized()||ImGui.getIO().getWantTextInput()||ImGui.isAnyItemActive())return true;
+    @Override public boolean keyPressed(KeyInput input){if(input.isEscape()){close();return true;}if(waiting()||revision<0||!ImGuiRuntime.isInitialized()||ImGui.getIO().getWantTextInput()||ImGui.isMouseDown(0)||confirmClose)return true;
         boolean ctrl=(input.modifiers()&GLFW.GLFW_MOD_CONTROL)!=0,shift=(input.modifiers()&GLFW.GLFW_MOD_SHIFT)!=0;
         if(ctrl&&(input.key()==GLFW.GLFW_KEY_Z||input.key()==GLFW.GLFW_KEY_Y)){
             submit(input.key()==GLFW.GLFW_KEY_Z&&!shift?Action.UNDO:Action.REDO,null);return true;}

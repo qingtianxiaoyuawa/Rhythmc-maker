@@ -28,6 +28,7 @@ public final class StageFlight {
     private static TrackPlayback.Prepared path;
     private StageFlight() {}
 
+    public static void resetToggle(){EditorStageCamera.release(GLFW.GLFW_KEY_B);}
     public static boolean captured() { return window != 0; }
 
     private static void reset() { offset.zero(); yaw = pitch = 0; cached = null; path = null; }

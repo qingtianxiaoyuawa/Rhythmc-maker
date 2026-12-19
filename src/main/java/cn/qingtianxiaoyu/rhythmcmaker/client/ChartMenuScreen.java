@@ -279,8 +279,10 @@ public final class ChartMenuScreen extends Screen {
         changed |= ImGui.inputDouble("##chart-info-level", infoLevel);
         ImGui.text("BPM");
         ImGui.beginDisabled(); ImGui.setNextItemWidth(-1);
-        ImGui.inputDouble("##chart-info-bpm", new ImDouble(chart.bpm));
+        ImGui.inputDouble("##chart-info-bpm", new ImDouble(chart.editorBpmAtStart&&!chart.bpms.isEmpty()?chart.bpms.getFirst().bpm:chart.bpm));
         ImGui.endDisabled();
+        var detail=cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.details(chart);
+        if(!detail.isEmpty())ImGui.textWrapped(detail);
         ImGui.text("延迟（毫秒）");
         ImGui.setNextItemWidth(-1);
         changed |= ImGui.inputInt("##chart-info-offset", infoOffset);

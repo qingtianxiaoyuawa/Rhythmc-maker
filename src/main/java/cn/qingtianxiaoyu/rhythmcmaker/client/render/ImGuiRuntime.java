@@ -214,6 +214,8 @@ public final class ImGuiRuntime {
         initialize(client);
         if (frameOpen) return false;
         // GLFW supplies logical window size and the actual per-axis framebuffer ratios.
+        if(!client.isWindowFocused()||org.lwjgl.glfw.GLFW.glfwGetKey(client.getWindow().getHandle(),org.lwjgl.glfw.GLFW.GLFW_KEY_B)==0)
+            cn.qingtianxiaoyu.rhythmcmaker.client.StageFlight.resetToggle();
         PLATFORM.newFrame();
         cn.qingtianxiaoyu.rhythmcmaker.client.StageFlight.routeWheel();
         ImGui.newFrame();

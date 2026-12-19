@@ -19,6 +19,9 @@ final class EditorStageCamera {
     private static long interval = 33_000_000L;
     private EditorStageCamera() {}
 
+    static boolean down(MinecraftClient mc,int key){
+        return mc!=null && mc.isWindowFocused() && GLFW.glfwGetKey(mc.getWindow().getHandle(),key)==GLFW.GLFW_PRESS;
+    }
     static boolean active() { return active; }
     static boolean requested() { return wanted || active; }
     static void clear() {
@@ -48,11 +51,11 @@ final class EditorStageCamera {
     static void release(int key) { if (key == GLFW.GLFW_KEY_B) held = false; }
 
     static boolean press(KeyInput key, boolean locked) {
-        if (key.key() != GLFW.GLFW_KEY_B) return false;
+        if (key.key() != GLFW.GLFW_KEY_B || (key.modifiers() & GLFW.GLFW_MOD_CONTROL)!=0) return false;
         if (held) return true;
         held = true;
         if (locked || (key.modifiers() & (GLFW.GLFW_MOD_SHIFT | GLFW.GLFW_MOD_ALT | GLFW.GLFW_MOD_CONTROL | GLFW.GLFW_MOD_SUPER)) != 0
-                || !ImGuiRuntime.isInitialized() || ImGui.getIO().getWantTextInput() || ImGui.isAnyItemActive()) return true;
+                || !ImGuiRuntime.isInitialized() || ImGui.getIO().getWantTextInput() || ImGui.isMouseDown(0) && !StageFlight.captured()) return true;
         request(!wanted, false);
         return true;
     }

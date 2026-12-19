@@ -53,7 +53,7 @@ final class TrackEditorClient {
                     changed = true;
                     break;
                 }
-        if (changed) tempoEpoch++;
+        if (changed) { tempoEpoch++; ClientChartAccess.invalidateTempoRead(); }
         tempos = next;
         tempoRevision = packet.revision();
         startOverride = packet.startOverride();

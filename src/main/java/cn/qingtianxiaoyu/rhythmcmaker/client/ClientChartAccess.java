@@ -217,6 +217,12 @@ public final class ClientChartAccess {
         chart.trackLength = Math.max(8, Math.max(1, chart.beatCount) * chart.divisionsPerBeat);
     }
 
+    static void invalidateTempoRead(){
+        refreshGeneration++;
+        lastRefreshRequest=null;
+        activeChartModifiedTime=null;
+    }
+
     static boolean refreshActiveChartIfChanged() {
         MinecraftClient client = MinecraftClient.getInstance();
         if (client.player == null || client.getServer() == null) return false;

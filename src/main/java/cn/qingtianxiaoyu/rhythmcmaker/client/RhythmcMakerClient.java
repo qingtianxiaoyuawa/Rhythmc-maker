@@ -197,6 +197,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             SceneEditorGuides.clear();
         });
         WorldRenderEvents.AFTER_ENTITIES.register(RhythmcMakerClient::renderScrollPlaybackBox);
+        WorldRenderEvents.AFTER_ENTITIES.register(RhythmcMakerClient::renderTempoLabels);
         WorldRenderEvents.AFTER_ENTITIES.register(SceneEditorGuides::render);
         var category = KeyBinding.Category.create(net.minecraft.util.Identifier.of("rhythmc_maker", "main"));
         TrackWheelScreen.register(category);
@@ -1086,6 +1087,36 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         } else if (stopServer && !playbackStopRequested) {
             playbackStopRequested = true;
             sendCommand(client, "rhythmc_stop_playback");
+        }
+    }
+
+    private static void renderTempoLabels(WorldRenderContext context) {
+        var mc=MinecraftClient.getInstance();
+        var points=TrackEditorClient.tempos;
+        if(points.isEmpty()||mc.player==null||!isEditorDimension(mc)||isEditorStageView()||playbackSessionActive&&!effectEditorPreviewPrepared)return;
+        var c=ClientChartAccess.activeChart();
+        if(c==null||TrackEditorClient.state==null||!c.id.equals(TrackEditorClient.state.chart()))return;
+        var camera=mc.gameRenderer.getCamera();var eye=camera.getCameraPos();
+        double x=-Math.floor(c.laneCount/2d)-3.5;
+        if(Math.abs(eye.x-x)>80)return;
+        var matrices=context.matrices();
+        int lo=0,hi=points.size();
+        while(lo<hi){int mid=(lo+hi)>>>1;
+            if(PlaybackCoordinates.editorWorldZAtBeat(c,points.get(mid).beat)>eye.z+88)lo=mid+1;else hi=mid;}
+        for(int i=lo;i<points.size();i++){
+            var p=points.get(i);
+            double z=PlaybackCoordinates.editorWorldZAtBeat(c,p.beat)-eye.z;
+            if(z< -88)break;
+            String label="BPM "+java.math.BigDecimal.valueOf(p.bpm).stripTrailingZeros().toPlainString();
+            matrices.push();
+            try{
+                matrices.translate(x-eye.x,66.25-eye.y,z);
+                matrices.multiply(camera.getRotation());
+                matrices.scale(.086f,-.086f,.086f);
+                mc.textRenderer.draw(label,-mc.textRenderer.getWidth(label),-4,0xffffffff,true,
+                        matrices.peek().getPositionMatrix(),context.consumers(),
+                        net.minecraft.client.font.TextRenderer.TextLayerType.NORMAL,0,0xf000f0);
+            }finally{matrices.pop();}
         }
     }
 

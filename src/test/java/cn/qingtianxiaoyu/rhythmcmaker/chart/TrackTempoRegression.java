@@ -107,6 +107,18 @@ public final class TrackTempoRegression {
         EffectClips.save(c, true, List.of(text), new EffectEditorLayout());
         var previous = ChartTiming.prepare(c);
         String untouched = new Gson().toJson(c);
+        {
+        var global = ChartTempoEdit.replace(c,List.of(new ChartManifest.BpmEvent(0,240),new ChartManifest.BpmEvent(16,60)));
+        near(global.bpm,240,"base synchronized");
+        near(global.bpms.getLast().beat,16,"fixed tempo anchor");
+        var after = ChartTiming.prepare(global);
+        for(int i=0;i<c.notes.size();i++)near(after.beatToSeconds(global.notes.get(i).beat),
+                previous.beatToSeconds(c.notes.get(i).beat),"preserve note seconds");
+        near(after.beatToSeconds(global.tracks.get(1).xTransformEvents.getFirst().endBeat),6,"transform end");
+        var scene=EffectClips.read(global,true).getFirst();
+        near(after.beatToSeconds(EffectClips.number(scene,"beat",0)+scene.getAsJsonArray("frames").get(0).getAsJsonObject().get("at").getAsDouble()),5,"2.0 key time");
+        invalid(()->ChartTempoEdit.replace(global,List.of(new ChartManifest.BpmEvent(4,120))));
+        }
         var next = ChartTempoEdit.plan(c, new Edit(Mode.ADD, 8.05, 240));
         check(untouched.equals(new Gson().toJson(c)), "BPM plan changed source");
         near(next.bpms.get(1).beat, 8, "snap");

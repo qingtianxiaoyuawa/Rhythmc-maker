@@ -492,6 +492,7 @@ final class StartChartWorkspaceScreen extends Screen {
         }
         combo("难度", difficulty, new String[]{"WD", "NR", "ED", "VD"}, "##form-difficulty"); inputText("定数", level, "##form-level");
         ImGui.text("BPM"); if (editing) { ImGui.beginDisabled(); ImGui.inputDouble("##form-bpm", bpm); ImGui.endDisabled(); } else ImGui.inputDouble("##form-bpm", bpm);
+        if(editing){var detail=cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.details(draft);if(!detail.isEmpty())ImGui.textWrapped(detail);}
         inputText("延迟（毫秒）", offset, "##form-offset"); ImGui.separator();
         if (ImGui.button("开场状态##form-initial")) page = Page.INITIAL; ImGui.sameLine(); if (ImGui.button("注释##form-comments")) page = Page.COMMENTS;
         if (ImGui.button((editing ? "保存谱面信息" : "保存并创建谱面") + "##form-submit")) submitForm();

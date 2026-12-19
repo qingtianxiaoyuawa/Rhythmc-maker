@@ -2253,14 +2253,9 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             if (request.action() == TrackEditorPackets.Action.TEMPO) {
                 if (!ServerPlayNetworking.canSend(player, TrackEditorPackets.Tempo.ID)
                         || request.track() != activeNoteTrack(chart)
-                        || request.document().length() > 1024)
+                        || request.document().length() > TrackEditorPackets.MAX_DOCUMENT)
                     throw new IllegalArgumentException("BPM 编辑请求已失效");
-                var edit =
-                        CHART_SNAPSHOT_GSON.fromJson(
-                                request.document(),
-                                cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTempoEdit.Edit
-                                        .class);
-                startTempoEdit(player, world, chart, edit);
+                startTempoEdit(player, world, chart, request.document());
                 return;
             }
             if (divisions) {
@@ -2395,7 +2390,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             ServerPlayerEntity player,
             ServerWorld world,
             ChartManifest chart,
-            cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTempoEdit.Edit edit) {
+            String document) {
         var state = CHART_CACHE_BY_ID.get(chart.id);
         if (state == null
                 || world.getPlayers().stream()
@@ -2420,8 +2415,11 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         sendTrackState(world, chart, 0, "正在重算全谱 BPM", false);
         java.util.concurrent.CompletableFuture.supplyAsync(
                         () ->
-                                cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTempoEdit.plan(
-                                        isolated, edit))
+                                document.startsWith("[")
+                                  ? cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTempoEdit.replace(isolated,
+                                        java.util.Arrays.asList(CHART_SNAPSHOT_GSON.fromJson(document,ChartManifest.BpmEvent[].class)))
+                                  : cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTempoEdit.plan(isolated,
+                                        CHART_SNAPSHOT_GSON.fromJson(document,cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTempoEdit.Edit.class)))
                 .whenComplete(
                         (next, error) ->
                                 server.execute(
@@ -3184,15 +3182,14 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         }
     }
     private static int calculateTrackLength(ChartManifest chart) {
-        double beats = chart.durationSeconds > 0 && chart.bpm > 0 ? ChartTiming.secondsToBeat(chart, chart.durationSeconds) : 8.0;
+        double beats = cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.extent(chart);
         chart.totalBeats = beats;
         chart.beatCount = Math.max(1, (int) Math.ceil(beats));
         return Math.max(8, chart.beatCount * divisionsPerBeat(chart));
     }
 
     private static void updateChartTotalBeats(ChartManifest chart) {
-        if (chart.notes == null) { chart.totalBeats = 0.0; return; }
-        chart.totalBeats = chart.notes.stream().filter(java.util.Objects::nonNull).mapToDouble(note -> note.beat).max().orElse(0.0);
+        chart.totalBeats = cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.extent(chart);
     }
 
     private static int divisionsPerBeat(ChartManifest chart) {
@@ -4676,8 +4673,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             note.time = ChartTiming.beatToSeconds(chart, note.beat);
             chart.notes.add(note);
         }
-        chart.totalBeats = chart.notes.stream().filter(java.util.Objects::nonNull)
-                .mapToDouble(note -> note.beat).max().orElse(0.0);
+        updateChartTotalBeats(chart);
         invalidateTrackSnapUndo(playerId);
         try { saveChart(server, chart); } catch (IOException exception) { LOGGER.warn("Failed to sync WorldEdit note", exception); }
         refreshNoteDisplays(world, chart);

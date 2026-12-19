@@ -24,6 +24,7 @@ public final class HudEventOverlay {
     private static final int STACK_PADDING_PIXELS = 4;
     private final HudEventQueue events = new HudEventQueue();
     private WebBrowser browser;
+    private final HudReadiness readiness=new HudReadiness();
     private boolean loaded;
     private int pixelWidth;
     private int pixelHeight;
@@ -114,8 +115,8 @@ public final class HudEventOverlay {
     }
 
     public void render(DrawContext context, int sidebarHeight) {
-        if (RhythmcMakerClient.isTimelineEditor(MinecraftClient.getInstance().currentScreen) || !WebBrowser.ready()) return;
-        List<HudEventQueue.Event> snapshot = events.snapshot(loaded);
+        if (RhythmcMakerClient.isTimelineEditor(MinecraftClient.getInstance().currentScreen)) return;
+        List<HudEventQueue.Event> snapshot = events.snapshot(true);
         if (snapshot.isEmpty() && browser == null) return;
 
         int screenWidth = context.getScaledWindowWidth();
@@ -131,7 +132,19 @@ public final class HudEventOverlay {
         // Keep the browser viewport unchanged when the number of events changes.
         int height = Math.ceilDiv(rows * CARD_ROW_PIXELS + STACK_PADDING_PIXELS, scale);
         if (rows < snapshot.size()) snapshot = snapshot.subList(0, rows);
-        if (browser == null) browser = WebBrowser.create(pageUrl(), true);
+        if(!readiness.ready(browser,loaded,this::close)){
+            int y=top;
+            for(var event:snapshot){
+                if(y+30>screenHeight)break;
+                HudReadiness.card(context,y,Math.min(screenWidth-2*margin,Math.max(156,width)),margin,
+                        event.title(),event.detail(),event.progress()/100d);y+=32;
+            }
+            if(browser==null&&readiness.canOpen()){
+                try {browser=WebBrowser.create(pageUrl(),true);}
+                catch(RuntimeException unavailable){readiness.failed();}
+            }
+            if(browser==null||!WebBrowser.ready())return;
+        }
         if (pixelWidth != width * scale || pixelHeight != height * scale) {
             pixelWidth = width * scale;
             pixelHeight = height * scale;

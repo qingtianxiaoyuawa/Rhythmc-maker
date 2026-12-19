@@ -66,6 +66,27 @@ public final class ChartTempoEdit {
         return beat;
     }
 
+    /** Whole-table transaction. BPM anchors are coordinates, never retimed content. */
+    public static ChartManifest replace(ChartManifest source,List<BpmEvent> draft) {
+        if(draft==null || draft.isEmpty() || draft.size()>2048)
+            throw new IllegalArgumentException("BPM 表应包含 1～2048 个点");
+        var points=new ArrayList<BpmEvent>();
+        for(var p:draft) {
+            if(p==null || !Double.isFinite(p.bpm) || p.bpm<=0 || !Double.isFinite(60/p.bpm))
+                throw new IllegalArgumentException("BPM 必须是有效正数");
+            points.add(new BpmEvent(checked(p.beat), p.bpm));
+        }
+        points.sort(Comparator.comparingDouble(e->e.beat));
+        if(points.getFirst().beat!=0) throw new IllegalArgumentException("不可移除起始 BPM");
+        var old=ChartTiming.prepare(points(source),source.bpm);
+        var timing=ChartTiming.prepare(points,points.getFirst().bpm);
+        var bound = source.durationSeconds>0 ? timing.secondsToBeat(Math.max(0,source.durationSeconds-source.offsetMillis*.001)) : 1_000_000;
+        for(var p:points) if(p.beat>bound+EPS && source.bpms.stream().noneMatch(e->Math.abs(e.beat-p.beat)<EPS))
+            throw new IllegalArgumentException("新增 BPM 点超过歌曲末尾");
+        return apply(source,points,false,true,old,-1,true);
+    }
+
+    // Legacy single-operation documents remain readable with their original semantics.
     public static ChartManifest plan(ChartManifest source, Edit edit) {
         if (edit == null
                 || edit.mode == null
@@ -123,12 +144,18 @@ public final class ChartTempoEdit {
             existing.bpm = edit.bpm;
             if (existing.beat == 0) override = true;
         }
+        return apply(source,points,override,inserted,old,target,false);
+    }
+
+    private static ChartManifest apply(ChartManifest source,List<BpmEvent> points,boolean override,
+            boolean inserted,ChartTiming.Prepared old,double target,boolean whole) {
         for (int i = 1; i < points.size(); i++)
             if (points.get(i).beat - points.get(i - 1).beat < 1e-9)
                 throw new IllegalArgumentException("变更后两个 BPM 点过近");
         var next = NoteEditorDraft.snapshot(source);
         next.bpms = points;
         next.editorBpmAtStart = override;
+        if(whole) next.bpm=points.getFirst().bpm;
         var timing = ChartTiming.prepare(next);
         DoubleUnaryOperator map =
                 b ->
@@ -147,6 +174,7 @@ public final class ChartTempoEdit {
                                                         next.durationSeconds
                                                                 - next.offsetMillis / 1000d)))));
         for (var point : points) end = Math.max(end, point.beat);
+        if(whole) retimeEntrances(next,old,timing);
         for (var note : next.notes)
             if (note != null) {
                 double oldBeat = note.beat;
@@ -181,9 +209,9 @@ public final class ChartTempoEdit {
         if (next.durationSeconds <= 0) end = Math.max(end, map.applyAsDouble(source.totalBeats));
         for (var e : next.effects)
             if (e.has("beat")) end = Math.max(end, e.get("beat").getAsDouble());
-        next.totalBeats = checked(end);
+        next.totalBeats = whole && next.durationSeconds>0 ? checked(EditorSongRange.audio(next)) : checked(end);
         next.beatCount = Math.max(1, (int) Math.ceil(end));
-        next.trackLength = Math.max(8, Math.multiplyExact(next.beatCount, div));
+        next.trackLength = Math.max(8, Math.multiplyExact(next.beatCount, Math.clamp(next.divisionsPerBeat,1,32)));
         next.selectedStartBeat =
                 Math.clamp(
                         (int)
@@ -194,5 +222,27 @@ public final class ChartTempoEdit {
                         1,
                         next.beatCount);
         return next;
+    }
+
+    // Official tracks share one duration. Preserve every start via per-note delays,
+    // and use the shortest required duration so no note finishes after its hit.
+    private static void retimeEntrances(ChartManifest chart,ChartTiming.Prepared old,ChartTiming.Prepared next){
+        var grouped=new HashMap<Integer,List<ChartManifest.Note>>();
+        for(var n:chart.notes) if(n!=null&&!n.animationDisabled) grouped.computeIfAbsent(n.trackId,k->new ArrayList<>()).add(n);
+        for(var track:chart.tracks){
+            if(track==null||track.entrance==null||!grouped.containsKey(track.id))continue;
+            var a=track.entrance;
+            double lead=0,duration=Double.POSITIVE_INFINITY;
+            for(var n:grouped.get(track.id)){
+                double start=n.beat-a.lead+Math.clamp(n.animationDelayBeats,0,Math.max(0,a.lead-a.duration));
+                double mapped=next.secondsToBeat(old.beatToSeconds(start));
+                n.animationDelayBeats=next.secondsToBeat(old.beatToSeconds(n.beat))-mapped;
+                lead=Math.max(lead,n.animationDelayBeats);
+                duration=Math.min(duration,Math.min(n.animationDelayBeats,next.secondsToBeat(old.beatToSeconds(start+a.duration))-mapped));
+            }
+            if(!Double.isFinite(lead)||duration<=0)throw new IllegalArgumentException("入场动画时长超出范围");
+            for(var n:grouped.get(track.id))n.animationDelayBeats=Math.max(0,lead-n.animationDelayBeats);
+            a.lead=lead;a.duration=duration;
+        }
     }
 }

@@ -153,6 +153,8 @@ final class EffectClipboard {
             var copy = EffectClips.copy(e.data,chart,used);
             EffectClips.detachCopy(copy);
             double beat = EffectClips.number(e.data,"beat",0) + delta;
+            if(beat+EffectClips.span(copy)>cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.limit(chart)+1e-7)
+                throw new IllegalArgumentException("粘贴超出歌曲末尾");
             if (beat < 0 || !Double.isFinite(beat)) throw new IllegalArgumentException("拍点无效");
             copy.addProperty("beat",beat);
             String type = EffectClips.type(copy);

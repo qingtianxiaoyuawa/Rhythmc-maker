@@ -62,7 +62,7 @@ public final class EffectEditorImGuiView {
     private final List<JsonObject> workingEffects = new ArrayList<>();
     private final boolean second;
     private final EffectClipboard clipboard;
-    private boolean createHeld, createRequested;
+    private boolean createHeld, createRequested, timelineFocused;
     private long stageRevision;
     private void modified() { dirty = true; stageRevision++; }
     public long stageRevision() { return stageRevision; }
@@ -894,7 +894,7 @@ public final class EffectEditorImGuiView {
         if (!ImGuiRuntime.isInitialized()) return false;
         ImGuiIO io = ImGui.getIO();
         boolean control = (input.modifiers() & GLFW.GLFW_MOD_CONTROL) != 0;
-        if (io.getWantTextInput() || ImGui.isAnyItemActive() || blocksStageShortcut()) return false;
+        if (io.getWantTextInput() || ImGui.isMouseDown(0) || blocksStageShortcut()) return false;
         if (input.key() == GLFW.GLFW_KEY_R && (input.modifiers() & (GLFW.GLFW_MOD_ALT | GLFW.GLFW_MOD_SHIFT | GLFW.GLFW_MOD_CONTROL | GLFW.GLFW_MOD_SUPER)) == 0) {
             if (!createHeld) createRequested = true;
             createHeld = true;
@@ -923,7 +923,6 @@ public final class EffectEditorImGuiView {
             selectAllEffects();
             return true;
         }
-        if (io.getWantCaptureKeyboard() || ImGui.isAnyItemActive()) return false;
         if (isTimelineKeyboardTarget()
                 && (input.key() == GLFW.GLFW_KEY_BACKSPACE || input.key() == GLFW.GLFW_KEY_DELETE)
                 && (!selectedIndices.isEmpty() || clipInspector.focused(selectedEvent()))) {
@@ -996,6 +995,15 @@ public final class EffectEditorImGuiView {
         float timelineRight = left + width;
         float rowsTop = top + rulerHeight;
         float rowsBottom = Math.max(rowsTop + 24.0f, top + height - footerHeight);
+        timelineFocused=ImGui.isWindowFocused();
+        if(ImGuiRuntime.isInitialized()){
+            var mc=MinecraftClient.getInstance();
+            if(mc!=null&&mc.getWindow()!=null){
+                long h=mc.getWindow().getHandle();
+                if(!mc.isWindowFocused()||GLFW.glfwGetKey(h,GLFW.GLFW_KEY_R)==0)createHeld=false;
+                if(!mc.isWindowFocused()||GLFW.glfwGetKey(h,GLFW.GLFW_KEY_SPACE)==0)spaceKeyDown=false;
+            }
+        }
         timelineBoundsLeft = left;
         timelineBoundsTop = top;
         timelineBoundsRight = timelineRight;
@@ -1012,6 +1020,8 @@ public final class EffectEditorImGuiView {
         ImDrawList drawList = ImGui.getWindowDrawList();
         drawList.pushClipRect(left, top, timelineRight + inset, top + height, true);
         EditorTimelineControls.canvas(drawList, left, top, timelineLeft, rowsTop, timelineRight, rowsBottom);
+        double songEnd=cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.limit(chart);
+        if(songEnd<maxVisibleBeat) drawList.addRectFilled(Math.max(timelineLeft,timelineBeatToX(songEnd,minBeat,maxVisibleBeat,timelineLeft,timelineWidth)),top,timelineRight,rowsBottom,0x85070707);
 
         double gridStep = 1.0 / chart.divisionsPerBeat;
         double majorStep = Math.max(gridStep, Math.ceil(EditorTimelineControls.majorStep(visibleBeatSpan, timelineWidth) / gridStep) * gridStep);
@@ -1277,6 +1287,12 @@ public final class EffectEditorImGuiView {
             }
         }
         if (timelinePopupOpen()) return;
+        if(hovered&&ImGui.isMouseDragging(2)){
+            double span=timelineZoomMax-timelineZoomMin;
+            timelineZoomMin=Math.clamp(timelineZoomMin-io.getMouseDeltaX()*span/timelineWidth,0,Math.max(0,1-span));
+            timelineZoomMax=timelineZoomMin+span;
+        }
+        if(hovered&&mouseY>=footerTop&&ImGui.isMouseDoubleClicked(0)){timelineZoomMin=0;timelineZoomMax=1;return;}
         if (hovered && Math.abs(io.getMouseWheel()) > 0.001f) {
             float wheel = io.getMouseWheel();
             if (isAltPressed()) {
@@ -1848,7 +1864,7 @@ public final class EffectEditorImGuiView {
     private List<TimelineRow> buildTimelineRows() {
         if (cachedTimelineRows != null && cachedTimelineRevision == layoutModel.revision()) return cachedTimelineRows;
         List<TimelineRow> rows = new ArrayList<>();
-        cachedTimelineMaxBeat = Math.max(1.0, chart == null ? 1.0 : chart.totalBeats);
+        cachedTimelineMaxBeat = cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.canvas(chart,1);
         List<EffectEditorLayout.Track> orderedTracks = new ArrayList<>(layoutModel.tracks());
         List<EffectTypeDefinition> definitions = registry.definitions();
         orderedTracks.sort((left, right) -> Integer.compare(definitionOrder(definitions, left.type), definitionOrder(definitions, right.type)));
@@ -1984,6 +2000,7 @@ public final class EffectEditorImGuiView {
     }
 
     private void seekTimelineBeat(double beat, double maxBeat) {
+        maxBeat=Math.min(maxBeat,cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.limit(chart));
         double target = snapPosition(Math.max(0.0, Math.min(maxBeat, beat)));
         target = Math.max(0.0, Math.min(maxBeat, target));
         playhead[0] = (float) target;
@@ -1997,7 +2014,7 @@ public final class EffectEditorImGuiView {
     private boolean isTimelineKeyboardTarget() {
         float mouseX = ImGui.getMousePosX();
         float mouseY = ImGui.getMousePosY();
-        return mouseX >= timelineBoundsLeft && mouseX <= timelineBoundsRight
+        return timelineFocused || mouseX >= timelineBoundsLeft && mouseX <= timelineBoundsRight
                 && mouseY >= timelineBoundsTop && mouseY <= timelineBoundsBottom;
     }
 
@@ -2270,7 +2287,8 @@ public final class EffectEditorImGuiView {
     }
 
     private void addEffect(EffectTypeDefinition definition) {
-        double length = 2;
+        double length = Math.min(2,cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.limit(chart)-contextBeat);
+        if(length< -1e-7){showDeletionNotice("超出歌曲末尾");return;}
         for (int i = 0; i < workingEffects.size(); i++) {
             var pos = layoutModel.position(i);
             if (!pos.trackId.equals(contextTrackId)) continue;

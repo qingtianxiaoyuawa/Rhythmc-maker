@@ -52,7 +52,42 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
     private final EffectPreviewViewport viewport = new EffectPreviewViewport();
     private final ImDouble pitch = new ImDouble(RhythmcMakerClient.getPlaybackPitchPercent());
     private final ImInt divisionsField = new ImInt(1);
-    private final TrackTempoPanel tempoPanel = new TrackTempoPanel();
+    private final TempoTimeline tempoPanel = new TempoTimeline();
+    private boolean enteringTempo, enterAfterSave, savingTempo, leaveAfterSave;
+    private int destination;
+    private double savedSeconds;
+    private long tempoBaseRevision;
+    private void openTempo() {
+        if(TrackEditorClient.tempos.isEmpty() || TrackEditorClient.tempoRevision!=revision){
+            message="节奏表尚未同步或超过编辑上限";return;
+        }
+        tempoBaseRevision=revision;
+        tempoPanel.open(TrackEditorClient.tempos);
+        tempoOpen=true;message="";box=false;drag=null;dragging=null;
+    }
+    private void returnToTrack(int id) {
+        destination=id;
+        if(tempoPanel.dirty()){closeRequested=true;return;}
+        leaveTempo();
+    }
+    private void leaveTempo() {
+        tempoOpen=false;message="";closeRequested=false;
+        if(destination!=draft.id) {
+            pendingPlay=false;RhythmcMakerClient.stopEffectEditorPreview();
+            TrackEditorClient.send(Action.SELECT,destination,null);
+        }
+    }
+    private boolean saveTempo(boolean exit) {
+        if(savingTempo||TrackEditorClient.busy()||!tempoPanel.dirty())return false;
+        if(tempoBaseRevision!=TrackEditorClient.state.revision()){message="谱面已更新，请重新进入全谱 BPM";return false;}
+        try {
+            pendingPlay=false;
+            savedSeconds=cn.qingtianxiaoyu.rhythmcmaker.chart.ChartTiming.prepare(TrackEditorClient.tempos,120).beatToSeconds(playhead);
+            RhythmcMakerClient.stopEffectEditorPreview();
+            if(!TrackEditorClient.send(Action.TEMPO,draft.id,tempoPanel.data()))return false;
+            savingTempo=true;leaveAfterSave=exit;message="正在保存全谱 BPM…";return true;
+        }catch(IllegalArgumentException bad){message=bad.getMessage();return false;}
+    }
     private boolean tempoOpen;
     private long tempoEpoch;
     private int divisionsSeen;
@@ -183,6 +218,8 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
     private void sync() {
         var state = TrackEditorClient.state;
         if (state == null) return;
+        if(!EditorStageCamera.down(client,GLFW.GLFW_KEY_R))createHeld=false;
+        if(!EditorStageCamera.down(client,GLFW.GLFW_KEY_SPACE))spaceDown=false;
         chartId = state.chart();
         if (tempoOpen
                 && !TrackEditorClient.busy()
@@ -196,6 +233,17 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             tempoEpoch = TrackEditorClient.tempoEpoch;
         }
         if (state.busy() || state.rebuilding()) return;
+        if(savingTempo && !TrackEditorClient.busy()){
+            savingTempo=false;
+            if(state.progress()>=0 && state.revision()!=tempoBaseRevision && tempoPanel.matches(TrackEditorClient.tempos)){
+                tempoBaseRevision=state.revision();
+                tempoPanel.open(TrackEditorClient.tempos);
+                playhead=cn.qingtianxiaoyu.rhythmcmaker.chart.ChartTiming.prepare(TrackEditorClient.tempos,120).secondsToBeat(savedSeconds);
+                message="全谱 BPM 已保存";
+                if(leaveAfterSave)leaveTempo();
+            } else message=state.message().isBlank()?"未收到 BPM 保存确认，草稿已保留":state.message();
+            leaveAfterSave=false;
+        }
         remember();
         if (divisionsSeen != state.divisions()) { divisionsSeen = state.divisions(); divisionsField.set(divisionsSeen); }
         if (awaitingSave && !TrackEditorClient.busy()) {
@@ -206,8 +254,9 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             if (confirmed && state.progress() == 100 && state.revision() != revision) {
                 drafts.clear(); undo.clear(); redo.clear(); dirty = false; message = "";
                 if (closeAfterSave) { super.close(); return; }
+                if(enterAfterSave){revision=state.revision();loadDraft();openTempo();}
             } else message = state.message().isBlank() ? "未收到保存确认，请重试" : state.message();
-            closeAfterSave = false;
+            closeAfterSave = false;enterAfterSave=false;
         }
         if (revision != state.revision()) {
             if (!drafts.isEmpty()) stale = true;
@@ -282,9 +331,9 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             boolean busy = TrackEditorClient.busy();
             String status = pendingPlay ? "等待预览区块…" : awaitingSave ? "正在保存…" : busy ? state != null && state.rebuilding() ? "正在重建制谱器轨道…"
                     : state != null && state.busy() && state.progress() >= 0 ? state.message() + "  " + state.progress() + "%" : "等待服务端…"
-                    : drafts.isEmpty() && !dirty ? "已保存" : "未保存";
+                    : (tempoOpen?!tempoPanel.dirty():drafts.isEmpty() && !dirty) ? "已保存" : "未保存";
             float gap = ImGui.getStyle().getItemSpacingX();
-            float buttons = 4 * textWidth("保存") + 8 * ImGui.getStyle().getFramePaddingX() + 3 * gap;
+            float buttons = (tempoOpen?textWidth(" BPM"):0) + 4 * textWidth("保存") + 8 * ImGui.getStyle().getFramePaddingX() + 3 * gap;
             float actionX = ImGui.getWindowContentRegionMaxX() - buttons;
             float titleEnd = ImGui.getItemRectMaxX() - ImGui.getWindowPosX();
             String info =
@@ -303,6 +352,10 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             float infoX = actionX - gap - textWidth(info);
             if (infoX >= titleEnd + gap) { ImGui.sameLine(infoX); ImGui.textUnformatted(info); }
             ImGui.sameLine(Math.max(titleEnd + gap, actionX));
+            if(tempoOpen){
+                tempoPanel.toolbar(()->saveTempo(false),()->returnToTrack(0),busy||savingTempo||closeRequested);
+                ImGui.end();return;
+            }
             ImGui.beginDisabled(busy || stale || !hasHistory(undo));
             if (ImGui.button("撤销")) restore(undo, redo);
             ImGui.endDisabled(); ImGui.sameLine();
@@ -393,6 +446,22 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         }
         if (closeRequested && !awaitingSave) ImGui.openPopup(DISCARD);
         if (ImGui.beginPopupModal(DISCARD, ImGuiWindowFlags.AlwaysAutoResize)) {
+            if(tempoOpen||enteringTempo){
+                ImGui.text(tempoOpen?"全谱 BPM 尚未保存。":"修改 BPM 前，请先处理轨道草稿。");
+                ImGui.beginDisabled(TrackEditorClient.busy()||stale);
+                if(ImGui.button(tempoOpen?"保存并退出":"保存并进入") && (tempoOpen?saveTempo(true):save(false))){
+                    enterAfterSave=enteringTempo;enteringTempo=closeRequested=false;ImGui.closeCurrentPopup();
+                }
+                ImGui.endDisabled();ImGui.sameLine();
+                if(ImGui.button(tempoOpen?"丢弃并退出":"丢弃并进入")){
+                    ImGui.closeCurrentPopup();closeRequested=enteringTempo=false;
+                    if(tempoOpen)leaveTempo();
+                    else {drafts.clear();dirty=false;undo.clear();redo.clear();loadDraft();openTempo();}
+                }
+                ImGui.sameLine();
+                if(ImGui.button("继续编辑")){closeRequested=enteringTempo=false;ImGui.closeCurrentPopup();}
+                ImGui.endPopup();return;
+            }
             ImGui.text("有未保存的轨道设置和事件。");
             if (!message.isBlank()) ImGui.textWrapped(message);
             ImGui.beginDisabled(stale || TrackEditorClient.busy());
@@ -407,19 +476,17 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
     private void renderList() {
         ImGui.textColored(0xFF66CCFF, "轨道列表");
         if (draft == null) { ImGui.textWrapped("正在读取轨道…"); return; }
+        ImGui.beginDisabled(tempoOpen);
         ImGui.setNextItemWidth(Math.max(55, ImGui.getContentRegionAvailX() - 110));
         ImGui.inputInt("##track-cells-per-beat", divisionsField, 0, 0);
         if (ImGui.isItemDeactivatedAfterEdit()) requestDivisions(divisionsField.get());
         ImGui.sameLine(); if (ImGui.smallButton("−")) requestDivisions(divisionsSeen - 1);
         ImGui.sameLine(); if (ImGui.smallButton("＋")) requestDivisions(divisionsSeen + 1);
         ImGui.textDisabled("每 Beat 分数");
-        if (ImGuiRuntime.listItem("全谱 BPM##global-tempo", tempoOpen, ImGui.getTextLineHeight())) {
-            tempoOpen = !tempoOpen;
-            if (tempoOpen)
-                tempoPanel.pick(
-                        playhead,
-                        cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTempoEdit.current(
-                                TrackEditorClient.tempos, playhead));
+        ImGui.endDisabled();
+        if (ImGuiRuntime.listItem("全谱 BPM##global-tempo", tempoOpen, ImGui.getTextLineHeight())&&!tempoOpen) {
+            if(dirty||!drafts.isEmpty()){closeRequested=enteringTempo=true;}
+            else openTempo();
         }
         ImGui.separator();
         if (ImGui.beginChild("##track-list", 0, -ImGui.getFrameHeightWithSpacing(), false)) {
@@ -431,13 +498,13 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
                                 + "##track-"
                                 + track.id,
                         track.id == draft.id && !tempoOpen, ImGui.getTextLineHeight())) {
-                    tempoOpen = false;
-                    if (track.id != draft.id) {
+                    if(tempoOpen) returnToTrack(track.id);
+                    else if (track.id != draft.id) {
                     remember(); pendingPlay = false; RhythmcMakerClient.stopEffectEditorPreview(); TrackEditorClient.send(Action.SELECT, track.id, null);
                     }
                 }
                 if (ImGui.isItemHovered()) ImGui.setTooltip(ChartTrackRules.label(entry) + "  ·  " + track.id);
-                if (ImGui.beginPopupContextItem("##track-actions-" + track.id)) {
+                if (!tempoOpen && ImGui.beginPopupContextItem("##track-actions-" + track.id)) {
                     if (!drafts.isEmpty() || dirty) ImGui.text("请先保存草稿");
                     else if (track.id == 0) ImGui.text("默认轨道不可删除");
                     else if (track.id == draft.id) ImGui.text("先切换到其他轨道，再右键删除此轨道");
@@ -447,7 +514,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             }
         }
         ImGui.endChild();
-        ImGui.beginDisabled(dirty || !drafts.isEmpty());
+        ImGui.beginDisabled(tempoOpen || dirty || !drafts.isEmpty());
         if (ImGui.button("＋ 新建轨道", -1, 0)) TrackEditorClient.send(Action.CREATE, 0, null);
         ImGui.endDisabled();
     }
@@ -465,25 +532,8 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
 
     private void renderInspector() {
         if (tempoOpen) {
-            boolean canApply =
-                    !dirty
-                            && drafts.isEmpty()
-                            && !stale
-                            && TrackEditorClient.tempoRevision == revision;
             if (!message.isBlank()) ImGui.textWrapped(message);
-            tempoPanel.draw(
-                    TrackEditorClient.tempos,
-                    TrackEditorClient.startOverride,
-                    playhead,
-                    divisions(),
-                    canApply,
-                    edit -> {
-                        if (!canApply) return;
-                        pendingPlay = false;
-                        RhythmcMakerClient.stopEffectEditorPreview();
-                        if (TrackEditorClient.send(Action.TEMPO, draft.id, edit))
-                            message = "正在保存全谱 BPM…";
-                    });
+            tempoPanel.inspector();
             return;
         }
         if (selected.size() != 1 || !selected.contains(valueEditEvent)) valueEditEvent = null;
@@ -633,6 +683,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             beat = next.value(); div = next.denominator();
         }
         try {
+            if(beat>p.beat&&beat>cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.limit(ClientChartAccess.activeChart())){message="超出歌曲末尾";return;}
             points.checkPlacement(List.of(p), beat - p.beat, false);
             recordNumericEdit();
             p.moveTo(beat, div);
@@ -796,6 +847,8 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
     private void pasteAt(double beat) {
         if (clipboard.isEmpty()) return;
         try {
+            double limit=cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.limit(ClientChartAccess.activeChart());
+            if(clipboard.stream().anyMatch(p->p.beat+beat>limit+1e-7)){notifyTimeline("粘贴超出歌曲末尾");return;}
             var pasted = points.paste(clipboard, beat, divisions(), this::checkpoint);
             tempoOpen = false;
             selected.clear(); selected.addAll(pasted);
@@ -820,12 +873,13 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
 
     private double maxBeat() {
         var chart = ClientChartAccess.activeChart();
-        double length = chart == null ? 1 : chart.totalBeats;
+        if(tempoOpen)return tempoPanel.canvas();
+        double length = chart == null || chart.durationSeconds>0 ? 1 : chart.totalBeats;
         if (points != null) for (var channel : ROWS) {
             var row = points.row(channel);
             if (!row.isEmpty()) length = Math.max(length, row.getLast().beat);
         }
-        return Math.max(1, Math.ceil(length));
+        return cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.canvas(chart,length);
     }
 
     private void renderTimeline(boolean interactive) {
@@ -835,7 +889,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             range.reveal(playhead, maxBeat());
         }
         int divisions = divisions();
-        ImGui.textColored(0xFF66CCFF, "轨道时间轴"); ImGui.sameLine();
+        ImGui.textColored(0xFF66CCFF, tempoOpen?"BPM 时间轴":"轨道时间轴"); ImGui.sameLine();
         if (EditorTimelineControls.button("track-play", "播放 / 暂停（空格）", RhythmcMakerClient.isEffectEditorPlaybackRequested() || pendingPlay ? EditorTimelineControls.PAUSE : EditorTimelineControls.PLAY)) togglePreview();
         ImGui.sameLine(); if (EditorTimelineControls.button("track-restart", "停止并回到开头", EditorTimelineControls.STOP)) { pendingPlay = false; RhythmcMakerClient.replayEffectEditorPlayback(); seek(0); }
         ImGui.sameLine(); if (EditorTimelineControls.button("track-previous", "上一分拍（←；Shift 整拍）", EditorTimelineControls.PREVIOUS)) seek(playhead - 1.0 / divisions);
@@ -872,7 +926,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         Point hit = null;
         double closest = TimelineDot.HIT;
         var boxed = new LinkedHashSet<Point>();
-        for (int i = 0; i < ROWS.length; i++) {
+        if(!tempoOpen) for (int i = 0; i < ROWS.length; i++) {
             var channel = ROWS[i];
             float y = rowsTop + i * height + (1 + i / 3) * category - rowScroll;
             if (i % 3 == 0) {
@@ -902,32 +956,12 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             draw.addText(x + 4, top + 6, 0xFFD5DCE5, beatLabel(b, divisions));
             draw.popClipRect();
         }
-        for (var point : TrackEditorClient.tempos) {
-            if (!cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTempoEdit.visible(
-                            point, TrackEditorClient.startOverride)
-                    || point.beat < start) continue;
-            if (point.beat > end) break;
-            float x = axis + (float) (point.beat - start) * unit;
-            EditorTimelineControls.sharpTriangle(draw,
-                    x - 4, rowsTop - 2, x + 4, rowsTop - 2, x, rowsTop - 9, 0xffb88ff2);
-            if (hovered && Math.abs(mx - x) < 7 && my >= rowsTop - 11 && my < rowsTop) {
-                ImGui.setTooltip("BPM " + point.bpm + " · 点击编辑");
-                if (ImGui.isMouseClicked(0)) {
-                    tempoOpen = true;
-                    tempoPanel.pick(point.beat, point.bpm);
-                }
-            }
-        }
-        if (hovered && mx >= axis && my >= top && my < rowsTop && ImGui.isMouseClicked(1)) {
-            tempoOpen = true;
-            tempoPanel.pick(
-                    beat,
-                    cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTempoEdit.current(
-                            TrackEditorClient.tempos, beat));
-        }
         draw.popClipRect();
+        double musicEnd=tempoOpen?tempoPanel.end():cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.limit(ClientChartAccess.activeChart());
+        if(musicEnd<end)draw.addRectFilled(Math.max(axis,axis+(float)(musicEnd-start)*unit),top,right,bottom,0x80080808);
+        if(tempoOpen)tempoPanel.row(draw,left,axis,right,rowsTop,bottom,start,unit,beat,hovered,interactive&&createRequested,divisions);
         draw.pushClipRect(axis - TimelineDot.HIT, rowsTop, right + TimelineDot.HIT, bottom, true);
-        for (int i = 0; i < ROWS.length; i++) {
+        if(!tempoOpen)for (int i = 0; i < ROWS.length; i++) {
             float y = rowsTop + (i + .5f) * height + (1 + i / 3) * category - rowScroll;
             if (y + 12 < rowsTop || y - 12 > bottom) continue;
             var ch = ROWS[i];
@@ -986,6 +1020,8 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         }
         if (!interactive) { dragging = null; drag = null; box = rulerDrag = rangeDrag = false; return; }
         var io = ImGui.getIO();
+        if(hovered&&ImGui.isMouseDragging(2))range.pan(range.left()-io.getMouseDeltaX()/Math.max(1,right-axis)*range.span());
+        if(hovered&&my>=bottom&&ImGui.isMouseDoubleClicked(0)){range.zoom(0,-100,1);rangeDrag=false;return;}
         if (hovered && ImGui.isMouseClicked(0) && mx >= axis && my >= bottom) {
             double cursor = (mx - axis) / (right - axis);
             rangeGrab = cursor >= range.left() && cursor <= range.left() + range.span() ? cursor - range.left() : range.span() * .5;
@@ -1002,6 +1038,11 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             else if (io.getKeyCtrl() && mx >= axis) range.zoom((mx - axis) / (right - axis), wheel, total * divisions);
             else if (!io.getKeyCtrl()) rowScroll = Math.clamp(rowScroll + (wheel > 0 ? -1 : 1) * 3 * (int) height, 0, maxRowScroll);
             io.setMouseWheel(0);
+        }
+        if(tempoOpen){
+            if(hovered&&mx>=axis&&my<rowsTop&&ImGui.isMouseClicked(0))rulerDrag=true;
+            if(rulerDrag){if(ImGui.isMouseDown(0))seek(beat);else rulerDrag=false;}
+            return;
         }
         boolean onRows = hovered && mx >= axis - TimelineDot.HIT && my >= rowsTop && my < bottom && mouseRow >= 0;
         if (dragging != null || (hit != null && !hit.fixed() && !io.getKeyCtrl()))
@@ -1067,6 +1108,8 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             double delta = Math.round((mx - anchorX) / unit * divisions) / (double) divisions;
             if (delta != appliedDragDelta) {
                 try {
+                    if(delta>appliedDragDelta&&selected.stream().anyMatch(p->!p.fixed()&&p.beat+delta-appliedDragDelta>musicEnd+1e-7))
+                        throw new IllegalArgumentException("超出歌曲末尾");
                     drag.move(delta, divisions, () -> {
                         if (!dragRecorded) { checkpoint(); dragRecorded = true; }
                     });
@@ -1168,6 +1211,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
 
     private void addEvent(TrackEventChannel channel, double beat) {
         try {
+            if(beat>cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.limit(ClientChartAccess.activeChart())+1e-7){notifyTimeline("超出歌曲末尾");return;}
             var p = points.insertion(channel, beat, divisions());
             checkpoint();
             points.row(channel).add(p);
@@ -1189,7 +1233,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         return names;
     }
 
-    @Override public void close() { if (awaitingSave) return; if (dirty || !drafts.isEmpty()) closeRequested = true; else super.close(); }
+    @Override public void close() { if (awaitingSave||savingTempo||closeRequested) return; if(tempoOpen){returnToTrack(0);return;} if (dirty || !drafts.isEmpty()) closeRequested = true; else super.close(); }
     private void deleteSelected() {
         var removed = selected.stream().filter(p -> !p.fixed()).toList();
         if (removed.isEmpty()) return;
@@ -1231,10 +1275,14 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         if (popupOpen || EditorStageCamera.press(input, locked)) return true;
         if (!ImGuiRuntime.isInitialized() || locked) return true;
         var io = ImGui.getIO();
-        if (io.getWantTextInput() || ImGui.isAnyItemActive()) return true;
+        if (io.getWantTextInput() || ImGui.isMouseDown(0)) return true;
         int key = input.key(), mods = input.modifiers();
         boolean control = (mods & GLFW.GLFW_MOD_CONTROL) != 0;
         boolean shift = (mods & GLFW.GLFW_MOD_SHIFT) != 0;
+        if(tempoOpen){
+            if(control&&key==GLFW.GLFW_KEY_S){saveTempo(false);return true;}
+            if(tempoPanel.key(key,control,shift,playhead))return true;
+        }
         if (key == GLFW.GLFW_KEY_R && (mods & (GLFW.GLFW_MOD_CONTROL | GLFW.GLFW_MOD_SUPER | GLFW.GLFW_MOD_ALT | GLFW.GLFW_MOD_SHIFT)) == 0) {
             if (!createHeld) createRequested = true;
             createHeld = true;
