@@ -315,3 +315,16 @@
 - PCL 部署已校验：F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.153.jar ，29,008,990 字节，SHA-256 B856EF424ED8A249F7365698C551F0C15C3B48019149090571521A691784FCE8 ，内嵌 rhythmc_maker 2.4.153 与构建及版本文件一致。
 - 本地代码提交 55e9068c8e4d93b80a5d8df9ba784b3657be0127 。未推送：origin/main 的 SSH 公钥认证失败，HTTPS 查询连接重置。未使用工程内私钥。
 - 未实机验收：各比例图标与退出交互、Windows 文件对话框、场景界面、实际大谱初始化和 99% 阶段耗时、区块重载后的清理效果。未接入线上场景回执。
+
+## 2.4.154 · 时间轴重绘、3.0 原生选择、轨道收尾
+- 基线 7610588 / 2.4.153；上一版真实加载日志为 2.4.153。离线 Java 夹具复现 420 组、4280 个含填充音符重复收尾模型计算约 4889.6ms；300 组 3800 个约 2294.1ms（不含 MC 实体/方块）。新增 EditorTrackBuildRegression 使用原 build/classes/java/main 运行，320 组计到原列表 324 遍，预期不超过 3 遍，按预期失败。
+- JDK 25.0.1 gradlew.bat editorTrackBuildRegression editorNoteIndexRegression noteEditingRegression holdPlaybackRegression trackEditingRegression chartEntryHandshakeRegression --offline --build-cache --console=plain ：通过。
+- JDK 25.0.1 gradlew.bat editorTimelineControlsRegression uiReadabilityRegression trackPresentationRegression trackWorkspaceRegression trackHudFeedbackRegression effectEditorPresentationRegression instantNoteWorkspaceRegression noteWorkspaceRegression chartImportRegression scenePackageRegression trackTempoRegression --offline --build-cache --console=plain ：失败，退出码 1。
+- JDK 25.0.1 gradlew.bat instantNoteWorkspaceRegression --offline --build-cache --console=plain ：失败，退出码 1。
+- JDK 25.0.1 gradlew.bat editorTimelineControlsRegression uiReadabilityRegression trackPresentationRegression trackWorkspaceRegression trackHudFeedbackRegression effectEditorPresentationRegression instantNoteWorkspaceRegression noteWorkspaceRegression chartImportRegression scenePackageRegression trackTempoRegression editorTrackBuildRegression editorNoteIndexRegression noteEditingRegression holdPlaybackRegression trackEditingRegression chartEntryHandshakeRegression --offline --build-cache --console=plain ：通过。
+- 两次 instantNoteWorkspaceRegression 失败根因相同：每点额外描边导致 6500 音符滚动样例超出 ImGui 单列表 16 位顶点上限；保留选中环、普通圆点改为一次填充。17 项定向回归重跑通过（29s），6500 音符分离快照 p95 2.137ms；OpenGL 五枚控制键及折叠箭头实绘各为单色。新 Hold 准备样例 420 组 69.1ms；1200 组 85.4ms。删除了重复的整谱逐组重算，而非缩短进度条。合成数据不包含 MC 方块、实体和区块等待。
+- JDK 25.0.1 gradlew.bat deploy --offline --build-cache --console=plain ：通过。
+- deploy 自动递增 2.4.153 → 2.4.154。实例 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.154.jar 已校验：版本、内嵌 rhythmc_maker 元数据和关键类均通过；29012729 字节，SHA256 6D2BF9AA2D55D96DE8056D0B107C78BEDA72BAD582E65F7BB83B5A2C20E70C2F。主工程 backups/releases/ 备份 rhythmc-maker-2.4.153-before-2.4.154-20261219-205127.jar 核验通过，已更新 10 份保留清单。
+- 完整构建 BUILD SUCCESSFUL in 2m 14s，构建前后受管子目录集合相同（76 项，不含所列顶层根）。构建时有可选 Polymer Mixin 目标类缺失警告，未阻断回归。离屏预览用工程 EditorFontAtlas、样式与 NoteLaneTimeline，首次测试夹具反射枚举解析了不在独立类路径中的 MinecraftClient，改为按签名定位样式方法后成功。保留本机 .local-workspace/design/20261219-maker-154-note-timeline.png，不入库。
+- 收尾分段排查：Editor track generation / Editor track rebuild 的 worldMs、finalMs、totalMs / Editor note sync 的 elapsedMs、cleanupMs；注意不要将数量配额估算当真实区块耗时。新分批阈值为方块 6ms、音符 4ms，在循环之间检查时间，单次慢区块读取仍可超时。
+- 代码提交 20c94a553b7b3ee29418fbf5dd08b3fcadd9c79c。origin/main 非强推未成功：SSH 公钥认证被拒，备用 HTTPS push 失败且 ls-remote 连接重置或关闭。未使用工程内凭据。部署已校验，未实机验收 Windows 文件选择、全套界面、冷加载和实谱 5–10s 指标。
