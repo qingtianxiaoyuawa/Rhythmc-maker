@@ -328,3 +328,12 @@
 - 完整构建 BUILD SUCCESSFUL in 2m 14s，构建前后受管子目录集合相同（76 项，不含所列顶层根）。构建时有可选 Polymer Mixin 目标类缺失警告，未阻断回归。离屏预览用工程 EditorFontAtlas、样式与 NoteLaneTimeline，首次测试夹具反射枚举解析了不在独立类路径中的 MinecraftClient，改为按签名定位样式方法后成功。保留本机 .local-workspace/design/20261219-maker-154-note-timeline.png，不入库。
 - 收尾分段排查：Editor track generation / Editor track rebuild 的 worldMs、finalMs、totalMs / Editor note sync 的 elapsedMs、cleanupMs；注意不要将数量配额估算当真实区块耗时。新分批阈值为方块 6ms、音符 4ms，在循环之间检查时间，单次慢区块读取仍可超时。
 - 代码提交 20c94a553b7b3ee29418fbf5dd08b3fcadd9c79c。origin/main 非强推未成功：SSH 公钥认证被拒，备用 HTTPS push 失败且 ls-remote 连接重置或关闭。未使用工程内凭据。部署已校验，未实机验收 Windows 文件选择、全套界面、冷加载和实谱 5–10s 指标。
+
+## 2.4.155 · 界面圆角统一与精简设置帮助
+- 基线 ffa5614（2.4.154），由实例加载日志和发布记录确认。原生 ImGui 样式不覆盖自绘区域和原版物品底板，需要在两个渲染阶段共用半径和配色。
+- JDK 25.0.1 gradlew.bat settingsHelpRegression uiReadabilityRegression editorTimelineControlsRegression effectEditorPresentationRegression trackWorkspaceRegression instantNoteWorkspaceRegression noteWorkspaceRegression scenePackageRegression chartMenuExportRegression rhythmcAccountRegression --offline --build-cache --console=plain ：通过。
+- 10 项定向回归通过（63s）。使用项目字体、SettingsHelpPage 及实际侧栏组件的离屏 ImGui/OpenGL 夹具成功生成并检查 768×378 预览；只保留 /hub 和复制操作。HUD 两个 HTML 面板原本均为 9px 圆角，未改。未接管桌面。
+- JDK 25.0.1 gradlew.bat deploy --offline --build-cache --console=plain ：通过。
+- 发布构建自动递增 2.4.154 → 2.4.155；完整构建 192s 通过，目录集合无变化。非致命的可选 Polymer Mixin 目标类缺失警告。无新增编译故障。版本、元数据、帮助页常量与关键类核验通过。F:\b晴天小雨awa\project\Rhythmc maker\.ai_generated_util_file\worktrees\chart-export-menu\build\libs\rhythmc-maker-2.4.155.jar；SHA-256 A54249B27429BD88A0AE958AA28635A2FA69CEAFDA06662A8D7ED7D7CA2ADEB4。
+- 即时替换时 2.4.154 独占检测失败。已在主根唯一备份目录校验备份并维护 10 份清单。目标 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.155.jar；pending replace；旧包被占用，尚未完成部署。 按规则启动 F:\b晴天小雨awa\project\Rhythmc maker\tools\deployment\replace-2.4.155-20261219-230905.ps1（PID 23136，等待上限 7200 秒；同名 .json 和 .log），2 秒内确认进程、标记及首次日志。未强杀游戏。下轮复核状态与实例哈希。
+- 本地代码提交 4c793150727a306cc707f69fd71451b4060ada87，origin/main 推送失败（SSH 公钥被拒，HTTPS 连接断开）。未实机验收多比例缩放、物品层和全部窗口。
