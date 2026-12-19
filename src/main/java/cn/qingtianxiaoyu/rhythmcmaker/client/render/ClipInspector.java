@@ -31,7 +31,11 @@ final class ClipInspector {
         return next;
     }
 
+    final StudioCurvePanel curves=new StudioCurvePanel();
+
     private static String storedLabel(String curve) {
+        if(curve.startsWith("axes:"))return "分轴曲线";
+        if(curve.startsWith("cubic:"))return "自定义贝塞尔";
         return switch (curve) {
             case "linear" -> "线性";
             case "step" -> labelForCurve(31);
@@ -81,6 +85,7 @@ final class ClipInspector {
         var next = nextKey(d, k);
         boolean time = EffectClips.type(d).equals("TIME") && ch.equals("time");
         if (!time && !EffectClipFrames.studioCurve(EffectClips.type(d), ch)) return false;
+        if(!time&&ImGui.smallButton("编辑到本帧的曲线"))curves.open(k);
         if (next == null) {
             ImGui.textDisabled("没有下一同属性关键帧");
             return false;
@@ -91,7 +96,10 @@ final class ClipInspector {
                         Locale.ROOT,
                         "到第 %.3f 拍",
                         1 + EffectClips.number(d, "beat", 0) + next.get("at").getAsDouble()));
-        if (!time) sketch(curve);
+        if(!time){
+            sketch(curve);
+            if(ImGui.smallButton("编辑到下一帧的曲线"))curves.open(next);
+        }
         if (!ImGui.beginCombo(
                 time ? "过渡方式" : "区间曲线",
                 time
@@ -193,50 +201,59 @@ final class ClipInspector {
         };
     }
 
-    private boolean animationPanel(JsonObject d,List<String> channels,double beat,Runnable before){
-        if(!ImGui.collapsingHeader("属性动画"))return false;
-        double at=beat-StudioEdit.start(d);
-        for(String ch:channels){
-            ImGui.pushID(ch);
-            try{
-                double prev=-1,next=Double.POSITIVE_INFINITY;
-                for(var v:d.getAsJsonArray("frames")){
-                    var key=v.getAsJsonObject();
-                    if(!key.get("channel").getAsString().equals(ch))continue;
-                    double t=EffectClips.number(key,"at",0);
-                    if(t<at-1e-7)prev=Math.max(t,prev);
-                    if(t>at+1e-7)next=Math.min(t,next);
-                }
-                var here=atBeat(d,at,ch);
-                ImGui.textDisabled(EffectClipFrames.label(ch));
-                ImGui.beginDisabled(prev<0);
-                if(ImGui.smallButton("<"))seek.accept(StudioEdit.start(d)+prev);
-                ImGui.endDisabled();ImGui.sameLine();
-                ImGui.beginDisabled(at<=1e-8||at>=EffectClips.span(d)-1e-8);
-                if(ImGui.smallButton(here==null?"添加关键帧":"移除关键帧")){
-                    ImGui.endDisabled();
-                    if(here==null)return insert(d,ch,beat,before);
-                    before.run();d.getAsJsonArray("frames").remove(here);return true;
-                }
-                ImGui.endDisabled();ImGui.sameLine();ImGui.beginDisabled(!Double.isFinite(next));
-                if(ImGui.smallButton(">"))seek.accept(StudioEdit.start(d)+next);
-                ImGui.endDisabled();
-                if(at>1e-8&&at<EffectClips.span(d)-1e-8&&(here!=null||prev>=0||Double.isFinite(next))){
-                    var value=edit(ch,EffectClipFrames.sample(d,ch,at,ch.equals("time")?timeOrigin.applyAsLong(d):0));
-                    if(value!=null){
-                        if(here==null){if(!insert(d,ch,beat,before))return false;here=selected;}
-                        else before.run();
-                        here.add("value",value);return true;
-                    }
-                }
-            }finally{ImGui.popID();}
+    // A field with no animation continues to use the original form and its validation.
+    boolean animatedField(JsonObject d,String ch,double beat,Runnable before,Runnable changed){
+        if(!EffectClipFrames.canAuthorKeys(EffectClips.type(d))||!EffectClipFrames.channels(EffectClips.type(d)).contains(ch))return false;
+        double at=beat-StudioEdit.start(d),prev=-1,next=Double.POSITIVE_INFINITY;
+        for(var v:d.getAsJsonArray("frames")){
+            var key=v.getAsJsonObject();
+            if(!key.get("channel").getAsString().equals(ch))continue;
+            double t=EffectClips.number(key,"at",0);
+            if(t<at-1e-7)prev=Math.max(t,prev);
+            if(t>at+1e-7)next=Math.min(t,next);
         }
-        return false;
+        var here=atBeat(d,at,ch);
+        boolean inside=at>1e-8&&at<EffectClips.span(d)-1e-8;
+        boolean animated=here!=null||prev>=0||Double.isFinite(next);
+        ImGui.beginDisabled(prev<0);
+        if(ImGui.smallButton("<"))seek.accept(StudioEdit.start(d)+prev);
+        ImGui.endDisabled();ImGui.sameLine();
+        ImGui.beginDisabled(!inside);
+        float x=ImGui.getCursorScreenPosX(),y=ImGui.getCursorScreenPosY(),size=ImGui.getTextLineHeight();
+        boolean toggle=ImGui.button("##key",size,size);
+        var draw=ImGui.getWindowDrawList();
+        ClipStyle.diamond(draw,x+size/2,y+size/2,size*.37f,here==null?0xffb7b4a6:0xff8bdfff);
+        if(here==null)ClipStyle.diamond(draw,x+size/2,y+size/2,size*.23f,0xff312922);
+        if(ImGui.isItemHovered())ImGui.setTooltip(here==null?"在播放头添加属性关键帧":"移除当前属性关键帧");
+        ImGui.endDisabled();ImGui.sameLine();ImGui.beginDisabled(!Double.isFinite(next));
+        if(ImGui.smallButton(">"))seek.accept(StudioEdit.start(d)+next);
+        ImGui.endDisabled();
+        if(toggle){
+            before.run();
+            if(here==null){
+                if(!insert(d,ch,beat,()->{}))return false;
+                blur();
+            }else d.getAsJsonArray("frames").remove(here);
+            changed.run();return false;
+        }
+        if(!animated||!inside)return false;
+        ImGui.textDisabled(EffectClipFrames.label(ch)+" · 自动关键帧");
+        var value=edit(ch,EffectClipFrames.sample(d,ch,at,ch.equals("time")?timeOrigin.applyAsLong(d):0));
+        if(value!=null){
+            before.run();
+            if(here==null){
+                if(!insert(d,ch,beat,()->{}))return true;
+                here=selected;blur();
+            }
+            here.add("value",value);changed.run();
+        }
+        return true;
     }
     java.util.function.DoubleConsumer seek=ignored->{};
     void focus(JsonObject d, JsonObject k) {pick(d,k,false,false);}
 
     void blur() {
+        curves.close();
         picked.clear();
         owner = null;
         selected = null;
@@ -439,7 +456,7 @@ final class ClipInspector {
                     !interior
                             ? "请将播放头移入长条（不含首尾）。"
                             : !available ? "点击长条上的菱形编辑此拍。" : "也可在长条内右键，在鼠标位置新增关键帧。");
-            return clicked && create(d, playhead, before) || animationPanel(d,channels,playhead,before);
+            return clicked && create(d, playhead, before);
         }
         if(picked.size()>1 && (individual||picked.stream().anyMatch(k->!same(at(),EffectClips.number(k,"at",0)))))return multi(d,before);
         double relative = at();
@@ -522,7 +539,7 @@ final class ClipInspector {
                             k.equals("color")
                                     ? new JsonPrimitive(
                                             Math.max(0, Math.min(255, Math.round(n.get()))))
-                                    : new JsonPrimitive(n.get()));
+                                    : new JsonPrimitive(k.equals("scale")?Math.max(0,n.get()):n.get()));
                     changed = true;
                 }
             }

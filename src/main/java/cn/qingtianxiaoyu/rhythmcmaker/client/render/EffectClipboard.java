@@ -25,6 +25,7 @@ final class EffectClipboard {
     }
     private double start;
     EffectClipboard(boolean second) { this.second = second; }
+    void external(){sourceChart="preset:"+UUID.randomUUID();}
     boolean available() { return !entries.isEmpty(); }
     boolean hasFrame() { return !frames.isEmpty(); }
 
@@ -109,6 +110,7 @@ final class EffectClipboard {
     /** Plan against an isolated layout. Search for a free block, not one gap per item. */
     Paste plan(ChartManifest chart, List<JsonObject> data, EffectTrackLayoutModel original, double target, String row) {
         if (!available()) throw new IllegalArgumentException("未复制事件");
+        if(original.locked(row))throw new IllegalArgumentException("轨道已锁定");
         var model = new EffectTrackLayoutModel(null, second);
         model.restore(original.snapshot());
         double delta = target - start;
@@ -133,6 +135,7 @@ final class EffectClipboard {
                     int line = choice + e.row - first;
                     double beat = EffectClips.number(e.data,"beat",0) + delta;
                     if (line >= lanes.size()) continue;
+                    if(model.locked(lanes.get(line))){free=false;break;}
                     for (int j = 0; j < data.size(); j++) {
                         var p = model.position(j);
                         if (lanes.get(line).equals(p.trackId) && overlaps(beat, EffectClips.span(e.data),

@@ -7,6 +7,7 @@ import static cn.qingtianxiaoyu.rhythmcmaker.client.render.EffectClipsRegression
 final class StudioEditingRegression {
     static void run(){
         var c=chart();
+        StudioWorkspaceRegression.run();
         var d=clip(c,"TITLE",2);
         key(d,"title",.5,"\"a\"","step");
         key(d,"subtitle",.5,"\"b\"","step");

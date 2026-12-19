@@ -48,10 +48,16 @@ public final class StagePreviewDraft {
     private static ChartManifest apply(ChartManifest chart, boolean track, String document) {
         if (document.isEmpty()) return chart;
         var root = JsonParser.parseString(document);
-        boolean classic = !track && root.isJsonObject();
-        var edits = classic ? root.getAsJsonObject().getAsJsonArray("classic") : root.getAsJsonArray();
+        boolean solo = !track&&root.isJsonObject()&&root.getAsJsonObject().has("studioOnly");
+        boolean classic = !track && root.isJsonObject()&&!solo;
+        var edits = solo ? root.getAsJsonObject().getAsJsonArray("studioOnly")
+                : classic ? root.getAsJsonObject().getAsJsonArray("classic") : root.getAsJsonArray();
         if (edits == null) throw new IllegalArgumentException("无效的预览草稿");
         if (!track) {
+            if(solo){
+                chart.effects=new ArrayList<>();
+                chart.effectEditorLayout=new cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectEditorLayout();
+            }
             var effects = new ArrayList<JsonObject>(edits.size());
             for (var entry : edits) effects.add(entry.getAsJsonObject());
             // Compiles 2.0 strips and leaves unrelated 1.0 effects in the same official stream.

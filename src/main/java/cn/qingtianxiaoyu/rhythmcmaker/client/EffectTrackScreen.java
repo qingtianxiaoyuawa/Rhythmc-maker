@@ -102,6 +102,7 @@ public final class EffectTrackScreen extends Screen {
     public boolean keyPressed(KeyInput input) {
         if (EditorStageCamera.control(input)) return true;
         if (input.isEscape()) {
+            if(editor.cancelStudioTool())return true;
             if (ClientSceneAccess.operationBusy()) {
                 ClientChartAccess.status("场景操作正在进行，请完成后再退出特效编辑器");
                 return true;

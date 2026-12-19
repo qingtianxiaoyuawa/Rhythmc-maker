@@ -124,12 +124,13 @@ final class StudioEdit {
             for(String field:List.of("trimKeys","trimBase","trimTimeStart","trimTimeEnd","trimTimeValue","trimTimeOrigin"))d.remove(field);
         }
         left.add("cutSource",original.deepCopy());
-        left.add("cutRight",right.deepCopy());
+        left.add("cutRight",withoutSource(right));
         left.add("cutLeft",withoutSource(left));
         return new Cut(left,right);
     }
     private static JsonObject withoutSource(JsonObject d){
         var result=d.deepCopy();
+        result.remove("_effectEditorSlot");
         for(String field:List.of("cutSource","cutLeft","cutRight"))result.remove(field);
         return result;
     }
@@ -137,9 +138,11 @@ final class StudioEdit {
         for(String key:List.of("cutId","cutSource","cutLeft","cutRight"))d.remove(key);
     }
     static JsonObject join(JsonObject left,JsonObject right){
-        if(!left.has("cutSource")||!withoutSource(left).equals(left.get("cutLeft"))||!right.equals(left.get("cutRight")))
+        if(!left.has("cutSource")||!withoutSource(left).equals(left.get("cutLeft"))||!withoutSource(right).equals(left.get("cutRight")))
             throw new IllegalArgumentException("只能还原同源、相邻且未修改的切分对");
-        return left.getAsJsonObject("cutSource").deepCopy();
+        var source=left.getAsJsonObject("cutSource").deepCopy();
+        if(left.has("_effectEditorSlot"))source.add("_effectEditorSlot",left.get("_effectEditorSlot"));
+        return source;
     }
 
     record Snap(double beat,String label){}

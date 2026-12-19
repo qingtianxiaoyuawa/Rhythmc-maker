@@ -60,6 +60,7 @@ public final class EffectParameterEditor {
     }
 
     private boolean changed;
+    java.util.function.BiPredicate<JsonObject,String> animatedField=(event,field)->false;
     private List<JsonObject> availableEvents = List.of();
     private List<SceneOption> availableScenes = List.of();
     private String sceneReadError = "";
@@ -121,7 +122,7 @@ public final class EffectParameterEditor {
                         ImGui.spacing();
                         ImGui.pushID(field.name());
                         try {
-                            renderField(form, field, true);
+                            if(!animatedField.test(event,field.name()))renderField(form, field, true);
                         } finally {
                             ImGui.popID();
                         }

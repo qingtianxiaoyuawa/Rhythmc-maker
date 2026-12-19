@@ -95,6 +95,13 @@ public final class EffectTrackLayoutModel {
         revision++;
     }
 
+    EffectEditorLayout.Track track(String id){return tracksById.get(id);}
+
+    boolean locked(String id){
+        var track=tracksById.get(id);
+        return second&&track!=null&&track.locked;
+    }
+
     public EffectEditorLayout.Position position(int index) {
         return positions.get(index);
     }
@@ -157,7 +164,7 @@ public final class EffectTrackLayoutModel {
 
     public EffectEditorLayout snapshot() {
         EffectEditorLayout saved = new EffectEditorLayout();
-        for (EffectEditorLayout.Track track : tracks) saved.tracks.add(new EffectEditorLayout.Track(track.id, track.type));
+        for (EffectEditorLayout.Track track : tracks) saved.tracks.add(track.copy());
         for (EffectEditorLayout.Position position : positions) {
             saved.positions.add(new EffectEditorLayout.Position(position.trackId, position.beat, position.denominator));
         }
@@ -249,7 +256,7 @@ public final class EffectTrackLayoutModel {
             restoredIds.put(source.id, tracksByType.get(source.type).getFirst().id);
             return;
         }
-        EffectEditorLayout.Track track = new EffectEditorLayout.Track(source.id, source.type);
+        EffectEditorLayout.Track track = source.copy();
         tracks.add(track);
         tracksByType.computeIfAbsent(track.type, ignored -> new ArrayList<>()).add(track);
         tracksById.putIfAbsent(track.id, track);

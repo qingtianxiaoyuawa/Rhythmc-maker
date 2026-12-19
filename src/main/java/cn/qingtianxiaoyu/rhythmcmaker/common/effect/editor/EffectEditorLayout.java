@@ -33,6 +33,17 @@ public final class EffectEditorLayout {
         public String id;
         public String type;
 
+        public String alias;
+        public boolean locked, expanded;
+        public int height;
+
+        public Track copy(){
+            var copy=new Track(id,type);
+            copy.alias=alias;copy.locked=locked;copy.expanded=expanded;
+            copy.height=height;
+            return copy;
+        }
+
         public Track() {
         }
 

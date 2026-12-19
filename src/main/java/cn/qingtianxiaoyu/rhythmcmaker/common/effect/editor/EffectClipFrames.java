@@ -111,7 +111,8 @@ public final class EffectClipFrames {
         double f = eased(Math.clamp((at-start)/(end-start),0,1),curve);
         if (clock) return new JsonPrimitive(TimeFade.at(from.getAsLong(),to.getAsLong(),
                 TimeFade.Direction.parse(properties.has("direction") ? properties.get("direction").getAsString() : "CLOCKWISE"),f));
-        var value = mix(from,to,f,channel.equals("color") || channel.equals("targetOpacity"));
+        var value = curve.startsWith("axes:")?axisMix(from,to,(at-start)/(end-start),curve)
+                :mix(from,to,f,channel.equals("color") || channel.equals("targetOpacity"));
         if (channel.equals("targetOpacity")) return new JsonPrimitive(Math.clamp(value.getAsInt(),0,255));
         if (channel.equals("scale")) {
             var axes = value.getAsJsonArray();
@@ -120,7 +121,27 @@ public final class EffectClipFrames {
         return value;
     }
 
-    private static double eased(double f, String curve) {
+    public static String[] axes(String curve){
+        if(!curve.startsWith("axes:"))return new String[]{curve,curve,curve};
+        var axes=curve.substring(5).split(";",-1);
+        if(axes.length!=3)throw new IllegalArgumentException("需要三条分轴曲线");
+        for(String value:axes)if(value.startsWith("axes:"))throw new IllegalArgumentException("曲线不能嵌套");
+        return axes;
+    }
+
+    private static JsonArray axisMix(JsonElement a,JsonElement b,double fraction,String curve){
+        var result=new JsonArray();
+        var axes=axes(curve);
+        for(int j=0;j<3;j++){
+            double f="step".equals(axes[j])&&fraction<1?0:eased(fraction,axes[j]);
+            result.add(mix(a.getAsJsonArray().get(j),b.getAsJsonArray().get(j),f,false));
+        }
+        return result;
+    }
+
+    public static double eased(double f, String curve) {
+        if(curve.startsWith("axes:"))return eased(f,axes(curve)[0]);
+        if(curve.startsWith("cubic:"))return StudioBezier.parse(curve).value(f);
         if (curve.startsWith("studio:"))
             return officialEase(Integer.parseInt(curve.substring(7)), f);
         return switch (curve) {
@@ -153,6 +174,11 @@ public final class EffectClipFrames {
             JsonObject k = item.getAsJsonObject();
             String channel = k.get("channel").getAsString();
             String curve = k.get("curve").getAsString();
+            if(curve.startsWith("cubic:")||curve.startsWith("axes:")){
+                if(!studioCurve(t,channel)||channel.equals("targetOpacity")&&curve.startsWith("axes:"))
+                    throw new IllegalArgumentException("此属性不支持自定义曲线");
+                for(String part:axes(curve))eased(.5,part);
+            }
             if (curve.startsWith("studio:")) {
                 if (!studioCurve(t, channel)) throw new IllegalArgumentException("此属性无官方动画曲线");
                 officialEase(Integer.parseInt(curve.substring(7)), 0.5);
@@ -226,21 +252,32 @@ public final class EffectClipFrames {
                 String curve = k.get("curve").getAsString();
                 if (!numeric(key) && !curve.equals("step"))
                     throw new IllegalArgumentException(label(key) + "仅支持阶梯变化");
-                boolean studio = curve.startsWith("studio:");
+                boolean split=curve.startsWith("axes:");
+                boolean custom=curve.startsWith("cubic:")||split;
+                boolean studio = curve.startsWith("studio:")||custom;
                 if (studio && !studioCurve(t, key))
                     throw new IllegalArgumentException("此属性无官方动画曲线");
                 int n =
                         curve.equals("step") || curve.equals("studio:31")
                                 ? 1
                                 : studio ? Math.max(16, samples(at - last)) : samples(at - last);
+                List<Double> ticks=null;
+                if(custom){
+                    var set=new java.util.TreeSet<Double>();
+                    for(String part:new java.util.HashSet<>(java.util.Arrays.asList(axes(curve)))){
+                        if(part.startsWith("cubic:"))set.addAll(StudioBezier.parse(part).samples(at-last));
+                        else for(int i=1;i<=n;i++)set.add(i/(double)n);
+                    }
+                    ticks=List.copyOf(set);n=ticks.size();
+                }
                 if ((total += n) > 8190) throw new IllegalArgumentException("曲线生成事件过多，请缩短范围");
                 for (int i = 1; i <= n; i++) {
-                    double u = i / (double) n;
+                    double u = ticks==null?i/(double)n:ticks.get(i-1);
                     double when = i == n ? at : last + (at - last) * u;
                     JsonElement v =
                             i == n
                                     ? value
-                                    : mix(
+                                    : split?axisMix(prev,value,u,curve):mix(
                                             prev,
                                             value,
                                             eased(u, curve),

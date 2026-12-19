@@ -289,6 +289,7 @@ public final class EffectClipsRegression {
                 io.setDisplaySize(1280, 720);
                 io.setDeltaTime(1f / 60f);
                 io.getFonts().getTexDataAsRGBA32(new ImInt(), new ImInt());
+                StudioWorkspaceRegression.nativeFrame(c);
                 var panel = new ClipInspector();
                 for (var d : clips) {
                     if (!EffectClips.SPANS.contains(EffectClips.type(d))) continue;
