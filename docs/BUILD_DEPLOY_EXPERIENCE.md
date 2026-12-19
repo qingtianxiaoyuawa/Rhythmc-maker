@@ -355,3 +355,19 @@
 - 目标：F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.156.jar
 - 部署待替换（pending replace），进程 8384，00:12:24 启动，限 2 小时。脚本 F:\b晴天小雨awa\project\Rhythmc maker\tools\deployment\replace-2.4.156-20261220-001208.ps1；同目录标记 replace-2.4.156-20261220-001208.json、日志 replace-2.4.156-20261220-001208.log。下次复验目标哈希和元数据。
 - 代码提交 c4d9ad2d5342e8d4799c1c233d6c385c7f9ce203。推送 origin/main 未完成：SSH 公钥被拒，HTTPS 无可用身份验证；未强推。未实机验证游戏内拖动、曲线选择、不同 GUI 缩放、B 键预览或官方客户端加载。
+
+## 2.4.157 · 时间轴快捷键、剪贴板和舞台预览
+- 基线 603e87c，2.4.156 于 00:21:41 完成实例替换；已校验唯一 JAR、哈希与内嵌版本，清除 done 标记。主工程旧迁移不改动。
+- JDK 25.0.1 gradlew.bat compileJava --offline --build-cache --console=plain ：失败，退出码 1。
+- compileJava 首次失败因 1.21.11 Camera 没有 getPos；用 javap 核对命名 JAR 后改用 getCameraPos。原生准心使用同版本 InGameHud 的 hud/crosshair 与 RenderPipelines.CROSSHAIR。
+- JDK 25.0.1 gradlew.bat trackEditingRegression editorStageViewRegression effectClipsRegression editorTimelineControlsRegression settingsHelpRegression noteWorkspaceRegression noteWorkspaceRepairRegression effectEditorPresentationRegression --offline --build-cache --console=plain ：失败，退出码 1。
+- noteWorkspaceRepairRegression 失败：给音符时间轴整体加留白破坏了原 Hold 两端的命中。恢复原标尺和滚动条坐标，只扩大圆点绘制与命中；密集网格使用一次上传的圆点图集。
+- JDK 25.0.1 gradlew.bat noteWorkspaceRepairRegression noteWorkspaceRegression instantNoteWorkspaceRegression --offline --build-cache --console=plain ：通过。
+- JDK 25.0.1 gradlew.bat trackEditingRegression editorStageViewRegression effectClipsRegression editorTimelineControlsRegression settingsHelpRegression noteWorkspaceRegression noteWorkspaceRepairRegression effectEditorPresentationRegression instantNoteWorkspaceRegression --offline --build-cache --console=plain ：通过。
+- JDK 25.0.1 gradlew.bat editorStageViewRegression effectClipsRegression editorTimelineControlsRegression settingsHelpRegression noteWorkspaceRepairRegression --offline --build-cache --console=plain ：通过。
+- JDK 25.0.1 gradlew.bat deploy --offline --build-cache --console=plain ：通过。
+- deploy 自动递增 2.4.156 → 2.4.157。实例 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.157.jar 已校验：版本、内嵌 rhythmc_maker 元数据、关键类及帮助页编译内容均通过；29064682 字节，SHA256 D0382FF17FAD31C559BDC1BAA4D11C5800572653D171639881F40BBE4D91D2C4。主工程 backups/releases/ 备份 rhythmc-maker-2.4.156-before-2.4.157-20261220-014057.jar 核验通过，已更新 10 份保留清单。
+- 时间轴图集按 4 倍分辨率一次上传，选中圆点最后绘制。不要挪动 Hold 左右端坐标来给圆点留白。捕获期间暂停 ImGui 光标形状切换，滚轮先于窗口处理。轨道禁跨通道，两个版本的特效及轨道剪贴板独立；音符编辑器不新增 R 或剪贴板，BPM 不改。
+- 舞台草稿按修订号合并、在途限流；只更新运行中播放内容，不重建音符和音频时钟。运行中用上个已处理样本重建特效索引，避免漏掉两 tick 间的瞬时特效。暂停按冻结时间采样。
+- 完整 deploy 用时 150 秒，定向及完整检查通过，含新增剪贴板冲突、关键帧整组、时间采样、无音符草稿刷新、播放游标及 OpenGL 音符圆点像素测试。Polymer 可选类警告未阻断构建。受管子目录 76 项未变化。静态方法计数初次 PowerShell 嵌套数组拼接丢失模式参数，改文件路径映射后关键方法各 1 处。
+- 代码提交 917b51f6b4e1dd118305a630233323e5729cd3e4。推送 origin/main 未完成：SSH 拒绝公钥，HTTPS 无可用认证；未强推。未启动 PCL，未实机验收 GUI 缩放、各编辑器快捷键、左键捕获与原生准心、视角跟随、长谱帧率和热刷新延迟。
