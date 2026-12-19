@@ -10,6 +10,7 @@ import java.util.List;
 
 public final class TrackEditingRegression {
     public static void main(String[] args) {
+        TrackPointRegression.run();
         var chart = new ChartManifest();
         chart.bpm = 120;
         var primary = new ChartManifest.Track(0);

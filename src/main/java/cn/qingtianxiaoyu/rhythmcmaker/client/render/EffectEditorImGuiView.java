@@ -964,6 +964,7 @@ public final class EffectEditorImGuiView {
         List<TimelineRow> rows = allRows.subList(rowStart, rowEnd);
         if (rows.isEmpty()) rows = List.of(new TimelineRow("事件", "暂无事件", -1, List.of(), false));
         float trackWidth = Math.min(240.0f, Math.max(96.0f, width * 0.26f));
+        float inset = second ? TimelineDot.HIT : 0;
         float timelineLeft = left + trackWidth;
         float timelineRight = left + width;
         float rowsTop = top + rulerHeight;
@@ -982,7 +983,7 @@ public final class EffectEditorImGuiView {
         double visibleBeatSpan = Math.max(1.0e-6, (timelineZoomMax - timelineZoomMin) * maxBeat);
         double maxVisibleBeat = minBeat + visibleBeatSpan;
         ImDrawList drawList = ImGui.getWindowDrawList();
-        drawList.pushClipRect(left, top, timelineRight, top + height, true);
+        drawList.pushClipRect(left, top, timelineRight + inset, top + height, true);
         EditorTimelineControls.canvas(drawList, left, top, timelineLeft, rowsTop, timelineRight, rowsBottom);
 
         double gridStep = 1.0 / chart.divisionsPerBeat;
@@ -1018,7 +1019,7 @@ public final class EffectEditorImGuiView {
             drawList.addLine(left, rowBottom, timelineRight, rowBottom, EditorTimelineControls.RULE, 1.0f);
             int labelColour = row.eventIndex() == selectedIndex ? 0xFFFFFFFF : 0xFFB5BFCC;
             if (second) {
-                drawList.pushClipRect(left, rowY, timelineLeft - 4, rowBottom, true);
+                drawList.pushClipRect(left, rowY, timelineLeft - inset - 4, rowBottom, true);
                 drawList.addText(
                         left + 20.0f,
                         rowY + (rowBottom - rowY - ImGui.getTextLineHeight()) * .5f,
@@ -1061,7 +1062,8 @@ public final class EffectEditorImGuiView {
                             timelineLeft,
                             timelineWidth);
                 } else {
-                    drawTimelineMarker(drawList, marker, markerX, markerY);
+                    if (!second || marker.kind() != TimelineMarkerKind.EVENT || !selectedIndices.contains(marker.eventIndex()))
+                        drawTimelineMarker(drawList, marker, markerX, markerY);
                     hits.add(new TimelineHit(markerX, markerY, marker));
                     if (second && marker.kind() == TimelineMarkerKind.EVENT) {
                         float next =
@@ -1073,18 +1075,11 @@ public final class EffectEditorImGuiView {
                                                 timelineLeft,
                                                 timelineWidth)
                                         : timelineRight;
-                        if (next - markerX > 24) {
-                            drawList.pushClipRect(markerX + 9, rowY, next - 8, rowBottom, true);
-                            drawList.addText(
-                                    markerX + 11,
-                                    markerY - ImGui.getTextLineHeight() * .5f,
-                                    0xffded8d2,
-                                    clipLabel(d));
-                            drawList.popClipRect();
-                        }
+                        TimelineDot.label(drawList, markerX, markerY, Math.min(next, timelineRight + inset), clipLabel(d));
                     }
                 }
-                if (Math.abs(ImGui.getMousePosX() - markerX) < 9 && Math.abs(ImGui.getMousePosY() - markerY) < 9) {
+                boolean dot = second && marker.kind() == TimelineMarkerKind.EVENT && len == 0;
+                if (!dot && Math.abs(ImGui.getMousePosX() - markerX) < 9 && Math.abs(ImGui.getMousePosY() - markerY) < 9) {
                     int denominator = marker.kind() == TimelineMarkerKind.EVENT
                             ? layoutModel.position(marker.eventIndex()).denominator : second ? chart.divisionsPerBeat : keyframePosition(marker).denominator;
                     ImGui.setTooltip(
@@ -1135,6 +1130,16 @@ public final class EffectEditorImGuiView {
             rowY = rowBottom;
         }
 
+        if (second) {
+            for (var h : hits) if (h.dot() && selectedIndices.contains(h.marker().eventIndex()))
+                drawTimelineMarker(drawList, h.marker(), h.x(), h.y());
+            var hover = findTimelineHit(ImGui.getMousePosX(), ImGui.getMousePosY(), hits);
+            if (hover != null && hover.dot()) {
+                var m = hover.marker();
+                ImGui.setTooltip(clipLabel(workingEffects.get(m.eventIndex())) + "\n"
+                        + new EffectEditorLayout.Position("", m.beat(), layoutModel.position(m.eventIndex()).denominator).label());
+            }
+        }
         float playheadX = timelineBeatToX(playhead[0], minBeat, maxVisibleBeat, timelineLeft, timelineWidth);
         playheadX = Math.max(timelineLeft, Math.min(timelineRight, playheadX));
         EditorTimelineControls.playhead(drawList, playheadX, top, rowsBottom);
@@ -1167,7 +1172,12 @@ public final class EffectEditorImGuiView {
         float mouseY = ImGui.getMousePosY();
         float right = left + width;
         boolean hovered = ImGui.isMouseHoveringRect(left, top, right, top + height, true);
-        boolean contentHovered = hovered && mouseX >= timelineLeft && mouseY >= top && mouseY < footerTop;
+        float contentLeft = timelineLeft;
+        if (second && mouseX < timelineLeft && mouseX >= timelineLeft - TimelineDot.HIT) {
+            var edge = findTimelineHit(mouseX, mouseY, hits);
+            if (edge != null && edge.dot()) contentLeft -= TimelineDot.HIT;
+        }
+        boolean contentHovered = hovered && mouseX >= contentLeft && mouseY >= top && mouseY < footerTop;
         ImGuiIO io = ImGui.getIO();
         boolean popupWasOpen = timelinePopupOpen();
         float rowsTop = top + 34.0f;
@@ -1187,7 +1197,7 @@ public final class EffectEditorImGuiView {
                 contextTrackId = rows.get(rowIndex).groupLabel();
                 contextBeat = Math.max(0.0, Math.round(timelineXToBeat(mouseX, timelineLeft, timelineWidth, minBeat, maxVisibleBeat)
                         * chart.divisionsPerBeat) / (double) chart.divisionsPerBeat);
-                if (mouseX < timelineLeft) {
+                if (mouseX < contentLeft) {
                     ImGui.openPopup("轨道操作##track-context");
                 } else {
                     TimelineHit hit = findTimelineHit(mouseX, mouseY, hits);
@@ -1518,9 +1528,8 @@ public final class EffectEditorImGuiView {
         if (marker.kind() == TimelineMarkerKind.EVENT) {
             if (second) {
                 int accent = ClipStyle.accent(eventType(workingEffects.get(marker.eventIndex())));
-                drawList.addCircleFilled(markerX, markerY, 6.6f, ClipStyle.surface(accent), 20);
-                drawList.addCircle(markerX, markerY, 6.6f, accent, 20, 1.5f);
-                drawList.addCircleFilled(markerX, markerY, 2.1f, accent, 12);
+                TimelineDot.draw(drawList, markerX, markerY, accent, selected, false);
+                return;
             } else drawList.addCircleFilled(markerX, markerY, 6.0f, 0xFF4DB7FF, 16);
             if (selected) drawList.addCircle(markerX, markerY, 8.0f, 0xFFFFFFFF, 16, 2.0f);
         } else {
@@ -2052,7 +2061,7 @@ public final class EffectEditorImGuiView {
     private float timelineRowHeight(TimelineRow row) {
         return row.groupHeader()
                 ? 21.0f
-                : second ? Math.max(34, ImGui.getTextLineHeight() + 15) : 24.0f;
+                : second ? Math.max(TimelineDot.ROW, ImGui.getTextLineHeight() + 15) : 24.0f;
     }
 
     private float timelineRowsHeight(int start, int end) {
@@ -2121,12 +2130,14 @@ public final class EffectEditorImGuiView {
             }
         if (key != null) return key;
         TimelineHit closest = null;
-        float closestDistance = 11.0f;
+        float closestDistance = Float.POSITIVE_INFINITY;
         for (TimelineHit hit : hits) {
             float dx = Math.max(hit.x()-mouseX, Math.max(0,mouseX-hit.endX()));
             float dy = hit.y() - mouseY;
             float distance = (float) Math.sqrt(dx * dx + dy * dy);
-            if (distance < closestDistance) {
+            if (distance > (second && hit.dot() ? TimelineDot.HIT : 11)) continue;
+            if (distance < closestDistance || second && distance == closestDistance && hit.dot()
+                    && selectedIndices.contains(hit.marker().eventIndex())) {
                 closest = hit;
                 closestDistance = distance;
             }
@@ -2161,6 +2172,7 @@ public final class EffectEditorImGuiView {
 
     private record TimelineHit(float x, float y, TimelineMarker marker,float endX) {
         TimelineHit(float x,float y,TimelineMarker marker){this(x,y,marker,x);}
+        boolean dot() { return x == endX && marker.kind() == TimelineMarkerKind.EVENT; }
 
     }
 

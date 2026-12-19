@@ -1,15 +1,18 @@
 package cn.qingtianxiaoyu.rhythmcmaker.client;
 
 import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest;
-import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest.NumEvent;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.TrackPoints.Point;
+import cn.qingtianxiaoyu.rhythmcmaker.common.note.EditorBeat;
+import cn.qingtianxiaoyu.rhythmcmaker.client.render.TimelineDot;
+import java.util.List;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.TrackPlayback;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTrackRules;
-import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.TrackEventBatch;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.TrackPoints;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.playback.TrackEventChannel;
 import cn.qingtianxiaoyu.rhythmcmaker.client.render.ImGuiRuntime;
 import cn.qingtianxiaoyu.rhythmcmaker.common.chart.TrackEditorPackets.Action;
 import imgui.ImGui;
-import imgui.flag.ImGuiCol;
+import imgui.ImDrawList;
 import imgui.flag.ImGuiCond;
 import imgui.flag.ImGuiDir;
 import imgui.flag.ImGuiDataType;
@@ -59,22 +62,25 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
     private static final String TIMELINE = "轨道时间轴##track-timeline";
     private static final float TOOLBAR_HEIGHT = 46;
     private static final int TIMELINE_GOLD = EditorTimelineControls.ACCENT;
-    private static final int TIMELINE_MUTED = 0xFFDBCBBA;
     private static final int TIMELINE_RULE = EditorTimelineControls.RULE;
     private static final String[] EASINGS = easingNames();
     private static final String DELETE_TRACK = "删除轨道？##track-delete";
     private static final String DISCARD = "保存轨道改动？##track-discard";
-    private final Set<NumEvent> selected = new LinkedHashSet<>();
+    private static final String CONVERT = "转换旧轨道事件？##track-convert";
+    private static final int[] ACCENTS = {0xfff6b564, 0xffff9cb6, 0xffadd661, 0xff64b8ff};
+    private final Set<Point> selected = new LinkedHashSet<>();
     private final ImString name = new ImString(200);
-    private final ImDouble copyOffset = new ImDouble(1);
+    private TrackPoints points;
+    private List<Point> clipboard = List.of();
+    private int copiedCurve = -1, curveFilter;
+    private TrackEventChannel pendingConvert, converting;
     private final cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.TimelineRange range = new cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.TimelineRange();
     private int rowScroll;
     private boolean rangeDrag;
     private double rangeGrab;
     private final java.util.Map<Integer, java.util.ArrayDeque<ChartManifest.Track>> undo = new java.util.HashMap<>(), redo = new java.util.HashMap<>();
-    private boolean dragRecorded, groupDragMoved;
-    private TrackEventBatch.Drag groupDrag;
-    private double dragTotal, lastDragDelta, appliedDragDelta;
+    private boolean dragRecorded, box;
+    private double dragTotal, appliedDragDelta;
     private String chartId, message = "";
     private int revision = -1, deleteId = -1;
     private final java.util.Map<Integer, ChartManifest.Track> drafts = new java.util.LinkedHashMap<>();
@@ -83,14 +89,20 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
     private ChartManifest.Track draft;
     private boolean dirty, awaitingSave, stale, closeRequested;
     private float anchorX, anchorY;
-    private NumEvent dragging, valueEditEvent;
-    private TrackEventChannel dragChannel;
+    private Point dragging, valueEditEvent;
+    private TrackPoints.Drag drag;
     private int valueEditField;
     private boolean focusValueEdit, sliderRecorded, numericEditRecorded;
     private final ImDouble exactValue = new ImDouble();
     private final ImDouble sliderValue = new ImDouble();
-    private boolean dragStart, dragEnd, box;
-    private double originalStart, originalEnd;
+    private void reloadPoints() {
+        points = draft == null ? null : new TrackPoints(draft, divisions());
+        selected.clear();
+        dragging = valueEditEvent = null;
+        drag = null;
+        box = false;
+        pendingConvert = converting = null;
+    }
 
     TrackEditorScreen() { super(Text.literal("轨道编辑器")); }
 
@@ -196,7 +208,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         if (draft == null) draft = TrackEditorClient.tracks.stream().filter(t -> t.id == state.active())
                 .findFirst().map(ChartTrackRules::copy).orElse(null);
         if (draft != null) name.set(draft.name == null ? "" : draft.name);
-        selected.clear(); dragging = null; groupDrag = null; box = false;
+        reloadPoints();
     }
 
     private final imgui.ImVec2 measuredText = new imgui.ImVec2();
@@ -330,6 +342,28 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
     }
 
     private void renderDialogs() {
+        if (pendingConvert != null) {
+            converting = pendingConvert;
+            pendingConvert = null;
+            ImGui.openPopup(CONVERT);
+        }
+        if (ImGui.beginPopupModal(CONVERT, ImGuiWindowFlags.AlwaysAutoResize)) {
+            if (converting != null) {
+                ImGui.textColored(0xff64b8ff, converting.label() + " · 旧事件重叠或无法直接编辑");
+                ImGui.text("转换会在原段边界采样，段内改为线性，可能改变播放效果。");
+                ImGui.text("取消将保留原数据，不影响其他通道。");
+                if (ImGui.button("确认转换") && !stale && !TrackEditorClient.busy()) {
+                    try {
+                        points.convert(converting, divisions(), this::checkpoint);
+                        selected.clear(); dirty = true; message = "";
+                    } catch (IllegalArgumentException invalid) { message = invalid.getMessage(); }
+                    ImGui.closeCurrentPopup();
+                }
+                ImGui.sameLine();
+            }
+            if (ImGui.button("取消") || converting == null) ImGui.closeCurrentPopup();
+            ImGui.endPopup();
+        } else converting = null;
         if (pendingDelete >= 0) { deleteId = pendingDelete; pendingDelete = -1; ImGui.openPopup(DELETE_TRACK); }
         if (ImGui.beginPopupModal(DELETE_TRACK, ImGuiWindowFlags.AlwaysAutoResize)) {
             ImGui.text("将永久删除这条轨道的事件和音符。");
@@ -440,7 +474,9 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         if (selected.isEmpty()) {
             section("基本信息");
             field("名称");
-            if (ImGui.inputText("##轨道名称", name)) { checkpoint(); draft.name = name.get(); dirty = true; }
+            boolean renamed = ImGui.inputText("##轨道名称", name);
+            if (ImGui.isItemActivated()) numericEditRecorded = false;
+            if (renamed) { recordNumericEdit(); draft.name = name.get(); }
             section("音符入场");
             var presets = new ArrayList<>(cn.qingtianxiaoyu.rhythmcmaker.chart.NoteEntranceAnimation.PRESETS);
             var labels = new ArrayList<>(cn.qingtianxiaoyu.rhythmcmaker.chart.NoteEntranceAnimation.LABELS);
@@ -477,27 +513,30 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             ImGui.endDisabled();
             ImGui.textWrapped(draft.id == 0 ? "默认轨道不可删除。" : "删除此轨道：先切至其他轨道，再从左侧列表右键删除。");
         } else if (selected.size() == 1) {
-            var e = selected.iterator().next();
-            section("事件拍点");
-            var channel = channelOf(e);
-            if (channel == TrackEventChannel.SPEED) {
-                ImGui.textWrapped("编辑并保存速度事件后，事件间隔和末段之后使用 1×。事件内可以显式设置 0×。");
-                if (!draft.unitSpeedInGaps && ImGui.smallButton("应用空档 1×")) {
-                    checkpoint();
-                    draft.unitSpeedInGaps = true;
-                    dirty = true;
+            var p = selected.iterator().next();
+            section(p.channel.label());
+            if (p.fixed()) ImGui.textDisabled("起始点 · Beat 1 · 时间固定");
+            else {
+                editPointBeat(p);
+                if (ImGui.checkbox("瞬间变化", p.jump)) {
+                    checkpoint(); p.setJump(!p.jump); changed(p);
                 }
             }
-            editEventBeat(channel, e, true);
-            editEventBeat(channel, e, false);
-            section("数值与缓动");
-            var limits = SliderLimits.forChannel(channel);
-            e.startValue = eventValue(e, 0, "起始值", e.startValue, limits);
-            e.endValue = eventValue(e, 1, "结束值", e.endValue, limits);
-            ImInt easing = new ImInt(e.easingType);
-            field("缓动");
-            if (ImGui.combo("##缓动", easing, EASINGS)) { checkpoint(); e.easingType = easing.get(); dirty = true; message = ""; }
-            drawEasing(e.easingType);
+            var limits = SliderLimits.forChannel(p.channel);
+            double in = p.jump ? eventValue(p, 0, "进入值", p.in, limits) : p.in;
+            double out = eventValue(p, 1, p.jump ? "离开值" : "数值", p.out, limits);
+            if (in != p.in || out != p.out) {
+                p.in = p.jump ? in : out; p.out = out;
+                changed(p);
+            }
+            section("到下一事件的曲线");
+            boolean last = points.row(p.channel).getLast() == p;
+            if (last) ImGui.textWrapped("末点保持当前值，新增下一点后启用此曲线。");
+            ImGui.beginDisabled(last);
+            if (ImGui.button(EASINGS[p.curve] + "  ▾##curve", -1, 0)) ImGui.openPopup("##track-curves");
+            curvePicker(p);
+            drawEasing(p.curve);
+            ImGui.endDisabled();
         } else {
             ImGui.textWrapped("不能编辑多个事件");
             ImGui.textDisabled("在时间轴拖动所选事件，或右键复制、删除。");
@@ -532,35 +571,52 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         dirty = true;
     }
 
-    private TrackEventChannel channelOf(NumEvent event) {
-        for (var channel : ROWS) if (channel.events(draft).contains(event)) return channel;
-        throw new IllegalStateException("Selected event has no channel");
+    private void changed(Point p) {
+        points.commit(p.channel);
+        dirty = true; message = "";
     }
 
-    private void editEventBeat(TrackEventChannel channel, NumEvent event, boolean startField) {
-        String label = startField ? "起始拍" : "结束拍";
-        double old = startField ? event.startBeat : event.endBeat;
-        ImDouble value = new ImDouble(old);
-        field(label);
-        if (!inputDraftNumber("##" + label, value, "%.9g") || value.get() == old) return;
-        double start = startField ? value.get() : event.startBeat;
-        double end = startField ? event.endBeat : value.get();
-        if (!canPlace(channel, event, start, end)) return;
-        recordNumericEdit();
-        event.startBeat = start;
-        event.endBeat = end;
-        message = "";
+    private boolean component(String id, ImInt n, float width) {
+        ImGui.setNextItemWidth(width);
+        boolean edited = ImGui.inputInt(id, n, 0, 0);
+        if (ImGui.isItemActivated()) numericEditRecorded = false;
+        return edited;
     }
 
-    private boolean canPlace(TrackEventChannel channel, NumEvent edited, double start, double end) {
-        if (ChartTrackRules.fits(channel.events(draft), edited, start, end)) return true;
-        message = !ChartTrackRules.validBeats(start, end) ? "拍点无效：结束拍不能早于起始拍，且拍点须在 0–1,000,000 内。"
-                : edited == null && channel.events(draft).size() >= 2048 ? "每个通道最多 2048 个事件。"
-                : channel.label() + "事件不能重叠";
-        return false;
+    private void editPointBeat(Point p) {
+        double beat;
+        int div;
+        if (p.position == null) {
+            var raw = new ImDouble(p.beat + 1);
+            field("拍点（原始小数）");
+            if (!inputDraftNumber("##point-time", raw, "%.16g")) return;
+            beat = raw.get() - 1; div = 0;
+        } else {
+            var pos = p.position;
+            ImGui.text("整拍  +  分子 / 分母");
+            float w = Math.max(28, (ImGui.getContentRegionAvailX() - 58) / 3);
+            var whole = new ImInt(pos.whole() + 1);
+            var num = new ImInt(pos.numerator());
+            var den = new ImInt(pos.denominator());
+            boolean edited = component("##point-whole", whole, w);
+            ImGui.sameLine(); ImGui.text("+"); ImGui.sameLine();
+            edited |= component("##point-num", num, w);
+            ImGui.sameLine(); ImGui.text("/"); ImGui.sameLine();
+            edited |= component("##point-den", den, w);
+            if (!edited) return;
+            var next = new EditorBeat(whole.get() - 1, num.get(), den.get());
+            if (!next.isValid()) { message = "检查拍点和分数（分母 1–1000）"; return; }
+            beat = next.value(); div = next.denominator();
+        }
+        try {
+            points.checkPlacement(List.of(p), beat - p.beat, false);
+            recordNumericEdit();
+            p.moveTo(beat, div);
+            changed(p);
+        } catch (IllegalArgumentException invalid) { message = invalid.getMessage(); }
     }
 
-    private double eventValue(NumEvent event, int fieldIndex, String label, double current, SliderLimits limits) {
+    private double eventValue(Point event, int fieldIndex, String label, double current, SliderLimits limits) {
         field(label);
         String id = "##event-value-" + fieldIndex;
         if (valueEditEvent == event && valueEditField == fieldIndex) {
@@ -609,6 +665,37 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         }
     }
 
+    private static final String[] FILTERS = {"全部", "缓入", "缓出", "缓入出"};
+
+    private void curvePicker(Point point) {
+        if (!ImGui.isPopupOpen("##track-curves")) return;
+        ImGui.setNextWindowSize(Math.min(580, ImGui.getIO().getDisplaySizeX() - 24),
+                Math.min(455, ImGui.getIO().getDisplaySizeY() - 24), ImGuiCond.Appearing);
+        if (!ImGui.beginPopup("##track-curves")) return;
+        for (int i = 0; i < FILTERS.length; i++) {
+            if (i > 0) ImGui.sameLine();
+            if (ImGui.smallButton((curveFilter == i ? "• " : "") + FILTERS[i])) curveFilter = i;
+        }
+        ImGui.separator();
+        float width = ImGui.getContentRegionAvailX();
+        int columns = Math.max(1, (int) (width / 116));
+        float cell = Math.max(1, (width - (columns - 1) * ImGui.getStyle().getItemSpacingX()) / columns);
+        int shown = 0;
+        for (int i = 0; i < EASINGS.length; i++) {
+            if (curveFilter != 0 && (i == 0 || i > 30 || (i - 1) % 3 + 1 != curveFilter)) continue;
+            if (shown++ % columns > 0) ImGui.sameLine();
+            float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY();
+            boolean pick = ImGui.invisibleButton("##pick-curve-" + i, cell, 78);
+            var draw = ImGui.getWindowDrawList();
+            draw.addRectFilled(x, y, x + cell, y + 78, ImGui.isItemHovered() ? 0xff483324 : 0xff211911, 6);
+            if (point.curve == i) draw.addRect(x, y, x + cell, y + 78, 0xfff6b564, 6, 0, 2);
+            plot(draw, i, x + 12, y + 9, x + cell - 12, y + 47, 0xfff6b564, 32);
+            draw.addText(x + (cell - textWidth(EASINGS[i])) / 2, y + 53, 0xfff3eae1, EASINGS[i]);
+            if (pick) { setCurve(i); ImGui.closeCurrentPopup(); }
+        }
+        ImGui.endPopup();
+    }
+
     private static void drawEasing(int easing) {
         ImGui.spacing();
         ImGui.textUnformatted("缓动曲线");
@@ -619,42 +706,36 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         draw.addRectFilled(x, y, x + width, y + height, 0xFF13171D, 5);
         if (width < 32) return;
         float left = x + 12, top = y + 10, right = x + width - 12, bottom = y + height - 10;
-        double min = 0, max = 1;
-        final int samples = 64;
-        for (int i = 0; i <= samples; i++) {
-            double value = TrackPlayback.easingProgress((double) i / samples, easing);
-            min = Math.min(min, value); max = Math.max(max, value);
-        }
         for (int i = 0; i <= 4; i++) {
             float f = i / 4f;
             draw.addLine(left + (right - left) * f, top, left + (right - left) * f, bottom, 0xFF2D3642);
             draw.addLine(left, top + (bottom - top) * f, right, top + (bottom - top) * f, 0xFF2D3642);
         }
-        float lastX = left, lastY = bottom - (float) ((0 - min) / (max - min)) * (bottom - top);
-        draw.addCircleFilled(lastX, lastY, 2.5f, TIMELINE_GOLD);
-        for (int i = 1; i <= samples; i++) {
+        plot(draw, easing, left, top, right, bottom, 0xfff6b564, 64);
+    }
+
+    private static void plot(ImDrawList draw, int easing, float left, float top, float right, float bottom,
+                             int color, int samples) {
+        if (easing >= 31) {
+            float step = easing == 31 ? right : easing == 32 ? left : (left + right) * .5f;
+            draw.addLine(left, bottom, step, bottom, color, 2);
+            draw.addLine(step, bottom, step, top, color, 2);
+            draw.addLine(step, top, right, top, color, 2);
+            return;
+        }
+        double min = 0, max = 1;
+        for (int i = 0; i <= samples; i++) {
+            double v = TrackPlayback.easingProgress((double) i / samples, easing);
+            min = Math.min(min, v); max = Math.max(max, v);
+        }
+        float px = left, py = bottom;
+        for (int i = 0; i <= samples; i++) {
             double t = (double) i / samples;
-            double value = TrackPlayback.easingProgress(t, easing);
-            float nextX = left + (float) t * (right - left);
-            float nextY = bottom - (float) ((value - min) / (max - min)) * (bottom - top);
-            // Stepped modes must draw a vertical edge instead of a short diagonal.
-            if (easing == 32 && i == 1) {
-                draw.addLine(lastX, lastY, lastX, nextY, TIMELINE_GOLD, 2);
-                lastY = nextY;
-            } else if (easing == 33 && i == samples / 2) {
-                draw.addLine(lastX, lastY, nextX, lastY, TIMELINE_GOLD, 2);
-                lastX = nextX;
-            }
-            draw.addLine(lastX, lastY, nextX, nextY, TIMELINE_GOLD, 2);
-            lastX = nextX; lastY = nextY;
+            float x = left + (float) t * (right - left);
+            float y = bottom - (float) ((TrackPlayback.easingProgress(t, easing) - min) / (max - min)) * (bottom - top);
+            if (i > 0) draw.addLine(px, py, x, y, color, 2);
+            px = x; py = y;
         }
-        // Playback uses the final value once the event ends, even for a hold easing.
-        if (easing == 31) {
-            float endY = bottom - (float) ((1 - min) / (max - min)) * (bottom - top);
-            draw.addLine(right, lastY, right, endY, TIMELINE_GOLD, 2);
-            lastY = endY;
-        }
-        draw.addCircleFilled(lastX, lastY, 2.5f, TIMELINE_GOLD);
     }
 
     private boolean save(boolean exit) {
@@ -665,12 +746,12 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             submitted.clear();
             for (var pending : drafts.values()) {
                 var copy = ChartTrackRules.copy(pending);
-                ChartTrackRules.validate(copy);
                 var original =
                         TrackEditorClient.tracks.stream()
                                 .filter(t -> t.id == copy.id)
                                 .findFirst()
                                 .orElseThrow();
+                ChartTrackRules.validate(copy, original);
                 copy.unitSpeedInGaps |=
                         cn.qingtianxiaoyu.rhythmcmaker.chart.playback.EditorSpeedCoverage.changed(
                                 original.speedEvents, copy.speedEvents);
@@ -682,18 +763,32 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         return awaitingSave;
     }
 
-    private void applyBatch(TrackEventBatch edit) {
-        edit.apply(draft);
-        selected.clear(); selected.addAll(edit.selection());
-        dirty = true; message = "";
+    private void copySelected() {
+        if (selected.isEmpty()) return;
+        clipboard = TrackPoints.copyOf(selected);
+        message = "已复制 " + clipboard.size() + " 个点";
     }
 
-    private void copySelected() {
+    private void pasteAt(double beat) {
+        if (clipboard.isEmpty()) return;
         try {
-            var edit = TrackEventBatch.plan(draft, selected, copyOffset.get(), true);
-            if (edit.selection().isEmpty()) return;
-            checkpoint(); applyBatch(edit);
-        } catch (IllegalArgumentException e) { message = e.getMessage(); }
+            var pasted = points.paste(clipboard, beat, divisions(), this::checkpoint);
+            tempoOpen = false;
+            selected.clear(); selected.addAll(pasted);
+            dirty = true; message = "";
+        } catch (IllegalArgumentException invalid) { message = invalid.getMessage(); }
+    }
+
+    private void setCurve(int curve) {
+        if (selected.stream().noneMatch(p -> p.curve != curve && points.row(p.channel).getLast() != p)) return;
+        checkpoint();
+        var changed = new ArrayList<Point>();
+        for (var p : selected) if (p.curve != curve && points.row(p.channel).getLast() != p) {
+            p.curve = curve;
+            changed.add(p);
+        }
+        points.commit(changed);
+        dirty = true; message = "";
     }
 
     private int divisions() { return Math.clamp(divisionsSeen, 1, 32); }
@@ -701,8 +796,9 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
     private double maxBeat() {
         var chart = ClientChartAccess.activeChart();
         double length = chart == null ? 1 : chart.totalBeats;
-        if (draft != null) for (var channel : ROWS) for (var event : channel.events(draft)) {
-            if (Double.isFinite(event.endBeat)) length = Math.max(length, Math.min(1_000_000, event.endBeat));
+        if (points != null) for (var channel : ROWS) {
+            var row = points.row(channel);
+            if (!row.isEmpty()) length = Math.max(length, row.getLast().beat);
         }
         return Math.max(1, Math.ceil(length));
     }
@@ -730,15 +826,16 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         ImGui.text(beatLabel(playhead, divisions));
         float left = ImGui.getCursorScreenPosX(), top = ImGui.getCursorScreenPosY();
         float width = Math.max(1, ImGui.getContentRegionAvailX());
-        float right = left + width, labelWidth = Math.min(240, width * .24f), axis = left + labelWidth;
-        float header = 34, height = 24, category = 20, footer = 22;
+        float axis = left + Math.min(240, width * .24f) + TimelineDot.HIT;
+        float right = Math.max(axis + 1, left + width - TimelineDot.HIT);
+        float header = 34, height = Math.max(TimelineDot.ROW, ImGui.getTextLineHeight() + 15), category = 21, footer = 22;
         float bottom = top + Math.max(header + 1, ImGui.getContentRegionAvailY() - footer);
         float rowsTop = top + header;
         int contentHeight = (int) (height * ROWS.length + category * GROUPS.length);
         int maxRowScroll = Math.max(0, contentHeight - (int) height);
         rowScroll = Math.clamp(rowScroll, 0, maxRowScroll);
-        double total = groupDrag == null ? maxBeat() : dragTotal, start = range.left() * total, end = (range.left() + range.span()) * total;
-        float unit = (width - labelWidth) / (float) (end - start);
+        double total = dragging == null ? maxBeat() : dragTotal, start = range.left() * total, end = (range.left() + range.span()) * total;
+        float unit = (right - axis) / (float) (end - start);
         ImGui.invisibleButton("##track-event-canvas", width, bottom + footer - top);
         boolean hovered = interactive && ImGui.isItemHovered();
         var draw = ImGui.getWindowDrawList();
@@ -747,22 +844,21 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         double beat = Math.clamp(Math.round((start + (mx - axis) / unit) * divisions) / (double) divisions, 0, total);
         draw.pushClipRect(left, rowsTop, right, bottom, true);
         int mouseRow = -1;
-        NumEvent hit = null;
-        boolean hitStart = false, hitEnd = false;
-        TrackEventChannel hitChannel = null;
-        var boxed = new LinkedHashSet<NumEvent>();
+        Point hit = null;
+        double closest = TimelineDot.HIT;
+        var boxed = new LinkedHashSet<Point>();
         for (int i = 0; i < ROWS.length; i++) {
             var channel = ROWS[i];
             float y = rowsTop + i * height + (1 + i / 3) * category - rowScroll;
             if (i % 3 == 0) {
-                EditorTimelineControls.group(draw, left, y - category, axis, right, category, GROUPS[i / 3], EditorTimelineControls.ACCENT);
+                EditorTimelineControls.group(draw, left, y - category, axis, right, category, GROUPS[i / 3], ACCENTS[i / 3]);
             }
             if (my >= y && my < y + height) mouseRow = i;
             if (i % 2 == 0) draw.addRectFilled(left, y, right, y + height, 0x552F231B);
             if (hovered && i == mouseRow) draw.addRectFilled(left, y, right, y + height, 0x305F402A);
             draw.addLine(left, y + height, right, y + height, TIMELINE_RULE);
             draw.pushClipRect(left, y, axis, y + height, true);
-            draw.addText(left + 17, y + 3, TIMELINE_MUTED, channel.label());
+            draw.addText(left + 17, y + (height - ImGui.getTextLineHeight()) / 2, ACCENTS[i / 3], channel.label());
             draw.popClipRect();
         }
         draw.popClipRect();
@@ -788,7 +884,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             if (point.beat > end) break;
             float x = axis + (float) (point.beat - start) * unit;
             EditorTimelineControls.sharpTriangle(draw,
-                    x - 4, rowsTop - 2, x + 4, rowsTop - 2, x, rowsTop - 9, 0xffa4ddde);
+                    x - 4, rowsTop - 2, x + 4, rowsTop - 2, x, rowsTop - 9, 0xffb88ff2);
             if (hovered && Math.abs(mx - x) < 7 && my >= rowsTop - 11 && my < rowsTop) {
                 ImGui.setTooltip("BPM " + point.bpm + " · 点击编辑");
                 if (ImGui.isMouseClicked(0)) {
@@ -805,26 +901,43 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
                             TrackEditorClient.tempos, beat));
         }
         draw.popClipRect();
-        draw.pushClipRect(axis, rowsTop, right, bottom, true);
+        draw.pushClipRect(axis - TimelineDot.HIT, rowsTop, right + TimelineDot.HIT, bottom, true);
         for (int i = 0; i < ROWS.length; i++) {
-            float y = rowsTop + i * height + (1 + i / 3) * category - rowScroll;
-            for (var e : ROWS[i].events(draft)) {
-                if (e.startBeat > end || e.endBeat < start) continue;
-                float x1 = axis + (float)(e.startBeat - start) * unit, x2 = axis + (float)(e.endBeat - start) * unit;
-                if (e.startBeat == e.endBeat) x2 = x1 + 2;
-                draw.addRectFilled(x1, y + 3, x2, y + height - 3, selected.contains(e) ? 0xFF98602A : 0xFF704423, 4);
-                if (x2 - x1 > 8) draw.addRectFilled(x1 + 2, y + 6, x1 + 4, y + height - 6, EditorTimelineControls.ACCENT, 1);
-                if (selected.contains(e)) draw.addRect(x1, y + 3, x2, y + height - 3, 0xFFFFFFFF, 4, 0, 2);
-                if (x2 - x1 > 15) {
-                    draw.pushClipRect(x1 + 3, y, x2 - 2, y + height, true);
-                    draw.addText(Math.max(axis, x1) + 5, y + 4, ImGui.getColorU32(ImGuiCol.Text), String.format(Locale.ROOT, "%.3g → %.3g", e.startValue, e.endValue));
-                    draw.popClipRect();
+            float y = rowsTop + (i + .5f) * height + (1 + i / 3) * category - rowScroll;
+            if (y + 12 < rowsTop || y - 12 > bottom) continue;
+            var ch = ROWS[i];
+            if (points.locked(ch)) {
+                draw.addText(axis, y - ImGui.getTextLineHeight() / 2, 0xff66ddff, "旧事件重叠或不兼容 · 已保护 · 点击转换");
+                continue;
+            }
+            var row = points.row(ch);
+            int color = ACCENTS[i / 3];
+            int first = 0;
+            while (first < row.size() && row.get(first).beat < start) first++;
+            for (int pass = 0; pass < 2; pass++) for (int j = first; j < row.size(); j++) {
+                var p = row.get(j);
+                if (p.beat > end) break;
+                boolean active = selected.contains(p);
+                if (active != (pass == 1)) continue;
+                float x = axis + (float)(p.beat - start) * unit;
+                boolean last = j + 1 == row.size();
+                float next = last ? right + 12 : Math.min(right + 12, axis + (float)(row.get(j+1).beat - start) * unit);
+                if (active && !last && next - x > 38) {
+                    for (float dx = x + 14; dx < next - 14; dx += 6)
+                        draw.addLine(dx, y + 13, dx + 3, y + 13, color);
+                    if (next - x > 86) {
+                        plot(draw, p.curve, next - 51, y - 8, next - 17, y + 8, color, 16);
+                        next -= 42;
+                    }
                 }
-                if (hovered && my >= rowsTop && my < bottom && mx >= Math.max(axis, x1) && mx <= x2 && my >= y + 3 && my <= y + height - 3) {
-                    hit = e; hitChannel = ROWS[i]; hitStart = x2 - x1 > 14 && mx - x1 < 5; hitEnd = x2 - x1 > 14 && x2 - mx < 5;
+                TimelineDot.draw(draw, x, y, color, active, p.fixed());
+                if (next - x > 36) TimelineDot.label(draw, x, y, next, valueLabel(p));
+                if (hovered && my >= rowsTop && my < bottom) {
+                    double distance = Math.hypot(mx - x, my - y);
+                    if (distance <= closest) { closest = distance; hit = p; }
                 }
-                if (box && x1 <= Math.max(anchorX, mx) && x2 >= Math.min(anchorX, mx)
-                        && y <= Math.max(anchorY, my) && y + height >= Math.min(anchorY, my)) boxed.add(e);
+                if (box && x >= Math.min(anchorX, mx) && x <= Math.max(anchorX, mx)
+                        && y >= Math.min(anchorY, my) && y <= Math.max(anchorY, my)) boxed.add(p);
             }
         }
         if (box) {
@@ -841,7 +954,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         EditorTimelineControls.rangeBar(draw, left, axis, right, bottom, bottom + footer,
                 axis + (float) range.left() * (right - axis), axis + (float) (range.left() + range.span()) * (right - axis));
         draw.addText(left + 8, bottom + 3, 0xFFB6C1CC, String.format(Locale.ROOT, "%.0f%%", 100 / range.span()));
-        if (!interactive) { dragging = null; groupDrag = null; box = rulerDrag = rangeDrag = false; return; }
+        if (!interactive) { dragging = null; drag = null; box = rulerDrag = rangeDrag = false; return; }
         var io = ImGui.getIO();
         if (hovered && ImGui.isMouseClicked(0) && mx >= axis && my >= bottom) {
             double cursor = (mx - axis) / (right - axis);
@@ -860,84 +973,105 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             else if (!io.getKeyCtrl()) rowScroll = Math.clamp(rowScroll + (wheel > 0 ? -1 : 1) * 3 * (int) height, 0, maxRowScroll);
             io.setMouseWheel(0);
         }
-        boolean overGroup = hit != null && selected.size() > 1 && selected.contains(hit);
-        if (groupDrag != null || (overGroup && !io.getKeyCtrl()))
-            ImGui.setMouseCursor(imgui.flag.ImGuiMouseCursor.ResizeAll);
-        else if (dragging != null ? (dragStart || dragEnd) && ImGui.isMouseDown(0) : (hitStart || hitEnd) && !io.getKeyCtrl())
+        boolean onRows = hovered && mx >= axis - TimelineDot.HIT && my >= rowsTop && my < bottom && mouseRow >= 0;
+        if (dragging != null || (hit != null && !hit.fixed() && !io.getKeyCtrl()))
             ImGui.setMouseCursor(imgui.flag.ImGuiMouseCursor.ResizeEW);
-        if (hit != null && !ImGui.isMouseDown(0)) ImGui.setTooltip(beatLabel(hit.startBeat, divisions) + " → "
-                + beatLabel(hit.endBeat, divisions) + "\n" + hit.startValue + " → " + hit.endValue);
-        if (hovered && mx >= axis && my >= rowsTop && my < bottom && mouseRow >= 0 && ImGui.isMouseClicked(1)) {
+        if (hit != null && !ImGui.isMouseDown(0)) {
+            var pos = hit.position;
+            String time = pos == null ? "Beat " + (hit.beat + 1)
+                    : "Beat " + (pos.whole() + 1) + " + " + pos.numerator() + "/" + pos.denominator();
+            ImGui.setTooltip(hit.channel.label() + (hit.fixed() ? " · 固定起点" : "") + "\n"
+                    + time + "\n" + valueLabel(hit) + " · "
+                    + (points.row(hit.channel).getLast() == hit ? "保持至结束" : EASINGS[hit.curve]));
+        }
+        if (onRows && (ImGui.isMouseClicked(0) || ImGui.isMouseClicked(1))) tempoOpen = false;
+        if (onRows && points.locked(ROWS[mouseRow]) && (ImGui.isMouseClicked(0) || ImGui.isMouseClicked(1))) {
+            pendingConvert = ROWS[mouseRow];
+            return;
+        }
+        if (onRows && ImGui.isMouseClicked(1)) {
+            contextChannel = mouseRow; contextBeat = beat;
             if (hit == null) {
-                selected.clear(); contextChannel = mouseRow; contextBeat = beat; ImGui.openPopup("##new-track-event");
+                selected.clear(); ImGui.openPopup("##new-track-event");
             } else {
                 if (!selected.contains(hit)) { selected.clear(); selected.add(hit); }
-                copyOffset.set(TrackEventBatch.adjacentCopyOffset(selected, divisions));
                 ImGui.openPopup("##track-event-actions");
             }
         }
-        if (ImGui.beginPopup("##track-event-actions")) {
-            ImGui.setNextItemWidth(100);
-            ImGui.inputDouble("复制偏移（拍）", copyOffset, 0, 0, "%.5g");
-            if (ImGui.menuItem("复制所选事件")) copySelected();
-            if (ImGui.menuItem("删除所选事件")) deleteSelected();
-            ImGui.endPopup();
-        }
-        if (ImGui.beginPopup("##new-track-event")) {
-            if (ImGui.menuItem("新建音符事件 · " + ROWS[contextChannel].label())) addEvent(ROWS[contextChannel], contextBeat);
-            ImGui.endPopup();
-        }
+        pointMenus();
         if (hovered && mx >= axis && my < rowsTop && ImGui.isMouseClicked(0)) rulerDrag = true;
         if (rulerDrag) {
             if (ImGui.isMouseDown(0)) { seek(beat); return; }
             rulerDrag = false; RhythmcMakerClient.flushEffectEditorPreviewSeek();
         }
-        if (hovered && ImGui.isMouseClicked(0)) {
+        if (onRows && hit == null && ImGui.isMouseDoubleClicked(0)) {
+            box = false;
+            addEvent(ROWS[mouseRow], beat);
+            return;
+        }
+        if (hovered && mx >= axis - TimelineDot.HIT && my >= rowsTop && my < bottom && ImGui.isMouseClicked(0)) {
             anchorX = mx; anchorY = my;
-            boolean ctrl = ImGui.getIO().getKeyCtrl();
+            boolean ctrl = io.getKeyCtrl();
             if (!ctrl && (hit == null || !selected.contains(hit))) selected.clear();
-            if (hit == null) box = mx >= axis && my >= rowsTop && my < bottom;
+            if (hit == null) box = true;
             else if (ctrl && selected.contains(hit)) selected.remove(hit);
             else {
-                tempoOpen = false;
                 selected.add(hit);
-                if (!ctrl) {
-                    dragging = hit; dragChannel = hitChannel; originalStart = hit.startBeat; originalEnd = hit.endBeat;
-                    boolean multiple = selected.size() > 1;
-                    groupDrag = multiple ? new TrackEventBatch.Drag(draft, selected) : null;
-                    dragTotal = total; lastDragDelta = appliedDragDelta = 0; groupDragMoved = false;
-                    dragStart = !multiple && hitStart; dragEnd = !multiple && hitEnd; dragRecorded = false;
-                }
+                if (!ctrl && !hit.fixed()) {
+                    dragging = hit; dragTotal = total;
+                    drag = points.new Drag(selected);
+                    appliedDragDelta = 0; dragRecorded = false;
+                } else if (!ctrl) { selected.clear(); selected.add(hit); }
             }
         }
         if (dragging != null && ImGui.isMouseDragging(0)) {
-            double delta = Math.rint((mx - anchorX) / unit * divisions) / divisions;
-            if (groupDrag != null) {
-                groupDragMoved = true;
-                if (delta != lastDragDelta) {
-                    lastDragDelta = delta;
-                    if (delta == appliedDragDelta) message = "";
-                    else try {
-                        var edit = groupDrag.at(delta);
+            double delta = Math.round((mx - anchorX) / unit * divisions) / (double) divisions;
+            if (delta != appliedDragDelta) {
+                try {
+                    drag.move(delta, divisions, () -> {
                         if (!dragRecorded) { checkpoint(); dragRecorded = true; }
-                        applyBatch(edit); appliedDragDelta = delta;
-                    } catch (IllegalArgumentException e) { message = e.getMessage(); }
-                }
-            } else {
-                double startBeat = dragEnd ? originalStart : Math.max(0, dragStart ? Math.min(originalEnd, originalStart + delta) : originalStart + delta);
-                double endBeat = dragStart ? originalEnd : Math.max(startBeat, dragEnd ? originalEnd + delta : startBeat + (originalEnd - originalStart));
-                if ((startBeat != dragging.startBeat || endBeat != dragging.endBeat) && canPlace(dragChannel, dragging, startBeat, endBeat)) {
-                    if (!dragRecorded) { checkpoint(); dragRecorded = true; }
-                    dragging.startBeat = startBeat;
-                    dragging.endBeat = endBeat;
-                    dirty = true; message = "";
-                }
-            }
+                    });
+                    appliedDragDelta = delta; dirty = true; message = "";
+                } catch (IllegalArgumentException invalid) { message = invalid.getMessage(); }
+            } else message = "";
         }
         if (!ImGui.isMouseDown(0)) {
             if (box) selected.addAll(boxed);
-            if (groupDrag != null && !groupDragMoved) { selected.clear(); selected.add(dragging); }
-            box = false; dragging = null; groupDrag = null;
+            if (dragging != null && !dragRecorded) { selected.clear(); selected.add(dragging); }
+            box = false; dragging = null; drag = null;
+        }
+    }
+
+    private static String valueLabel(Point p) {
+        String unit = switch (p.channel) {
+            case X_ROTATE, Y_ROTATE, Z_ROTATE -> "°";
+            case SPEED, X_SCALE, Y_SCALE, Z_SCALE -> "×";
+            default -> "";
+        };
+        return (p.jump ? p.in + unit + " → " : "") + p.out + unit;
+    }
+
+    private void pointMenus() {
+        if (ImGui.beginPopup("##track-event-actions")) {
+            if (ImGui.menuItem("复制所选事件  Ctrl+C")) copySelected();
+            if (selected.size() == 1) {
+                var point = selected.iterator().next();
+                if (ImGui.menuItem("复制曲线 · " + EASINGS[point.curve])) copiedCurve = point.curve;
+                if (point.fixed() && ImGui.menuItem("恢复起始默认值")) {
+                    checkpoint(); point.reset(); changed(point);
+                }
+            }
+            ImGui.beginDisabled(selected.stream().allMatch(p -> points.row(p.channel).getLast() == p));
+            if (copiedCurve >= 0 && ImGui.menuItem("粘贴曲线 · " + EASINGS[copiedCurve])) setCurve(copiedCurve);
+            if (ImGui.menuItem("重置为线性")) setCurve(0);
+            ImGui.endDisabled();
+            if (selected.stream().anyMatch(p -> !p.fixed()) && ImGui.menuItem("删除所选事件（保留起点）")) deleteSelected();
+            ImGui.endPopup();
+        }
+        if (ImGui.beginPopup("##new-track-event")) {
+            if (ImGui.menuItem("新建事件 · " + ROWS[contextChannel].label())) addEvent(ROWS[contextChannel], contextBeat);
+            if (!clipboard.isEmpty() && ImGui.menuItem("在此粘贴 · 保留原通道")) pasteAt(contextBeat);
+            ImGui.endPopup();
         }
     }
 
@@ -983,21 +1117,13 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
     }
 
     private void addEvent(TrackEventChannel channel, double beat) {
-        var events = channel.events(draft);
-        double start = beat;
-        double end = Math.min(start + 2, 1_000_000);
-        double value = channel.defaultValue(), latest = -1;
-        for (var event : events) {
-            if (event.startBeat > start) end = Math.min(end, event.startBeat);
-            else if (channel != TrackEventChannel.SPEED
-                    && event.endBeat <= start
-                    && event.endBeat >= latest) { value = event.endValue; latest = event.endBeat; }
-        }
-        if (!canPlace(channel, null, start, end)) return;
-        checkpoint();
-        var event = new NumEvent(start, end, value, value, 0);
-        events.add(event); selected.clear(); selected.add(event); dirty = true; message = "";
-        range.reveal(start, maxBeat());
+        try {
+            var p = points.insertion(channel, beat, divisions());
+            checkpoint();
+            points.row(channel).add(p);
+            selected.clear(); selected.add(p);
+            changed(p);
+        } catch (IllegalArgumentException invalid) { message = invalid.getMessage(); }
     }
 
     private static String[] easingNames() {
@@ -1015,10 +1141,12 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
 
     @Override public void close() { if (awaitingSave) return; if (dirty || !drafts.isEmpty()) closeRequested = true; else super.close(); }
     private void deleteSelected() {
-        if (selected.isEmpty()) return;
+        var removed = selected.stream().filter(p -> !p.fixed()).toList();
+        if (removed.isEmpty()) return;
         checkpoint();
-        for (var channel : ROWS) channel.events(draft).removeIf(selected::contains);
-        selected.clear(); dirty = true;
+        for (var ch : ROWS) points.row(ch).removeIf(p -> !p.fixed() && selected.contains(p));
+        points.commit(removed);
+        selected.clear(); dirty = true; message = "";
     }
 
     private boolean hasHistory(java.util.Map<Integer, java.util.ArrayDeque<ChartManifest.Track>> history) {
@@ -1038,11 +1166,15 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         push(to);
         draft = from.get(draft.id).pop();
         name.set(draft.name);
-        selected.clear(); dragging = null; groupDrag = null; box = false;
+        reloadPoints();
         dirty = true;
     }
 
     @Override public boolean keyPressed(KeyInput input) {
+        if (converting != null || pendingConvert != null) {
+            if (input.isEscape()) converting = pendingConvert = null;
+            return true;
+        }
         if (input.isEscape()) { close(); return true; }
         boolean locked = TrackEditorClient.busy() || stale || closeRequested || draft == null;
         if (EditorStageCamera.press(input, locked)) return true;
@@ -1054,8 +1186,10 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         boolean shift = (mods & GLFW.GLFW_MOD_SHIFT) != 0;
         if (control && key == GLFW.GLFW_KEY_Z && !shift) restore(undo, redo);
         else if (control && (key == GLFW.GLFW_KEY_Y || key == GLFW.GLFW_KEY_Z)) restore(redo, undo);
+        else if (control && key == GLFW.GLFW_KEY_C) copySelected();
+        else if (control && key == GLFW.GLFW_KEY_V) pasteAt(playhead);
         else if (control && key == GLFW.GLFW_KEY_A && timelineFocused) {
-            for (var channel : ROWS) selected.addAll(channel.events(draft));
+            for (var channel : ROWS) selected.addAll(points.row(channel));
         } else if (timelineFocused && (key == GLFW.GLFW_KEY_DELETE || key == GLFW.GLFW_KEY_BACKSPACE)) deleteSelected();
         else if (key == GLFW.GLFW_KEY_SPACE && !spaceDown) { spaceDown = true; togglePreview(); }
         else if (key == GLFW.GLFW_KEY_LEFT || key == GLFW.GLFW_KEY_RIGHT) {

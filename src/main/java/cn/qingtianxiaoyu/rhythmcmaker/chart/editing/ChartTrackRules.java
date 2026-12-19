@@ -58,6 +58,10 @@ public final class ChartTrackRules {
     }
 
     public static void validate(ChartManifest.Track track) {
+        validate(track, null);
+    }
+
+    public static void validate(ChartManifest.Track track, ChartManifest.Track original) {
         if (track == null || track.name == null || track.name.length() > 48 || track.name.codePoints().anyMatch(Character::isISOControl)) {
             throw new IllegalArgumentException("轨道名称无效（最多 48 个字符）");
         }
@@ -71,12 +75,16 @@ public final class ChartTrackRules {
         if (entrance != null) cn.qingtianxiaoyu.rhythmcmaker.chart.NoteEntranceAnimation.validate(
                 cn.qingtianxiaoyu.rhythmcmaker.chart.NoteEntranceAnimation.definition(entrance));
         for (var channel : TrackEventChannel.values()) {
+            // An unrelated edit may carry an imported overlapping lane. Only the exact original
+            // is allowed through, never a newly authored overlap or different speed policy.
+            if (original != null && (channel != TrackEventChannel.SPEED || track.unitSpeedInGaps == original.unitSpeedInGaps)
+                    && JSON.toJsonTree(channel.events(track)).equals(JSON.toJsonTree(channel.events(original)))) continue;
             channel.setEvents(track, validatedEvents(channel, channel.events(track)));
         }
     }
 
     public static List<ChartManifest.NumEvent> validatedEvents(TrackEventChannel channel, List<ChartManifest.NumEvent> events) {
-        if (events == null || events.size() > 2048) throw new IllegalArgumentException("轨道通道事件过多或无效");
+        if (events == null || events.size() > TrackPoints.LIMIT) throw new IllegalArgumentException("轨道通道事件过多或无效");
         var sorted = new ArrayList<>(events);
         for (var event : sorted) {
             if (event == null || !validBeats(event.startBeat, event.endBeat)
@@ -84,6 +92,19 @@ public final class ChartTrackRules {
                     || event.easingType < 0 || event.easingType > 33) throw new IllegalArgumentException("轨道事件的拍点、数值或缓动无效");
         }
         sorted.sort(Comparator.comparingDouble(event -> event.startBeat));
+        boolean pointLane = sorted.stream().anyMatch(e -> e.pointDivision != null);
+        if (!pointLane && sorted.size() > 2048) throw new IllegalArgumentException("原始事件段超过上限");
+        if (pointLane) {
+            if (sorted.getFirst().startBeat != 0) throw new IllegalArgumentException("轨道缺少初始点");
+            for (int i = 0; i < sorted.size(); i++) {
+                var e = sorted.get(i);
+                if (e.pointDivision == null || e.pointDivision < 0 || e.pointDivision > 1000
+                        || i == 0 && Boolean.TRUE.equals(e.pointJump)
+                        || e.endBeat != (i+1 < sorted.size() ? sorted.get(i+1).startBeat : e.startBeat)
+                        || i+1 == sorted.size() && e.startValue != e.endValue)
+                    throw new IllegalArgumentException("事件点结构无效");
+            }
+        }
         for (int i = 1; i < sorted.size(); i++) {
             var previous = sorted.get(i - 1);
             var current = sorted.get(i);

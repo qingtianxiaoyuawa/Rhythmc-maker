@@ -118,7 +118,8 @@ public final class TrackPlayback {
                 var previous = speed.get(i);
                 if (previous.endBeat > beat) area -= eventDistance(previous, previous.endBeat) - eventDistance(previous, beat);
             }
-            if (unitSpeedInGaps && beat > latestEnd[index]) area += beat - latestEnd[index];
+            if (unitSpeedInGaps && beat > latestEnd[index])
+                area += (beat - latestEnd[index]) * (event.pointDivision == null ? 1 : event.endValue);
             return area;
         }
 

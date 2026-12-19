@@ -1,5 +1,8 @@
 package cn.qingtianxiaoyu.rhythmcmaker.chart.editing;
 
+import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.playback.TrackEventChannel;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.playback.EditorSpeedCoverage;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
@@ -45,7 +48,7 @@ public final class EditorTrackLayoutFile {
     }
 
     public static void write(Path file, EditorTrackLayout layout, cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectEditorLayout editor) throws IOException {
-        write(file, layout, editor, null, null);
+        write(file, layout, editor, null, null, null);
     }
 
     public static void write(Path file, cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest chart)
@@ -66,14 +69,79 @@ public final class EditorTrackLayoutFile {
         if (Double.isFinite(horizon) && chart.tracks != null) {
             authored = new JsonObject();
             for (var t : chart.tracks)
-                if (t != null && t.unitSpeedInGaps) {
+                if (t != null && t.unitSpeedInGaps && t.speedEvents != null
+                        && (t.speedEvents.isEmpty() || t.speedEvents.getFirst() != null && t.speedEvents.getFirst().pointDivision == null)) {
                     var entry = new JsonObject();
                     entry.addProperty("throughBeat", horizon);
                     entry.add("events", GSON.toJsonTree(t.speedEvents));
                     authored.add(Integer.toString(t.id), entry);
                 }
         }
-        write(file, EditorTrackLayout.of(chart), chart.effectEditorLayout, origin, authored);
+        write(file, EditorTrackLayout.of(chart), chart.effectEditorLayout, origin, authored, pointLayout(chart, horizon));
+    }
+
+    private static JsonObject pointLayout(ChartManifest chart, double horizon) {
+        if (chart.tracks == null || chart.tracks.isEmpty()) return null;
+        JsonObject layout = new JsonObject(), tracks = new JsonObject();
+        layout.addProperty("version", 1);
+        layout.addProperty("throughBeat", Double.isFinite(horizon) ? horizon : 0);
+        layout.add("tracks", tracks);
+        for (var track : chart.tracks) {
+            if (track == null) continue;
+            var model = new TrackPoints(track, chart.divisionsPerBeat);
+            var lanes = new JsonObject();
+            tracks.add(Integer.toString(track.id), lanes);
+            for (var ch : TrackEventChannel.values()) {
+                var lane = new JsonObject();
+                lanes.add(ch.jsonKey(), lane);
+                if (model.locked(ch)) {
+                    lane.addProperty("preserveOriginal", true);
+                    continue;
+                }
+                var raw = ch.events(track);
+                lane.addProperty("authored", !raw.isEmpty() && raw.getFirst().pointDivision != null);
+                lane.addProperty("fixedStart", true);
+                lane.add("points", GSON.toJsonTree(model.row(ch)));
+            }
+        }
+        return layout;
+    }
+
+    private static void restorePoints(JsonObject root, ChartManifest chart) {
+        if (chart.tracks == null || !root.has("trackPoints")) return;
+        JsonObject tracks;
+        double horizon;
+        try {
+            var layout = root.getAsJsonObject("trackPoints");
+            if (layout.get("version").getAsInt() != 1) return;
+            horizon = layout.get("throughBeat").getAsDouble();
+            if (!Double.isFinite(horizon) || horizon < 0) return;
+            tracks = layout.getAsJsonObject("tracks");
+        } catch (RuntimeException invalid) { return; }
+        for (var track : chart.tracks) {
+            if (track == null || tracks == null || !tracks.has(Integer.toString(track.id))) continue;
+            for (var ch : TrackEventChannel.values()) try {
+                var lane = tracks.getAsJsonObject(Integer.toString(track.id)).getAsJsonObject(ch.jsonKey());
+                if (lane == null || !lane.has("authored") || !lane.get("authored").getAsBoolean()) continue;
+                var array = lane.getAsJsonArray("points");
+                if (array.size() > TrackPoints.LIMIT) continue;
+                var points = java.util.Arrays.asList(GSON.fromJson(array, TrackPoints.Point[].class));
+                if (points.stream().anyMatch(p -> p == null || p.channel != ch
+                        || p.position != null && !p.position.represents(p.beat))) continue;
+                var events = ChartTrackRules.validatedEvents(ch, TrackPoints.segments(points));
+                // The external difficulty always wins. Compare each lane independently.
+                if (EditorSpeedCoverage.changed(TrackPoints.through(events, horizon), ch.events(track))) continue;
+                ch.setEvents(track, events);
+                if (ch == TrackEventChannel.SPEED) {
+                    track.unitSpeedInGaps = true;
+                    if (track.id == 0) chart.speedEvents = events.stream()
+                            .map(e -> new ChartManifest.SpeedEvent(e.startBeat, e.endBeat, e.startValue, e.endValue, e.easingType))
+                            .collect(java.util.stream.Collectors.toCollection(java.util.ArrayList::new));
+                }
+            } catch (RuntimeException malformed) {
+                // Ignore just this stale or malformed lane.
+            }
+        }
     }
 
     private static void write(
@@ -81,9 +149,11 @@ public final class EditorTrackLayoutFile {
             EditorTrackLayout layout,
             cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectEditorLayout editor,
             JsonObject origin,
-            JsonObject authored)
+            JsonObject authored,
+            JsonObject points)
             throws IOException {
         JsonObject root = new JsonObject();
+        if (points != null) root.add("trackPoints", points);
         if (origin != null) root.add("tempoOrigin", origin);
         if (authored != null && !authored.isEmpty()) root.add("unitSpeedTracks", authored);
         if (editor != null
@@ -147,6 +217,7 @@ public final class EditorTrackLayoutFile {
                     /* Edited official speed records win over stale layout. */
                 }
         }
+        restorePoints(root, chart);
         if (root.has("tempoOrigin"))
             try {
                 var o = root.getAsJsonObject("tempoOrigin");

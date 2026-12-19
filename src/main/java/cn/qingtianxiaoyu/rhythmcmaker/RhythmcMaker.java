@@ -2332,10 +2332,10 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                     var tracks = new java.util.ArrayList<>(chart.tracks);
                     var ids = new java.util.HashSet<Integer>();
                     for (var changed : changes) {
-                        ChartTrackRules.validate(changed);
                         if (!json.isJsonArray()) changed.id = track.id;
                         var original = ChartTrackRules.find(chart, changed.id);
                         if (original == null || !ids.add(changed.id)) throw new IllegalArgumentException("轨道草稿已失效");
+                        ChartTrackRules.validate(changed, original);
                         changed.unitSpeedInGaps |=
                                 original.unitSpeedInGaps
                                         || cn.qingtianxiaoyu.rhythmcmaker.chart.playback

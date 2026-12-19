@@ -19,6 +19,33 @@ public final class EditorTimelineControlsRegression {
     private record Box(float left, float top, float right, float bottom, int icon) {}
     private static void require(boolean ok, String message) { if (!ok) throw new AssertionError(message); }
 
+    private static void renderTimelineDots(ImGuiImplGl3 renderer) {
+        ImGui.newFrame();
+        ImGui.setNextWindowPos(0, 0);
+        ImGui.setNextWindowSize(280, 64);
+        ImGui.begin("##dot-test", ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoBackground);
+        var draw = ImGui.getWindowDrawList();
+        TimelineDot.draw(draw, 24, 32, 0xfff6b564, false, true);
+        TimelineDot.label(draw, 24, 32, 90, "long text that needs shortening");
+        TimelineDot.draw(draw, 90, 32, 0xfff6b564, true, false);
+        TimelineDot.draw(draw, 140, 32, 0xfff6b564, false, false);
+        ImGui.end();
+        ImGui.render();
+        GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+        renderer.renderDrawData(ImGui.getDrawData());
+        ByteBuffer pixels = BufferUtils.createByteBuffer(280 * 64 * 4);
+        GL11.glReadPixels(0, 0, 280, 64, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
+        for (int x : new int[]{24, 90, 140}) {
+            int diameter = 0;
+            for (int dx = -14; dx < 14; dx++)
+                if ((pixels.get((32 * 280 + x + dx) * 4 + 2) & 255) > 40) diameter++;
+            int expected = x == 90 ? 22 : 18;
+            require(Math.abs(diameter - expected) <= 2, "unexpected marker width " + diameter);
+        }
+        require(TimelineDot.HIT == 12 && TimelineDot.ROW == 34, "shared marker geometry");
+        System.out.println("Timeline dot raster regression passed");
+    }
+
     public static void main(String[] args) {
         for (float scale : new float[]{1, 1.25f, 1.5f, 2}) for (float coordinate : new float[]{-4.37f, 0, 3.14159f, 28.7f}) {
             float mapped = EditorTimelineControls.pixel(coordinate, scale) * scale;
@@ -66,6 +93,7 @@ public final class EditorTimelineControlsRegression {
                 require(shades.size()==1,"soft antialiased edge pixels remain in timeline glyph "+box.icon()+": "+shades.size());
             }
             System.out.println("Pixel-snapped timeline controls: transport icons and version chevron render with crisp, single-color pixel coverage");
+            renderTimelineDots(renderer);
         } finally { renderer.dispose(); ImGui.destroyContext(); GLFW.glfwDestroyWindow(window); GLFW.glfwTerminate(); }
     }
 }

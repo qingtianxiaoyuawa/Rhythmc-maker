@@ -94,6 +94,10 @@ public final class ChartManifest {
         public double endValue;
         public int easingType;
 
+        // Local editor hints only. null means an original segment, including legacy speed gaps.
+        public Integer pointDivision;
+        public Boolean pointJump;
+
         public NumEvent() {}
 
         public NumEvent(double startBeat, double endBeat, double startValue, double endValue, int easingType) {

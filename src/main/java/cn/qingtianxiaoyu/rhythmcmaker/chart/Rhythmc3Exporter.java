@@ -269,7 +269,8 @@ public final class Rhythmc3Exporter {
         for (TrackEventChannel channel : TrackEventChannel.values()) {
             JsonArray fallback = new JsonArray();
             if (channel == TrackEventChannel.SPEED) fallback = track.id == 0 ? speedEventList(chart, endBeat) : eventList(0, endBeat, 1);
-            var authored = channel.events(track);
+            var authored = cn.qingtianxiaoyu.rhythmcmaker.chart.editing.TrackPoints.through(
+                    channel.events(track), endBeat);
             if (channel == TrackEventChannel.SPEED
                     && track.unitSpeedInGaps
                     && authored != null

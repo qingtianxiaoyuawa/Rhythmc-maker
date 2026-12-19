@@ -32,9 +32,9 @@ public final class StagePreviewDraft {
         var ids = new HashSet<Integer>();
         for (var entry : edits) {
             var changed = JSON.fromJson(entry, ChartManifest.Track.class);
-            ChartTrackRules.validate(changed);
             var original = ChartTrackRules.find(chart, changed.id);
             if (original == null || !ids.add(changed.id)) throw new IllegalArgumentException("轨道草稿已失效");
+            ChartTrackRules.validate(changed, original);
             changed.unitSpeedInGaps |= original.unitSpeedInGaps || EditorSpeedCoverage.changed(original.speedEvents, changed.speedEvents);
             chart.tracks.set(chart.tracks.indexOf(original), changed);
             if (changed.id == 0) {
