@@ -371,3 +371,14 @@
 - 舞台草稿按修订号合并、在途限流；只更新运行中播放内容，不重建音符和音频时钟。运行中用上个已处理样本重建特效索引，避免漏掉两 tick 间的瞬时特效。暂停按冻结时间采样。
 - 完整 deploy 用时 150 秒，定向及完整检查通过，含新增剪贴板冲突、关键帧整组、时间采样、无音符草稿刷新、播放游标及 OpenGL 音符圆点像素测试。Polymer 可选类警告未阻断构建。受管子目录 76 项未变化。静态方法计数初次 PowerShell 嵌套数组拼接丢失模式参数，改文件路径映射后关键方法各 1 处。
 - 代码提交 917b51f6b4e1dd118305a630233323e5729cd3e4。推送 origin/main 未完成：SSH 拒绝公钥，HTTPS 无可用认证；未强推。未启动 PCL，未实机验收 GUI 缩放、各编辑器快捷键、左键捕获与原生准心、视角跟随、长谱帧率和热刷新延迟。
+- JDK 25.0.1 gradlew.bat trackTempoRegression noteWorkspaceRepairRegression effectClipsRegression --offline --build-cache --console=plain ：失败，退出码 1。
+## 2.4.158 · 第一批：基线 dbd03df。首次增量编译因抽取共用重算方法后 div 不在作用域，改从目标谱面取分拍。
+- JDK 25.0.1 gradlew.bat trackTempoRegression noteWorkspaceRepairRegression effectClipsRegression --offline --build-cache --console=plain ：失败，退出码 1。
+- 新增 BPM 回归的 global 与既有测试局部变量同名，限定新增断言作用域，原用例未改。
+- JDK 25.0.1 gradlew.bat trackTempoRegression noteWorkspaceRepairRegression effectClipsRegression --offline --build-cache --console=plain ：通过。
+- JDK 25.0.1 gradlew.bat deploy --offline --build-cache --console=plain ：通过。
+- deploy 自动递增 2.4.157 → 2.4.158。实例 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.158.jar 已校验：版本、内嵌 rhythmc_maker 元数据、关键类及帮助页编译内容均通过；29086059 字节，SHA256 25CADECA7A997CD5A930B7AB6A16150AE0D2520BC14E508EF90F05F537EBAC8A。主工程 backups/releases/ 备份 rhythmc-maker-2.4.157-before-2.4.158-20261220-024307.jar 核验通过，已更新 10 份保留清单。
+- 以 dbd03df 为基线。JDK 25.0.1 gradlew.bat deploy --offline --build-cache --console=plain 递增 2.4.157 → 2.4.158，完整构建、回归通过，Polymer 可选类警告未阻断。受管目录 76 项未改变。
+- 新增全表事务，保留旧协议。首点固定，BPM 锚点不随其他点移动；入场时长共用轨道参数，保起点并用最短时长。编译回归验证跨 BPM 音符和轨道、关键帧时间。WebGUI 2.7.1 仅重试页面，运行库失败需重启。未实机验证新设备、快捷键和 BPM 标签。
+- 产物 build/libs/rhythmc-maker-2.4.158.jar，目标 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.158.jar。已部署，元数据、关键类、字节数 29086059 和 SHA-256 25CADECA7A997CD5A930B7AB6A16150AE0D2520BC14E508EF90F05F537EBAC8A 一致。备份 F:\b晴天小雨awa\project\Rhythmc maker\backups\releases\rhythmc-maker-2.4.157-before-2.4.158-20261220-024307.jar（D0382FF17FAD31C559BDC1BAA4D11C5800572653D171639881F40BBE4D91D2C4）；保留 10 份含禁用包。
+- 本地代码 07899d9bb37e00cd79a618d2cc7317691de9fb8e，推送 origin/main：SSH 公钥被拒，HTTPS 无可用认证，未推送。未启动 PCL，未实机验证游戏交互、长谱帧率、外部官方播放器。
