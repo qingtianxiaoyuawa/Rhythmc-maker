@@ -390,3 +390,12 @@
 - 2.0 片段剪辑与关键帧分层。剪辑保留隐藏帧，按 Shift 拉伸、M 磁吸、组合、快速复制、同轨波纹删除；Ctrl+B 对可处理片段切分，遇不明确的初始时间、跨界插值等拒绝；还原仅支持未编辑的原切分对。Ctrl 多选关键帧限同一长条，属性子轨从轨道右键展开。新增裁剪恢复、切分、曲线前值、磁吸、分属性移动回归及 ImGui 交互回归通过。
 - 产物 build/libs/rhythmc-maker-2.4.159.jar，目标 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.159.jar。已部署，元数据、关键类、字节数 29105133 和 SHA-256 62776C7FB2BD0C8017F412BDAE108B3E34D0EC9BF192CEDCA1866CE1D7E5518F 一致。备份 F:\b晴天小雨awa\project\Rhythmc maker\backups\releases\rhythmc-maker-2.4.158-before-2.4.159-20261220-025341.jar（25CADECA7A997CD5A930B7AB6A16150AE0D2520BC14E508EF90F05F537EBAC8A）；保留 10 份含禁用包。
 - 本地代码 3a04de8a7612cfe635ec8920476e266ac92a2be1，推送 origin/main：SSH 公钥被拒，HTTPS 无可用认证，未推送。未启动 PCL，未实机验证游戏交互、长谱帧率、外部官方播放器。
+- JDK 25.0.1 gradlew.bat effectClipsRegression effectEditorPresentationRegression --offline --build-cache --console=plain ：通过。
+- JDK 25.0.1 gradlew.bat effectClipsRegression settingsHelpRegression effectEditorPresentationRegression --offline --build-cache --console=plain ：通过。
+- JDK 25.0.1 gradlew.bat effectClipsRegression settingsHelpRegression --offline --build-cache --console=plain ：通过。
+- JDK 25.0.1 gradlew.bat deploy --offline --build-cache --console=plain ：通过。
+- deploy 自动递增 2.4.159 → 2.4.160。实例 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.160.jar 已校验：版本、内嵌 rhythmc_maker 元数据、关键类及帮助页编译内容均通过；29140113 字节，SHA256 CA549421AF5357DCB12D9B5456924AE7A2F990D58EB35D4C6ED8D1931B2622A8。主工程 backups/releases/ 备份 rhythmc-maker-2.4.159-before-2.4.160-20261220-030510.jar 核验通过，已更新 10 份保留清单。
+- 以 2546a30 为基线。JDK 25.0.1 gradlew.bat deploy --offline --build-cache --console=plain 递增 2.4.159 → 2.4.160，完整构建、回归通过，Polymer 可选类警告未阻断。受管目录 76 项未改变。
+- 2.0 文本展示自定义曲线与三轴独立插值仅存 layout，按误差和长度采样成官方事件。轨道锁定、别名、行高、展开状态随 layout 保存；独奏静音只改预览草稿。预设在首次打开时加载，导入拒绝异常值，插入前先验证轨道和绑定；唯一轨需先手建。增强原生 ImGui 帧、跨 BPM 秒数、预设、切分再打开、曲线展平和布局持久化回归。脚本曾遇重复菜单文本，精确匹配上下文后再修改，无盲替换。完整 deploy 117 秒，无新增编译错误。未验证原生文件选择器交互。
+- 产物 build/libs/rhythmc-maker-2.4.160.jar，目标 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.160.jar。已部署，元数据、关键类、字节数 29140113 和 SHA-256 CA549421AF5357DCB12D9B5456924AE7A2F990D58EB35D4C6ED8D1931B2622A8 一致。备份 F:\b晴天小雨awa\project\Rhythmc maker\backups\releases\rhythmc-maker-2.4.159-before-2.4.160-20261220-030510.jar（62776C7FB2BD0C8017F412BDAE108B3E34D0EC9BF192CEDCA1866CE1D7E5518F）；保留 10 份含禁用包。
+- 本地代码 3e53e7f674054fd933b626453319ff9bd029dd49，推送 origin/main：SSH 公钥被拒，HTTPS 无可用认证，未推送。未启动 PCL，未实机验证游戏交互、长谱帧率、外部官方播放器。
