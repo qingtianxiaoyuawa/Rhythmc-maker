@@ -71,6 +71,7 @@ public final class EffectClipsRegression {
 
     public static void runProbe() throws Exception {
         EditorClipboardRegression.run();
+        StudioEditingRegression.run();
         var c = chart();
         var legacy = clip(c, "FIREWORK", 2);
         c.effects.add(legacy);

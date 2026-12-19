@@ -121,12 +121,123 @@ final class ClipInspector {
 
     void timeOrigin(java.util.function.ToLongFunction<JsonObject> origin) { timeOrigin = origin; }
 
-    void focus(JsonObject d, JsonObject k) {
-        owner = d;
-        selected = k;
+    private final Set<JsonObject> picked = Collections.newSetFromMap(new IdentityHashMap<>());
+    private boolean individual;
+    boolean picked(JsonObject d,JsonObject key){return focused(d)&&picked.contains(key);}
+    Set<JsonObject> selection(){return picked;}
+
+    void pick(JsonObject d,JsonObject k,boolean one,boolean extend){
+        if(!extend||owner!=d)picked.clear();
+        owner=d;selected=k;individual=one;
+        double time=at();
+        boolean remove=extend&&picked.contains(k);
+        for(var v:d.getAsJsonArray("frames")){
+            var item=v.getAsJsonObject();
+            if(one?item==k:same(time,EffectClips.number(item,"at",0))){
+                if(remove)picked.remove(item);else picked.add(item);
+            }
+        }
+        if(picked.isEmpty())blur();
+        else if(!picked.contains(k))selected=picked.iterator().next();
     }
 
+    boolean shift(JsonObject d,JsonObject anchor,double beat,Runnable before){
+        if(!picked(d,anchor))return move(d,anchor,beat);
+        double delta=beat-StudioEdit.start(d)-EffectClips.number(anchor,"at",0);
+        if(Math.abs(delta)<1e-9)return false;
+        for(var k:picked){
+            double time=EffectClips.number(k,"at",0)+delta;
+            if(time<=1e-8||time>=EffectClips.span(d)-1e-8)return false;
+            var collision=atBeat(d,time,k.get("channel").getAsString());
+            if(collision!=null&&!picked.contains(collision))return false;
+        }
+        before.run();
+        for(var k:picked)k.addProperty("at",EffectClips.number(k,"at",0)+delta);
+        return true;
+    }
+
+    private final ImDouble adjustment=new ImDouble();
+    private boolean relativeValues=true;
+    private boolean multi(JsonObject d,Runnable before){
+        ImGui.textDisabled("已选 "+picked.size()+" 个属性关键帧");
+        var position=new ImDouble(StudioEdit.start(d)+at());
+        if(ImGui.inputDouble("拍点",position,0,0,"%.4f")&&Double.isFinite(position.get()))
+            return shift(d,selected,position.get(),before);
+        if(picked.stream().allMatch(k->k.get("channel").equals(selected.get("channel"))
+                && EffectClipFrames.numeric(k.get("channel").getAsString()))){
+            String ch=selected.get("channel").getAsString();
+            if(ImGui.smallButton(relativeValues?"相对增量":"统一设为"))relativeValues=!relativeValues;
+            ImGui.inputDouble("调整值",adjustment,0,0,"%.4f");
+            if(ImGui.button("应用到所选")&&Double.isFinite(adjustment.get())){
+                before.run();
+                for(var k:picked){
+                    var val=k.get("value");
+                    if(val.isJsonArray()){
+                        var array=val.getAsJsonArray();
+                        for(int i=0;i<array.size();i++)array.set(i,adjusted(ch,array.get(i)));
+                    }else k.add("value",adjusted(ch,val));
+                }
+                return true;
+            }
+        }
+        return ImGui.smallButton("删除所选关键帧")&&removeFrame(d,before);
+    }
+
+    private JsonPrimitive adjusted(String ch,JsonElement v){
+        double n=(relativeValues?v.getAsDouble():0)+adjustment.get();
+        return switch(ch){
+            case "color","targetOpacity"->new JsonPrimitive(Math.clamp(Math.round(n),0,255));
+            case "scale"->new JsonPrimitive(Math.max(0,n));
+            case "time"->new JsonPrimitive(Math.floorMod(Math.round(n),24000));
+            default->new JsonPrimitive(n);
+        };
+    }
+
+    private boolean animationPanel(JsonObject d,List<String> channels,double beat,Runnable before){
+        if(!ImGui.collapsingHeader("属性动画"))return false;
+        double at=beat-StudioEdit.start(d);
+        for(String ch:channels){
+            ImGui.pushID(ch);
+            try{
+                double prev=-1,next=Double.POSITIVE_INFINITY;
+                for(var v:d.getAsJsonArray("frames")){
+                    var key=v.getAsJsonObject();
+                    if(!key.get("channel").getAsString().equals(ch))continue;
+                    double t=EffectClips.number(key,"at",0);
+                    if(t<at-1e-7)prev=Math.max(t,prev);
+                    if(t>at+1e-7)next=Math.min(t,next);
+                }
+                var here=atBeat(d,at,ch);
+                ImGui.textDisabled(EffectClipFrames.label(ch));
+                ImGui.beginDisabled(prev<0);
+                if(ImGui.smallButton("<"))seek.accept(StudioEdit.start(d)+prev);
+                ImGui.endDisabled();ImGui.sameLine();
+                ImGui.beginDisabled(at<=1e-8||at>=EffectClips.span(d)-1e-8);
+                if(ImGui.smallButton(here==null?"添加关键帧":"移除关键帧")){
+                    ImGui.endDisabled();
+                    if(here==null)return insert(d,ch,beat,before);
+                    before.run();d.getAsJsonArray("frames").remove(here);return true;
+                }
+                ImGui.endDisabled();ImGui.sameLine();ImGui.beginDisabled(!Double.isFinite(next));
+                if(ImGui.smallButton(">"))seek.accept(StudioEdit.start(d)+next);
+                ImGui.endDisabled();
+                if(at>1e-8&&at<EffectClips.span(d)-1e-8&&(here!=null||prev>=0||Double.isFinite(next))){
+                    var value=edit(ch,EffectClipFrames.sample(d,ch,at,ch.equals("time")?timeOrigin.applyAsLong(d):0));
+                    if(value!=null){
+                        if(here==null){if(!insert(d,ch,beat,before))return false;here=selected;}
+                        else before.run();
+                        here.add("value",value);return true;
+                    }
+                }
+            }finally{ImGui.popID();}
+        }
+        return false;
+    }
+    java.util.function.DoubleConsumer seek=ignored->{};
+    void focus(JsonObject d, JsonObject k) {pick(d,k,false,false);}
+
     void blur() {
+        picked.clear();
         owner = null;
         selected = null;
     }
@@ -161,11 +272,8 @@ final class ClipInspector {
 
     boolean removeFrame(JsonObject d, Runnable before) {
         if (!focused(d)) return false;
-        double t = at();
         before.run();
-        d.getAsJsonArray("frames")
-                .asList()
-                .removeIf(k -> same(k.getAsJsonObject().get("at").getAsDouble(), t));
+        d.getAsJsonArray("frames").asList().removeIf(picked::contains);
         blur();
         return true;
     }
@@ -331,12 +439,16 @@ final class ClipInspector {
                     !interior
                             ? "请将播放头移入长条（不含首尾）。"
                             : !available ? "点击长条上的菱形编辑此拍。" : "也可在长条内右键，在鼠标位置新增关键帧。");
-            return clicked && create(d, playhead, before);
+            return clicked && create(d, playhead, before) || animationPanel(d,channels,playhead,before);
         }
+        if(picked.size()>1 && (individual||picked.stream().anyMatch(k->!same(at(),EffectClips.number(k,"at",0)))))return multi(d,before);
         double relative = at();
+        var beat=new ImDouble(start+relative);
+        if(ImGui.inputDouble("拍点",beat,0,0,"%.4f")&&Double.isFinite(beat.get())&&shift(d,selected,beat.get(),before))return true;
         boolean changed = false;
         ImGui.textDisabled(String.format(Locale.ROOT, "关键帧 · 第 %.3f 拍", 1 + start + relative));
         for (String ch : channels) {
+            if(individual&&!selected.get("channel").getAsString().equals(ch))continue;
             ImGui.pushID(ch);
             try {
                 JsonObject k = atBeat(d, relative, ch);

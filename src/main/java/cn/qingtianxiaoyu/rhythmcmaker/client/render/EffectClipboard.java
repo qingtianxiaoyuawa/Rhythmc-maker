@@ -36,17 +36,24 @@ final class EffectClipboard {
                 frames.add(v.getAsJsonObject().deepCopy());
     }
 
+    void copyKeys(JsonObject d,Set<JsonObject> keys){
+        frames.clear(); frameLast=true; frameType=EffectClips.type(d);
+        for(var key:keys)frames.add(key.deepCopy());
+        frames.sort(Comparator.comparingDouble(k->EffectClips.number(k,"at",0)));
+    }
+
     JsonObject pasteFrame(ChartManifest chart, JsonObject d, double beat, Runnable before) {
         if (!hasFrame() || !EffectClips.type(d).equals(frameType)) throw new IllegalArgumentException("需要相同类型的关键帧");
         double at = beat - EffectClips.number(d,"beat",0);
-        if (ClipInspector.atBeat(d, at, null) != null) throw new IllegalArgumentException("该拍已有关键帧");
+        double first=EffectClips.number(frames.getFirst(),"at",0);
         var copies = new ArrayList<JsonObject>();
         for (var key : frames) {
             validateKey(chart,key);
-            if (!ClipInspector.accepts(d, key.get("channel").getAsString(), beat, null))
+            double offset=EffectClips.number(key,"at",0)-first;
+            if (!ClipInspector.accepts(d, key.get("channel").getAsString(), beat+offset, null))
                 throw new IllegalArgumentException("关键帧须位于兼容长条内部");
             var k = key.deepCopy();
-            k.addProperty("at", at);
+            k.addProperty("at", at+offset);
             copies.add(k);
         }
         before.run();
@@ -147,11 +154,16 @@ final class EffectClipboard {
         var used = new ArrayList<>(data);
         var copies = new ArrayList<JsonObject>();
         var ids = new HashMap<String,String>();
+        var groups = new HashMap<String,String>();
         var remap = new HashMap<Integer,Integer>();
         for (var e : entries) {
             validateBindings(chart,e.data);
             var copy = EffectClips.copy(e.data,chart,used);
             EffectClips.detachCopy(copy);
+            if(second){
+                StudioEdit.detach(copy);
+                if(copy.has("editGroup"))copy.addProperty("editGroup",groups.computeIfAbsent(StudioEdit.group(copy),k->UUID.randomUUID().toString()));
+            }
             double beat = EffectClips.number(e.data,"beat",0) + delta;
             if(beat+EffectClips.span(copy)>cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.limit(chart)+1e-7)
                 throw new IllegalArgumentException("粘贴超出歌曲末尾");

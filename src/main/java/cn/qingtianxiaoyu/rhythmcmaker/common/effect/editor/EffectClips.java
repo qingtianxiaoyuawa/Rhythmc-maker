@@ -402,8 +402,8 @@ public final class EffectClips {
             var d = g.draft.deepCopy();
             double start = number(d, "beat", 0), m = map.applyAsDouble(start);
             if (d.has("span")) d.addProperty("span", map.applyAsDouble(start + span(d)) - m);
-            if (d.has("frames"))
-                for (var v : d.getAsJsonArray("frames")) {
+            for (String list : List.of("frames","trimKeys")) if (d.has(list))
+                for (var v : d.getAsJsonArray(list)) {
                     var k = v.getAsJsonObject();
                     k.addProperty("at", map.applyAsDouble(start + number(k, "at", 0)) - m);
                 }
