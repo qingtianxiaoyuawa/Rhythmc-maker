@@ -399,3 +399,21 @@
 - 2.0 文本展示自定义曲线与三轴独立插值仅存 layout，按误差和长度采样成官方事件。轨道锁定、别名、行高、展开状态随 layout 保存；独奏静音只改预览草稿。预设在首次打开时加载，导入拒绝异常值，插入前先验证轨道和绑定；唯一轨需先手建。增强原生 ImGui 帧、跨 BPM 秒数、预设、切分再打开、曲线展平和布局持久化回归。脚本曾遇重复菜单文本，精确匹配上下文后再修改，无盲替换。完整 deploy 117 秒，无新增编译错误。未验证原生文件选择器交互。
 - 产物 build/libs/rhythmc-maker-2.4.160.jar，目标 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.160.jar。已部署，元数据、关键类、字节数 29140113 和 SHA-256 CA549421AF5357DCB12D9B5456924AE7A2F990D58EB35D4C6ED8D1931B2622A8 一致。备份 F:\b晴天小雨awa\project\Rhythmc maker\backups\releases\rhythmc-maker-2.4.159-before-2.4.160-20261220-030510.jar（62776C7FB2BD0C8017F412BDAE108B3E34D0EC9BF192CEDCA1866CE1D7E5518F）；保留 10 份含禁用包。
 - 本地代码 3e53e7f674054fd933b626453319ff9bd029dd49，推送 origin/main：SSH 公钥被拒，HTTPS 无可用认证，未推送。未启动 PCL，未实机验证游戏交互、长谱帧率、外部官方播放器。
+- JDK 25.0.1 gradlew.bat effectClipsRegression --offline --build-cache --console=plain ：通过。
+- JDK 25.0.1 gradlew.bat effectClipsRegression effectEditorPresentationRegression trackWorkspaceRegression --offline --build-cache --console=plain ：通过。
+- JDK 25.0.1 gradlew.bat effectClipsRegression effectEditorPresentationRegression trackTempoRegression trackWorkspaceRegression noteWorkspaceRegression settingsHelpRegression --offline --build-cache --console=plain ：通过。
+- JDK 25.0.1 gradlew.bat effectClipsRegression effectEditorPresentationRegression trackTempoRegression trackWorkspaceRegression noteWorkspaceRegression settingsHelpRegression --offline --build-cache --console=plain ：通过。
+- JDK 25.0.1 gradlew.bat effectClipsRegression effectEditorPresentationRegression trackTempoRegression trackWorkspaceRegression noteWorkspaceRegression settingsHelpRegression editorTrackBuildRegression --offline --build-cache --console=plain ：通过。
+- JDK 25.0.1 gradlew.bat effectClipsRegression effectEditorPresentationRegression trackTempoRegression trackWorkspaceRegression noteWorkspaceRegression settingsHelpRegression editorTimelineControlsRegression --offline --build-cache --console=plain ：通过。
+
+## 2026-12-20 · 2.4.161 工作区核对
+- 上述 6 轮定向验证覆盖裁剪插值、XYZ 分轴、同拍选择、批量原子修改、预设引用与按秒还原、跟随切点、初始透明度、BPM 精确播放起点和原生 ImGui 控件。末次 24s，轨道构建独立回归报告 7.35s，并非世界内操作用时。
+- 2.4.160 的 M 共用量化逻辑，分轴属性被向量白名单拦截，裁剪丢失跨界段，初始透明度字段未对应播放端，BPM 默认播放起点反复取整。本轮拆开吸附开关，按基础属性验证分轴，用窗口外控制帧保留可见段，生成正式外观操作，Maker 另存精确播放拍位。
+- 首次发布预检只读末行，追加原因说明后未命中，未运行构建或升版；回查上方末轮指令，发布前定向回归：通过。
+- JDK 25.0.1 gradlew.bat deploy --offline --build-cache --console=plain ：通过。
+- deploy 自动递增 2.4.160 → 2.4.161。实例 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.161.jar 已校验：版本、内嵌 rhythmc_maker 元数据、关键类及帮助页编译内容均通过；29170409 字节，SHA256 587833C5A84A8DE84048D2D118A97C9A99CFC71E5677CA058F9F047589225130。主工程 backups/releases/ 备份 rhythmc-maker-2.4.160-before-2.4.161-20261220-041156.jar 核验通过，已更新 10 份保留清单。
+- 部署预检发现两个 2.4.151 文件同一时间戳。原先升序首项与降序末项在并列时间下并非同一路径，替换前安全中止。核对完整路径及 SHA-256 确认 pending 与正式备份逐字节一致后按统一降序清理 pending，保留正式版本。后续应对同时间戳指定固定次序。
+- 以 405a0f8 为基线。JDK 25.0.1 gradlew.bat deploy --offline --build-cache --console=plain 递增 2.4.160 → 2.4.161，完整构建、回归通过，Polymer 可选类警告未阻断。受管目录 76 项未改变。
+- Q1–Q78 明细见 joint_maker/audit+20261220-2.4.161-studio.md。完整构建 2m11s，12 万音符索引回归 201ms；非实机耗时。官方同轨共用入场时长限制仍在；精确播放起点仅存于 Maker。未改构建脚本、官方事件格式、模组 ID 或网络协议。
+- 产物 build/libs/rhythmc-maker-2.4.161.jar，目标 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.161.jar。已部署，元数据、关键类、字节数 29170409 和 SHA-256 587833C5A84A8DE84048D2D118A97C9A99CFC71E5677CA058F9F047589225130 一致。备份 F:\b晴天小雨awa\project\Rhythmc maker\backups\releases\rhythmc-maker-2.4.160-before-2.4.161-20261220-041156.jar（CA549421AF5357DCB12D9B5456924AE7A2F990D58EB35D4C6ED8D1931B2622A8）；保留 10 份含禁用包。
+- 本地代码 1893864b51bdc914262fac9034a8ad57b0ca300d，推送 origin/main：SSH 公钥被拒，HTTPS 连接中断，代码首次推送未成功。未启动 PCL，未实机验证游戏交互、长谱帧率、外部官方播放器。
