@@ -83,8 +83,7 @@ final class AboutScreen extends Screen {
             float side = Math.min(210.0f, Math.max(170.0f, availableWidth * .24f));
             if (ImGui.beginChild("##about-nav", side, contentHeight, true)) {
                 for (int i = 0; i < PAGES.length; i++) {
-                    if (ImGui.selectable(PAGES[i] + "##about-nav-" + i, page == i, 0,
-                            Math.max(1.0f, ImGui.getContentRegionAvailX()), 38.0f)) page = i;
+                    if (ImGuiRuntime.sidebarItem(PAGES[i] + "##about-nav-" + i, page == i)) page = i;
                 }
                 ImGui.setCursorPosY(ImGui.getCursorPosY() + Math.max(0.0f, ImGui.getContentRegionAvailY() - 112.0f));
                 ImGui.separator();

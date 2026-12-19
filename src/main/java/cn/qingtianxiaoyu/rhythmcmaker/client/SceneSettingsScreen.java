@@ -3,7 +3,6 @@ package cn.qingtianxiaoyu.rhythmcmaker.client;
 import cn.qingtianxiaoyu.rhythmcmaker.client.render.ImGuiRuntime;
 import cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneManifest;
 import imgui.ImGui;
-import imgui.flag.ImGuiCol;
 import imgui.flag.ImGuiCond;
 import imgui.flag.ImGuiWindowFlags;
 import imgui.type.ImInt;
@@ -53,7 +52,7 @@ final class SceneSettingsScreen extends Screen {
                     lastDisplayWidth = displayWidth;
                     lastDisplayHeight = displayHeight;
                 }
-                if (blockPreviewPage) drawWindowBackground(context);
+                if (blockPreviewPage) PanelBackdrop.window(context, false);
                 ImGui.text("场景设置");
                 ImGui.separator();
                 float availableWidth = ImGui.getContentRegionAvailX();
@@ -69,8 +68,7 @@ final class SceneSettingsScreen extends Screen {
                     if (ImGui.beginChild("##scene-settings-nav", side, contentHeight, true)) {
                         for (int index = 0; index < PAGES.length; index++) {
                             ImGui.pushID(index);
-                            if (ImGui.selectable(PAGES[index], page == index, 0,
-                                    Math.max(1.0f, ImGui.getContentRegionAvailX()), 38.0f)) page = index;
+                            if (ImGuiRuntime.sidebarItem(PAGES[index], page == index)) page = index;
                             ImGui.popID();
                         }
                     }
@@ -192,20 +190,6 @@ final class SceneSettingsScreen extends Screen {
         }
     }
 
-    private void drawWindowBackground(DrawContext context) {
-        float scale = MinecraftClient.getInstance().getWindow().getScaleFactor();
-        int abgr = ImGui.getColorU32(ImGuiCol.WindowBg);
-        int argb = (abgr & 0xFF00FF00) | ((abgr & 0xFF) << 16) | ((abgr >>> 16) & 0xFF);
-        var matrices = context.getMatrices();
-        matrices.pushMatrix();
-        try {
-            matrices.translate(ImGui.getWindowPosX() / scale, ImGui.getWindowPosY() / scale);
-            matrices.scale(1.0f / scale, 1.0f / scale);
-            context.fill(0, 0, (int) ImGui.getWindowSizeX(), (int) ImGui.getWindowSizeY(), argb);
-        } finally {
-            matrices.popMatrix();
-        }
-    }
 
     private static ItemStack blockStack(String id) {
         return Registries.BLOCK.get(net.minecraft.util.Identifier.of(id)).asItem().getDefaultStack();

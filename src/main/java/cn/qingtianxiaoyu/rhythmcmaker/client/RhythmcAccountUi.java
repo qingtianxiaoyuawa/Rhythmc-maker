@@ -1,5 +1,7 @@
 package cn.qingtianxiaoyu.rhythmcmaker.client;
 
+import cn.qingtianxiaoyu.rhythmcmaker.client.render.ImGuiRuntime;
+
 import imgui.ImGui;
 import imgui.ImVec2;
 import imgui.flag.ImGuiCol;
@@ -123,7 +125,10 @@ final class RhythmcAccountUi {
 
     static void renderImGuiAvatar(String name, float size) {
         if (avatar != null && avatar.getGlTexture() instanceof GlTexture image) {
-            ImGui.image(image.getGlId(), size, size);
+            float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY();
+            ImGui.getWindowDrawList().addImageRounded(image.getGlId(), x, y, x + size, y + size,
+                    0, 0, 1, 1, 0xFFFFFFFF, ImGuiRuntime.PANEL_RADIUS);
+            ImGui.dummy(size, size);
             return;
         }
         String initial = AboutScreen.avatarInitial(name);
@@ -131,7 +136,7 @@ final class RhythmcAccountUi {
         ImGui.calcTextSize(label, initial);
         float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY();
         var draw = ImGui.getWindowDrawList();
-        draw.addRectFilled(x, y, x + size, y + size, ImGui.getColorU32(ImGuiCol.Button), 8.0f);
+        draw.addRectFilled(x, y, x + size, y + size, ImGui.getColorU32(ImGuiCol.Button), ImGuiRuntime.PANEL_RADIUS);
         draw.addText(x + (size - label.x) * .5f, y + (size - label.y) * .5f, ImGui.getColorU32(ImGuiCol.Text), initial);
         ImGui.dummy(size, size);
     }
@@ -254,10 +259,9 @@ final class RhythmcAccountUi {
             boolean highlighted = isHovered() || isFocused();
             int edge = highlighted ? 0xFF75BAF2 : 0xFF455C75;
             int surface = highlighted ? 0xFF17273B : 0xFF111C2A;
-            context.fill(x + 2, y, x + w - 2, y + h, edge);
-            context.fill(x, y + 2, x + w, y + h - 2, edge);
-            context.fill(x + 2, y + 1, x + w - 2, y + h - 1, surface);
-            context.fill(x + 1, y + 2, x + w - 1, y + h - 2, surface);
+            int radius = Math.max(2, Math.round((float) ImGuiRuntime.PANEL_RADIUS / client.getWindow().getScaleFactor()));
+            PanelBackdrop.rounded(context, x, y, w, h, radius, edge);
+            PanelBackdrop.rounded(context, x + 1, y + 1, w - 2, h - 2, radius - 1, surface);
             if (h < CARD_HEIGHT) {
                 line(context, NET_LOGIN_ENABLED ? "RhythMC 账户" : action, x + 6, y + (h - client.textRenderer.fontHeight) / 2, w - 12, 0xFFF1F6FF);
                 return;
@@ -265,7 +269,7 @@ final class RhythmcAccountUi {
 
             int size = 20, ax = x + 8, ay = y + 9;
             if (avatar == null) {
-                context.fill(ax, ay, ax + size, ay + size, 0xFF294A69);
+                PanelBackdrop.rounded(context, ax, ay, size, size, radius, 0xFF294A69);
                 String initial = AboutScreen.avatarInitial(name);
                 context.drawText(client.textRenderer, initial, ax + (size - client.textRenderer.getWidth(initial)) / 2,
                         ay + (size - client.textRenderer.fontHeight) / 2, 0xFFF1F6FF, false);

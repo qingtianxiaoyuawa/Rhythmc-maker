@@ -32,6 +32,13 @@ public final class UiReadabilityRegression {
             try {
                 ImGui.styleColorsDark(); var style = ImGui.getStyle(); float pad = style.getFramePaddingX();
                 ImGuiRuntime.configureReadableStyle();
+                check(style.getWindowRounding() == style.getPopupRounding() && style.getWindowRounding() > 0,
+                        "all floating windows and popups must share rounded corners");
+                check(style.getChildRounding() == ImGuiRuntime.PANEL_RADIUS && style.getChildRounding() > 0,
+                        "child windows and library cards must match");
+                check(style.getFrameRounding() > 0 && style.getFrameRounding() == style.getTabRounding()
+                        && style.getFrameRounding() == style.getGrabRounding()
+                        && style.getFrameRounding() == style.getScrollbarRounding(), "control corners diverged");
                 check(style.getFramePaddingX() == pad, "theme changed hit target metrics");
                 var text = style.getColor(ImGuiCol.Text);
                 for (int color : new int[]{ImGuiCol.WindowBg, ImGuiCol.PopupBg, ImGuiCol.FrameBg, ImGuiCol.Button, ImGuiCol.ButtonHovered, ImGuiCol.ButtonActive, ImGuiCol.Header, ImGuiCol.HeaderHovered, ImGuiCol.HeaderActive}) {

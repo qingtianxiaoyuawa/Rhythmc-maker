@@ -21,8 +21,8 @@ final class EffectLibraryTile {
         ImDrawList d = ImGui.getWindowDrawList();
         d.pushClipRect(x, y, x + w, y + h, true);
         try {
-            d.addRectFilled(x, y, x + w, y + h, hot ? 0xff533a25 : 0xff302319, 6);
-            d.addRect(x, y, x + w, y + h, hot ? accent : 0xff473627, 6);
+            d.addRectFilled(x, y, x + w, y + h, hot ? 0xff533a25 : 0xff302319, ImGuiRuntime.PANEL_RADIUS);
+            d.addRect(x, y, x + w, y + h, hot ? accent : 0xff473627, ImGuiRuntime.PANEL_RADIUS);
             new Glyph(d, x + 5, y + 4, size / 32f, accent).paint(type);
             float textX = x + size + 14;
             if (x + w - 6 > textX) {

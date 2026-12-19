@@ -54,7 +54,7 @@ final class ItemPickerScreen extends Screen {
             ImGui.setNextWindowSize(width, height, ImGuiCond.Always);
             ImGui.setNextWindowSizeConstraints(Math.min(360.0f, width), Math.min(260.0f, height), width, height);
             boolean visible = ImGui.begin("选择物品##chart-cover-picker", ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse);
-            if (visible) { fillCurrentWindow(context); renderPicker(context); }
+            if (visible) { PanelBackdrop.window(context, false); renderPicker(context); }
             ImGui.end();
         } finally {
             ImGuiRuntime.endFrame();
@@ -72,7 +72,7 @@ final class ItemPickerScreen extends Screen {
         ImGui.text(filtered.size() + " 个物品");
         float gridHeight = Math.max(80.0f, ImGui.getContentRegionAvailY() - ImGui.getFrameHeightWithSpacing());
         boolean gridVisible = ImGui.beginChild("item-grid##picker", 0, gridHeight, true, ImGuiWindowFlags.NoBackground);
-        if (gridVisible) fillCurrentWindow(context);
+        if (gridVisible) PanelBackdrop.window(context, true);
         if (gridVisible) for (int index = 0; index < filtered.size(); index++) {
             if (index > 0 && index % columns != 0) ImGui.sameLine();
             ItemEntry entry = filtered.get(index);
@@ -84,6 +84,8 @@ final class ItemPickerScreen extends Screen {
                 MinecraftClient.getInstance().setScreen(parent);
             }
             if (ImGui.isItemVisible()) {
+                if (ImGui.isItemHovered() || ImGui.isItemFocused())
+                    PanelBackdrop.card(context, x, y, cellSize, cellSize, 0xFF274F73);
                 float scale = (float) MinecraftClient.getInstance().getWindow().getScaleFactor();
                 var matrices = context.getMatrices();
                 matrices.pushMatrix();
@@ -98,14 +100,6 @@ final class ItemPickerScreen extends Screen {
         if (ImGui.button("取消##item-cancel")) MinecraftClient.getInstance().setScreen(parent);
     }
 
-    private void fillCurrentWindow(DrawContext context) {
-        fillPanel(context, ImGui.getWindowPosX(), ImGui.getWindowPosY(), ImGui.getWindowSizeX(), ImGui.getWindowSizeY(), 0xF0141820);
-    }
-
-    private void fillPanel(DrawContext context, float x, float y, float width, float height, int color) {
-        float scale = (float) MinecraftClient.getInstance().getWindow().getScaleFactor();
-        context.fill((int) (x / scale), (int) (y / scale), (int) ((x + width) / scale), (int) ((y + height) / scale), color);
-    }
 
     private List<ItemEntry> filteredItems() {
         String query = search.get();

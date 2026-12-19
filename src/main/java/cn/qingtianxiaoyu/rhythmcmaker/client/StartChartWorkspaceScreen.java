@@ -192,7 +192,7 @@ final class StartChartWorkspaceScreen extends Screen {
         ImGui.setNextWindowSize(width, height, ImGuiCond.FirstUseEver);
         ImGui.setNextWindowSizeConstraints(Math.min(460, width), Math.min(320, height), Math.max(1, displayWidth - 8), Math.max(1, displayHeight - 8));
         boolean visible = ImGui.begin("开始写谱##rhythmc-start-workspace", ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoBackground);
-        if (visible) { ImGuiRuntime.keepFloatingWindowVisible(displayWidth, displayHeight); fillCurrentWindow(0xF010131A); renderHeader(); ImGui.separator(); renderPage(); renderConfirmationDialog(); }
+        if (visible) { ImGuiRuntime.keepFloatingWindowVisible(displayWidth, displayHeight); PanelBackdrop.window(currentDrawContext, false); renderHeader(); ImGui.separator(); renderPage(); renderConfirmationDialog(); }
         ImGui.end();
     }
 
@@ -248,11 +248,11 @@ final class StartChartWorkspaceScreen extends Screen {
         float libraryWidth = backupPage ? Math.max(1.0f, available - Math.max(180.0f, available * .26f)) : available * .74f;
         float infoWidth = available - libraryWidth - ImGui.getStyle().getItemSpacingX();
         boolean libraryVisible = ImGui.beginChild("chart-library##workspace", libraryWidth, availableHeight, true, ImGuiWindowFlags.NoBackground);
-        if (libraryVisible) fillCurrentWindow(0xF01A1E27);
+        if (libraryVisible) PanelBackdrop.window(currentDrawContext, true);
         if (libraryVisible) renderLibrary(backupPage);
         ImGui.endChild(); ImGui.sameLine();
         boolean infoVisible = ImGui.beginChild("chart-information##workspace", 0, availableHeight, true, ImGuiWindowFlags.NoBackground);
-        if (infoVisible) fillCurrentWindow(0xF01A1E27);
+        if (infoVisible) PanelBackdrop.window(currentDrawContext, true);
         if (infoVisible) {
             if (backupPage) renderBackupInformation(infoWidth); else renderChartInformation(infoWidth);
         }
@@ -263,7 +263,7 @@ final class StartChartWorkspaceScreen extends Screen {
     private void renderLibrary(boolean backupPage) {
         float availableHeight = Math.max(160.0f, ImGui.getContentRegionAvailY());
         boolean listVisible = ImGui.beginChild("chart-list##workspace", 0, availableHeight, true, ImGuiWindowFlags.NoBackground);
-        if (listVisible) fillCurrentWindow(0xD51E242F);
+        if (listVisible) PanelBackdrop.window(currentDrawContext, true);
         if (listVisible) {
             if (backupPage) {
                 if (backups.isEmpty()) ImGui.textWrapped(busy ? "正在读取备份…" : "暂无谱面备份。");
@@ -299,7 +299,7 @@ final class StartChartWorkspaceScreen extends Screen {
         float cursorX = ImGui.getCursorPosX();
         float cursorY = ImGui.getCursorPosY();
         boolean clicked = ImGui.invisibleButton("##chart-row-" + id, rowWidth, rowHeight) && !busy;
-        fillPanel(rowX, rowY, rowWidth, rowHeight, active || clicked ? 0xDF1D4161 : 0xC0202B3B);
+        PanelBackdrop.card(currentDrawContext, rowX, rowY, rowWidth, rowHeight, active || clicked ? 0xDF1D4161 : 0xC0202B3B);
         ImGuiRuntime.libraryCard(rowX, rowY, rowWidth, rowHeight, active || clicked);
         if (currentDrawContext != null) drawCoverItem(coverId, rowX + 5, rowY + 8, 48.0f);
         float textWidth = Math.max(1.0f, rowWidth - 62.0f);
@@ -418,15 +418,6 @@ final class StartChartWorkspaceScreen extends Screen {
         matrices.popMatrix();
     }
 
-    private void fillCurrentWindow(int color) {
-        fillPanel(ImGui.getWindowPosX(), ImGui.getWindowPosY(), ImGui.getWindowSizeX(), ImGui.getWindowSizeY(), color);
-    }
-
-    private void fillPanel(float x, float y, float width, float height, int color) {
-        if (currentDrawContext == null) return;
-        float scale = (float) MinecraftClient.getInstance().getWindow().getScaleFactor();
-        currentDrawContext.fill((int) (x / scale), (int) (y / scale), (int) ((x + width) / scale), (int) ((y + height) / scale), color);
-    }
 
     private void renderImportType() {
         ImGui.textWrapped("选择谱面格式与导入方式。3.0 为默认格式；一键导入时选择 .rmcc 难度文件，自动识别同目录资源。");

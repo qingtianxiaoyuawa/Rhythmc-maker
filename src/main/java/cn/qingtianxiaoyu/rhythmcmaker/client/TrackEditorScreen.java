@@ -58,7 +58,6 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
     private static final String INSPECTOR = "轨道参数设置##track-inspector";
     private static final String TIMELINE = "轨道时间轴##track-timeline";
     private static final float TOOLBAR_HEIGHT = 46;
-    private static final int PANEL_BG = 0xFF171D26;
     private static final int TIMELINE_GOLD = EditorTimelineControls.ACCENT;
     private static final int TIMELINE_MUTED = 0xFFDBCBBA;
     private static final int TIMELINE_RULE = EditorTimelineControls.RULE;
@@ -210,10 +209,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
     private void renderEditor() {
         var io = ImGui.getIO();
         float width = io.getDisplaySizeX(), height = io.getDisplaySizeY();
-        ImGui.pushStyleColor(ImGuiCol.WindowBg, PANEL_BG);
-        ImGui.pushStyleColor(ImGuiCol.ChildBg, PANEL_BG);
-        ImGui.pushStyleColor(ImGuiCol.DockingEmptyBg, PANEL_BG);
-        ImGui.pushStyleColor(ImGuiCol.PopupBg, 0xFF202A36);
+        ImGuiRuntime.pushEditorStyle();
         try {
             renderToolbar(width);
             renderDock(width, height);
@@ -231,7 +227,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             if (ImGui.begin("##track-dialog-owner", ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoInputs
                     | ImGuiWindowFlags.NoDocking | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoSavedSettings)) renderDialogs();
             ImGui.end();
-        } finally { ImGui.popStyleColor(4); }
+        } finally { ImGuiRuntime.popEditorStyle(); }
     }
 
     private void renderTimelinePanel(boolean locked) {
@@ -363,7 +359,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         ImGui.sameLine(); if (ImGui.smallButton("−")) requestDivisions(divisionsSeen - 1);
         ImGui.sameLine(); if (ImGui.smallButton("＋")) requestDivisions(divisionsSeen + 1);
         ImGui.textDisabled("每 Beat 分数");
-        if (ImGui.selectable("全谱 BPM##global-tempo", tempoOpen)) {
+        if (ImGuiRuntime.listItem("全谱 BPM##global-tempo", tempoOpen, ImGui.getTextLineHeight())) {
             tempoOpen = !tempoOpen;
             if (tempoOpen)
                 tempoPanel.pick(
@@ -375,12 +371,12 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         if (ImGui.beginChild("##track-list", 0, -ImGui.getFrameHeightWithSpacing(), false)) {
             for (var track : TrackEditorClient.tracks) {
                 var entry = drafts.getOrDefault(track.id, track);
-                if (ImGui.selectable(
+                if (ImGuiRuntime.listItem(
                         ChartTrackRules.label(entry)
                                 + (drafts.containsKey(track.id) ? "  *" : "")
                                 + "##track-"
                                 + track.id,
-                        track.id == draft.id && !tempoOpen)) {
+                        track.id == draft.id && !tempoOpen, ImGui.getTextLineHeight())) {
                     tempoOpen = false;
                     if (track.id != draft.id) {
                     remember(); pendingPlay = false; RhythmcMakerClient.stopEffectEditorPreview(); TrackEditorClient.send(Action.SELECT, track.id, null);

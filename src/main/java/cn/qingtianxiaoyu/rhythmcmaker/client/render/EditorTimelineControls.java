@@ -2,6 +2,7 @@ package cn.qingtianxiaoyu.rhythmcmaker.client.render;
 
 import imgui.ImDrawList;
 import imgui.ImGui;
+import imgui.flag.ImDrawFlags;
 import imgui.flag.ImDrawListFlags;
 
 /** Transport glyphs are geometry, not font-dependent characters. */
@@ -12,16 +13,16 @@ public final class EditorTimelineControls {
 
     public static void canvas(ImDrawList draw, float left, float top, float axis, float rowsTop,
                               float right, float bottom) {
-        draw.addRectFilled(left, top, right, bottom, 0xFF1B130D);
+        draw.addRectFilled(left, rowsTop, right, bottom, 0xFF1B130D);
         draw.addRectFilled(left, rowsTop, axis, bottom, 0xFF241B13);
-        draw.addRectFilled(left, top, right, rowsTop, 0xFF302319);
+        draw.addRectFilled(left, top, right, rowsTop, 0xFF302319, ImGuiRuntime.PANEL_RADIUS, ImDrawFlags.RoundCornersTop);
         draw.addLine(left, rowsTop, right, rowsTop, RULE);
         draw.addLine(axis, top, axis, bottom, RULE);
     }
 
     public static void group(ImDrawList draw, float left, float top, float axis, float right, float height,
                              String label, int accent) {
-        draw.addRectFilled(left, top, right, top + height, 0xFF382A1D);
+        draw.addRectFilled(left, top, right, top + height, 0xFF382A1D, ImGuiRuntime.CONTROL_RADIUS);
         draw.addRectFilled(left + 3, top + 4, left + 6, top + height - 4, accent, 1);
         draw.pushClipRect(left, top, axis, top + height, true);
         draw.addText(left + 11, top + Math.max(0, (height - ImGui.getTextLineHeight()) * .5f), 0xFFF9E6D4, label);
@@ -41,7 +42,7 @@ public final class EditorTimelineControls {
 
     public static void rangeBar(ImDrawList draw, float left, float axis, float right, float top, float bottom,
                                 float start, float end) {
-        draw.addRectFilled(left, top, right, bottom, 0xFF281D15);
+        draw.addRectFilled(left, top, right, bottom, 0xFF281D15, ImGuiRuntime.PANEL_RADIUS, ImDrawFlags.RoundCornersBottom);
         draw.addRectFilled(axis, top + 7, right, top + 13, RULE, 3);
         draw.addRectFilled(start, top + 4, end, top + 16, 0xFF946235, 5);
         if (end - start > 18) {
@@ -108,8 +109,8 @@ public final class EditorTimelineControls {
         boolean hovered = ImGui.isItemHovered(), active = ImGui.isItemActive();
         boolean primary = icon == PLAY || icon == PAUSE;
         draw.addRectFilled(left + 1, top + 1, right - 1, bottom - 1,
-                active ? 0xFF995C28 : hovered ? 0xFF634127 : 0xFF1B120B, primary ? 12 : 6);
-        if (hovered || active) draw.addRect(left + 1, top + 1, right - 1, bottom - 1, ACCENT, primary ? 12 : 6);
+                active ? 0xFF995C28 : hovered ? 0xFF634127 : 0xFF1B120B, ImGuiRuntime.CONTROL_RADIUS);
+        if (hovered || active) draw.addRect(left + 1, top + 1, right - 1, bottom - 1, ACCENT, ImGuiRuntime.CONTROL_RADIUS);
         int color = hovered || active ? 0xFFFFFFFF : primary ? 0xFFFFD38A : 0xFFF4E9DE;
         var io = ImGui.getIO();
         float scaleX = Math.max(.01f, io.getDisplayFramebufferScaleX());

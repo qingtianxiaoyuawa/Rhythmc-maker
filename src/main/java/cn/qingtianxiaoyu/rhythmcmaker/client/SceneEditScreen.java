@@ -122,7 +122,7 @@ final class SceneEditScreen extends Screen {
             ImGui.setNextWindowSize(width, height, ImGuiCond.Appearing);
             ImGui.setNextWindowSizeConstraints(Math.min(460, width), Math.min(320, height), Math.max(1, displayWidth - 8), Math.max(1, displayHeight - 8));
             if (ImGui.begin("场景编辑器##scene-manager", ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoBackground)) {
-                fillCurrentWindow(0xF010131A);
+                PanelBackdrop.window(currentDrawContext, false);
                 ImGui.pushStyleColor(ImGuiCol.Text, 0xFFFFFFFF);
                 try {
                     if (editing) drawEditor(); else drawManager();
@@ -195,7 +195,7 @@ final class SceneEditScreen extends Screen {
         ImGui.sameLine();
         boolean infoVisible = ImGui.beginChild("##scene-info-pane", 0, totalHeight, true, ImGuiWindowFlags.NoBackground);
         if (infoVisible) {
-            fillCurrentWindow(0xF01A1E27);
+            PanelBackdrop.window(currentDrawContext, true);
             renderSceneInformation();
         }
         ImGui.endChild();
@@ -265,21 +265,22 @@ final class SceneEditScreen extends Screen {
             float rowX = ImGui.getCursorScreenPosX(), rowY = ImGui.getCursorScreenPosY();
             float cursorX = ImGui.getCursorPosX(), cursorY = ImGui.getCursorPosY();
             if (ImGui.invisibleButton("##scene-card", rowWidth, rowHeight)) { selected = scene; active = true; }
-            fillPanel(rowX, rowY, rowWidth, rowHeight, active ? 0xDF1D4161 : 0xC0202B3B);
+            PanelBackdrop.card(currentDrawContext, rowX, rowY, rowWidth, rowHeight, active ? 0xDF1D4161 : 0xC0202B3B);
             ImGuiRuntime.libraryCard(rowX, rowY, rowWidth, rowHeight, active);
             var draw = ImGui.getWindowDrawList();
             float thumbWidth = Math.max(76.0f, Math.min(112.0f, rowWidth * .15f));
             float thumbHeight = thumbWidth * 9.0f / 16.0f;
             float thumbX = rowX + 10.0f, thumbY = rowY + (rowHeight - thumbHeight) * .5f;
-            fillPanel(thumbX, thumbY, thumbWidth, thumbHeight, 0xD0242C36);
+            PanelBackdrop.card(currentDrawContext, thumbX, thumbY, thumbWidth, thumbHeight, 0xD0242C36);
             int previewTexture = ScenePreviewTextures.texture(scene.sceneId);
-            if (previewTexture != 0) draw.addImage(previewTexture, thumbX, thumbY, thumbX + thumbWidth, thumbY + thumbHeight);
+            if (previewTexture != 0) draw.addImageRounded(previewTexture, thumbX, thumbY, thumbX + thumbWidth, thumbY + thumbHeight,
+                    0, 0, 1, 1, 0xFFFFFFFF, ImGuiRuntime.PANEL_RADIUS);
             else draw.addText(thumbX + 10.0f, thumbY + thumbHeight * .5f - 6.0f, 0xFFFFFFFF, "缩略图");
 
             float iconSize = 64.0f;
             float iconX = rowX + rowWidth - iconSize - 12.0f;
             float iconY = rowY + (rowHeight - iconSize) * .5f;
-            fillPanel(iconX - 5.0f, iconY - 5.0f, iconSize + 10.0f, iconSize + 10.0f, 0xD0242C36);
+            PanelBackdrop.card(currentDrawContext, iconX - 5.0f, iconY - 5.0f, iconSize + 10.0f, iconSize + 10.0f, 0xD0242C36);
             drawCoverItem(scene.icon, iconX, iconY, iconSize);
 
             float statusX = iconX - 114.0f;
@@ -321,9 +322,10 @@ final class SceneEditScreen extends Screen {
         float previewX = ImGui.getCursorScreenPosX(), previewY = ImGui.getCursorScreenPosY();
         ImGui.invisibleButton("##scene-info-preview", panelWidth, previewHeight);
         var draw = ImGui.getWindowDrawList();
-        draw.addRectFilled(previewX, previewY, previewX + panelWidth, previewY + previewHeight, 0xD0242C36, 5.0f);
+        draw.addRectFilled(previewX, previewY, previewX + panelWidth, previewY + previewHeight, 0xD0242C36, ImGuiRuntime.PANEL_RADIUS);
         int previewTexture = ScenePreviewTextures.texture(selected.sceneId);
-        if (previewTexture != 0) draw.addImage(previewTexture, previewX, previewY, previewX + panelWidth, previewY + previewHeight);
+        if (previewTexture != 0) draw.addImageRounded(previewTexture, previewX, previewY, previewX + panelWidth, previewY + previewHeight,
+                0, 0, 1, 1, 0xFFFFFFFF, ImGuiRuntime.PANEL_RADIUS);
         else draw.addText(previewX + 12.0f, previewY + previewHeight * .5f - 6.0f, 0xFFFFFFFF, "缩略图");
 
         String status = publicationStatus(selected);
@@ -645,17 +647,6 @@ final class SceneEditScreen extends Screen {
         return "…";
     }
 
-    private void fillPanel(float x, float y, float width, float height, int color) {
-        if (currentDrawContext == null) return;
-        float scale = (float) MinecraftClient.getInstance().getWindow().getScaleFactor();
-        currentDrawContext.fill((int) (x / scale), (int) (y / scale), (int) ((x + width) / scale),
-                (int) ((y + height) / scale), color);
-    }
-
-    private void fillCurrentWindow(int color) {
-        fillPanel(ImGui.getWindowPosX(), ImGui.getWindowPosY(),
-                ImGui.getWindowSizeX(), ImGui.getWindowSizeY(), color);
-    }
 
     private void drawCoverItem(String itemId, float screenX, float screenY, float screenSize) {
         if (currentDrawContext == null) return;

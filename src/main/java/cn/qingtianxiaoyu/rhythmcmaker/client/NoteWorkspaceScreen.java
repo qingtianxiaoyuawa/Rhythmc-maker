@@ -210,7 +210,7 @@ final class NoteWorkspaceScreen extends Screen implements TrackPreviewScreen {
         try{
             if(RhythmcMakerClient.isEffectEditorPlaybackRequested()){beat=RhythmcMakerClient.editorPreviewFrameBeat();if(!lane.interacting())lane.range.reveal(beat,total);}
             var io=ImGui.getIO();float w=io.getDisplaySizeX(),h=io.getDisplaySizeY();
-            ImGui.pushStyleColor(ImGuiCol.WindowBg,0xFF171D26);ImGui.pushStyleColor(ImGuiCol.ChildBg,0xFF171D26);
+            ImGuiRuntime.pushEditorStyle();
             try{
                 ImGui.setNextWindowPos(0,0);ImGui.setNextWindowSize(w,42);
                 if(ImGui.begin("##note-editor-bar",ImGuiWindowFlags.NoDecoration|ImGuiWindowFlags.NoDocking|ImGuiWindowFlags.NoSavedSettings)){
@@ -231,7 +231,7 @@ final class NoteWorkspaceScreen extends Screen implements TrackPreviewScreen {
                     if(timelineVisible){transport();lane.draw(total,divisions(),beat,selected,!confirmClose&&!waiting()&&revision>=0,this::seek,
                             d->submit(Action.LIVE_SHIFT,operation(selected,d)),this::stretchHold);}
                 } finally { ImGui.end(); }
-            }finally{ImGui.popStyleColor(2);}
+            }finally{ImGuiRuntime.popEditorStyle();}
         }finally{closeDialogThisFrame=false;ImGuiRuntime.endFrame();if(client.currentScreen!=this)ImGuiRuntime.discardPendingDrawData();}
     }
     private void dock(float w,float h){
@@ -255,7 +255,7 @@ final class NoteWorkspaceScreen extends Screen implements TrackPreviewScreen {
         } ImGui.end();ImGui.popStyleVar();viewport.drawPreview();
     }
     private void trackList(){ImGui.beginDisabled(waiting()||!pending.isEmpty());for(var t:TrackEditorClient.tracks){
-        if(ImGui.selectable(ChartTrackRules.label(t)+"##note-track-"+t.id,t.id==track)&&t.id!=track){
+        if(ImGuiRuntime.listItem(ChartTrackRules.label(t)+"##note-track-"+t.id,t.id==track,ImGui.getTextLineHeight())&&t.id!=track){
             RhythmcMakerClient.stopEffectEditorPreview();if(TrackEditorClient.send(TrackEditorPackets.Action.SELECT,t.id,null))message="正在切换轨道…";
         }
     } ImGui.endDisabled(); if(TrackEditorClient.state!=null && TrackEditorClient.state.progress()<0)ImGui.textWrapped(TrackEditorClient.state.message());}

@@ -16,11 +16,9 @@ import com.google.gson.JsonObject;
 import imgui.ImDrawList;
 import imgui.ImGui;
 import imgui.ImGuiIO;
-import imgui.flag.ImGuiCol;
 import imgui.flag.ImGuiCond;
 import imgui.flag.ImGuiDir;
 import imgui.flag.ImGuiDockNodeFlags;
-import imgui.flag.ImGuiSelectableFlags;
 import imgui.flag.ImGuiStyleVar;
 import imgui.flag.ImGuiWindowFlags;
 import imgui.type.ImDouble;
@@ -250,17 +248,14 @@ public final class EffectEditorImGuiView {
         float width = Math.max(1.0f, io.getDisplaySizeX());
         float height = Math.max(1.0f, io.getDisplaySizeY());
         ImGui.beginDisabled(inputLocked);
-        ImGui.pushStyleColor(ImGuiCol.WindowBg, 0xFF171D26);
-        ImGui.pushStyleColor(ImGuiCol.ChildBg, 0xFF171D26);
-        ImGui.pushStyleColor(ImGuiCol.DockingEmptyBg, 0xFF171D26);
-        ImGui.pushStyleColor(ImGuiCol.PopupBg, 0xFF202A36);
+        ImGuiRuntime.pushEditorStyle();
         drawToolbar(width);
         drawDockspace(width, height);
         handleCameraDrag();
         if (chart == null) {
             drawEmptyState(width, height);
             ImGui.endDisabled();
-            ImGui.popStyleColor(4);
+            ImGuiRuntime.popEditorStyle();
             return;
         }
         float leftWidth = Math.min(270.0f, Math.max(120.0f, width * 0.18f));
@@ -276,7 +271,7 @@ public final class EffectEditorImGuiView {
         drawDeletionNotice(width);
         handleCameraWheelOutsideTimeline();
         ImGui.endDisabled();
-        ImGui.popStyleColor(4);
+        ImGuiRuntime.popEditorStyle();
         if (inputLocked) {
             ImGui.openPopup("正在同步轨道");
         }
@@ -650,10 +645,10 @@ public final class EffectEditorImGuiView {
                                     definition.eventType(),
                                     displayText(definition.displayName()),
                                     layoutModel.canAddTrack(definition.eventType()))
-                            : ImGui.selectable(
+                            : ImGuiRuntime.listItem(
                                     displayText(definition.displayName()) + "##add",
                                     false,
-                                    ImGuiSelectableFlags.SpanAllColumns);
+                                    ImGui.getTextLineHeight());
             if (clicked) {
                 rememberForUndo();
                 layoutModel.addTrack(definition.eventType());
@@ -729,9 +724,6 @@ public final class EffectEditorImGuiView {
             parameterChanged = parameterEditor.render(event, workingEffects, chart, false);
         } else {
             ImGui.pushID(selectedIndex);
-            ImGui.pushStyleColor(ImGuiCol.Header, 0xff3d342d);
-            ImGui.pushStyleColor(ImGuiCol.HeaderHovered, 0xff534639);
-            ImGui.pushStyleColor(ImGuiCol.HeaderActive, 0xff655343);
             ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, 8, 7);
             ImGui.pushStyleVar(ImGuiStyleVar.FramePadding, 6, 4);
             try {
@@ -763,7 +755,6 @@ public final class EffectEditorImGuiView {
                 }
             } finally {
                 ImGui.popStyleVar(2);
-                ImGui.popStyleColor(3);
                 ImGui.popID();
             }
         }

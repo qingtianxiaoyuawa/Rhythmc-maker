@@ -23,64 +23,7 @@ final class SettingsHelpPage {
     record Section(String title, Entry... entries) {}
 
     static final Section[] COMMANDS = {
-        new Section(
-                "定位与播放起点",
-                new Entry(
-                        "/rhythmc_teleport_beat <拍号>",
-                        "把人物传送到指定拍，不改变播放起点。拍号从 1 开始，命令范围 1–4096，且不能超过谱面长度。",
-                        "/rhythmc_teleport_beat 16"),
-                new Entry(
-                        "/rhythmc_teleport_time <秒>",
-                        "按歌曲时间定位，单位是秒，可用小数。",
-                        "/rhythmc_teleport_time 12.5"),
-                new Entry(
-                        "/rhythmc_start_beat_set <拍号>",
-                        "设置下次播放的起始拍；不是传送命令。可设 1–4096，且该拍必须存在。",
-                        "/rhythmc_start_beat_set 16"),
-                new Entry(
-                        "/rhythmc_start_beat <增量>",
-                        "在原起点上前移或后移，范围 -16 至 16。例：向后移动 4 拍。",
-                        "/rhythmc_start_beat 4")),
-        new Section(
-                "制谱网格与音符",
-                new Entry(
-                        "/rhythmc_beats_set <每拍分数>",
-                        "每拍分为 1–32 格，不是修改 BPM。例：设为四分拍网格。",
-                        "/rhythmc_beats_set 4"),
-                new Entry(
-                        "/rhythmc_layout_set <每拍分数> <宽度> [高度]",
-                        "宽度可选 1、3、5、7、9；高度为 3–5。不填高度则保持不变。也可在「修改制谱器轨道」中操作。",
-                        "/rhythmc_layout_set 4 3 3"),
-                new Entry(
-                        "/rhythmc_track_snap",
-                        "批量吸附谱面音符，不是只处理选区；吸附可能合并重合音符。",
-                        "/rhythmc_track_snap"),
-                new Entry(
-                        "/rhythmc_track_snap_undo",
-                        "有吸附撤销记录时，撤销上次批量吸附。与编辑器里的 Ctrl + Z 不同。",
-                        "/rhythmc_track_snap_undo"),
-                new Entry(
-                        "/rhythmc_offset <毫秒>",
-                        "设置谱面偏移的绝对值，范围 -60000 至 60000。例：设为 120 毫秒，而非增加 120 毫秒。",
-                        "/rhythmc_offset 120")),
-        new Section(
-                "播放、场景与返回",
-                new Entry(
-                        "/rhythmc_play [起始拍] [模式]",
-                        "从指定拍切换播放；formal 正式播放，scroll 滚动播放，track"
-                            + " 当前轨道播放。播放中再次执行会停止。日常试听歌曲请优先右键「播放」物品。",
-                        "/rhythmc_play 16 formal"),
-                new Entry("/rhythmc_stop_playback", "停止当前播放。", "/rhythmc_stop_playback"),
-                new Entry(
-                        "/rhythmc_teleport_playback_scene",
-                        "前往播放场景。",
-                        "/rhythmc_teleport_playback_scene"),
-                new Entry(
-                        "/rhythmc_teleport_editor_platform",
-                        "返回制谱平台，不是返回大厅。",
-                        "/rhythmc_teleport_editor_platform"),
-                new Entry("/rhythmc_scene_save", "在场景编辑状态保存当前场景。", "/rhythmc_scene_save"),
-                new Entry("/hub", "离开当前谱面，返回制谱器大厅。", "/hub"))
+        new Section("返回大厅", new Entry("/hub", "离开当前谱面，返回制谱器大厅。", "/hub"))
     };
     static final Section[] KEYS = {
         new Section(
@@ -162,10 +105,6 @@ final class SettingsHelpPage {
 
     void render() {
         ImGui.text("制谱帮助");
-        if (ImGui.collapsingHeader("关于设置输入")) {
-            ImGui.textWrapped("右键设置物品或按 H 打开设置。数字框过滤非法字符，超出范围时按最近合法值处理。");
-            ImGui.textWrapped("可用 − / + 按钮微调：自动保存间隔步进 10，刷新间隔 0.05，流速和音量 0.1，每 Beat 分数 1。");
-        }
         ImGui.spacing();
         ImGui.setNextItemWidth(Math.max(1, ImGui.getContentRegionAvailX()));
         if (ImGui.combo("##settings-help-topic", topic, TOPICS)) copied = null;
@@ -174,20 +113,21 @@ final class SettingsHelpPage {
             colors();
             return;
         }
-        Section[] sections =
-                switch (topic.get()) {
-                    case 1 -> KEYS;
-                    case 2 -> MENUS;
-                    default -> COMMANDS;
-                };
-        ImGui.textWrapped(
-                switch (topic.get()) {
-                    case 1 -> "同一个按键在世界、时间轴和输入框中的用途不同。先看操作位置，再看按键。";
-                    case 2 -> "右键的结果取决于手持物品和鼠标目标。没有对应选项时，先检查选中对象和所在轨道。";
-                    default ->
-                            "在聊天栏输入以 / 开头的命令。< > 表示必填，[ ]"
-                                + " 表示可选；不要输入括号。下列例子只会复制，不会执行。编辑命令需先进入谱面，播放或重建期间部分操作会被锁定。";
-                });
+        if (topic.get() == 0) {
+            Entry hub = COMMANDS[0].entries()[0];
+            ImGui.textColored(0xFFFFCE95, hub.label());
+            ImGui.textWrapped(hub.meaning());
+            ImGui.spacing();
+            if (ImGui.button(hub.example().equals(copied) ? "已复制##copy" : "复制命令##copy")) {
+                ImGui.setClipboardText(hub.example());
+                copied = hub.example();
+            }
+            return;
+        }
+        Section[] sections = topic.get() == 1 ? KEYS : MENUS;
+        ImGui.textWrapped(topic.get() == 1
+                ? "同一个按键在世界、时间轴和输入框中的用途不同。先看操作位置，再看按键。"
+                : "右键的结果取决于手持物品和鼠标目标。没有对应选项时，先检查选中对象和所在轨道。");
         for (int i = 0; i < sections.length; i++) {
             Section s = sections[i];
             ImGui.spacing();
@@ -197,19 +137,6 @@ final class SettingsHelpPage {
                 ImGui.spacing();
                 ImGui.textWrapped(entry.label());
                 ImGui.textWrapped(entry.meaning());
-                if (entry.example() != null) {
-                    ImGui.textWrapped("例：" + entry.example());
-                    ImGui.pushID(entry.label());
-                    try {
-                        if (ImGui.smallButton(
-                                entry.example().equals(copied) ? "已复制##copy" : "复制示例##copy")) {
-                            ImGui.setClipboardText(entry.example());
-                            copied = entry.example();
-                        }
-                    } finally {
-                        ImGui.popID();
-                    }
-                }
                 ImGui.separator();
             }
         }

@@ -34,6 +34,9 @@ public final class SettingsHelpRegression {
                                 && !entry.example().contains("<"),
                         "non-runnable example: " + entry.example());
             }
+        check(names.equals(java.util.Set.of("/hub")), "only /hub belongs on the commands page");
+        check(!Files.readString(base.resolve("client/render/SettingsHelpPage.java")).contains("关于设置输入"),
+                "settings input advice does not belong in help");
         check(
                 Files.readString(base.resolve("client/render/SettingsImGuiView.java"))
                         .contains("help.render();"),

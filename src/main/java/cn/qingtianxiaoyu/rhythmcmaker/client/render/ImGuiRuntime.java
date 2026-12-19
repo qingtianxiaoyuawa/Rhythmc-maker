@@ -21,6 +21,10 @@ import imgui.type.ImInt;
 
 /** Owns the native ImGui context used by the editor overlay. */
 public final class ImGuiRuntime {
+    public static final int WINDOW_RADIUS = 9;
+    public static final int PANEL_RADIUS = 7;
+    public static final int CONTROL_RADIUS = 5;
+    public static final int EDITOR_BG = 0xFF201610;
     private static final String GLSL_VERSION = "#version 150";
     private static final ImGuiImplGlfw PLATFORM = new ImGuiImplGlfw();
     private static final ImGuiImplGl3 RENDERER = new ImGuiImplGl3();
@@ -55,13 +59,13 @@ public final class ImGuiRuntime {
     static void configureReadableStyle() {
         ImGui.styleColorsDark();
         var style = ImGui.getStyle();
-        style.setWindowRounding(9);
-        style.setPopupRounding(8);
-        style.setChildRounding(6);
-        style.setFrameRounding(5);
-        style.setGrabRounding(4);
-        style.setTabRounding(5);
-        style.setScrollbarRounding(6);
+        style.setWindowRounding(WINDOW_RADIUS);
+        style.setPopupRounding(WINDOW_RADIUS);
+        style.setChildRounding(PANEL_RADIUS);
+        style.setFrameRounding(CONTROL_RADIUS);
+        style.setGrabRounding(CONTROL_RADIUS);
+        style.setTabRounding(CONTROL_RADIUS);
+        style.setScrollbarRounding(CONTROL_RADIUS);
         style.setColor(ImGuiCol.Text,         239, 245, 253, 255);
         style.setColor(ImGuiCol.TextDisabled, 163, 180, 202, 255);
         style.setDisabledAlpha(.72f);
@@ -99,28 +103,54 @@ public final class ImGuiRuntime {
         style.setColor(ImGuiCol.ModalWindowDimBg, 4, 9, 17, 175);
     }
 
+    public static void pushEditorStyle() {
+        ImGui.pushStyleColor(ImGuiCol.WindowBg, EDITOR_BG);
+        ImGui.pushStyleColor(ImGuiCol.ChildBg, EDITOR_BG);
+        ImGui.pushStyleColor(ImGuiCol.DockingEmptyBg, EDITOR_BG);
+    }
+
+    public static void popEditorStyle() { ImGui.popStyleColor(3); }
+
     public static boolean sidebarItem(String label, boolean selected) {
-        var style = ImGui.getStyle();
-        float oldX = style.getSelectableTextAlignX(), oldY = style.getSelectableTextAlignY();
-        float left = ImGui.getCursorScreenPosX(), top = ImGui.getCursorScreenPosY();
-        style.setSelectableTextAlign(.12f, .5f);
+        return listItem(label, selected, 38);
+    }
+
+    /** Keep native navigation, IDs and context menus; Selectable itself ignores FrameRounding. */
+    public static boolean listItem(String label, boolean selected, float height) {
+        float x = ImGui.getCursorScreenPosX(), y = ImGui.getCursorScreenPosY();
+        float width = Math.max(1, ImGui.getContentRegionAvailX());
+        ImGui.pushStyleColor(ImGuiCol.Header, 0);
+        ImGui.pushStyleColor(ImGuiCol.HeaderHovered, 0);
+        ImGui.pushStyleColor(ImGuiCol.HeaderActive, 0);
+        ImGui.pushStyleColor(ImGuiCol.Text, 0);
+        boolean clicked;
         try {
-            boolean clicked = ImGui.selectable(label, selected, 0, Math.max(1, ImGui.getContentRegionAvailX()), 38);
-            if (selected || ImGui.isItemHovered()) {
-                ImGui.getWindowDrawList().addRectFilled(left - 3, top + 7, left, top + 31,
-                        selected ? 0xFFFFCA80 : 0xFFBF9062, 1);
-            }
-            return clicked;
+            clicked = ImGui.selectable(label, selected, 0, width, height);
         } finally {
-            style.setSelectableTextAlign(oldX, oldY);
+            ImGui.popStyleColor(4);
         }
+        if (!ImGui.isItemVisible()) return clicked;
+        var draw = ImGui.getWindowDrawList();
+        boolean hot = ImGui.isItemHovered() || ImGui.isItemFocused();
+        if (selected || hot || ImGui.isItemActive()) {
+            int color = ImGui.isItemActive() ? ImGuiCol.HeaderActive : hot ? ImGuiCol.HeaderHovered : ImGuiCol.Header;
+            draw.addRectFilled(x, y, x + width, y + height, ImGui.getColorU32(color), CONTROL_RADIUS);
+            if (selected && width >= 10) draw.addRectFilled(x + 3, y + 4, x + 6, y + height - 4,
+                    ImGui.getColorU32(ImGuiCol.CheckMark), 1.5f);
+        }
+        int suffix = label.indexOf("##");
+        draw.pushClipRect(x, y, x + width, y + height, true);
+        draw.addText(x + Math.min(11, width * .08f), y + (height - ImGui.getTextLineHeight()) * .5f,
+                ImGui.getColorU32(ImGuiCol.Text), suffix < 0 ? label : label.substring(0, suffix));
+        draw.popClipRect();
+        return clicked;
     }
 
     /** The cover item is drawn by Minecraft under ImGui; keep that part of the card transparent. */
     public static void libraryCard(float x, float y, float width, float height, boolean selected) {
         var draw = ImGui.getWindowDrawList();
         boolean hot = ImGui.isItemHovered() || ImGui.isItemFocused();
-        draw.addRect(x, y, x + width, y + height, selected ? 0xFFFFBB6C : hot ? 0xFFAD8258 : 0xFF433325, 7);
+        draw.addRect(x, y, x + width, y + height, selected ? 0xFFFFBB6C : hot ? 0xFFAD8258 : 0xFF433325, PANEL_RADIUS);
         if (selected || hot) draw.addRectFilled(x, y + 9, x + 3, y + height - 9,
                 selected ? 0xFFFFCA80 : 0xFFBF9062, 2);
     }

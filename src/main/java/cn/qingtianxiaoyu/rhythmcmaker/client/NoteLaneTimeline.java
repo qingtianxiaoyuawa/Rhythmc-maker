@@ -154,7 +154,8 @@ final class NoteLaneTimeline {
         draw.addText(left+8,bottom+3,0xFFDBCBBA,String.format(Locale.ROOT,"%.0f%%",100/range.span()));
         if(!editable)return;
         if(spatial && limit>0){float track=bottom-rowsTop, thumb=Math.min(track,Math.max(16,track*track/(track+limit))), travel=Math.max(1,track-thumb),sy=rowsTop+travel*scroll/limit;
-            draw.addRectFilled(right+2,rowsTop,left+width,bottom,0xFF232830);draw.addRectFilled(right+3,sy,left+width-1,sy+thumb,0xFF59616C,3);
+            draw.addRectFilled(right+2,rowsTop,left+width,bottom,0xFF231A12,5);
+            draw.addRectFilled(right+3,sy,left+width-1,sy+thumb,scrollDrag?0xFFDFAA63:0xFF6A5340,5);
             if(hover&&mx>right&&my>=rowsTop&&my<bottom&&ImGui.isMouseClicked(0)){scrollDrag=true;scrollGrab=my>=sy&&my<=sy+thumb?my-sy:thumb/2;}
             if(scrollDrag){if(ImGui.isMouseDown(0))scroll=Math.clamp((my-rowsTop-scrollGrab)/travel*limit,0,limit);else scrollDrag=false;return;}
         }

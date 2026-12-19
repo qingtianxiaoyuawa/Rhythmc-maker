@@ -37,10 +37,10 @@ public final class EffectPreviewViewport {
         var drawList = ImGui.getBackgroundDrawList();
         var screen = ImGui.getMainViewport();
         drawList.addRectFilled(screen.getPosX(), screen.getPosY(), screen.getPosX() + screen.getSizeX(),
-                screen.getPosY() + screen.getSizeY(), 0xFF171D26);
+                screen.getPosY() + screen.getSizeY(), ImGuiRuntime.EDITOR_BG);
         if (width <= 0 || height <= 0) return;
         // The central node remains passthrough for camera input, not for the original world.
-        drawList.addRectFilled(left, top, left + width, top + height, 0xFF171D26);
+        drawList.addRectFilled(left, top, left + width, top + height, ImGuiRuntime.EDITOR_BG);
         if (colorTexture == 0 || sourceWidth <= 0 || sourceHeight <= 0) return;
 
         var io = ImGui.getIO();
@@ -48,8 +48,14 @@ public final class EffectPreviewViewport {
         // present() will copy this frame, so base the crop on the current screen, not the old texture size.
         var crop = PreviewCrop.cover(width * scaleX, height * scaleY,
                 Math.round(screen.getSizeX() * scaleX), Math.round(screen.getSizeY() * scaleY));
-        drawList.addImage(colorTexture, left, top, left + width, top + height,
-                crop.minU(), 1 - crop.minV(), 1 - crop.minU(), crop.minV());
+        // A collapsed splitter can leave less than two corner radii of usable image.
+        if (Math.min(width, height) < 2 * ImGuiRuntime.PANEL_RADIUS) {
+            drawList.addImage(colorTexture, left, top, left + width, top + height,
+                    crop.minU(), 1 - crop.minV(), 1 - crop.minU(), crop.minV());
+        } else {
+            drawList.addImageRounded(colorTexture, left, top, left + width, top + height,
+                    crop.minU(), 1 - crop.minV(), 1 - crop.minU(), crop.minV(), 0xFFFFFFFF, ImGuiRuntime.PANEL_RADIUS);
+        }
     }
 
     public void present(MinecraftClient client) {
