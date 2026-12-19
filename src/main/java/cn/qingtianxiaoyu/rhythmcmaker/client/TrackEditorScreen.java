@@ -345,7 +345,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
                                             ? chart.bpm
                                             : cn.qingtianxiaoyu.rhythmcmaker.chart.editing
                                                     .ChartTempoEdit.current(
-                                                    TrackEditorClient.tempos, playhead))
+                                                    tempoOpen?tempoPanel.data():TrackEditorClient.tempos, timelineHead()))
                                     + "  ·  "
                                     + status;
             if (textWidth(info) + 2 * gap > actionX - titleEnd) info = status;
@@ -886,14 +886,14 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         timelineFocused = ImGui.isWindowFocused();
         if (RhythmcMakerClient.isEffectEditorPlaybackRequested()) {
             playhead = RhythmcMakerClient.editorPreviewFrameBeat();
-            range.reveal(playhead, maxBeat());
+            range.reveal(timelineHead(), maxBeat());
         }
         int divisions = divisions();
         ImGui.textColored(0xFF66CCFF, tempoOpen?"BPM 时间轴":"轨道时间轴"); ImGui.sameLine();
         if (EditorTimelineControls.button("track-play", "播放 / 暂停（空格）", RhythmcMakerClient.isEffectEditorPlaybackRequested() || pendingPlay ? EditorTimelineControls.PAUSE : EditorTimelineControls.PLAY)) togglePreview();
         ImGui.sameLine(); if (EditorTimelineControls.button("track-restart", "停止并回到开头", EditorTimelineControls.STOP)) { pendingPlay = false; RhythmcMakerClient.replayEffectEditorPlayback(); seek(0); }
-        ImGui.sameLine(); if (EditorTimelineControls.button("track-previous", "上一分拍（←；Shift 整拍）", EditorTimelineControls.PREVIOUS)) seek(playhead - 1.0 / divisions);
-        ImGui.sameLine(); if (EditorTimelineControls.button("track-next", "下一分拍（→；Shift 整拍）", EditorTimelineControls.NEXT)) seek(playhead + 1.0 / divisions);
+        ImGui.sameLine(); if (EditorTimelineControls.button("track-previous", "上一分拍（←；Shift 整拍）", EditorTimelineControls.PREVIOUS)) seek(timelineHead() - 1.0 / divisions);
+        ImGui.sameLine(); if (EditorTimelineControls.button("track-next", "下一分拍（→；Shift 整拍）", EditorTimelineControls.NEXT)) seek(timelineHead() + 1.0 / divisions);
         ImGui.sameLine(); ImGui.text("音高"); ImGui.sameLine();
         ImGui.setNextItemWidth(78);
         ImGui.inputDouble("##track-pitch", pitch, 0, 0, "%.1f");
@@ -902,7 +902,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         }
         if (ImGui.isItemHovered()) ImGui.setTooltip("1%–1000%，离开输入框时应用；与特效编辑器共用音高设置。");
         ImGui.sameLine(); ImGui.text("%");
-        ImGui.text(beatLabel(playhead, divisions));
+        ImGui.text(beatLabel(timelineHead(), divisions));
         float left = ImGui.getCursorScreenPosX(), top = ImGui.getCursorScreenPosY();
         float width = Math.max(1, ImGui.getContentRegionAvailX());
         float axis = left + Math.min(240, width * .24f) + TimelineDot.HIT;
@@ -1005,7 +1005,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         }
         draw.popClipRect();
         draw.pushClipRect(axis, top, right, bottom, true);
-        float head = axis + (float)(playhead - start) * unit;
+        float head = axis + (float)(timelineHead() - start) * unit;
         if (head >= axis && head <= right) {
             EditorTimelineControls.playhead(draw, head, top, bottom);
         }
@@ -1033,8 +1033,8 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         }
         if (hovered && io.getMouseWheel() != 0) {
             float wheel = io.getMouseWheel();
-            if (io.getKeyAlt()) seek(playhead + Math.copySign(10, -wheel));
-            else if (io.getKeyShift()) seek(playhead + Math.copySign(1, -wheel));
+            if (io.getKeyAlt()) seek(timelineHead() + Math.copySign(10, -wheel));
+            else if (io.getKeyShift()) seek(timelineHead() + Math.copySign(1, -wheel));
             else if (io.getKeyCtrl() && mx >= axis) range.zoom((mx - axis) / (right - axis), wheel, total * divisions);
             else if (!io.getKeyCtrl()) rowScroll = Math.clamp(rowScroll + (wheel > 0 ? -1 : 1) * 3 * (int) height, 0, maxRowScroll);
             io.setMouseWheel(0);
@@ -1174,10 +1174,16 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         return new cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectEditorLayout.Position("", beat, divisions).label();
     }
 
+    private double timelineHead() {
+        return tempoOpen ? tempoPanel.draftBeat(playhead) : playhead;
+    }
+
     private void seek(double beat) {
-        double limit = ClientChartAccess.activeChart() == null ? 0 : ClientChartAccess.activeChart().totalBeats;
-        playhead = Math.clamp(beat, 0, Math.max(0, limit));
-        range.reveal(playhead, maxBeat());
+        var chart=ClientChartAccess.activeChart();
+        double limit=chart==null?0:chart.durationSeconds>0
+                ?cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.limit(chart):chart.totalBeats;
+        playhead=Math.clamp(tempoOpen?tempoPanel.sourceBeat(beat):beat,0,Math.max(0,limit));
+        range.reveal(timelineHead(),maxBeat());
         RhythmcMakerClient.seekEffectEditorPreview(playhead);
     }
 
@@ -1281,7 +1287,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         boolean shift = (mods & GLFW.GLFW_MOD_SHIFT) != 0;
         if(tempoOpen){
             if(control&&key==GLFW.GLFW_KEY_S){saveTempo(false);return true;}
-            if(tempoPanel.key(key,control,shift,playhead))return true;
+            if(tempoPanel.key(key,control,shift,timelineHead()))return true;
         }
         if (key == GLFW.GLFW_KEY_R && (mods & (GLFW.GLFW_MOD_CONTROL | GLFW.GLFW_MOD_SUPER | GLFW.GLFW_MOD_ALT | GLFW.GLFW_MOD_SHIFT)) == 0) {
             if (!createHeld) createRequested = true;
@@ -1295,7 +1301,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         } else if (timelineFocused && (key == GLFW.GLFW_KEY_DELETE || key == GLFW.GLFW_KEY_BACKSPACE)) deleteSelected();
         else if (key == GLFW.GLFW_KEY_SPACE && !spaceDown) { spaceDown = true; togglePreview(); }
         else if (key == GLFW.GLFW_KEY_LEFT || key == GLFW.GLFW_KEY_RIGHT) {
-            seek(playhead + (key == GLFW.GLFW_KEY_LEFT ? -1 : 1) * (shift ? 1.0 : 1.0 / divisions()));
+            seek(timelineHead() + (key == GLFW.GLFW_KEY_LEFT ? -1 : 1) * (shift ? 1.0 : 1.0 / divisions()));
         }
         return true;
     }

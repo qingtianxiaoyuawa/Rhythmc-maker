@@ -2,6 +2,7 @@ package cn.qingtianxiaoyu.rhythmcmaker.client;
 
 import cn.qingtianxiaoyu.rhythmcmaker.ChartDimensionManager;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartTiming;
 import cn.qingtianxiaoyu.rhythmcmaker.client.render.HudEventOverlay;
 import cn.qingtianxiaoyu.rhythmcmaker.common.chart.TrackEditorPackets;
 
@@ -59,6 +60,12 @@ final class TrackEditorClient {
         startOverride = packet.startOverride();
         tempoChartId = packet.chart();
         if (chart != null && packet.chart().equals(chart.id) && !tempos.isEmpty()) {
+            if(changed&&chart.bpm>0){
+                double sec=ChartTiming.prepare(chart).beatToSeconds(chart.playbackStart(chart.selectedStartBeat));
+                double beat=ChartTiming.prepare(tempos,packet.baseBpm()).secondsToBeat(sec);
+                chart.preciseStartBeat=Math.clamp((int)Math.round(beat)+1,1,Math.max(1,packet.count()))==packet.start()
+                        &&Math.abs(beat-(packet.start()-1d))>1e-9?beat:null;
+            }else if(chart.selectedStartBeat!=packet.start())chart.preciseStartBeat=null;
             chart.bpms = new java.util.ArrayList<>(tempos);
             chart.bpm = packet.baseBpm();
             chart.editorBpmAtStart = startOverride;

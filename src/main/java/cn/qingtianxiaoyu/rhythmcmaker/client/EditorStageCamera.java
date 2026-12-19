@@ -35,6 +35,7 @@ final class EditorStageCamera {
     /** At most one live revision in flight. Coalesce intermediate samples, never the release sample. */
     static void frame(cn.qingtianxiaoyu.rhythmcmaker.client.render.EffectPreviewViewport view,
                       boolean locked, long revision) {
+        if(held&&!down(MinecraftClient.getInstance(),GLFW.GLFW_KEY_B))held=false;
         if (!active || !wanted) return;
         StageFlight.frame(view,locked,revision);
         boolean continuous = ImGui.isMouseDown(0) || ImGui.getIO().getWantTextInput();

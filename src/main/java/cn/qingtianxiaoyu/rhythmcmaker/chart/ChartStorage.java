@@ -1207,6 +1207,7 @@ public final class ChartStorage {
         target.offsetMillis = source.offsetMillis; target.difficulty = source.difficulty; target.level = source.level;
         target.coverItemId = source.coverItemId; target.version = source.version;
         target.selectedStartBeat = source.selectedStartBeat;
+        target.preciseStartBeat = source.preciseStartBeat;
     }
 
     private static void preventAccidentalContentLoss(MinecraftServer server, ChartManifest incoming) throws IOException {
@@ -1480,6 +1481,7 @@ public static Path temporaryDirectory(MinecraftServer server) throws IOException
         metadata.editorTrackBuiltHeight = source.editorTrackBuiltHeight;
         metadata.dimensionId = source.dimensionId;
         metadata.selectedStartBeat = source.selectedStartBeat;
+        metadata.preciseStartBeat = source.preciseStartBeat;
         metadata.noteDisplayRevision = source.noteDisplayRevision;
         metadata.noteDisplayCleanupTrackLength = source.noteDisplayCleanupTrackLength;
         metadata.noteDisplayCleanupLaneCount = source.noteDisplayCleanupLaneCount;

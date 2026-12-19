@@ -472,7 +472,7 @@ public final class RhythmcMaker implements ModInitializer {
                 return placeHoldGroupEndpoint(serverPlayer, serverWorld, hand, chart, target);
             }
             if (!isNoteItem(stack)) return ActionResult.FAIL;
-            if (!isValidNotePosition(target, chart, serverWorld)) return ActionResult.FAIL;
+            if (!isValidNotePosition(target, chart, serverWorld) || pastSong(chart,target.getZ())) return ActionResult.FAIL;
             int type = noteType(stack);
             if (!isAllowedNoteTypeAtHeight(target.getY(), type)) return ActionResult.FAIL;
             if (containsNote(chart, serverWorld, target)) return ActionResult.FAIL;
@@ -2021,7 +2021,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
 
     private static ActionResult placeHoldGroupEndpoint(ServerPlayerEntity player, ServerWorld world,
                                                        net.minecraft.util.Hand hand, ChartManifest chart, BlockPos target) {
-        if (chart == null || !isValidNotePosition(target, chart, world) || target.getY() != 65
+        if (chart == null || !isValidNotePosition(target, chart, world) || pastSong(chart,target.getZ()) || target.getY() != 65
                 || containsNote(chart, world, target)) return ActionResult.FAIL;
         if (player.getInventory().getStack(player.getInventory().getSelectedSlot()).isOf(HOLD_GROUP_NOTE_ITEM) == false) {
             return ActionResult.FAIL;
@@ -2532,12 +2532,10 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                                                                                                                     .chart
                                                                                                                     .equals(
                                                                                                                             next.id));
-                                                                                    for (var other :
-                                                                                            world
-                                                                                                    .getPlayers())
-                                                                                        invalidateTrackSnapUndo(
-                                                                                                other
-                                                                                                        .getUuid());
+                                                                                    for (var other : world.getPlayers()) {
+                                                                                        invalidateTrackSnapUndo(other.getUuid());
+                                                                                        SELECTED_START_BEATS.put(other.getUuid(),next.selectedStartBeat);
+                                                                                    }
                                                                                     if (rebuild) {
                                                                                         var task =
                                                                                                 new EditorTrackRebuildTask(
@@ -2945,7 +2943,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             snapshot.offsetMillis = source.offsetMillis; snapshot.difficulty = source.difficulty;
             snapshot.level = source.level; snapshot.coverItemId = source.coverItemId; snapshot.version = source.version;
             snapshot.durationSeconds = source.durationSeconds; snapshot.beatCount = source.beatCount;
-            snapshot.selectedStartBeat = source.selectedStartBeat; snapshot.divisionsPerBeat = source.divisionsPerBeat;
+            snapshot.selectedStartBeat = source.selectedStartBeat; snapshot.preciseStartBeat = source.preciseStartBeat; snapshot.divisionsPerBeat = source.divisionsPerBeat;
             snapshot.laneCount = source.laneCount; snapshot.trackHeight = source.trackHeight;
             if (source.notes != null) {
                 snapshot.notes = new java.util.ArrayList<>(source.notes.size());
@@ -3244,6 +3242,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         if (selected == previous) return 1;
         SELECTED_START_BEATS.put(player.getUuid(), selected);
         chart.selectedStartBeat = selected;
+        chart.preciseStartBeat = null;
         try { saveChart(server, chart); } catch (IOException ignored) { return 0; }
         restoreSelectedStartBeat(world, chart, previous);
         markSelectedStartBeat(world, chart, selected);
@@ -3262,10 +3261,11 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             return 0;
         }
         int previous = selectedStartBeat(player, chart);
-        if (requestedBeat == previous) return 1;
+        if (requestedBeat == previous && chart.preciseStartBeat==null) return 1;
         int selectedBeat = Math.max(1, Math.min(maximum, requestedBeat));
         SELECTED_START_BEATS.put(player.getUuid(), selectedBeat);
         chart.selectedStartBeat = selectedBeat;
+        chart.preciseStartBeat = null;
         try { saveChart(source.getServer(), chart); } catch (IOException ignored) { return 0; }
         restoreSelectedStartBeat(world, chart, previous);
         markSelectedStartBeat(world, chart, selectedBeat);
@@ -4645,7 +4645,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         }
         if (!isWorldEditTrackBlock(blockId) || !isValidNotePosition(new BlockPos(x, y, z), chart, world)) return WorldEditWriteTarget.DENIED;
         int type = worldEditNoteType(blockId);
-        return type < 0 || isAllowedNoteTypeAtHeight(y, type)
+        return type < 0 || !pastSong(chart,z) && isAllowedNoteTypeAtHeight(y, type)
                 ? WorldEditWriteTarget.TRACK_NOTE : WorldEditWriteTarget.DENIED;
     }
 
@@ -4657,6 +4657,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                 || rejectEditorTrackAdjustment(player)) return;
         ChartManifest chart = loadActiveChart(player, server);
         if (chart == null) return;
+        if (worldEditNoteType(blockId)>=0 && pastSong(chart,z)) return;
         BlockPos pos = new BlockPos(x, y, z);
         if (chart.notes == null) chart.notes = new java.util.ArrayList<>();
         chart.notes.removeIf(note -> onActiveTrack(chart, note) && isBlockNoteAt(note, pos));
@@ -4932,7 +4933,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         int selectedTrack = activeNoteTrack(chart);
         try {
         int startBeatIndex = requestedStartBeat > 0 ? Math.max(1, Math.min(Math.max(1, chart.beatCount), requestedStartBeat)) : selectedStartBeat(player, chart);
-        double startBeat = PlaybackCoordinates.beatAtIndex(startBeatIndex);
+        double startBeat = requestedStartBeat>0?PlaybackCoordinates.beatAtIndex(startBeatIndex):chart.playbackStart(startBeatIndex);
         double startSeconds = PlaybackCoordinates.songTimeAtBeat(chart, ChartTiming.prepare(chart), startBeat);
         long startNanos = System.nanoTime() + PLAYBACK_START_DELAY_TICKS * 50_000_000L;
         if (Double.isFinite(audibleSongSeconds)) {
@@ -7518,6 +7519,10 @@ private static void showSceneBoundary(MinecraftServer server) {
     }
     private static boolean isNoteBlock(net.minecraft.block.Block block) {
         return block == Blocks.OBSERVER || block == Blocks.REDSTONE_BLOCK || block == Blocks.DIAMOND_BLOCK || block == Blocks.TNT;
+    }
+    private static boolean pastSong(ChartManifest chart,int z) {
+        return chart.durationSeconds>0 && PlaybackCoordinates.editorBeatAtBlockZ(chart,z)>
+                cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.limit(chart)+1e-7;
     }
     private static boolean isValidNotePosition(BlockPos pos, ChartManifest chart, ServerWorld world) {
         if (chart == null) return false;

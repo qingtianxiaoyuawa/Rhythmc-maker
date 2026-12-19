@@ -8,10 +8,44 @@ import java.util.*;
 final class StudioCurvePanel {
     private JsonObject target;
     private int axis=-1,drag=-1;
-    private boolean overlay;
+    private int overlays;
+    private long generation, cachedGeneration=-1;
+    private int cachedMask=-1,cachedPrimary=-1;
+    private final double[][] plot=new double[4][129];
+    private String estimate="";
+    private cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest chart;
+
+    void revision(cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest chart,long generation){
+        this.chart=chart;this.generation=generation;
+    }
+    private void calculate(JsonObject d,String ch,String[] axes,double first,double end,int primary,int mask,boolean vector){
+        if(cachedGeneration==generation&&cachedMask==mask&&cachedPrimary==primary)return;
+        cachedPrimary=primary;
+        cachedGeneration=generation;cachedMask=mask;
+        for(int i=0;i<4;i++){
+            if((mask&(1<<i))==0)continue;
+            double lo=Double.POSITIVE_INFINITY,hi=Double.NEGATIVE_INFINITY;
+            boolean raw=i!=primary&&(!vector||i==3);
+            for(int j=0;j<=128;j++){
+                double t=j/128d;
+                double value;
+                if(raw){
+                    String name=i==3?"targetOpacity":EffectClipFrames.base(ch)+"."+"XYZ".charAt(i);
+                    value=EffectClipFrames.sample(d,name,first+(end-first)*t,0).getAsDouble();
+                }else value=sample(axes[vector?i:0],t);
+                plot[i][j]=value;lo=Math.min(lo,value);hi=Math.max(hi,value);
+            }
+            if(raw)for(int j=0;j<=128;j++)plot[i][j]=i==3?plot[i][j]/255:
+                    (plot[i][j]-lo)/Math.max(1e-9,hi-lo);
+        }
+        try{
+            estimate=chart==null?"":"预计 "+EffectClips.compile(chart,d).size()+" 个官方事件";
+        }catch(IllegalArgumentException e){estimate=EffectClipFrames.label(ch)+" · "+e.getMessage();}
+    }
     private static final int[] COLORS={0xff8585ff,0xff96df83,0xffffb75f,0xffff96ca};
 
     void open(JsonObject destination){
+        cachedGeneration=-1;overlays=0;
         target=destination;axis=destination.get("curve").getAsString().startsWith("axes:")?0:-1;drag=-1;
     }
     boolean cancel(){if(target==null)return false;close();return true;}
@@ -36,9 +70,21 @@ final class StudioCurvePanel {
                 if(ImGui.smallButton((axis==i?"[":"")+(i<0?"联动":"XYZ".substring(i,i+1))+(axis==i?"]":"")))axis=i;
             }
         }
-        if(vector&&ImGui.getContentRegionAvailX()>185){
-            ImGui.sameLine();if(ImGui.smallButton(overlay?"隐藏透明度":"叠加透明度"))overlay=!overlay;
+        int primary=vector?Math.max(0,axis):EffectClipFrames.axis(ch);
+        if(primary<0)primary=3;
+        if(primary!=3){
+            ImGui.sameLine();
+            if(ImGui.smallButton("叠加"))ImGui.openPopup("叠加属性");
+            if(ImGui.beginPopup("叠加属性")){
+                for(int i=0;i<4;i++){
+                    if(primary==i)continue;
+                    var visible=new imgui.type.ImBoolean((overlays&(1<<i))!=0);
+                    if(ImGui.checkbox(i==3?"不透明度":"XYZ".substring(i,i+1),visible))overlays^=1<<i;
+                }
+                ImGui.endPopup();
+            }
         }
+        int mask=overlays|(1<<primary);
         String current=axes[Math.max(0,axis)];
         var control=current.startsWith("cubic:")?StudioBezier.parse(current):StudioBezier.DEFAULT;
         double last=0,end=EffectClips.number(target,"at",0);
@@ -52,11 +98,9 @@ final class StudioCurvePanel {
         ImGui.sameLine();
         if(ImGui.smallButton("线性")){set("studio:0",axes,before,changed);return true;}
         if(end-last>512){ImGui.textDisabled("区间过长，请先分段");return true;}
-        try{
-            int count=control.samples(end-last).size();
-            ImGui.textDisabled(String.format(Locale.ROOT,"%.3f → %.3f beat  ·  (%.2f, %.2f) (%.2f, %.2f)  ·  贝塞尔采样 %d",
-                    StudioEdit.start(d)+last,StudioEdit.start(d)+end,control.x1(),control.y1(),control.x2(),control.y2(),count));
-        }catch(IllegalArgumentException e){ImGui.textDisabled(e.getMessage());}
+        calculate(d,ch,axes,last,end,primary,mask,vector);
+        ImGui.textDisabled(String.format(Locale.ROOT,"%.3f → %.3f beat · (%.2f, %.2f) (%.2f, %.2f) · %s",
+                StudioEdit.start(d)+last,StudioEdit.start(d)+end,control.x1(),control.y1(),control.x2(),control.y2(),estimate));
         float x=ImGui.getCursorScreenPosX()+10,y=ImGui.getCursorScreenPosY()+5;
         float w=Math.max(10,ImGui.getContentRegionAvailX()-20),h=Math.max(10,ImGui.getContentRegionAvailY()-14);
         ImGui.invisibleButton("##curve-plot",w+20,h+10);
@@ -68,21 +112,12 @@ final class StudioCurvePanel {
         float qx=x+w*(float)control.x2(),qy=y+h*(2-(float)control.y2())/3;
         draw.addLine(x,y+h*2/3,px,py,0xffbba997,1.5f);
         draw.addLine(x+w,y+h/3,qx,qy,0xffbba997,1.5f);
-        for(int i=0;i<(vector?3:1);i++){
-            float prev=y+h*2/3;
+        for(int i=0;i<4;i++){
+            if((mask&(1<<i))==0)continue;
+            float prev=y+h*(2-(float)plot[i][0])/3;
             for(int j=1;j<=128;j++){
-                float ny=y+h*(2-(float)sample(axes[i],j/128d))/3;
-                draw.addLine(x+w*(j-1)/128,prev,x+w*j/128,ny,COLORS[vector?i:3],axis==i||axis==-1?2.4f:1);
-                prev=ny;
-            }
-        }
-        if(vector&&overlay){
-            float prev=0;
-            for(int j=0;j<=128;j++){
-                double at=last+(end-last)*j/128d;
-                double alpha=EffectClipFrames.sample(d,"targetOpacity",at,0).getAsDouble()/255;
-                float ny=y+h*(2-(float)alpha)/3;
-                if(j>0)draw.addLine(x+w*(j-1)/128,prev,x+w*j/128,ny,COLORS[3],1.6f);
+                float ny=y+h*(2-(float)plot[i][j])/3;
+                draw.addLine(x+w*(j-1)/128,prev,x+w*j/128,ny,COLORS[i],primary==i?2.4f:1.6f);
                 prev=ny;
             }
         }
@@ -106,6 +141,6 @@ final class StudioCurvePanel {
     private void set(String value,String[] axes,Runnable before,Runnable changed){
         if(axis>=0){axes[axis]=value;value="axes:"+String.join(";",axes);}
         if(value.equals(target.get("curve").getAsString()))return;
-        before.run();target.addProperty("curve",value);changed.run();
+        before.run();target.addProperty("curve",value);cachedGeneration=-1;changed.run();
     }
 }

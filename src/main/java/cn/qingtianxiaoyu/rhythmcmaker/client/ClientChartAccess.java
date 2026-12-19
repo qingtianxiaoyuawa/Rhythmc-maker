@@ -376,13 +376,13 @@ public final class ClientChartAccess {
                                          String description, List<String> comments, String initialTime,
                                          String initialWeather, String initialGlowColor, double bpm,
                                          List<ChartManifest.BpmEvent> bpms, long offsetMillis, String difficulty,
-                                         double level, String coverItemId, String version, int selectedStartBeat) {
+                                         double level, String coverItemId, String version, int selectedStartBeat, Double preciseStartBeat) {
         private static ChartMetadataSnapshot of(ChartManifest chart) {
             return new ChartMetadataSnapshot(chart.id, chart.title, chart.artist, chart.charter, chart.alias,
                     chart.description, chart.comments == null ? List.of() : new java.util.ArrayList<>(chart.comments),
                     chart.initialTime, chart.initialWeather, chart.initialGlowColor, chart.bpm,
                     chart.bpms == null ? List.of() : chart.bpms.stream().map(event -> new ChartManifest.BpmEvent(event.beat, event.bpm)).toList(), chart.offsetMillis,
-                    chart.difficulty, chart.level, chart.coverItemId, chart.version, chart.selectedStartBeat);
+                    chart.difficulty, chart.level, chart.coverItemId, chart.version, chart.selectedStartBeat, chart.preciseStartBeat);
         }
 
         private ChartManifest toChartManifest() {
@@ -392,7 +392,7 @@ public final class ClientChartAccess {
             chart.initialTime = initialTime; chart.initialWeather = initialWeather; chart.initialGlowColor = initialGlowColor;
             chart.bpm = bpm; chart.bpms = bpms.stream().map(event -> new ChartManifest.BpmEvent(event.beat, event.bpm)).toList();
             chart.offsetMillis = offsetMillis; chart.difficulty = difficulty; chart.level = level;
-            chart.coverItemId = coverItemId; chart.version = version; chart.selectedStartBeat = selectedStartBeat;
+            chart.coverItemId = coverItemId; chart.version = version; chart.selectedStartBeat = selectedStartBeat; chart.preciseStartBeat = preciseStartBeat;
             return chart;
         }
     }

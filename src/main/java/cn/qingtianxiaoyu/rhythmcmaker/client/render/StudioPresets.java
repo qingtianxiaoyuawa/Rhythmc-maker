@@ -21,7 +21,7 @@ final class StudioPresets {
         for(int i:selection){
             var d=data.get(i).deepCopy();
             StudioEdit.detach(d);
-            for(String field:List.of("_effectEditorSlot","hideLane","trimBase","trimTimeStart","trimTimeEnd","trimTimeOrigin","trimTimeValue","trimKeys"))d.remove(field);
+            for(String field:List.of("_effectEditorSlot","hideLane","trimTimeStart","trimTimeEnd","trimTimeOrigin","trimTimeValue"))d.remove(field);
             var strip=new JsonObject();
             strip.addProperty("lane",lanes.computeIfAbsent(layout.position(i).trackId,k->lanes.size()));
             double start=StudioEdit.start(d);
@@ -31,6 +31,20 @@ final class StudioPresets {
             if(d.has("frames"))for(var key:d.getAsJsonArray("frames"))
                 offsets.add(timing.beatToSeconds(start+number(key.getAsJsonObject(),"at",0))-zero);
             strip.add("keys",offsets);
+            // Off-screen handles define the visible curve. Other trimmed content is not part of a preset.
+            if(d.has("trimKeys")){
+                var times=new JsonArray();
+                var hidden=d.getAsJsonArray("trimKeys");
+                hidden.asList().removeIf(v->!EffectClipFrames.studioCurve(type(d),v.getAsJsonObject().get("channel").getAsString()));
+                for(var v:hidden)times.add(timing.beatToSeconds(start+number(v.getAsJsonObject(),"at",0))-zero);
+                if(hidden.isEmpty())d.remove("trimKeys");else strip.add("trimSeconds",times);
+            }
+            if(d.has("trimBase")){
+                var base=d.getAsJsonObject("trimBase");
+                base.keySet().removeIf(ch->!EffectClipFrames.studioCurve(type(d),ch));
+                if(base.size()==0)d.remove("trimBase");
+            }
+            if(d.has("trimOrigin"))strip.addProperty("originSeconds",timing.beatToSeconds(start+number(d,"trimOrigin",0))-zero);
             d.addProperty("beat",start-first);
             strip.add("data",d);strips.add(strip);
         }
@@ -53,6 +67,7 @@ final class StudioPresets {
     static void check(JsonObject preset,ChartManifest chart){
         String name=preset.get("name").getAsString();
         if(name.isBlank()||name.length()>48||name.chars().anyMatch(Character::isISOControl))throw new IllegalArgumentException("预设名称无效");
+        if(preset.has("category")&&(!preset.get("category").isJsonPrimitive()||category(preset).length()>24))throw new IllegalArgumentException("预设分类无效");
         if (preset.get("format").getAsInt()!=1)throw new IllegalArgumentException("不兼容的预设版本");
         var array=preset.getAsJsonArray("strips");
         if(array.isEmpty()||array.size()>128)throw new IllegalArgumentException("无效的预设数量");
@@ -68,7 +83,7 @@ final class StudioPresets {
             if(!d.has("properties")||!d.get("properties").isJsonObject()||!d.has("beat")
                     ||!SPANS.contains(t)&&d.has("frames")||d.has("editGroup")&&!d.get("editGroup").isJsonPrimitive())
                 throw new IllegalArgumentException("片段结构无效");
-            if(!Set.of("eventType","beat","properties","span","frames","editGroup","clearEnd","startTime").containsAll(d.keySet()))
+            if(!Set.of("eventType","beat","properties","span","frames","editGroup","clearEnd","startTime","initialState","trimBase","trimOrigin","trimKeys").containsAll(d.keySet()))
                 throw new IllegalArgumentException("预设含未知编辑元数据");
             if(!Double.isFinite(strip.get("seconds").getAsDouble())||!Double.isFinite(strip.get("until").getAsDouble())
                     ||strip.get("seconds").getAsDouble()<0||strip.get("lane").getAsInt()<0)
@@ -76,10 +91,40 @@ final class StudioPresets {
             if(d.has("frames")){
                 if(d.getAsJsonArray("frames").size()!=strip.getAsJsonArray("keys").size())throw new IllegalArgumentException("预设帧时间数量不匹配");
                 if(!EffectClipFrames.canAuthorKeys(t)&&!d.getAsJsonArray("frames").isEmpty())throw new IllegalArgumentException("该类型不支持关键帧");
+                for(var time:strip.getAsJsonArray("keys")){
+                    double sec=time.getAsDouble();
+                    if(!Double.isFinite(sec)||sec<=strip.get("seconds").getAsDouble()||sec>=strip.get("until").getAsDouble())
+                        throw new IllegalArgumentException("关键帧秒数必须在长条内");
+                }
                 for(var item:d.getAsJsonArray("frames")){
                     var k=item.getAsJsonObject();
                     if(!k.has("at")||number(k,"at",0)<=0||number(k,"at",0)>=span(d))throw new IllegalArgumentException("预设关键帧必须在长条内部");
                     validateValue(k.get("channel").getAsString(),k.get("value"));
+                }
+            }
+            if(d.has("trimBase")||d.has("trimKeys")||d.has("trimOrigin")){
+                if(!"TEXT_DISPLAY".equals(t)||!d.has("frames"))throw new IllegalArgumentException("无效的裁剪片段");
+                if(d.has("trimOrigin")&&(!(number(d,"trimOrigin",0)<0)||!Double.isFinite(d.get("trimOrigin").getAsDouble())
+                        ||!Double.isFinite(strip.get("originSeconds").getAsDouble())||strip.get("originSeconds").getAsDouble()>=strip.get("seconds").getAsDouble()))
+                    throw new IllegalArgumentException("无效的裁剪起点");
+                if(d.has("trimBase"))for(var e:d.getAsJsonObject("trimBase").entrySet()){
+                    if(!EffectClipFrames.studioCurve(t,e.getKey()))throw new IllegalArgumentException("无效的裁剪属性");
+                    validateValue(e.getKey(),e.getValue());
+                }
+                if(d.has("trimKeys")){
+                    var times=strip.getAsJsonArray("trimSeconds");
+                    var hidden=d.getAsJsonArray("trimKeys");
+                    if(times.size()!=hidden.size()||hidden.size()>1024)throw new IllegalArgumentException("裁剪帧数量无效");
+                    for(int i=0;i<hidden.size();i++){
+                        var k=hidden.get(i).getAsJsonObject();
+                        String ch=k.get("channel").getAsString();
+                        double at=k.get("at").getAsDouble(),sec=times.get(i).getAsDouble();
+                        if(!EffectClipFrames.studioCurve(t,ch)||!Double.isFinite(at)||!Double.isFinite(sec)
+                                ||!(at<=1e-8&&sec<=strip.get("seconds").getAsDouble()+1e-7
+                                ||at>=span(d)-1e-8&&sec>=strip.get("until").getAsDouble()-1e-7))
+                            throw new IllegalArgumentException("无效的裁剪帧");
+                        validateValue(ch,k.get("value"));
+                    }
                 }
             }
             var errors=EffectParameterCodec.getInstance().validateEvent(d);
@@ -128,6 +173,12 @@ final class StudioPresets {
                     if(seconds)k.addProperty("at",timing.secondsToBeat(zero+strip.getAsJsonArray("keys").get(i++).getAsDouble())-at);
                 }
             }
+            if(seconds&&d.has("trimOrigin"))d.addProperty("trimOrigin",timing.secondsToBeat(zero+strip.get("originSeconds").getAsDouble())-at);
+            if(seconds&&d.has("trimKeys")){
+                int i=0;
+                for(var frame:d.getAsJsonArray("trimKeys"))
+                    frame.getAsJsonObject().addProperty("at",timing.secondsToBeat(zero+strip.getAsJsonArray("trimSeconds").get(i++).getAsDouble())-at);
+            }
             String row=rows.computeIfAbsent(type(d)+":"+strip.get("lane").getAsInt(),ignored->layout.addTrack(type(d)).id);
             for(int j=0;j<data.size();j++)if(row.equals(layout.position(j).trackId)&&StudioEdit.intersects(at,StudioEdit.end(d),data.get(j)))
                 throw new IllegalArgumentException("预设内部同轨片段重叠");
@@ -144,35 +195,69 @@ final class StudioPresets {
         return tracks.getOrDefault(v.getAsInt(),v.getAsInt());
     }
 
+    static String category(JsonObject p){
+        if(p.has("category")&&p.get("category").isJsonPrimitive()&&!p.get("category").getAsString().isBlank())
+            return p.get("category").getAsString();
+        if(p.getAsJsonArray("strips").size()>1)return "组合特效";
+        return switch(icon(p)){
+            case "TEXT_DISPLAY"->"文字动画";case "HOLOGRAM"->"全息文字";
+            case "TITLE"->"标题";case "TIME","ARENA","WEATHER"->"环境";
+            default->"其他";
+        };
+    }
+
     static List<JsonObject> builtins(ChartManifest chart){
         var list=new ArrayList<JsonObject>();
-        for(String name:List.of("文字淡入","文字飞入","文字缩放","文字旋转","全息提示","时间过渡","标题淡入淡出")){
-            String t=switch(name){case "全息提示"->"HOLOGRAM";case "时间过渡"->"TIME";case "标题淡入淡出"->"TITLE";default->"TEXT_DISPLAY";};
+        for(String name:List.of("文字淡入","文字淡出","上浮","下落","文字飞入","缩放入场","弹性放大","旋转入场",
+                "标准提示","短暂提示","日出","日落","昼夜切换","标准开场","章节标题","结束字幕")){
+            String t=switch(name){
+                case "标准提示","短暂提示"->"HOLOGRAM";
+                case "日出","日落","昼夜切换"->"TIME";
+                case "标准开场","章节标题","结束字幕"->"TITLE";
+                default->"TEXT_DISPLAY";
+            };
             var d=event(t,0,EffectParameterCodec.getInstance().createDefaults(t));
-            initialize(d,chart,List.of());var p=d.getAsJsonObject("properties");
-            if(t.equals("TITLE"))p.addProperty("title","标题");
-            if(t.equals("HOLOGRAM"))p.add("contents",JsonParser.parseString("[\"提示\"]"));
-            if(t.equals("TIME")){d.addProperty("startTime",0);p.addProperty("time",6000);}
+            initialize(d,chart,List.of());
+            var p=d.getAsJsonObject("properties");
+            if(t.equals("TITLE")){
+                p.addProperty("title",name.equals("标准开场")?"欢迎":name.equals("章节标题")?"第一章":"感谢观看");
+                p.addProperty("subtitle",name.equals("章节标题")?"序幕":"");
+                d.addProperty("span",name.equals("结束字幕")?8:4);
+            }
+            if(t.equals("HOLOGRAM")){
+                p.add("contents",JsonParser.parseString("[\"提示\"]"));
+                d.addProperty("span",name.equals("短暂提示")?1:4);
+            }
+            if(t.equals("TIME")){
+                d.addProperty("startTime",name.equals("日出")?22000:name.equals("日落")?11000:6000);
+                p.addProperty("time",name.equals("日出")?1000:name.equals("日落")?14000:18000);
+                d.addProperty("span",4);
+            }
             if(t.equals("TEXT_DISPLAY")){
                 p.addProperty("text","文字");
-                String ch=switch(name){case "文字飞入"->"position";case "文字缩放"->"scale";case "文字旋转"->"rotation";default->"targetOpacity";};
+                String ch=switch(name){
+                    case "文字飞入"->"position.X";case "上浮","下落"->"position.Y";
+                    case "缩放入场","弹性放大"->"scale";case "旋转入场"->"rotation.Z";default->"targetOpacity";
+                };
                 JsonElement target=EffectClipFrames.initial(p,ch);
                 switch(ch){
-                    case "position"->{
-                        var from=target.getAsJsonArray().deepCopy();
-                        from.set(0,new JsonPrimitive(from.get(0).getAsDouble()-3));p.add(ch,from);
-                    }
-                    case "rotation"->target=JsonParser.parseString("[0,0,6.283185307]");
+                    case "position.X","position.Y"->EffectClipFrames.assign(p,ch,new JsonPrimitive(target.getAsDouble()+(name.equals("下落")?3:-3)));
+                    case "rotation.Z"->target=new JsonPrimitive(Math.PI*2);
                     case "scale"->p.add(ch,JsonParser.parseString("[0.1,0.1,0.1]"));
-                    default->{p.addProperty(ch,0);target=new JsonPrimitive(255);}
+                    default->{
+                        boolean fadeIn=name.equals("文字淡入");
+                        p.addProperty(ch,fadeIn?0:255);target=new JsonPrimitive(fadeIn?255:0);
+                    }
                 }
                 var k=new JsonObject();k.addProperty("at",1.5);k.addProperty("channel",ch);
-                k.addProperty("curve","studio:2");k.add("value",target);
+                k.addProperty("curve",name.equals("弹性放大")?"studio:26":"studio:2");k.add("value",target);
                 d.getAsJsonArray("frames").add(k);
             }
             var model=new EffectTrackLayoutModel(null,true);
             model.restoreEvent(t,0,4,null);
-            list.add(capture(name,chart,List.of(d),model,Set.of(0)));
+            var preset=capture(name,chart,List.of(d),model,Set.of(0));
+            if(Set.of("缩放入场","弹性放大","旋转入场").contains(name))preset.addProperty("category","文字变换");
+            list.add(preset);
         }
         return list;
     }

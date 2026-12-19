@@ -59,7 +59,7 @@ final class ClipInspector {
                     default ->
                             curve.startsWith("studio:") ? Integer.parseInt(curve.substring(7)) : -1;
                 };
-        if (id < 0) return;
+        if (id < 0&&!curve.startsWith("axes:")&&!curve.startsWith("cubic:")&&!curve.equals("smooth")) return;
         float x = ImGui.getCursorScreenPosX(),
                 y = ImGui.getCursorScreenPosY(),
                 w = Math.max(1, ImGui.getContentRegionAvailX()),
@@ -73,7 +73,7 @@ final class ClipInspector {
         for (int i = 1; i <= 48; i++) {
             double f = i / 48d;
             float px = x + 6 + (w - 12) * (float) f,
-                    py = y + 32 - 22 * (float) EffectClipFrames.officialEase(id, f);
+                    py = y + 32 - 22 * (float) (id<0?EffectClipFrames.eased(f,curve):EffectClipFrames.officialEase(id, f));
             draw.addLine(prevX, prevY, px, py, 0xffd5cd86, 1.5f);
             prevX = px;
             prevY = py;
@@ -135,6 +135,7 @@ final class ClipInspector {
     Set<JsonObject> selection(){return picked;}
 
     void pick(JsonObject d,JsonObject k,boolean one,boolean extend){
+        resetBatch();
         if(!extend||owner!=d)picked.clear();
         owner=d;selected=k;individual=one;
         double time=at();
@@ -166,30 +167,90 @@ final class ClipInspector {
 
     private final ImDouble adjustment=new ImDouble();
     private boolean relativeValues=true;
+    private final ImDouble offset=new ImDouble();
+    private boolean changeValues;
+    private int curveChoice=-1;
+    private void resetBatch(){
+        batchError="";offset.set(0);adjustment.set(0);changeValues=false;curveChoice=-1;relativeValues=true;
+    }
+    boolean applyBatch(JsonObject d,double delta,boolean update,double amount,boolean relative,int curve,Runnable before){
+        if(!focused(d)||!Double.isFinite(amount)||!Double.isFinite(delta))return false;
+        boolean one=picked.stream().allMatch(k->k.get("channel").equals(selected.get("channel")));
+        for(var k:picked){
+            String ch=k.get("channel").getAsString();
+            if(curve>=0&&(!EffectClipFrames.studioCurve(EffectClips.type(d),ch)||curve>33))return false;
+            if(update&&(!EffectClipFrames.numeric(ch)||!one&&!relative))return false;
+            double dest=EffectClips.number(k,"at",0)+delta;
+            var conflict=atBeat(d,dest,ch);
+            if(dest<=1e-8||dest>=EffectClips.span(d)-1e-8||conflict!=null&&!picked.contains(conflict))return false;
+        }
+        if(!update&&delta==0&&curve<0)return false;
+        before.run();relativeValues=relative;adjustment.set(amount);
+        for(var k:picked){
+            k.addProperty("at",EffectClips.number(k,"at",0)+delta);
+            if(curve>=0)k.addProperty("curve","studio:"+curve);
+            if(!update)continue;
+            String ch=EffectClipFrames.base(k.get("channel").getAsString());
+            var val=k.get("value");
+            if(val.isJsonArray()){
+                var a=val.getAsJsonArray();
+                for(int i=0;i<a.size();i++)a.set(i,adjusted(ch,a.get(i)));
+            }else k.add("value",adjusted(ch,val));
+        }
+        sort(d);resetBatch();return true;
+    }
+    private static void sort(JsonObject d){
+        d.getAsJsonArray("frames").asList().sort(Comparator.comparingDouble(k->EffectClips.number(k.getAsJsonObject(),"at",0)));
+    }
+    private String batchError="";
     private boolean multi(JsonObject d,Runnable before){
         ImGui.textDisabled("已选 "+picked.size()+" 个属性关键帧");
-        var position=new ImDouble(StudioEdit.start(d)+at());
-        if(ImGui.inputDouble("拍点",position,0,0,"%.4f")&&Double.isFinite(position.get()))
-            return shift(d,selected,position.get(),before);
-        if(picked.stream().allMatch(k->k.get("channel").equals(selected.get("channel"))
-                && EffectClipFrames.numeric(k.get("channel").getAsString()))){
-            String ch=selected.get("channel").getAsString();
-            if(ImGui.smallButton(relativeValues?"相对增量":"统一设为"))relativeValues=!relativeValues;
-            ImGui.inputDouble("调整值",adjustment,0,0,"%.4f");
-            if(ImGui.button("应用到所选")&&Double.isFinite(adjustment.get())){
-                before.run();
-                for(var k:picked){
-                    var val=k.get("value");
-                    if(val.isJsonArray()){
-                        var array=val.getAsJsonArray();
-                        for(int i=0;i<array.size();i++)array.set(i,adjusted(ch,array.get(i)));
-                    }else k.add("value",adjusted(ch,val));
-                }
-                return true;
-            }
+        ImGui.inputDouble("时间偏移",offset,0,0,"%.5f");
+        boolean one=picked.stream().allMatch(k->k.get("channel").equals(selected.get("channel")));
+        boolean numeric=picked.stream().allMatch(k->EffectClipFrames.numeric(k.get("channel").getAsString()));
+        boolean curves=picked.stream().allMatch(k->EffectClipFrames.studioCurve(EffectClips.type(d),k.get("channel").getAsString()));
+        if(numeric){
+            if(!one)relativeValues=true;
+            if(ImGui.smallButton(relativeValues?"相对增量":"统一设为")&&one)relativeValues=!relativeValues;
+            if(ImGui.inputDouble("调整值",adjustment,0,0,"%.5f"))changeValues=true;
         }
+        if(curves&&ImGui.beginCombo("到所选帧",curveChoice<0?"保留曲线":labelForCurve(curveChoice))){
+            if(ImGui.selectable("保留曲线",curveChoice<0))curveChoice=-1;
+            for(int i=0;i<34;i++)if(ImGui.selectable(labelForCurve(i),curveChoice==i))curveChoice=i;
+            ImGui.endCombo();
+        }
+        if(ImGui.button("应用到所选")){
+            if(applyBatch(d,offset.get(),numeric&&changeValues,adjustment.get(),relativeValues,curves?curveChoice:-1,before))return true;
+            batchError="未修改：请检查边界、同拍冲突和调整值";
+        }
+        ImGui.sameLine();if(ImGui.button("重置"))resetBatch();
+        if(!batchError.isEmpty())ImGui.textWrapped(batchError);
         return ImGui.smallButton("删除所选关键帧")&&removeFrame(d,before);
     }
+
+    boolean fieldControls(JsonObject d,String ch,double beat,Runnable before,Runnable changed){
+        if(!EffectClipFrames.vector(ch)||!EffectClips.type(d).equals("TEXT_DISPLAY"))return animatedField(d,ch,beat,before,changed);
+        if(!EffectClipFrames.componentMode(d,ch)){
+            if(ImGui.smallButton("拆分 XYZ 关键帧")){
+                before.run();EffectClipFrames.separate(d,ch);changed.run();return true;
+            }
+            return animatedField(d,ch,beat,before,changed);
+        }
+        ImGui.textDisabled(EffectClipFrames.label(ch));
+        for(int i=0;i<3;i++){
+            String axis=ch+"."+"XYZ".charAt(i);
+            ImGui.pushID(axis);
+            try{
+                if(!animatedField(d,axis,beat,before,changed)){
+                    var p=d.getAsJsonObject("properties");
+                    var value=edit(axis,EffectClipFrames.initial(p,axis));
+                    if(value!=null){before.run();EffectClipFrames.assign(p,axis,value);changed.run();}
+                }
+            }finally{ImGui.popID();}
+        }
+        return true;
+    }
+
 
     private JsonPrimitive adjusted(String ch,JsonElement v){
         double n=(relativeValues?v.getAsDouble():0)+adjustment.get();
@@ -203,7 +264,7 @@ final class ClipInspector {
 
     // A field with no animation continues to use the original form and its validation.
     boolean animatedField(JsonObject d,String ch,double beat,Runnable before,Runnable changed){
-        if(!EffectClipFrames.canAuthorKeys(EffectClips.type(d))||!EffectClipFrames.channels(EffectClips.type(d)).contains(ch))return false;
+        if(!EffectClipFrames.canAuthorKeys(EffectClips.type(d))||!EffectClipFrames.valid(EffectClips.type(d),ch))return false;
         double at=beat-StudioEdit.start(d),prev=-1,next=Double.POSITIVE_INFINITY;
         for(var v:d.getAsJsonArray("frames")){
             var key=v.getAsJsonObject();
@@ -215,9 +276,13 @@ final class ClipInspector {
         var here=atBeat(d,at,ch);
         boolean inside=at>1e-8&&at<EffectClips.span(d)-1e-8;
         boolean animated=here!=null||prev>=0||Double.isFinite(next);
-        ImGui.beginDisabled(prev<0);
-        if(ImGui.smallButton("<"))seek.accept(StudioEdit.start(d)+prev);
-        ImGui.endDisabled();ImGui.sameLine();
+        boolean nav=animated||ImGui.isMouseHoveringRect(ImGui.getCursorScreenPosX(),ImGui.getCursorScreenPosY(),
+                ImGui.getCursorScreenPosX()+ImGui.getContentRegionAvailX(),ImGui.getCursorScreenPosY()+ImGui.getTextLineHeight()+5,true);
+        if(nav){
+            ImGui.beginDisabled(prev<0);
+            if(ImGui.smallButton("<"))seek.accept(StudioEdit.start(d)+prev);
+            ImGui.endDisabled();ImGui.sameLine();
+        }
         ImGui.beginDisabled(!inside);
         float x=ImGui.getCursorScreenPosX(),y=ImGui.getCursorScreenPosY(),size=ImGui.getTextLineHeight();
         boolean toggle=ImGui.button("##key",size,size);
@@ -225,9 +290,13 @@ final class ClipInspector {
         ClipStyle.diamond(draw,x+size/2,y+size/2,size*.37f,here==null?0xffb7b4a6:0xff8bdfff);
         if(here==null)ClipStyle.diamond(draw,x+size/2,y+size/2,size*.23f,0xff312922);
         if(ImGui.isItemHovered())ImGui.setTooltip(here==null?"在播放头添加属性关键帧":"移除当前属性关键帧");
-        ImGui.endDisabled();ImGui.sameLine();ImGui.beginDisabled(!Double.isFinite(next));
-        if(ImGui.smallButton(">"))seek.accept(StudioEdit.start(d)+next);
         ImGui.endDisabled();
+        if(nav){
+            ImGui.sameLine();ImGui.beginDisabled(!Double.isFinite(next));
+            if(ImGui.smallButton(">"))seek.accept(StudioEdit.start(d)+next);
+            ImGui.endDisabled();
+        }
+        if(EffectClipFrames.axis(ch)>=0&&ImGui.getContentRegionAvailX()>130)ImGui.sameLine();
         if(toggle){
             before.run();
             if(here==null){
@@ -237,7 +306,7 @@ final class ClipInspector {
             changed.run();return false;
         }
         if(!animated||!inside)return false;
-        ImGui.textDisabled(EffectClipFrames.label(ch)+" · 自动关键帧");
+        if(EffectClipFrames.axis(ch)<0)ImGui.textDisabled(EffectClipFrames.label(ch)+" · 自动关键帧");
         var value=edit(ch,EffectClipFrames.sample(d,ch,at,ch.equals("time")?timeOrigin.applyAsLong(d):0));
         if(value!=null){
             before.run();
@@ -301,7 +370,10 @@ final class ClipInspector {
                 || !Double.isFinite(at)
                 || at <= 1e-8
                 || at >= len - 1e-8
-                || !EffectClipFrames.channels(EffectClips.type(d)).contains(channel)) return false;
+                || !EffectClipFrames.valid(EffectClips.type(d),channel)
+                || EffectClipFrames.axis(channel)>=0&&!EffectClipFrames.componentMode(d,EffectClipFrames.base(channel))) return false;
+        if(EffectClipFrames.vector(channel))for(var v:d.getAsJsonArray("frames"))
+            if(v.getAsJsonObject().get("channel").getAsString().startsWith(channel+"."))return false;
         for (var e : d.getAsJsonArray("frames")) {
             var k = e.getAsJsonObject();
             if (k != except
@@ -316,20 +388,11 @@ final class ClipInspector {
         JsonObject k = new JsonObject();
         k.addProperty("at", absolute - EffectClips.number(d, "beat", 0));
         k.addProperty("channel", ch);
-        boolean previous =
-                d.getAsJsonArray("frames").asList().stream()
-                        .map(JsonElement::getAsJsonObject)
-                        .anyMatch(
-                                x ->
-                                        ch.equals(x.get("channel").getAsString())
-                                                && x.get("at").getAsDouble()
-                                                        < absolute
-                                                                - EffectClips.number(d, "beat", 0));
         k.addProperty(
                 "curve",
                 ch.equals("time")
                         ? "linear"
-                        : previous && EffectClipFrames.studioCurve(EffectClips.type(d), ch)
+                        : EffectClipFrames.studioCurve(EffectClips.type(d), ch)
                                 ? "studio:0"
                                 : "step");
         k.add("value", EffectClipFrames.sample(d,ch,absolute - EffectClips.number(d,"beat",0),
@@ -366,6 +429,22 @@ final class ClipInspector {
         return min;
     }
 
+    boolean extraFields(JsonObject d,double beat,Runnable before,Runnable changed){
+        if(!ImGui.collapsingHeader("外观与跟随动画"))return false;
+        var props=d.getAsJsonObject("properties");
+        for(String ch:List.of("targetOpacity","color","shadowed","glowing","track")){
+            ImGui.pushID(ch);
+            try{
+                if(!animatedField(d,ch,beat,before,changed)){
+                    ImGui.textDisabled(EffectClipFrames.label(ch));
+                    var value=edit(ch,EffectClipFrames.initial(props,ch));
+                    if(value!=null){before.run();d.addProperty("initialState",true);props.add(ch,value);return true;}
+                }
+            }finally{ImGui.popID();}
+        }
+        return false;
+    }
+
     boolean renderBehaviour(JsonObject d, Runnable before) {
         String type = EffectClips.type(d);
         var p = d.getAsJsonObject("properties");
@@ -381,6 +460,7 @@ final class ClipInspector {
             ImBoolean shadow = new ImBoolean(p.has("shadowed") && p.get("shadowed").getAsBoolean());
             if (ImGui.checkbox("初始文字阴影", shadow)) {
                 before.run();
+                d.addProperty("initialState",true);
                 p.addProperty("shadowed", shadow.get());
                 return true;
             }
@@ -441,7 +521,7 @@ final class ClipInspector {
     }
 
     boolean render(ChartManifest chart, JsonObject d, double playhead, Runnable before) {
-        var channels = EffectClipFrames.channels(EffectClips.type(d));
+        var channels = EffectClipFrames.editable(d);
         if (!EffectClipFrames.canAuthorKeys(EffectClips.type(d))) return false;
         double start = EffectClips.number(d, "beat", 0);
         if (!focused(d)) {
@@ -461,7 +541,7 @@ final class ClipInspector {
         if(picked.size()>1 && (individual||picked.stream().anyMatch(k->!same(at(),EffectClips.number(k,"at",0)))))return multi(d,before);
         double relative = at();
         var beat=new ImDouble(start+relative);
-        if(ImGui.inputDouble("拍点",beat,0,0,"%.4f")&&Double.isFinite(beat.get())&&shift(d,selected,beat.get(),before))return true;
+        if(ImGui.inputDouble("拍点",beat,0,0,"%.4f")&&Double.isFinite(beat.get())&&shift(d,selected,beat.get(),before)){sort(d);return true;}
         boolean changed = false;
         ImGui.textDisabled(String.format(Locale.ROOT, "关键帧 · 第 %.3f 拍", 1 + start + relative));
         for (String ch : channels) {
@@ -502,6 +582,12 @@ final class ClipInspector {
     }
 
     private JsonElement edit(String k, JsonElement value) {
+        if(EffectClipFrames.axis(k)>=0){
+            var field=new ImDouble(value.getAsDouble());
+            ImGui.setNextItemWidth(Math.max(48,ImGui.getContentRegionAvailX()-28));
+            if(!ImGui.inputDouble(k.substring(k.length()-1),field,0,0,"%.6g")||!Double.isFinite(field.get()))return null;
+            return new JsonPrimitive(k.startsWith("scale.")?Math.max(0,field.get()):field.get());
+        }
         if (k.equals("contents") || Set.of("text", "title", "subtitle").contains(k)) {
             String str;
             if (k.equals("contents")) {

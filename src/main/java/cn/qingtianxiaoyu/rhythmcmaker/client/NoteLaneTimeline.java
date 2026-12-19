@@ -96,6 +96,10 @@ final class NoteLaneTimeline {
             if(target!=null&&target.value()>songEnd+1e-7&&target.value()>endpoint.beat)target=null;
             if(!Objects.equals(stretchBeat,target)){stretchBeat=target;resize.update(endpoint,target,false);}
         }
+        if(hover && !io.getKeyCtrl() && (io.getKeyShift()||io.getKeyAlt()) && sizing==null && !drag && !box && io.getMouseWheel()!=0){
+            seek.accept(head+Math.copySign(io.getKeyAlt()?10.0:1.0,-io.getMouseWheel()));
+            io.setMouseWheel(0);
+        }
         if(hover && spatial && !io.getKeyCtrl() && sizing==null && !drag && !box && io.getMouseWheel()!=0){scroll=Math.clamp(scroll-io.getMouseWheel()*72,0,limit);io.setMouseWheel(0);}
         EditorTimelineControls.canvas(draw,left,top,axis,rowsTop,right,bottom);
         if(songEnd<start+span)draw.addRectFilled(Math.max(axis,axis+(float)(songEnd-start)*unit),top,right,bottom,0x85070707);

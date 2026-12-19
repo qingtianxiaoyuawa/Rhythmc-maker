@@ -106,6 +106,14 @@ public final class TrackTempoRegression {
                                 "{\"channel\":\"text\",\"at\":4,\"curve\":\"step\",\"value\":\"lyric\"}"));
         EffectClips.save(c, true, List.of(text), new EffectEditorLayout());
         var previous = ChartTiming.prepare(c);
+        {
+            var marker=new ChartManifest();
+            marker.bpm=120;marker.selectedStartBeat=6;marker.durationSeconds=40;
+            var faster=ChartTempoEdit.replace(marker,List.of(new ChartManifest.BpmEvent(0,137)));
+            near(ChartTiming.prepare(faster).beatToSeconds(faster.playbackStart(faster.selectedStartBeat)),2.5,"sub-beat playback marker");
+            var again=ChartTempoEdit.replace(faster,List.of(new ChartManifest.BpmEvent(0,120)));
+            near(again.playbackStart(again.selectedStartBeat),5,"no cumulative start rounding");
+        }
         String untouched = new Gson().toJson(c);
         {
         var global = ChartTempoEdit.replace(c,List.of(new ChartManifest.BpmEvent(0,240),new ChartManifest.BpmEvent(16,60)));

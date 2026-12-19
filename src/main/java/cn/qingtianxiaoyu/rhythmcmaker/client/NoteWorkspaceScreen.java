@@ -109,9 +109,10 @@ final class NoteWorkspaceScreen extends Screen implements TrackPreviewScreen {
         fetching=true;incoming.clear();request=UUID.randomUUID();deadline=System.nanoTime()+45_000_000_000L;
         ClientPlayNetworking.send(new NoteWorkspacePackets.Request(request,chartId,track,revision,Action.FETCH,""));
     }
+    private double authoredEnd=1, indexedDuration=-1;
     private void index(){
         items=view.items();var index=new HashMap<String,Item>();var chart=ClientChartAccess.activeChart();total=1;lane.songEnd=cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.limit(chart);
-        for(var it:items){index.put(it.id(),it);total=Math.max(total,it.end());}total=cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.canvas(chart,total);
+        for(var it:items){index.put(it.id(),it);total=Math.max(total,it.end());}authoredEnd=total;indexedDuration=chart==null?-1:chart.durationSeconds;total=cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.canvas(chart,total);
         byId=index;selected.retainAll(index.keySet());lane.reset(items,EditorTrackLayout.of(chart));bounds=null;
     }
     private void dispatch(){
@@ -208,6 +209,12 @@ final class NoteWorkspaceScreen extends Screen implements TrackPreviewScreen {
     @Override public void render(DrawContext context,int mouseX,int mouseY,float delta){
         if(!ImGuiRuntime.beginFrame(client))return;
         try{
+            var song=ClientChartAccess.activeChart();
+            if(song!=null&&song.durationSeconds!=indexedDuration){
+                indexedDuration=song.durationSeconds;
+                lane.songEnd=cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.limit(song);
+                total=cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.canvas(song,authoredEnd);
+            }
             if(RhythmcMakerClient.isEffectEditorPlaybackRequested()){beat=RhythmcMakerClient.editorPreviewFrameBeat();if(!lane.interacting())lane.range.reveal(beat,total);}
             var io=ImGui.getIO();float w=io.getDisplaySizeX(),h=io.getDisplaySizeY();
             ImGuiRuntime.pushEditorStyle();

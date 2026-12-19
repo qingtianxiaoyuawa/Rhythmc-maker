@@ -158,7 +158,7 @@ final class SharedEffectClips {
     // behind.
     private static List<JsonObject> followPlan(ChartManifest c, JsonObject d) {
         if (!d.has("frames")
-                || d.getAsJsonArray("frames").asList().stream()
+                || number(d.getAsJsonObject("properties"),"track",-1)<0 && d.getAsJsonArray("frames").asList().stream()
                         .noneMatch(
                                 f ->
                                         f.getAsJsonObject()

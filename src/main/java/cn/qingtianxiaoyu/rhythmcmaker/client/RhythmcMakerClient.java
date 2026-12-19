@@ -60,6 +60,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     private static boolean sceneSettingsOpenRequested;
     private static int selectedPlaybackBeat = 1;
     private static String selectedPlaybackChartId;
+    private static long selectedTempoEpoch;
     private static final InternalAudioEngine audioEngine = new InternalAudioEngine();
 
     private static volatile AudioPlaybackTiming audioTiming = AudioPlaybackTiming.at(0L, 0.0, 1.0);
@@ -304,6 +305,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             int currentBeat = Math.max(1, Math.min(Math.max(1, chart.beatCount), (int) Math.floor(Math.max(0.0, -player.getZ() - 3.0) / divisions) + 1));
             selectedPlaybackChartId = chart.id;
             selectedPlaybackBeat = currentBeat;
+            chart.preciseStartBeat=null;chart.selectedStartBeat=currentBeat;
             sendCommand(client, "rhythmc_start_beat_set " + currentBeat);
             return ActionResult.FAIL;
         });
@@ -415,7 +417,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         int startBeat = activeChart == null ? selectedPlaybackBeat : Math.max(1, Math.min(Math.max(1, activeChart.beatCount), selectedPlaybackBeat));
         selectedPlaybackBeat = startBeat;
         playbackStartBeatIndex = startBeat;
-        playbackStartBeat = activeChart == null ? 0.0 : PlaybackCoordinates.beatAtIndex(startBeat);
+        playbackStartBeat = activeChart == null ? 0.0 : activeChart.playbackStart(startBeat);
         playbackStartSeconds = activeChart == null ? 0.0 : PlaybackCoordinates.songTimeAtBeat(activeChart, ChartTiming.prepare(activeChart), playbackStartBeat);
         audioTiming = AudioPlaybackTiming.at(0L, playbackStartSeconds, playbackPitchRate());
         playbackTimingProfile = null;
@@ -821,12 +823,14 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         if (chart != null) {
             syncSelectedPlaybackBeat(chart);
             selectedPlaybackBeat = Math.max(1, Math.min(Math.max(1, chart.beatCount), selectedPlaybackBeat + (vertical > 0.0 ? 1 : -1)));
+            if(chart.selectedStartBeat!=selectedPlaybackBeat){chart.preciseStartBeat=null;chart.selectedStartBeat=selectedPlaybackBeat;}
         }
         return true;
     }
 
     private static void syncSelectedPlaybackBeat(ChartManifest chart) {
-        if (chart == null || chart.id == null || chart.id.equals(selectedPlaybackChartId)) return;
+        if (chart == null || chart.id == null || chart.id.equals(selectedPlaybackChartId)&&selectedTempoEpoch==TrackEditorClient.tempoEpoch) return;
+        selectedTempoEpoch=TrackEditorClient.tempoEpoch;
         selectedPlaybackChartId = chart.id;
         selectedPlaybackBeat = Math.max(1, Math.min(Math.max(1, chart.beatCount), chart.selectedStartBeat));
     }
@@ -1011,7 +1015,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     }
 
     private static void startAudio(int startBeat) {
-        startAudioAtBeat(PlaybackCoordinates.beatAtIndex(startBeat));
+        startAudioAtBeat(startBeat==playbackStartBeatIndex?playbackStartBeat:PlaybackCoordinates.beatAtIndex(startBeat));
     }
 
     private static void startAudioAtBeat(double startBeat) {

@@ -48,7 +48,7 @@ public final class EditorTrackLayoutFile {
     }
 
     public static void write(Path file, EditorTrackLayout layout, cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectEditorLayout editor) throws IOException {
-        write(file, layout, editor, null, null, null);
+        write(file, layout, editor, null, null, null, null);
     }
 
     public static void write(Path file, cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest chart)
@@ -77,7 +77,7 @@ public final class EditorTrackLayoutFile {
                     authored.add(Integer.toString(t.id), entry);
                 }
         }
-        write(file, EditorTrackLayout.of(chart), chart.effectEditorLayout, origin, authored, pointLayout(chart, horizon));
+        write(file, EditorTrackLayout.of(chart), chart.effectEditorLayout, origin, authored, pointLayout(chart, horizon),chart.playbackStart(chart.selectedStartBeat));
     }
 
     private static JsonObject pointLayout(ChartManifest chart, double horizon) {
@@ -150,10 +150,11 @@ public final class EditorTrackLayoutFile {
             cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectEditorLayout editor,
             JsonObject origin,
             JsonObject authored,
-            JsonObject points)
+            JsonObject points, Double playbackStart)
             throws IOException {
         JsonObject root = new JsonObject();
         if (points != null) root.add("trackPoints", points);
+        if(playbackStart!=null&&playbackStart>0)root.addProperty("playbackStartBeat",playbackStart);
         if (origin != null) root.add("tempoOrigin", origin);
         if (authored != null && !authored.isEmpty()) root.add("unitSpeedTracks", authored);
         if (editor != null
@@ -218,6 +219,13 @@ public final class EditorTrackLayoutFile {
                 }
         }
         restorePoints(root, chart);
+        if(root.has("playbackStartBeat"))try{
+            double beat=root.get("playbackStartBeat").getAsDouble();
+            if(Double.isFinite(beat)&&beat>=0&&beat<=1_000_000){
+                chart.selectedStartBeat=Math.min(Math.max(1,chart.beatCount),(int)Math.round(beat)+1);
+                chart.preciseStartBeat=beat;
+            }
+        }catch(RuntimeException ignored){ /* Optional Maker marker. */ }
         if (root.has("tempoOrigin"))
             try {
                 var o = root.getAsJsonObject("tempoOrigin");

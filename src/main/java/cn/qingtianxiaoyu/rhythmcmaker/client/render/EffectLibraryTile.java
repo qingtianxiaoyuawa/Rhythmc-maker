@@ -44,6 +44,10 @@ final class EffectLibraryTile {
         return available && clicked;
     }
 
+    static void symbol(ImDrawList draw,String type,float x,float y,float size,int accent){
+        new Glyph(draw,x,y,size/32f,accent).paint(type);
+    }
+
     private record Glyph(ImDrawList d, float x, float y, float s, int a) {
         float X(float n) {
             return x + n * s;

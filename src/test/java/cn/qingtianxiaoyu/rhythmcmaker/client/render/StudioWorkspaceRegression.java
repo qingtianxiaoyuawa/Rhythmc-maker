@@ -10,6 +10,8 @@ final class StudioWorkspaceRegression {
         var d=clip(c,"TEXT_DISPLAY",0);
         key(d,"position",1,"[0,2,1]","axes:cubic:0.2,0.1,0.8,1;studio:2;step");
         var inspector=new ClipInspector();
+        var scalar=clip(c,"TEXT_DISPLAY",0);
+        key(scalar,"position.X",.75,"10","studio:0");
         inspector.curves.open(d.getAsJsonArray("frames").get(0).getAsJsonObject());
         for(int i=0;i<2;i++){
             imgui.ImGui.newFrame();
@@ -17,12 +19,14 @@ final class StudioWorkspaceRegression {
             imgui.ImGui.begin("studio curve regression");
             check(inspector.animatedField(d,"position",.25,()->{},()->{}),"auto key controls");
             check(inspector.curves.render(d,()->{},()->{}),"active plot");
+            check(inspector.animatedField(scalar,"position.X",.25,()->{},()->{}),"native per-axis automatic key control");
             imgui.ImGui.end();imgui.ImGui.render();
         }
         check(inspector.curves.cancel()&&!inspector.curves.cancel(),"Esc only cancels tool once");
     }
 
     static void run(){
+        StudioAuditRegression.run();
         var c=chart();
         var curve=new StudioBezier(.2,-.2,.7,1.1);
         check(StudioBezier.parse(curve.encode()).equals(curve),"cubic roundtrip");

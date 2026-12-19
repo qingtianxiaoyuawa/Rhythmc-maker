@@ -65,6 +65,7 @@ public final class EffectClips {
         if (!SPANS.contains(t)) return;
         JsonObject p = d.getAsJsonObject("properties");
         d.addProperty("span", 2);
+        if(t.equals("TEXT_DISPLAY"))d.addProperty("initialState",true);
         d.add("frames", new JsonArray());
         if (t.equals("HOLOGRAM") || t.equals("TEXT_DISPLAY")) {
             List<JsonObject> used = new ArrayList<>(chart.effects);
@@ -402,6 +403,8 @@ public final class EffectClips {
             var d = g.draft.deepCopy();
             double start = number(d, "beat", 0), m = map.applyAsDouble(start);
             if (d.has("span")) d.addProperty("span", map.applyAsDouble(start + span(d)) - m);
+            for(String name:List.of("trimOrigin","trimTimeStart","trimTimeEnd"))if(d.has(name))
+                d.addProperty(name,map.applyAsDouble(start+number(d,name,0))-m);
             for (String list : List.of("frames","trimKeys")) if (d.has(list))
                 for (var v : d.getAsJsonArray(list)) {
                     var k = v.getAsJsonObject();
@@ -500,7 +503,29 @@ public final class EffectClips {
         if (t.equals("EFFECT")) p.addProperty("duration", potionDuration(d, ms));
         if (t.equals("HOLOGRAM")) p.remove("duration");
         if (t.equals("TIME")) p.addProperty("durationBeats", length);
-        out.add(event(t, start, p));
+        if(t.equals("TEXT_DISPLAY")&&d.has("initialState")){
+            // The official spawn operation is not an opacity / background / follow operation.
+            var spawn=p.deepCopy();
+            for(String field:List.of("track","targetOpacity","shadowed","glowing","color"))spawn.remove(field);
+            out.add(event(t,start,spawn));
+            for(String field:List.of("targetOpacity","shadowed","glowing","color")){
+                if(!p.has(field))continue;
+                var props=withId(p);
+                props.addProperty("type",switch(field){
+                    case "targetOpacity"->"OPACITY";
+                    case "shadowed"->"SHADOW";
+                    case "glowing"->"GLOWING";
+                    default->"BACKGROUND_COLOR";
+                });
+                props.add(field,p.get(field));
+                out.add(event("TEXT_DISPLAY_EFFECT",start,props));
+            }
+            if(number(p,"track",-1)>=0){
+                var sync=withId(p);
+                sync.add("track",p.get("track"));
+                out.add(event("TEXT_DISPLAY_SYNC_TRACK",start,sync));
+            }
+        }else out.add(event(t, start, p));
         EffectClipFrames.expand(chart, d, p, out);
         if (t.equals("HOLOGRAM") || t.equals("TEXT_DISPLAY"))
             out.add(

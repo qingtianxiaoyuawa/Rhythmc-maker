@@ -19,6 +19,42 @@ final class StudioLibrary {
     private final Map<String,ImString> arenas=new LinkedHashMap<>();
     private boolean presets,seconds,loaded,cancelledDrag;
     EffectClipboard.Paste preview(){return preview;}
+    // Show rejected strips and the proposed extra lanes even before a real row exists.
+    void previewOverlay(float left,float width,float top,float bottom,double lo,double hi,int count,
+                        EffectTrackLayoutModel model){
+        if(dragging==null||previousBeat<0)return;
+        var draw=ImGui.getForegroundDrawList();
+        float unit=(float)(width/(hi-lo));
+        int index=0;
+        var extra=new LinkedHashMap<String,Integer>();
+        draw.pushClipRect(left,top,left+width,bottom,true);
+        try{
+            for(var value:dragging.getAsJsonArray("strips")){
+                var strip=value.getAsJsonObject();
+                var d=strip.getAsJsonObject("data");
+                double at=previousBeat+StudioEdit.start(d);
+                String id=EffectClips.type(d)+":"+strip.get("lane").getAsInt();
+                if(preview!=null){
+                    var pos=preview.layout().positions.get(count+index++);
+                    if(model.track(pos.trackId)!=null)continue;
+                    at=pos.beat;id=pos.trackId;
+                }
+                int lane=extra.computeIfAbsent(id,key->extra.size());
+                float y=preview==null?ImGui.getMousePosY()+lane*22:bottom-13-lane*22;
+                float x=left+(float)(at-lo)*unit;
+                float end=x+Math.max(9,unit*(float)EffectClips.span(d));
+                draw.addRectFilled(x,y-9,end,y+9,preview==null?0x885850dd:0x88ee9d41,4);
+                draw.addRect(x,y-9,end,y+9,preview==null?0xff8074ff:0xffffd997,4);
+                if(preview!=null){
+                    String t=EffectClips.type(d);
+                    var def=cn.qingtianxiaoyu.rhythmcmaker.common.effect.EffectTypeRegistry.getInstance().find(t);
+                    int number=0;
+                    for(var row:preview.layout().tracks)if(t.equals(row.type)){number++;if(row.id.equals(id))break;}
+                    draw.addText(left+5,y-8,0xffffd997,"+ "+(def==null?t:def.displayName())+" · "+number);
+                }
+            }
+        }finally{draw.popClipRect();}
+    }
     private String message="",previousRow;
     private double previousBeat=-1;
     private long previousRevision;
@@ -29,7 +65,7 @@ final class StudioLibrary {
     private void load(ChartManifest chart){
         if(loaded)return;
         loaded=true;
-        factory=StudioPresets.builtins(chart);
+        factory=StudioPresets.builtins(chart);fetchScenes();
         try{
             var library=StudioPresetFiles.load();
             for(var entry:library.entrySet())StudioPresets.check(entry.getValue().getAsJsonObject(),chart);
@@ -58,11 +94,12 @@ final class StudioLibrary {
     boolean dragging(){return dragging!=null;}
     boolean cancel(){
         if(dragging==null&&pending==null)return false;
+        if(mapping){cancelMapping=true;return true;}
         cancelledDrag=dragging!=null;dragging=null;pending=null;preview=null;return true;
     }
 
     private void placement(JsonObject preset,boolean byTime){
-        pending=preset;seconds=byTime;
+        pending=preset;seconds=byTime;placementBeat=Double.NaN;placementRow=null;mapping=false;
         arenas.clear();tracks.clear();
         for(var v:preset.getAsJsonArray("strips")){
             var d=v.getAsJsonObject().getAsJsonObject("data");
@@ -81,38 +118,116 @@ final class StudioLibrary {
     }
     private void binding(int id){if(id>=0)tracks.put(id,id);}
 
+    private final ImString categoryName=new ImString(96);
+    private List<StudioPresetFiles.Scene> scenes=List.of();
+    private Set<String> validScenes=Set.of();
+    private boolean loadingScenes,mapping,cancelMapping;
+    private double placementBeat;
+    private String placementRow;
+    private static final LinkedHashSet<String> recent=new LinkedHashSet<>();
+    private static final Set<String> favorites=new HashSet<>();
+
+    private static String ref(JsonObject p){return p.get("name").getAsString()+"#"+StudioPresets.icon(p);}
+    private static void remember(JsonObject p){
+        recent.remove(ref(p));recent.addFirst(ref(p));
+        if(recent.size()>12)recent.removeLast();
+    }
+    private static void categorize(JsonObject p,String field){
+        String value=field.strip();
+        if(!value.isEmpty())p.addProperty("category",value);
+    }
+
+    private void fetchScenes(){
+        loadingScenes=true;
+        StudioPresetFiles.choices(list->{
+            scenes=list;var counts=new HashMap<String,Integer>();
+            for(var s:list){
+                counts.merge(s.id(),1,Integer::sum);
+                if(!s.id().equals(s.name()))counts.merge(s.name(),1,Integer::sum);
+            }
+            counts.values().removeIf(n->n!=1);
+            validScenes=Set.copyOf(counts.keySet());
+            loadingScenes=false;previousBeat=-1;
+        },error->{message=error;loadingScenes=false;previousBeat=-1;});
+    }
+    private boolean missing(ChartManifest chart){
+        for(int id:tracks.values())if(chart.tracks.stream().noneMatch(t->t.id==id))return true;
+        for(var e:arenas.values()){
+            String name=e.get();
+            String target=chart.arenaBindings==null?name:chart.arenaBindings.getOrDefault(name,name);
+            if(!validScenes.contains(target))return true;
+        }
+        return false;
+    }
+
     private void panel(ChartManifest chart,List<JsonObject> data,EffectTrackLayoutModel layout,
                        double head,Consumer<EffectClipboard.Paste> apply){
         if(pending==null)return;
-        boolean mapped=!tracks.isEmpty()||!arenas.isEmpty();
+        if(Double.isNaN(placementBeat))placementBeat=head;
+        if(!arenas.isEmpty()&&loadingScenes){ImGui.textDisabled("正在检查场景引用…");return;}
+        boolean mapped=mapping||missing(chart);
         if(mapped){
-            ImGui.separator();
-            ImGui.textWrapped("确认预设绑定 · "+pending.get("name").getAsString());
-            for(var binding:tracks.entrySet()){
-                if(ImGui.beginCombo("原 "+binding.getKey(),"Track "+binding.getValue())){
-                    for(var t:chart.tracks)if(ImGui.selectable("Track "+t.id,t.id==binding.getValue()))binding.setValue(t.id);
-                    ImGui.endCombo();
+            if(!mapping){ImGui.openPopup("预设引用映射");mapping=true;}
+            if(!ImGui.beginPopupModal("预设引用映射",imgui.flag.ImGuiWindowFlags.AlwaysAutoResize)){
+                pending=null;mapping=false;cancelMapping=false;return;
+            }
+            boolean confirm=false;
+            try{
+                if(cancelMapping){cancelMapping=false;pending=null;mapping=false;ImGui.closeCurrentPopup();return;}
+                ImGui.text(String.format(Locale.ROOT,"目标 Beat %.5f · 请指定缺失引用",placementBeat));
+                ImGui.beginChild("##links",Math.min(430,ImGui.getIO().getDisplaySizeX()*.7f),
+                        Math.min(280,ImGui.getIO().getDisplaySizeY()*.45f),false);
+                for(var binding:tracks.entrySet()){
+                    boolean known=chart.tracks.stream().anyMatch(t->t.id==binding.getValue());
+                    if(ImGui.beginCombo("原 Track "+binding.getKey(),known?"Track "+binding.getValue():"未匹配")){
+                        for(var t:chart.tracks)if(ImGui.selectable("Track "+t.id,t.id==binding.getValue()))binding.setValue(t.id);
+                        ImGui.endCombo();
+                    }
                 }
-            }
-            int i=0;
-            for(var e:arenas.entrySet()){
-                ImGui.textWrapped("原场景 · "+e.getKey());
-                ImGui.inputText("场景##"+i++,e.getValue());
-            }
-            if(ImGui.smallButton("取消")){pending=null;return;}
-            ImGui.sameLine();if(!ImGui.smallButton("放置到播放头"))return;
+                int i=0;
+                for(var e:arenas.entrySet()){
+                    ImGui.textWrapped("原场景 · "+e.getKey());
+                    if(ImGui.beginCombo("场景##"+i++,e.getValue().get())){
+                        for(var s:scenes)if(ImGui.selectable(s.name()+"##"+s.id(),s.id().equals(e.getValue().get())))e.getValue().set(s.id());
+                        ImGui.endCombo();
+                    }
+                }
+                ImGui.endChild();
+                if(ImGui.button("取消")){pending=null;mapping=false;ImGui.closeCurrentPopup();}
+                ImGui.sameLine();ImGui.beginDisabled(missing(chart));
+                if(ImGui.button("确认放置")){confirm=true;mapping=false;ImGui.closeCurrentPopup();}
+                ImGui.endDisabled();
+            }finally{ImGui.endPopup();}
+            if(!confirm)return;
         }
         var map=new HashMap<String,String>();
         arenas.forEach((id,value)->map.put(id,value.get()));
         try{
-            var source=StudioPresets.prepare(pending,chart,head,seconds,tracks,map);
-            apply.accept(source.plan(chart,data,layout,head,null));
-            pending=null;message="";
-        }catch(RuntimeException invalid){
-            if(!mapped)pending=null;
-            message="未放置："+invalid.getMessage();
-        }
+            var source=StudioPresets.prepare(pending,chart,placementBeat,seconds,tracks,map);
+            source.sceneChoices(validScenes);
+            apply.accept(source.plan(chart,data,layout,placementBeat,placementRow));
+            remember(pending);message="";
+        }catch(RuntimeException invalid){message="未放置："+invalid.getMessage();}
+        pending=null;
     }
+
+    private void cards(String section,List<JsonObject> items,ChartManifest chart,List<JsonObject> data,
+                       EffectTrackLayoutModel layout,Set<Integer> selection){
+        if(items.isEmpty())return;
+        ImGui.pushID(section);
+        ImGui.setNextItemOpen(true,imgui.flag.ImGuiCond.Once);
+        if(ImGui.collapsingHeader(section)){
+            int index=0;
+            for(var p:items){
+                ImGui.pushID(index++);
+                var title=p.get("name").getAsString();
+                tile(title,p,local!=null&&local.get(title)==p,chart,data,layout,selection);
+                ImGui.popID();
+            }
+        }
+        ImGui.popID();
+    }
+
 
     private void tile(String label,JsonObject preset,boolean own,ChartManifest chart,List<JsonObject> data,
                       EffectTrackLayoutModel layout,Set<Integer> selected){
@@ -134,12 +249,25 @@ final class StudioLibrary {
                     if(ImGui.menuItem("按拍插入"))placement(preset,false);
                     if(ImGui.menuItem("按原秒数插入"))placement(preset,true);
                     if(ImGui.menuItem("导出 JSON"))StudioPresetFiles.export(preset.deepCopy(),notify);
+                    if(local!=null&&ImGui.menuItem("按名称栏另存为")){
+                        var copy=preset.deepCopy();copy.addProperty("name",name.get());categorize(copy,categoryName.get());save(copy,null,chart);
+                    }
+                    if(!own&&ImGui.menuItem(favorites.contains(ref(preset))?"取消收藏":"收藏")){
+                        if(!favorites.remove(ref(preset)))favorites.add(ref(preset));
+                    }
                     if(own){
+                        if(ImGui.menuItem("使用分类栏修改分类")){
+                            var copy=preset.deepCopy();copy.remove("category");categorize(copy,categoryName.get());save(copy,label,chart);
+                        }
                         if(ImGui.menuItem("用名称栏重命名")){
                             var copy=preset.deepCopy();copy.addProperty("name",name.get());save(copy,label,chart);
                         }
-                        if(ImGui.menuItem("用所选事件更新"))save(StudioPresets.capture(label,chart,data,layout,selected),label,chart);
-                        if(ImGui.menuItem(preset.has("pinned")?"取消置顶":"置顶")){
+                        if(ImGui.menuItem("用所选事件更新")){
+                            var update=StudioPresets.capture(label,chart,data,layout,selected);
+                            for(String field:List.of("category","pinned"))if(preset.has(field))update.add(field,preset.get(field));
+                            save(update,label,chart);
+                        }
+                        if(ImGui.menuItem(preset.has("pinned")?"取消收藏":"收藏")){
                             var copy=preset.deepCopy();
                             if(copy.has("pinned"))copy.remove("pinned");else copy.addProperty("pinned",true);
                             save(copy,label,chart);
@@ -168,8 +296,11 @@ final class StudioLibrary {
         if(local!=null){
             ImGui.setNextItemWidth(Math.max(1,ImGui.getContentRegionAvailX()-50));
             ImGui.inputText("名称",name);
+            ImGui.setNextItemWidth(Math.max(1,ImGui.getContentRegionAvailX()-50));
+            ImGui.inputText("分类",categoryName);
             if(ImGui.smallButton("保存所选")){
-                try{save(StudioPresets.capture(name.get(),chart,data,layout,selected),null,chart);}
+                try{var item=StudioPresets.capture(name.get(),chart,data,layout,selected);
+                    categorize(item,categoryName.get());save(item,null,chart);}
                 catch(RuntimeException invalid){message="未保存："+invalid.getMessage();}
             }
             ImGui.sameLine();
@@ -177,17 +308,19 @@ final class StudioLibrary {
         }
         panel(chart,data,layout,head,apply);
         if(!message.isBlank())ImGui.textWrapped(message);
-        if(local!=null&&!local.entrySet().isEmpty()){
-            ImGui.textDisabled("我的预设");
-            ImGui.pushID("local");
-            for(boolean pinned:new boolean[]{true,false})for(var e:local.entrySet()){
-                var value=e.getValue().getAsJsonObject();
-                if(value.has("pinned")==pinned)tile(e.getKey(),value,true,chart,data,layout,selected);
-            }
-            ImGui.popID();
+        var sections=new LinkedHashMap<String,List<JsonObject>>();
+        var all=new ArrayList<JsonObject>();
+        if(local!=null)for(var e:local.entrySet())all.add(e.getValue().getAsJsonObject());
+        all.addAll(factory);
+        var used=new ArrayList<JsonObject>();
+        for(String id:recent)for(var p:all)if(id.equals(ref(p)))used.add(p);
+        cards("最近使用",used,chart,data,layout,selected);
+        cards("收藏",all.stream().filter(p->p.has("pinned")||favorites.contains(ref(p))).toList(),chart,data,layout,selected);
+        for(var p:all){
+            String prefix=factory.stream().anyMatch(item->item==p)?"内置 · ":"我的 · ";
+            sections.computeIfAbsent(prefix+StudioPresets.category(p),k->new ArrayList<>()).add(p);
         }
-        ImGui.textDisabled("内置预设");
-        for(var p:factory)tile(p.get("name").getAsString(),p,false,chart,data,layout,selected);
+        for(var e:sections.entrySet())cards(e.getKey(),e.getValue(),chart,data,layout,selected);
         return true;
     }
 
@@ -198,7 +331,9 @@ final class StudioLibrary {
             previousBeat=beat;previousRow=row;previousRevision=layout.revision();
             preview=null;previewError=null;
             if(beat>=0)try{
-                preview=StudioPresets.prepare(dragging,chart,beat,false,Map.of(),Map.of()).plan(chart,data,layout,beat,row);
+                var source=StudioPresets.prepare(dragging,chart,beat,false,Map.of(),Map.of());
+                source.sceneChoices(validScenes);
+                preview=source.plan(chart,data,layout,beat,row);
             }catch(RuntimeException invalid){previewError=invalid.getMessage();}
         }
         if(beat>=0){
@@ -210,8 +345,13 @@ final class StudioLibrary {
             if(previewError!=null)ImGui.setTooltip(previewError);
         }
         if(!ImGui.isMouseDown(0)){
-            if(ImGui.isMouseReleased(0)&&preview!=null&&beat>=0)apply.accept(preview);
-            else if(previewError!=null)notify.accept(previewError);
+            if(ImGui.isMouseReleased(0)&&beat>=0){
+                if(preview!=null){apply.accept(preview);remember(dragging);}
+                else{
+                    placement(dragging,false);placementBeat=beat;placementRow=row;
+                    if(!missing(chart)){pending=null;notify.accept(Objects.toString(previewError,"未放置"));}
+                }
+            }
             dragging=null;preview=null;
         }
     }

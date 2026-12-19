@@ -36,11 +36,13 @@ public final class EffectEditorLayout {
         public String alias;
         public boolean locked, expanded;
         public int height;
+        public boolean categoryClosed;
+        public int foldedVectors;
 
         public Track copy(){
             var copy=new Track(id,type);
             copy.alias=alias;copy.locked=locked;copy.expanded=expanded;
-            copy.height=height;
+            copy.height=height;copy.categoryClosed=categoryClosed;copy.foldedVectors=foldedVectors;
             return copy;
         }
 

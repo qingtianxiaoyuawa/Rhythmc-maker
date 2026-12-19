@@ -8,6 +8,28 @@ import static cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectClips.*;
 
 /** Source handles are draft-only. No editor keys belong to official properties. */
 final class StudioEdit {
+    private static final List<String> CHAT=List.of("BLACK","DARK_BLUE","DARK_GREEN","DARK_AQUA","DARK_RED","DARK_PURPLE","GOLD","GRAY","DARK_GRAY","BLUE","GREEN","AQUA","RED","LIGHT_PURPLE","YELLOW","WHITE");
+    private static final int[] GLOW={0,0xaa,0xaa00,0xaaaa,0xaa0000,0xaa00aa,0xffaa00,0xaaaaaa,0x555555,0x5555ff,0x55ff55,0x55ffff,0xff5555,0xff55ff,0xffff55,0xffffff};
+    private static final List<String> DYES=List.of("white","orange","magenta","light_blue","yellow","lime","pink","gray","light_gray","cyan","purple","blue","brown","green","red","black");
+    private static final int[] DYE={0xf9fffe,0xf9801d,0xc74ebd,0x3ab3da,0xfed83d,0x80c71f,0xf38baa,0x474f52,0x9d9d97,0x169c9c,0x8932b8,0x3c44aa,0x835432,0x5e7c16,0xb02e26,0x1d1d21};
+    static int swatch(JsonObject d){
+        var p=d.getAsJsonObject("properties");
+        if(p==null)return 0;
+        if(type(d).equals("FIREWORK")&&p.has("colors")&&p.get("colors").isJsonArray()&&!p.getAsJsonArray("colors").isEmpty()){
+            var first=p.getAsJsonArray("colors").get(0);
+            if(!first.isJsonArray()||first.getAsJsonArray().size()!=3)return 0;
+            var rgb=first.getAsJsonArray();
+            if(rgb.asList().stream().anyMatch(v->!v.isJsonPrimitive()||!v.getAsJsonPrimitive().isNumber()))return 0;
+            return 0xff000000|rgb.get(0).getAsInt()|rgb.get(1).getAsInt()<<8|rgb.get(2).getAsInt()<<16;
+        }
+        if(!p.has("color")||!p.get("color").isJsonPrimitive())return 0;
+        boolean glow=type(d).equals("GLOW_COLOR");
+        int index=(glow?CHAT:DYES).indexOf(p.get("color").getAsString());
+        if(index<0)return 0;
+        int rgb=(glow?GLOW:DYE)[index];
+        return 0xff000000|Integer.reverseBytes(rgb)>>>8;
+    }
+
     static double start(JsonObject d){return number(d,"beat",0);}
     static double end(JsonObject d){return start(d)+span(d);}
     static String group(JsonObject d){return d.has("editGroup")?d.get("editGroup").getAsString():"";}
@@ -29,6 +51,11 @@ final class StudioEdit {
         if(d.has("trimKeys"))all.addAll(d.remove("trimKeys").getAsJsonArray());
         var active=new JsonArray();var hidden=new JsonArray();
         double shift=from-start(original), length=until-from, ratio=length/span(original);
+        if(type(d).equals("TEXT_DISPLAY")){
+            d.addProperty("initialState",true);
+            double origin=scale?number(d,"trimOrigin",0)*ratio:number(d,"trimOrigin",0)-shift;
+            if(origin< -1e-8)d.addProperty("trimOrigin",origin);else d.remove("trimOrigin");
+        }
         if(!scale && type(d).equals("TIME")){
             if(until<end(original)&&!d.has("trimTimeEnd")){
                 d.addProperty("trimTimeEnd",end(original)-from);
@@ -53,7 +80,13 @@ final class StudioEdit {
                 }
             }
             if(shift>0)d.add("startTime",EffectClipFrames.sample(original,"time",shift,clock));
-            if(until<end(original))d.getAsJsonObject("properties").add("time",EffectClipFrames.sample(original,"time",until-start(original),clock));
+            if(until<end(original)){
+                // At a step exactly on the cut only the right half should receive the jump.
+                double t=until-start(original);
+                var boundary=ClipInspector.atBeat(original,t,"time");
+                if(boundary!=null&&"step".equals(boundary.get("curve").getAsString()))t=Math.nextDown(number(boundary,"at",t));
+                d.getAsJsonObject("properties").add("time",EffectClipFrames.sample(original,"time",t,clock));
+            }
         }
         if(!scale && Math.abs(shift)>1e-8 && EffectClipFrames.canAuthorKeys(type(d))){
             var base=d.has("trimBase")?d.getAsJsonObject("trimBase"):new JsonObject();
@@ -62,17 +95,15 @@ final class StudioEdit {
             for(var v:all)channels.add(v.getAsJsonObject().get("channel").getAsString());
             for(String ch:channels){
                 if(ch.equals("time"))continue;
-                if(ch.equals("track"))continue;
                 if(!base.has(ch))base.add(ch,EffectClipFrames.initial(props,ch));
                 var value=EffectClipFrames.sample(original,ch,shift,clock);
-                if(shift<0){
+                if(shift<0&&!EffectClipFrames.studioCurve(type(d),ch)){
                     value=base.get(ch).deepCopy();
                     double best=Double.NEGATIVE_INFINITY;
                     for(var v:all){var k=v.getAsJsonObject();double t=number(k,"at",0);
                         if(ch.equals(k.get("channel").getAsString())&&t<=shift&&t>best){value=k.get("value").deepCopy();best=t;}}
                 }
-                if(ch.equals("rotation"))for(int i=0;i<3;i++)value.getAsJsonArray().set(i,new JsonPrimitive(Math.toDegrees(value.getAsJsonArray().get(i).getAsDouble())));
-                props.add(ch,value);
+                EffectClipFrames.assign(props,ch,value);
             }
             d.add("trimBase",base);
         }
@@ -99,13 +130,13 @@ final class StudioEdit {
         if(t.equals("TITLE")&&(millis(chart,start(original),at-start(original))<number(p,"fadeIn",0)
                 ||millis(chart,at,end(original)-at)<number(p,"fadeOut",0)))
             throw new IllegalArgumentException("淡入淡出区不能分割");
-        if(t.equals("TIME")&&!original.has("startTime"))
+        if(t.equals("TIME")&&!original.has("startTime")&&(clock<0||clock>=24000))
             throw new IllegalArgumentException("请先明确世界初始时间，避免切分改变播放结果");
         for(var v:original.getAsJsonArray("frames")){
             var k=v.getAsJsonObject();
-            if(t.equals("TIME")&&!"linear".equals(k.get("curve").getAsString())
-                    ||!"step".equals(k.get("curve").getAsString())&&!t.equals("TIME")&&start(original)+number(k,"at",0)>at
-                    ||k.get("channel").getAsString().equals("track"))
+            if(t.equals("TIME")&&!Set.of("linear","step").contains(k.get("curve").getAsString())
+                    ||!"step".equals(k.get("curve").getAsString())&&!t.equals("TIME")
+                        &&!EffectClipFrames.studioCurve(t,k.get("channel").getAsString())&&start(original)+number(k,"at",0)>at)
                 throw new IllegalArgumentException("切分可能改变插值或跟随关系，已取消");
         }
         var left=resize(chart,original,start(original),at,false,clock);
@@ -121,7 +152,7 @@ final class StudioEdit {
         for(var d:List.of(left,right)){
             compile(chart,d);
             d.addProperty("cutId",id);
-            for(String field:List.of("trimKeys","trimBase","trimTimeStart","trimTimeEnd","trimTimeValue","trimTimeOrigin"))d.remove(field);
+            if(!t.equals("TEXT_DISPLAY"))for(String field:List.of("trimKeys","trimBase","trimTimeStart","trimTimeEnd","trimTimeValue","trimTimeOrigin"))d.remove(field);
         }
         left.add("cutSource",original.deepCopy());
         left.add("cutRight",withoutSource(right));
@@ -148,23 +179,44 @@ final class StudioEdit {
     record Snap(double beat,String label){}
     static Snap snap(double beat,double radius,double head,int grid,List<JsonObject> data,
                      EffectTrackLayoutModel layout,int origin,Set<Integer> omit,boolean keys){
-        if(Math.abs(beat-head)<=radius)return new Snap(head,"播放头");
-        for(boolean same:new boolean[]{true,false}){
-            Snap best=null;
-            double distance=radius;
+        return snap(beat,radius,head,grid,data,layout,origin,omit,Set.of(),true,true);
+    }
+    static Snap snap(double beat,double radius,double head,int grid,List<JsonObject> data,
+                     EffectTrackLayoutModel layout,int origin,Set<Integer> omit,Set<JsonObject> selectedKeys,
+                     boolean magnet,boolean quantize){
+        return snap(beat,radius,head,grid,data,layout,origin,omit,selectedKeys,magnet,quantize,false);
+    }
+    static Snap snap(double beat,double radius,double head,int grid,List<JsonObject> data,
+                     EffectTrackLayoutModel layout,int origin,Set<Integer> omit,Set<JsonObject> selectedKeys,
+                     boolean magnet,boolean quantize,boolean resize){
+        if(magnet&&Math.abs(beat-head)<=radius)return new Snap(head,"播放头");
+        if(magnet){
+            double[] distance={radius,radius,radius,radius},points=new double[4];
+            int best=4;
             for(int i=0;i<data.size();i++){
-                if(omit.contains(i)||layout.position(i).trackId.equals(layout.position(origin).trackId)!=same)continue;
                 var d=data.get(i);
-                double edge=Math.abs(beat-start(d))<=Math.abs(beat-end(d))?start(d):end(d);
-                if(Math.abs(edge-beat)<=distance){distance=Math.abs(edge-beat);best=new Snap(edge,"边界");}
-                if(d.has("frames")&&(!keys||i!=origin))for(var v:d.getAsJsonArray("frames")){
+                if(!omit.contains(i)){
+                    int rank=type(d).equals(type(data.get(origin)))?0:2;
+                    double edge=Math.abs(beat-start(d))<=Math.abs(beat-end(d))?start(d):end(d);
+                    if(Math.abs(edge-beat)<=distance[rank]){
+                        distance[rank]=Math.abs(edge-beat);points[rank]=edge;best=Math.min(best,rank);
+                    }
+                }
+                int rank=i==origin?1:3;
+                if(rank>best||omit.contains(i)&&selectedKeys.isEmpty()&&!(resize&&i==origin)||!d.has("frames")
+                        ||beat<start(d)-radius||beat>end(d)+radius)continue;
+                for(var v:d.getAsJsonArray("frames")){
+                    if(selectedKeys.contains(v))continue;
                     double key=start(d)+number(v.getAsJsonObject(),"at",0);
-                    if(Math.abs(key-beat)<distance){distance=Math.abs(key-beat);best=new Snap(key,"关键帧");}
+                    if(Math.abs(key-beat)<distance[rank]){
+                        distance[rank]=Math.abs(key-beat);points[rank]=key;best=rank;
+                    }
                 }
             }
-            if(best!=null)return best;
+            if(best<4)return new Snap(points[best],best%2==0?"边界":"关键帧");
         }
-        double tick=Math.round(beat*grid)/(double)grid;
+        if(!quantize)return new Snap(beat,"");
+        double tick=Math.abs(Math.round(beat)-beat)<=radius?Math.round(beat):Math.round(beat*grid)/(double)grid;
         return new Snap(tick,Math.abs(beat-tick)<=radius?"网格":"");
     }
 }

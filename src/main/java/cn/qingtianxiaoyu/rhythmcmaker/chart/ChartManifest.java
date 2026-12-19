@@ -53,6 +53,12 @@ public final class ChartManifest {
     public String dimensionId;
     /** Persisted playback start beat for this chart. */
     public int selectedStartBeat = 1;
+    /** Optional zero-based sub-beat retained by Maker after tempo changes. HUD markers remain integer. */
+    public Double preciseStartBeat;
+    public double playbackStart(int index) {
+        return index==selectedStartBeat && preciseStartBeat!=null && Double.isFinite(preciseStartBeat)
+                && preciseStartBeat>=0 && preciseStartBeat<=1_000_000 ? preciseStartBeat : Math.max(0,index-1);
+    }
     /** Persisted revision for editor note display entities. */
     public long noteDisplayRevision;
     /** Furthest editor-track column that still needs stale display cleanup. */

@@ -34,7 +34,10 @@ public final class EditorSongRange {
     }
     public static double canvas(ChartManifest chart, double last) {
         double end=audio(chart);
-        if (!Double.isFinite(end)) return Math.max(1,Math.max(chart==null?8:chart.totalBeats,last));
+        if (!Double.isFinite(end)) {
+            double fallback=chart==null?8:chart.totalBeats>0&&Double.isFinite(chart.totalBeats)?chart.totalBeats:extent(chart);
+            return Math.max(1,Math.max(fallback,last));
+        }
         return Math.max(1,Math.max(end*1.10,last));
     }
     public static String details(ChartManifest c) {

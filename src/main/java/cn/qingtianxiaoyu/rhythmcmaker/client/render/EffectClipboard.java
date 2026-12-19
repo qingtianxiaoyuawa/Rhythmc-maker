@@ -17,6 +17,8 @@ final class EffectClipboard {
     private final List<JsonObject> frames = new ArrayList<>();
     private String frameType, sourceChart;
     private boolean frameLast;
+    private Set<String> sceneChoices;
+    void sceneChoices(Set<String> choices){sceneChoices=Set.copyOf(choices);}
     boolean prefersFrame(JsonObject target, double beat) {
         if (target == null) return false;
         double at = beat - EffectClips.number(target,"beat",0);
@@ -28,6 +30,9 @@ final class EffectClipboard {
     void external(){sourceChart="preset:"+UUID.randomUUID();}
     boolean available() { return !entries.isEmpty(); }
     boolean hasFrame() { return !frames.isEmpty(); }
+    boolean matchesProperty(String field) {
+        return hasFrame() && (field==null||frames.stream().allMatch(k->field.equals(k.get("channel").getAsString())));
+    }
 
     void copyFrame(JsonObject d, double at) {
         frames.clear(); frameLast = true;
@@ -96,6 +101,10 @@ final class EffectClipboard {
         if (Objects.equals(sourceChart,chart.id) || !p.has("arena")) return;
         String name = p.get("arena").getAsString();
         String binding = chart.arenaBindings == null ? name : chart.arenaBindings.getOrDefault(name,name);
+        if(sceneChoices!=null){
+            if(!sceneChoices.contains(binding))throw new IllegalArgumentException("请指定目标场景："+name);
+            return;
+        }
         try {
             if (cn.qingtianxiaoyu.rhythmcmaker.client.ClientSceneAccess.savedScenes().stream().filter(s ->
                     s.saved && (binding.equals(s.sceneId) || binding.equals(s.displayName))).count() != 1)

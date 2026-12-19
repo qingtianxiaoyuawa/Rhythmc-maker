@@ -18,7 +18,9 @@ final class TempoTimeline {
     private final Set<BpmEvent> selected=new LinkedHashSet<>();
     private final ImDouble field=new ImDouble(), value=new ImDouble();
     private List<BpmEvent> original, points;
-    private ChartTiming.Prepared timing;
+    private ChartTiming.Prepared timing, source;
+    double draftBeat(double original){return timing.secondsToBeat(source.beatToSeconds(original));}
+    double sourceBeat(double draft){return source.secondsToBeat(timing.beatToSeconds(draft));}
     private double pick, anchor, delta;
     private float boxX, boxY;
     private boolean boxing, moving;
@@ -31,7 +33,7 @@ final class TempoTimeline {
         return result;
     }
     void open(List<BpmEvent> data) {
-        original=copy(data); undo.clear();redo.clear();notice="";
+        original=copy(data); source=ChartTiming.prepare(original,original.getFirst().bpm); undo.clear();redo.clear();notice="";
         restore(copy(data)); select(points.getFirst());
     }
     private void restore(List<BpmEvent> data) {
@@ -51,7 +53,7 @@ final class TempoTimeline {
     }
     double canvas(){
         var c=ClientChartAccess.activeChart();
-        return Math.max(points.getLast().beat,Math.max(1,c!=null&&c.durationSeconds>0?end()*1.1:c==null?8:c.totalBeats));
+        return Math.max(points.getLast().beat,Math.max(1,c!=null&&c.durationSeconds>0?end()*1.1:EditorSongRange.canvas(c,1)));
     }
     private void select(BpmEvent p){selected.clear();if(p!=null)selected.add(p);editing=null;}
     private void commit(List<BpmEvent> next,Collection<BpmEvent> active){
@@ -166,7 +168,11 @@ final class TempoTimeline {
         }
         if(boxing)draw.addRectFilled(Math.min(mx,boxX),Math.min(my,boxY),Math.max(mx,boxX),Math.max(my,boxY),0x55ee9bc1);
         draw.popClipRect();
-        if(hit!=null&&!moving)ImGui.setTooltip("BPM "+hit.bpm+" · 第 "+(hit.beat+1)+" 拍");
+        if(hit!=null&&!moving){
+            var c=ClientChartAccess.activeChart();
+            ImGui.setTooltip(String.format(Locale.ROOT,"BPM %.8g · 第 %.9g 拍 · %.3f s",hit.bpm,hit.beat+1,
+                    timing.beatToSeconds(hit.beat)+(c==null?0:c.offsetMillis*.001)));
+        }
         if(over&&create){if(hit!=null)select(hit);else insert(beat,false);}
         if(over&&ImGui.isMouseClicked(1)){
             pick=beat;if(hit==null||!selected.contains(hit))select(hit);

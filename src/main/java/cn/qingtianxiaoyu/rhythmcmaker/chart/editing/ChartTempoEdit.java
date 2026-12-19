@@ -159,7 +159,7 @@ public final class ChartTempoEdit {
         var timing = ChartTiming.prepare(next);
         DoubleUnaryOperator map =
                 b ->
-                        !inserted || b <= target
+                        whole && b<0 ? timing.secondsToBeat(old.beatToSeconds(b)) : !inserted || b <= target
                                 ? b
                                 : checked(timing.secondsToBeat(old.beatToSeconds(b)));
         double end =
@@ -212,15 +212,9 @@ public final class ChartTempoEdit {
         next.totalBeats = whole && next.durationSeconds>0 ? checked(EditorSongRange.audio(next)) : checked(end);
         next.beatCount = Math.max(1, (int) Math.ceil(end));
         next.trackLength = Math.max(8, Math.multiplyExact(next.beatCount, Math.clamp(next.divisionsPerBeat,1,32)));
-        next.selectedStartBeat =
-                Math.clamp(
-                        (int)
-                                        Math.round(
-                                                map.applyAsDouble(
-                                                        Math.max(0, source.selectedStartBeat - 1)))
-                                + 1,
-                        1,
-                        next.beatCount);
+        double start=map.applyAsDouble(source.playbackStart(source.selectedStartBeat));
+        next.selectedStartBeat=Math.clamp((int)Math.round(start)+1,1,next.beatCount);
+        next.preciseStartBeat=Math.abs(start-(next.selectedStartBeat-1.0))<1e-9?null:start;
         return next;
     }
 

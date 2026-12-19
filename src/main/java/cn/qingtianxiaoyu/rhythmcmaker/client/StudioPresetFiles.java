@@ -18,6 +18,12 @@ public final class StudioPresetFiles {
             return JsonParser.parseString(new String(bytes,java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
         }
     }
+    public record Scene(String id,String name){}
+    public static void choices(Consumer<java.util.List<Scene>> ready,Consumer<String> failed){
+        ClientSceneAccess.listAsync(scenes->ready.accept(scenes.stream()
+                .filter(s->s.saved&&s.sceneId!=null&&s.displayName!=null)
+                .map(s->new Scene(s.sceneId,s.displayName)).toList()),failed);
+    }
     public static JsonObject load()throws IOException{
         var path=local();
         return Files.notExists(path)?new JsonObject():read(path);
