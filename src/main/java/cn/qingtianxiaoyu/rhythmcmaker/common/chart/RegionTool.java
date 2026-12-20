@@ -1,0 +1,101 @@
+package cn.qingtianxiaoyu.rhythmcmaker.common.chart;
+
+import com.google.gson.Gson;
+import net.minecraft.network.RegistryByteBuf;
+import net.minecraft.network.codec.PacketCodec;
+import net.minecraft.network.packet.CustomPayload;
+import net.minecraft.util.Identifier;
+import java.util.*;
+
+public final class RegionTool {
+    private RegionTool() {}
+    public static final Gson JSON = new Gson();
+    public enum Op {
+        CANCEL("取消操作"), INFO("选区信息"), SELECT("多选"), COPY("复制"), CUT("剪切"), PASTE("粘贴"), DELETE("删除"),
+        MOVE("平移"), MIRROR("左右镜像"), FLIP("上下镜像"), SWAP("XY 互换"), REVERSE("时间反转"),
+        SCALE("时间拉伸"), SNAP("拍点吸附"), TYPE("修改音符类型"), ATTR("音符属性"),
+        STACK("堆叠"), CURVE("插值"), GENERATE("生成音符"), REGENERATE("重新生成"),
+        FILL("填充"), REPLACE("替换"), ROTATE("旋转"), SHAPE("几何生成"), UNDO("撤销"), REDO("恢复"),
+        STORE("保存选区预设"), LOAD("载入并粘贴");
+        public final String label;
+        Op(String label) { this.label = label; }
+    }
+    public enum Pattern {
+        RUN("连续音符"), GAP("间隔音符"), DOUBLE("双押"), TRIPLE("三押"), DOWN("正拍"), UP("反拍"), TRIPLETS("三连音"),
+        LR("左右交替"), LC("左中交替"), CR("中右交替"), CHORD("双押交替"), VERTICAL("上下交替"),
+        DIAGONAL("对角交替"), PAIRS("两次一换"), CENTER("中心交替"), RIGHT("向右阶梯"), LEFT("向左阶梯"),
+        RETURN("往返阶梯"), SPREAD("中心展开"), TL("TAP 与 LOOK 交替"), TD("TAP 与 DODGE 交替"),
+        END_LOOK("连续 TAP 后接 LOOK"), PERIOD_DODGE("周期 DODGE"), HOLD("连续 HOLD"), ALTERNATE("左右交替 HOLD"),
+        TWIN("双 HOLD"), HOLD_TAP("HOLD 与 TAP"), HOLD_LOOK("HOLD 与 LOOK"), CROSS("交错 HOLD"), CUSTOM("自定义排列");
+        public final String label;
+        Pattern(String label) { this.label = label; }
+    }
+    public enum Curve {
+        LINE("直线"), STAIRS("阶梯"), SINE("正弦波 Sine"), COS("余弦波 Cosine"), TRI("三角波"), SAW("锯齿波"),
+        SQUARE("方波"), BOUNCE("弹跳"), PARABOLA("抛物线"), CIRCLE("圆"), ELLIPSE("椭圆"), SPIRAL("螺旋"),
+        EIGHT("8 字"), HEART("心形"), ROSE("玫瑰线"), BEZIER("三次贝塞尔"), TAN("正切 Tangent");
+        public final String label;
+        Curve(String label) { this.label=label; }
+    }
+    public record Point(int x,int y,int z) {}
+    public record Bounds(Point min,Point max,int divisions,double limit,int track,String scope) {
+        public boolean inside(double x,double y,double z) {
+            return x>=min.x && x<=max.x && y>=min.y && y<=max.y && z>=min.z && z<=max.z;
+        }
+        public double beat(double z) { return (-3-z)/divisions; }
+        public boolean valid(Point p) {
+            return p!=null && inside(p.x,p.y,p.z) && (divisions==0 || beat(p.z)<=limit);
+        }
+    }
+    public static class Settings {
+        public Op op=Op.GENERATE;
+        public Pattern pattern=Pattern.LR;
+        public Curve curve=Curve.LINE;
+        public Point a,b,target;
+        public int range=3, mask=15, type, division=16, count=2, every=1, form, angle=1, thickness=1;
+        public double dx,dy,dz,shift,step=4,length=4,hold=1,amplitude=1,period=4,scale=1,rotation,delay;
+        public double start=-1,end=-1, low=-1,high=1,y,centerX,centerY=1;
+        public boolean auto=true,skip,alternate,reverse,span=true,air,disable,absolute,expand,selected,curveMode;
+        public String block="minecraft:white_concrete", from="minecraft:stone", name="我的预设", custom="100001010100";
+        public int easingX,easingY,phase,combine;
+        public Settings copy(){return JSON.fromJson(JSON.toJson(this),Settings.class);}
+        public void check() {
+            require(op!=null && pattern!=null && curve!=null && range>=0 && range<=3 && type>=0 && type<=3
+                && division>0 && division<=192 && count>0 && count<=128 && every>0 && every<=128
+                && form>=0 && form<=8 && thickness>=1 && thickness<=128 && angle>=1 && angle<=3,"参数无效");
+            for(double v:new double[]{dx,dy,dz,shift,step,length,hold,amplitude,period,scale,rotation,delay,start,end,low,high,y,centerX,centerY})
+                require(Double.isFinite(v) && Math.abs(v)<=1_000_000,"数值超出范围");
+            require(length>0 && hold>0 && period>0 && scale>0 && scale<=16 && delay>=0 && Math.abs(rotation)<=360,"请检查时长、缩放或旋转");
+            for(Point p:new Point[]{a,b,target}) if(p!=null)
+                require(Math.abs((long)p.x)<=30000000 && Math.abs((long)p.z)<=30000000 && Math.abs((long)p.y)<=4096,"坐标无效");
+            if(op==Op.STORE || op==Op.LOAD)require(name!=null && name.length()<=64 && !name.isBlank(),"请填写预设名称");
+            if(pattern==Pattern.CUSTOM)require(custom!=null && custom.matches("[0-4]{3,384}") && custom.length()%3==0,"每行须为三个 0–4 的数字");
+        }
+    }
+    public static void require(boolean ok,String message){if(!ok)throw new IllegalArgumentException(message);}
+    public record Sample(double x,double y,double z,int kind) {}
+    public static final class Feedback {
+        public Bounds bounds;
+        public String message="";
+        public int selected,changed,out,clash,nonAir;
+        public boolean applied,progress;
+        public List<Sample> samples=new ArrayList<>();
+        public void mark(double x,double y,double z,int kind) {
+            if(samples.size()<512 || kind<0 && samples.size()<640)samples.add(new Sample(x,y,z,kind));
+        }
+    }
+    public record Command(long serial,String scope,boolean preview,String json) implements CustomPayload {
+        public static final Id<Command> ID=new Id<>(Identifier.of("rhythmc_maker","region_edit"));
+        public static final PacketCodec<RegistryByteBuf,Command> CODEC=PacketCodec.of((v,b)->{
+            b.writeLong(v.serial);b.writeString(v.scope,256);b.writeBoolean(v.preview);b.writeString(v.json,8192);
+        },b->new Command(b.readLong(),b.readString(256),b.readBoolean(),b.readString(8192)));
+        @Override public Id<Command> getId(){return ID;}
+    }
+    public record Reply(long serial,String json) implements CustomPayload {
+        public static final Id<Reply> ID=new Id<>(Identifier.of("rhythmc_maker","region_result"));
+        public static final PacketCodec<RegistryByteBuf,Reply> CODEC=PacketCodec.of((v,b)->{
+            b.writeLong(v.serial);b.writeString(v.json,100000);
+        },b->new Reply(b.readLong(),b.readString(100000)));
+        @Override public Id<Reply> getId(){return ID;}
+    }
+}

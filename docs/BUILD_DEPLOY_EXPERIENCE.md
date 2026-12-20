@@ -456,3 +456,17 @@
 - 保存实测：测试谱 2.0 布局一条、1.0 零条，4 个 position.Y 帧，chart.rmcc 中 75 个效果。1× 正式播放 F2 截图（实例 screenshots/2026-12-20_05.07.12.png、05.07.12_2、05.07.13）显示 2.44s 文字出现、2.89s 上移、3.79s 消失；重进 2.0 后 B 舞台暂停和继续截图 05.08.25、05.08.27。后期桌面采集曾返回旧帧，使用游戏 F2 和磁盘内容核验，F2 不包含 ImGui。测试后正常关闭，日志确认所有维度已保存。
 - 产物 build/libs/rhythmc-maker-2.4.163.jar，目标 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.163.jar。已部署，元数据、关键类、字节数 29173469 和 SHA-256 588FD5E33A43CF2B6F6D42585D467CA8F1DF902E755F199C915E07B35F8E21E0 一致。备份 F:\b晴天小雨awa\project\Rhythmc maker\backups\releases\rhythmc-maker-2.4.162-before-2.4.163-20261220-050953.jar（B9B0C0F5619788032A24113BCE912FA040B4BF33EC5602D565023F915626C6D5）；保留 10 份含禁用包。
 - 本地代码 93e86ac6ac8bded576ea6ed5b20b2cf5620fdfd5，推送 origin/main：SSH 公钥被拒，HTTPS 无可用认证，未推送。本轮修复版 2.4.163 完整构建用时 2m17s，原生交互和自动回归通过，未二次启动修复版做游戏内复测；未测长谱帧率与外部官方播放器。
+
+### 2026-12-20 · 区域编辑器（基线 2.4.163 d0d3697）
+- 当前 PCL 部署和干净的 chart-export-menu 工作树均为 2.4.163，保护 2.4.101 主工作树迁移。JDK 25.0.1，移除 WorldEdit，加入区域编辑器。受管目录基线 74 项。gradlew.bat compileJava --offline --build-cache --console=plain 成功（24 秒），仅有既有弃用提示。
+- gradlew.bat regionEditorRegression noteWorkspaceRegression playbackHotbarRegression noteEditingRegression --offline --build-cache --console=plain 成功（11 秒）。实测枚举为 30 项排列、17 项曲线，生成、裁界、HOLD、复制与历史回归通过。
+- 独立实机探针通过临时 Gradle 初始化脚本注册，首次在 projectsEvaluated 注册过晚，改为 beforeProject/afterEvaluate 后 gradlew.bat -I build/regionqa.gradle regionProbe --offline --build-cache --console=plain 成功（6 秒）。测试探针仅在 build 下，不进入产品。
+- runClient 首次将测试目录放在 fabric.addMods 触发开发环境重映射失败（Provider jar not found）。改用测试 classpath 后实际进入客户端，测试世界的实验性提示因后台窗口坐标未命中返回标题，正常退出。改用受独立测试世界校验约束的按钮操作继续。
+- 独立 runClient 真实世界首次进入，确认第 7 格、准星位置、A/B（0,67,-5 与 0,67,-9）和 ImGui 菜单。原测试谱 16–24 拍含 1 个撞位，G 实际拒绝整批修改。改用近处空白高度做正向测试。
+- 第二次独立 runClient 实机通过，轨道第 7 格凭空 A/B、双模式菜单、G 在 1–9 拍 Y=2 生成 32 个音符（核对世界首音符），撤销后首音符恢复空气，越界 32 个全部拒绝。场景第 1/9 格与范围正确，3×2×2 填充、撤销和越界一格整批拒绝通过。发现刚换槽读取可延迟 15 秒，生成消息选集数仍为原值，准备修复。
+- 新增预设图卡后 regionEditorRegression 编译失败：本地 imgui-java 1.86.1 不含 calcTextSizeX，改用当前工程已有测量接口。未部署本次失败产物。
+- 改用 ImGui.calcTextSize(ImVec2,String) 后 gradlew.bat regionEditorRegression --offline --build-cache --console=plain 通过（9 秒）。补全玩家选区及建筑预设异步读写、分类图卡、分音网格和场景取消。实机前一轮退出时第三方 WebGUI CefClient.cleanupBrowser 出现 ConcurrentModificationException，所有维度保存完毕，Gradle 正常退出。
+- regionEditorRegression 再次通过（8 秒），新增单点生成、平移、镜像、堆叠、吸附、预设复制、重新生成及越界拒绝验证。发布任务 deploy 候选 2.4.163 → 2.4.164，由 bumpPatchVersion 递增。
+- gradlew.bat deploy --offline --build-cache --console=plain 完成（2 分 6 秒，42 个 Regression 任务，check、build、remapJar 及 deploy 成功），候选 2.4.164 生效。74 项目录登记核对通过，未发现失效路径。
+- 发布物 build/libs/rhythmc-maker-2.4.164.jar 和 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.164.jar 的 Fabric 标识、内嵌版本、关键资源和 SHA-256 5DEE10D9C408999AAB9C7A4D603462916272AB9E66238B8DCFCD81632A63605F 一致，29,265,325 字节，无 WorldEdit 类或测试探针。上一份日志运行 2.4.162，部署前唯一文件为 2.4.163，已核对前轮哈希后备份至 backups/releases/rhythmc-maker-2.4.163-before-2.4.164-20261220-094721.jar。目录保留 10 个版本，维护 SHA256SUMS.txt。未变更 PCL 中独立安装的 WorldEdit。
+- 2.4.164 最终实机：gradlew.bat -I build/regionqa.gradle runClient --offline --build-cache --console=plain，Minecraft 1.21.11 Fabric 独立客户端，无 WorldEdit。测试存档 regionqa164 为 studioqa162 副本。背景截图确认音符生成页、菜单、HUD 与物品位置；游戏内探针触发 G 生成、落点核对、音符预设保存载入 32 个、撤销、越界 32 个拒绝；场景 2 快捷栏、12 格填充、建筑预设保存载入、撤销、越界 1 格整批拒绝，REGION QA PASS。选集计数修正为 32，切场景未再等待 15 秒。退出时 WebGUI 的 CefClient.cleanupBrowser 仍有 ConcurrentModificationException，随后日志确认所有维度保存。未在 PCL 启动混合模组环境，未逐一实机测试全部预设、多人和大型场景。

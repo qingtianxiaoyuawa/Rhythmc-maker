@@ -202,6 +202,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         WorldRenderEvents.AFTER_ENTITIES.register(SceneEditorGuides::render);
         var category = KeyBinding.Category.create(net.minecraft.util.Identifier.of("rhythmc_maker", "main"));
         TrackWheelScreen.register(category);
+        RegionClient.register(category);
         settingsKey = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.rhythmc_maker.settings", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_H, category));
         selectPlaybackStartKey = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.rhythmc_maker.select_playback_start", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_LEFT_ALT, category));
         HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, Identifier.of(RhythmcMaker.MOD_ID, "editor_sidebar"),
@@ -1306,7 +1307,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     }
     private static boolean isRhythmcScreen(net.minecraft.client.gui.screen.Screen screen) {
         return screen instanceof EffectTrackScreen || screen instanceof TrackPreviewScreen || screen instanceof TrackWheelScreen || screen instanceof NoteEditScreen
-                || screen instanceof SceneSettingsScreen || screen instanceof AboutScreen
+                || screen instanceof RegionScreen || screen instanceof SceneSettingsScreen || screen instanceof AboutScreen
                 || screen instanceof ChartMenuScreen || screen instanceof PlaybackMenuScreen
                 || screen instanceof StartChartWorkspaceScreen
                 || screen instanceof SnapConfirmScreen || screen instanceof SupportQrScreen;
@@ -1323,7 +1324,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                 || item == RhythmcMaker.MORE_OPTIONS_RETURN_ITEM
                 || item == RhythmcMaker.SCENE_EDITOR_ITEM
                 || item == RhythmcMaker.NOTE_WORKSPACE_ITEM || item == RhythmcMaker.EFFECT_TRACK_ITEM || item == RhythmcMaker.TRACK_EDITOR_ITEM || item == RhythmcMaker.SAVE_SCENE_ITEM
-                || item == RhythmcMaker.SCENE_SETTINGS_ITEM || item == RhythmcMaker.PLAY_ITEM;
+                || item == RhythmcMaker.REGION_EDITOR_ITEM || item == RhythmcMaker.SCENE_SETTINGS_ITEM || item == RhythmcMaker.PLAY_ITEM;
     }
     private static void sendClientFeedback(net.minecraft.client.network.ClientPlayerEntity player, Text message) {
         String value = message.getString();

@@ -1,6 +1,7 @@
 package cn.qingtianxiaoyu.rhythmcmaker.mixin.client;
 
 import cn.qingtianxiaoyu.rhythmcmaker.client.EffectTrackScreen;
+import cn.qingtianxiaoyu.rhythmcmaker.client.RegionClient;
 import cn.qingtianxiaoyu.rhythmcmaker.client.RhythmcMakerClient;
 import cn.qingtianxiaoyu.rhythmcmaker.client.render.ImGuiRuntime;
 import net.minecraft.client.MinecraftClient;
@@ -20,7 +21,7 @@ abstract class MinecraftClientMixin {
 
     @Inject(method = "doAttack", at = @At("HEAD"), cancellable = true)
     private void rhythmcMaker$blockEditorAttack(CallbackInfoReturnable<Boolean> callback) {
-        if (RhythmcMakerClient.isTimelineEditor(MinecraftClient.getInstance().currentScreen)) callback.setReturnValue(false);
+        if (RegionClient.click(false,true) || RhythmcMakerClient.isTimelineEditor(MinecraftClient.getInstance().currentScreen)) callback.setReturnValue(false);
     }
 
     @Inject(method = "doItemUse", at = @At("HEAD"), cancellable = true)
@@ -32,12 +33,13 @@ abstract class MinecraftClientMixin {
     private void rhythmcMaker$openNoteEditor(CallbackInfo callback) {
         MinecraftClient client = MinecraftClient.getInstance();
         boolean freshClick = RhythmcMakerClient.consumeUseClick();
-        if (RhythmcMakerClient.handleSceneSettingsUse(client, freshClick)
+        if (RegionClient.click(true,freshClick) || RhythmcMakerClient.handleSceneSettingsUse(client, freshClick)
                 || freshClick && RhythmcMakerClient.tryOpenNoteEditor(client)) callback.cancel();
     }
 
     @Inject(method = "handleBlockBreaking", at = @At("HEAD"), cancellable = true)
     private void rhythmcMaker$blockEditorBreaking(boolean breaking, CallbackInfo callback) {
+        if (RegionClient.held()) { callback.cancel(); return; }
         if (RhythmcMakerClient.isTimelineEditor(MinecraftClient.getInstance().currentScreen)) callback.cancel();
     }
 

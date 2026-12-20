@@ -12,6 +12,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class KeyboardMixin {
     @Inject(method = "onKey(JILnet/minecraft/client/input/KeyInput;)V", at = @At("HEAD"), cancellable = true)
     private void rhythmcMaker$flightSpeed(long window, int action, KeyInput input, CallbackInfo callback) {
-        if (RhythmcMakerClient.handleFlightSpeedKey(window, action, input)) callback.cancel();
+        if (cn.qingtianxiaoyu.rhythmcmaker.client.RegionClient.key(window, action, input) || RhythmcMakerClient.handleFlightSpeedKey(window, action, input)) callback.cancel();
     }
 }

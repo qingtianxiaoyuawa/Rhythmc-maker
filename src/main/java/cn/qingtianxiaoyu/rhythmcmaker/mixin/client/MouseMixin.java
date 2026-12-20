@@ -11,6 +11,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class MouseMixin {
     @Inject(method = "onMouseScroll(JDD)V", at = @At("HEAD"), cancellable = true)
     private void rhythmcMaker(long window, double horizontal, double vertical, CallbackInfo callback) {
-        if (RhythmcMakerClient.consumePlaybackStartScroll(vertical)) callback.cancel();
+        if (cn.qingtianxiaoyu.rhythmcmaker.client.RegionClient.scroll(vertical) || RhythmcMakerClient.consumePlaybackStartScroll(vertical)) callback.cancel();
     }
 }

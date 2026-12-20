@@ -6,6 +6,7 @@
 
 - 主工程：Fabric mod，源码包 `cn.qingtianxiaoyu.rhythmcmaker`。
 - Mod ID 和资源命名空间固定为 `rhythmc_maker`；Java 包重构不改变注册 ID、资源 ID、存档格式、网络协议或资源加载路径。
+- `src/main/` 为运行源码与资源的父目录，`src/test/` 为回归源码的父目录。
 - 主工程源集为 `src/main/java`、`src/main/resources`、`src/test/java`。官方参考项目 `examples/RhythMC-Charter-V2` 不加入主工程源集或 JAR。
 - `AGENTS.md` 是仓库执行规则入口；历史摘要与任务状态仍位于根目录的 `joint_maker/` 和 `.ai_generated_util_file/`。这些路径由本工程规则直接引用，未经专门迁移与引用校验不得改名或移除。
 
@@ -71,7 +72,6 @@
 | `.config` | 模组配置的载入与默认值 |
 | `.mixin.client` | 客户端 Minecraft 生命周期、输入、相机和渲染 Mixin |
 | `.scene` | 场景编辑数据持久化入口 |
-| `.worldedit` | WorldEdit 外部 API 适配 |
 
 ### 包拆分约束
 
@@ -89,6 +89,8 @@
 | `assets/rhythmc_maker/` | 本模组图标、字体、物品定义、语言文本和 GUI 贴图 |
 | `assets/rhythmc_maker/font/` | 编辑器字体 |
 | `assets/rhythmc_maker/items/` | 模组物品定义 JSON |
+| `assets/rhythmc_maker/models/` | 物品模型根目录 |
+| `assets/rhythmc_maker/models/item/` | 区域编辑器模型 |
 | `assets/rhythmc_maker/lang/` | 翻译文本 |
 | `assets/rhythmc_maker/textures/gui/` | GUI 和 HUD 贴图及动画元数据 |
 | `assets/minecraft/font/` | 有意覆盖/扩展原版字体；资源命名空间不能随 Java 包名改变 |
@@ -167,7 +169,6 @@
 | `src/main/java/cn/qingtianxiaoyu/rhythmcmaker/config/` | 模组配置 |
 | `src/main/java/cn/qingtianxiaoyu/rhythmcmaker/mixin/client/` | 客户端 Mixin 实现 |
 | `src/main/java/cn/qingtianxiaoyu/rhythmcmaker/scene/` | 场景编辑持久化入口 |
-| `src/main/java/cn/qingtianxiaoyu/rhythmcmaker/worldedit/` | WorldEdit 适配 |
 
 ### 资源目录
 
@@ -178,6 +179,8 @@
 | `src/main/resources/assets/rhythmc_maker/` | 模组资源命名空间 |
 | `src/main/resources/assets/rhythmc_maker/font/` | 编辑器字体 |
 | `src/main/resources/assets/rhythmc_maker/items/` | 模组物品定义 JSON |
+| `src/main/resources/assets/rhythmc_maker/models/` | 物品模型根目录 |
+| `src/main/resources/assets/rhythmc_maker/models/item/` | 区域编辑器模型 |
 | `src/main/resources/assets/rhythmc_maker/lang/` | 本地化文本 |
 | `src/main/resources/assets/rhythmc_maker/textures/gui/` | GUI/HUD 贴图和动画元数据 |
 | `src/main/resources/data/minecraft/tags/worldgen/world_preset/` | 原版世界预设标签扩展 |

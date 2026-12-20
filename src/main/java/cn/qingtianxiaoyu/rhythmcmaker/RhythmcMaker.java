@@ -61,7 +61,9 @@ import cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneManifest;
 import cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneSettings;
 import cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneSettingSelection;
 import cn.qingtianxiaoyu.rhythmcmaker.common.scene.ScenePackageStorage;
-import cn.qingtianxiaoyu.rhythmcmaker.worldedit.WorldEditIntegration;
+import cn.qingtianxiaoyu.rhythmcmaker.common.chart.RegionTool;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.RegionNotes;
+import cn.qingtianxiaoyu.rhythmcmaker.scene.RegionBlocks;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartStorage.ImportedScene;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -174,6 +176,7 @@ public final class RhythmcMaker implements ModInitializer {
     public static final Item PLAYBACK_PAUSE_ITEM = registerMenuItem("playback_pause", "暂停");
     public static final Item PLAYBACK_FORWARD_ITEM = registerMenuItem("playback_forward", "快进 1 Beat");
     public static final Item PLAYBACK_REWIND_ITEM = registerMenuItem("playback_rewind", "快退 1 Beat");
+    public static final Item REGION_EDITOR_ITEM = registerMenuItem("region_editor", "区域编辑器");
     public static final Item NOTE_EDIT_ITEM = registerMenuItem("note_edit", "修改音符");
     // Decode old player inventories without keeping a second, functional export entry.
     private static final Item LEGACY_EXPORT_ITEM = registerMenuItem("export", "导出（已移至谱面菜单）");
@@ -357,6 +360,7 @@ public final class RhythmcMaker implements ModInitializer {
             LOGGER.info("Rhythmc maker dynamic chart dimensions are loaded on demand");
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+            REGIONS.keySet().forEach(RhythmcMaker::clearRegion);
             for (var player : server.getPlayerManager().getPlayerList())
                 if (editorStageSession(player) != null) stopPlayback(server, player, false);
             NOTE_HISTORY.clear(); NOTE_SAVE_DUE.clear();
@@ -369,7 +373,7 @@ public final class RhythmcMaker implements ModInitializer {
             flushChartPersistence(server);
             for (UUID playerId : Set.copyOf(PLAYBACK_CHUNK_TICKETS_BY_PLAYER.keySet())) releasePlaybackChunkTickets(server, playerId);
         });
-        registerOptionalWorldEditIntegration();
+        registerRegionTool();
         ServerChunkEvents.CHUNK_LOAD.register((world, chunk) -> {
             if (!isEditorWorld(world)) return;
             ChunkPos chunkPos = chunk.getPos();
@@ -456,8 +460,8 @@ public final class RhythmcMaker implements ModInitializer {
             ChartManifest chart = loadActiveChart(serverPlayer, serverWorld.getServer());
             SceneEditStorage.Scene sceneArea = chart == null ? null : sceneAtPosition(serverWorld, target, chart);
             Integer activeScene = ACTIVE_SCENE_EDITORS.get(serverPlayer.getUuid());
-            if (SCENE_CAPTURE_PENDING.contains(serverPlayer.getUuid())) return ActionResult.FAIL;
-            if (isWorldEditSelectionAxe(serverPlayer.getStackInHand(hand))) return ActionResult.PASS;
+            if (editingBlocks(serverPlayer.getUuid()) || SCENE_CAPTURE_PENDING.contains(serverPlayer.getUuid())) return ActionResult.FAIL;
+            if (serverPlayer.getStackInHand(hand).isOf(REGION_EDITOR_ITEM)) return ActionResult.FAIL;
             if (activeScene != null) return chart != null && chart.id.equals(ACTIVE_SCENE_CHARTS.get(serverPlayer.getUuid()))
                     && sceneArea != null && sceneArea.index == activeScene ? ActionResult.PASS : ActionResult.FAIL;
             if (sceneArea != null) return ActionResult.FAIL;
@@ -510,8 +514,8 @@ public final class RhythmcMaker implements ModInitializer {
             ChartManifest chart = loadActiveChart(serverPlayer, serverWorld.getServer());
             SceneEditStorage.Scene sceneArea = chart == null ? null : sceneAtPosition(serverWorld, pos, chart);
             Integer activeScene = ACTIVE_SCENE_EDITORS.get(serverPlayer.getUuid());
-            if (activeScene != null && isWorldEditSelectionAxe(serverPlayer.getMainHandStack())) return true;
-            if (SCENE_CAPTURE_PENDING.contains(serverPlayer.getUuid()) || hasPlaybackSession(player.getUuid())) return false;
+            if (serverPlayer.getMainHandStack().isOf(REGION_EDITOR_ITEM)) return false;
+            if (editingBlocks(serverPlayer.getUuid()) || SCENE_CAPTURE_PENDING.contains(serverPlayer.getUuid()) || hasPlaybackSession(player.getUuid())) return false;
             if (activeScene != null) return chart != null && chart.id.equals(ACTIVE_SCENE_CHARTS.get(serverPlayer.getUuid()))
                     && sceneArea != null && sceneArea.index == activeScene;
             if (sceneArea != null) return false;
@@ -538,6 +542,7 @@ public final class RhythmcMaker implements ModInitializer {
             PendingEditorEntry pending = PENDING_EDITOR_ENTRIES.get(player.getUuid());
             if (pending != null) finishEditorEntry(pending);
             restoreSceneHotbar(player);
+            clearRegion(player.getUuid());
             queueSceneCaptureOnDisconnect(server, player);
             ACTIVE_SCENE_EDITORS.remove(player.getUuid());
             ACTIVE_SCENE_CHARTS.remove(player.getUuid());
@@ -878,6 +883,7 @@ public final class RhythmcMaker implements ModInitializer {
         player.getInventory().setStack(3, new ItemStack(TAP_NOTE_ITEM));
         player.getInventory().setStack(PlaybackHotbarLayout.PLAY_SLOT, menuStack(PLAY_ITEM));
         player.getInventory().setStack(5, menuStack(NOTE_EDIT_ITEM));
+        player.getInventory().setStack(6, menuStack(REGION_EDITOR_ITEM));
         player.getInventory().setStack(7, menuStack(MORE_SETTINGS_ITEM));
         player.getInventory().setStack(8, menuStack(CHART_MENU_ITEM));
         player.currentScreenHandler.sendContentUpdates();
@@ -2214,7 +2220,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             var staged=new ChartManifest(); staged.notes=chart.notes; plan.apply(staged);
             var changes=new ChartManifest(); changes.notes=new java.util.ArrayList<>(plan.before().values());
             changes.notes.addAll(plan.after().values());
-            var job=new NoteProjection(player,req,plan,new TrackNoteFootprint(staged));
+            var job=new NoteProjection(player,req,plan,new TrackNoteFootprint(staged),null);
             var task=new EditorTrackSwitch(world,chart,req.track(),req.track(),trackFootprint(chart),false,job,
                     new TrackNoteFootprint(changes).chunks(req.track(),req.track(),false));
             TRACK_SWITCHES.put(world.getRegistryKey(),task);
@@ -2661,7 +2667,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         }
     }
 
-    private record NoteProjection(ServerPlayerEntity player, NoteWorkspacePackets.Request request, NoteWorkspace.Plan plan, TrackNoteFootprint after) {}
+    private record NoteProjection(ServerPlayerEntity player, NoteWorkspacePackets.Request request, NoteWorkspace.Plan plan, TrackNoteFootprint after, java.util.function.Consumer<Boolean> region) {}
 
     private static void finishNoteProjection(EditorTrackSwitch task) throws IOException {
         var job=task.edit; var chart=task.chart; var server=task.world.getServer();
@@ -2671,7 +2677,8 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             synchronized(state){ job.plan.apply(chart); state.noteTargetIndex=null; state.trackFootprint=null; updateChartTotalBeats(chart); }
             for(var p:task.world.getPlayers()) invalidateTrackSnapUndo(p.getUuid());
             try {
-                if(liveNoteAction(job.request.action()))ackNoteEdit(job.player,job.request,chart,state,job.plan);
+                if(job.region!=null){saveChart(server,chart);job.region.accept(true);}
+                else if(liveNoteAction(job.request.action()))ackNoteEdit(job.player,job.request,chart,state,job.plan);
                 else updateChartAndWaitForPersistence(server,chart).whenComplete((ok,error)->server.execute(()->{
                     if(server.getPlayerManager().getPlayer(job.player.getUuid())!=job.player) return;
                     if(error!=null) noteWorkspaceError(job.player,job.request,"修改已在内存中应用，但写盘失败，请检查存档");
@@ -2682,7 +2689,8 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                 synchronized(state){ new NoteWorkspace.Plan(job.plan.after(),job.plan.before()).apply(chart); state.noteTargetIndex=null; state.trackFootprint=null; updateChartTotalBeats(chart); }
                 throw failure;
             }
-        } else if(server.getPlayerManager().getPlayer(job.player.getUuid())==job.player) noteWorkspaceError(job.player,job.request,"音符更新失败，已恢复原轨道，请刷新");
+        } else if(job.region!=null)job.region.accept(false);
+        else if(server.getPlayerManager().getPlayer(job.player.getUuid())==job.player) noteWorkspaceError(job.player,job.request,"音符更新失败，已恢复原轨道，请刷新");
         task.release(); TRACK_SWITCHES.remove(task.world.getRegistryKey(),task);
         sendTrackState(task.world,chart,task.rollback?-1:100,task.rollback?"音符更新已撤回":"音符画面已同步",false);
     }
@@ -3352,9 +3360,11 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
     private static void enterSceneEditor(ServerPlayerEntity player, ServerWorld world, String chartId,
                                          SceneEditStorage.Scene scene) {
         saveSceneHotbar(player);
+        REGION_SCENES.put(player.getUuid(),scene);
         ACTIVE_SCENE_EDITORS.put(player.getUuid(), scene.index);
         ACTIVE_SCENE_CHARTS.put(player.getUuid(), chartId);
         teleportToSceneSpawn(player, world, scene);
+        player.getInventory().setStack(0, menuStack(REGION_EDITOR_ITEM));
         player.getInventory().setStack(SCENE_SETTINGS_SLOT, menuStack(SCENE_SETTINGS_ITEM));
         player.currentScreenHandler.sendContentUpdates();
         sendEditorFeedback(player, Text.literal("已进入 " + scene.displayName + " 搭建场地，请使用快捷栏第 9 格的场景设置"));
@@ -3940,6 +3950,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         if (isEnteringChart(player.getUuid())) return 0;
         Integer index = ACTIVE_SCENE_EDITORS.get(player.getUuid());
         if (index == null) { sendEditorFeedback(player, Text.literal("当前不在场景搭建模式")); return 0; }
+        if (editingBlocks(player.getUuid())) { sendEditorFeedback(player,Text.literal("请等待区域编辑完成")); return 0; }
         if (SCENE_CAPTURE_PENDING.contains(player.getUuid())) { sendEditorFeedback(player, Text.literal("场景正在保存，请稍候")); return 0; }
         String chartId = ACTIVE_SCENE_CHARTS.get(player.getUuid());
         ChartManifest chart;
@@ -4599,100 +4610,139 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         }
         output.write(value);
     }
-    private static boolean isWorldEditSelectionAxe(ItemStack stack) {
-        return stack != null && stack.isOf(Items.WOODEN_AXE);
+    private static final Map<UUID,RegionSession> REGIONS = new ConcurrentHashMap<>();
+    private static final Map<UUID,SceneEditStorage.Scene> REGION_SCENES = new ConcurrentHashMap<>();
+    private static final class RegionSession {
+        final RegionNotes notes=new RegionNotes();
+        final RegionBlocks blocks=new RegionBlocks();
+        final Map<String,RegionNotes.Clip> presets=new java.util.LinkedHashMap<>();
+        String scope="";
+        long serial;int ticks;
     }
-
-    private static void registerOptionalWorldEditIntegration() {
-        try {
-            WorldEditIntegration.register();
-        } catch (LinkageError exception) {
-            LOGGER.warn("WorldEdit is unavailable; optional integration is disabled", exception);
-        }
+    private static void clearRegion(UUID id) {
+        var session=REGIONS.remove(id);
+        if(session!=null)session.blocks.cancel();
+        REGION_SCENES.remove(id);
     }
-
-    public enum WorldEditWriteTarget {
-        DENIED,
-        TRACK_NOTE,
-        SCENE
+    private static boolean editingBlocks(UUID id){
+        var session=REGIONS.get(id);return session!=null && session.blocks.busy();
     }
-
-    public static WorldEditWriteTarget worldEditWriteTarget(UUID playerId, int x, int y, int z, String blockId) {
-        MinecraftServer server = activeServer;
-        if (server == null || playerId == null || blockId == null) return WorldEditWriteTarget.DENIED;
-        ServerPlayerEntity player = server.getPlayerManager().getPlayer(playerId);
-        if (player == null || !(player.getEntityWorld() instanceof ServerWorld world) || !isEditorWorld(world)) return WorldEditWriteTarget.DENIED;
-        if (rejectEditorTrackAdjustment(player)) return WorldEditWriteTarget.DENIED;
-        ChartManifest chart = loadActiveChart(player, server);
-        if (chart == null) return WorldEditWriteTarget.DENIED;
-        Integer activeScene = ACTIVE_SCENE_EDITORS.get(playerId);
-        String activeChart = ACTIVE_SCENE_CHARTS.get(playerId);
-        if (activeScene != null) {
-            if (!chart.id.equals(activeChart)) return WorldEditWriteTarget.DENIED;
-            try {
-                SceneEditStorage.Scene scene = SceneEditStorage.list(server, chart.id).stream()
-                        .filter(value -> value.index == activeScene)
-                        .findFirst().orElse(null);
-                return scene != null
-                        && x >= sceneMinX(scene) && x <= sceneMaxX(scene)
-                        && y >= sceneMinY(scene) && y <= sceneMaxY(scene)
-                        && z >= sceneMinZ(scene) && z <= sceneMaxZ(scene)
-                        ? WorldEditWriteTarget.SCENE : WorldEditWriteTarget.DENIED;
-            } catch (IOException exception) {
-                LOGGER.warn("Failed to validate WorldEdit scene edit", exception);
-                return WorldEditWriteTarget.DENIED;
+    private static void registerRegionTool(){
+        PayloadTypeRegistry.playC2S().register(RegionTool.Command.ID,RegionTool.Command.CODEC);
+        PayloadTypeRegistry.playS2C().register(RegionTool.Reply.ID,RegionTool.Reply.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(RegionTool.Command.ID,(packet,context)->
+            context.server().execute(()->handleRegion(context.player(),packet)));
+        ServerTickEvents.END_SERVER_TICK.register(server->REGIONS.forEach((id,session)->{
+            if(!session.blocks.busy())return;
+            var player=server.getPlayerManager().getPlayer(id);
+            var scene=REGION_SCENES.get(id);
+            if(player==null || scene==null || !Integer.valueOf(scene.index).equals(ACTIVE_SCENE_EDITORS.get(id))
+                || !session.scope.equals(ACTIVE_SCENE_CHARTS.get(id)+"/scene/"+scene.index)
+                || hasPlaybackSession(id) || isEditorOperationBusy(id) || !isEditorWorld(player.getEntityWorld()))session.blocks.cancel();
+            else {
+                session.blocks.tick();
+                if(session.blocks.busy() && ++session.ticks%10==0 && ServerPlayNetworking.canSend(player,RegionTool.Reply.ID)){
+                    var progress=new RegionTool.Feedback();progress.progress=true;progress.message=session.blocks.progress();
+                    ServerPlayNetworking.send(player,new RegionTool.Reply(session.serial,RegionTool.JSON.toJson(progress)));
+                }
             }
+        }));
+    }
+    private static void regionReply(ServerPlayerEntity player,RegionTool.Command request,RegionTool.Feedback feedback){
+        if(ServerPlayNetworking.canSend(player,RegionTool.Reply.ID))
+            ServerPlayNetworking.send(player,new RegionTool.Reply(request.serial(),RegionTool.JSON.toJson(feedback)));
+    }
+    private static void handleRegion(ServerPlayerEntity player,RegionTool.Command req){
+        handleRegion(player,req,null);
+    }
+    private static void handleRegion(ServerPlayerEntity player,RegionTool.Command req,Object preset){
+        var f=new RegionTool.Feedback();
+        try {
+            UUID id=player.getUuid();
+            if(!(player.getEntityWorld() instanceof ServerWorld world) || !isEditorWorld(world))return;
+            var s=RegionTool.JSON.fromJson(req.json(),RegionTool.Settings.class);s.check();
+            if(!player.getMainHandStack().isOf(REGION_EDITOR_ITEM) && s.op!=RegionTool.Op.INFO){
+                f.message="请手持区域编辑器";regionReply(player,req,f);return;
+            }
+            var server=world.getServer();var chart=loadActiveChart(player,server);
+            RegionTool.require(chart!=null && world.getRegistryKey().getValue().getPath().equals(chart.dimensionId)
+                    && !isEnteringChart(id) && !hasPlaybackSession(id) && !trackSwitchBusy(player)
+                    && !isEditorOperationBusy(id) && !isChartImporting(chart.id) && !TRACK_SAVES.contains(chart.id)
+                    && !EDITOR_TRACK_REBUILD_TASKS.containsKey(world.getRegistryKey()),"编辑器忙，请稍后重试");
+            var sceneId=ACTIVE_SCENE_EDITORS.get(id);
+            int track=activeNoteTrack(chart);
+            String scope=chart.id+(sceneId==null?"/track/"+track:"/scene/"+sceneId);
+            if(sceneId!=null){
+                var sc=REGION_SCENES.get(id);
+                RegionTool.require(sc!=null && sc.index==sceneId && chart.id.equals(ACTIVE_SCENE_CHARTS.get(id)),"场景已切换");
+                f.bounds=new RegionTool.Bounds(new RegionTool.Point(sceneMinX(sc),sceneMinY(sc),sceneMinZ(sc)),
+                    new RegionTool.Point(sceneMaxX(sc),sceneMaxY(sc),sceneMaxZ(sc)),0,0,-1,scope);
+            }else{
+                int length=Math.max(8,Math.max(1,(int)Math.ceil(cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.extent(chart)))*divisionsPerBeat(chart));
+                f.bounds=new RegionTool.Bounds(new RegionTool.Point(laneMinX(chart),65,-2-length),
+                    new RegionTool.Point(laneMaxX(chart),EditorTrackLayout.of(chart).maximumWorldY(),-3),
+                    divisionsPerBeat(chart),cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.limit(chart),track,scope);
+            }
+            if(s.op==RegionTool.Op.INFO){regionReply(player,req,f);return;}
+            RegionTool.require(req.scope().equals(scope),"编辑环境已变化，请重新选区");
+            var session=REGIONS.computeIfAbsent(id,k->new RegionSession());
+            if(!session.scope.equals(scope)){
+                RegionTool.require(!session.blocks.busy(),"正在处理场景");
+                session.scope=scope;session.notes.reset();session.blocks.resetHistory();
+            }
+            if(s.op==RegionTool.Op.CANCEL){
+                session.blocks.cancel();f.message="已取消区域操作";regionReply(player,req,f);return;
+            }
+            if(s.op==RegionTool.Op.LOAD){
+                if(preset==null){
+                    RegionPresetStore.read(id,s.name,sceneId!=null,CHART_PERSISTENCE_EXECUTOR).whenComplete((value,error)->server.execute(()->{
+                        if(server.getPlayerManager().getPlayer(id)!=player)return;
+                        if(error!=null || value==null){f.message="找不到预设或数据无效";regionReply(player,req,f);return;}
+                        handleRegion(player,req,value);
+                    }));
+                    return;
+                }
+                if(sceneId!=null)session.blocks.restore(s.name,(RegionBlocks.Structure)preset);
+                else {session.presets.clear();session.presets.put(s.name,(RegionNotes.Clip)preset);}
+            }
+            java.util.function.Consumer<RegionTool.Feedback> complete=answer->{
+                if(s.op==RegionTool.Op.STORE && answer.applied){
+                    Object data=sceneId!=null?session.blocks.snapshot(s.name):session.presets.get(s.name);
+                    RegionPresetStore.store(id,s.name,data,CHART_PERSISTENCE_EXECUTOR).whenComplete((unused,error)->server.execute(()->{
+                        answer.applied=error==null;
+                        answer.message=error==null?"已保存预设 · "+s.name:"预设保存失败，请检查可用空间与大小";
+                        if(server.getPlayerManager().getPlayer(id)==player)regionReply(player,req,answer);
+                    }));
+                }else regionReply(player,req,answer);
+            };
+            if(sceneId!=null){
+                session.blocks.start(world,f.bounds,s,req.preview(),f,complete);session.serial=req.serial();return;
+            }
+            RegionTool.require(!hasPendingEditorTrackDisplayWork(world.getRegistryKey()) &&
+                world.getPlayers().stream().noneMatch(p->trackEditBlockedByPlayback(p,true) || isEditorOperationBusy(p.getUuid())
+                || NOTE_SLIDER_DRAGS.containsKey(p.getUuid()) || PENDING_HOLD_GROUPS.containsKey(p.getUuid())),"请等待轨道更新或完成 HOLD 组");
+            var state=cacheChart(server,chart);
+            var plan=session.notes.plan(chart,f.bounds,s,f,state.revision,req.preview(),session.presets);
+            if(plan!=null && !req.preview())f.selected=(int)plan.after().values().stream().filter(n->!n.visualOnly).count();
+            f.message=(req.preview()?"预览":s.op.label+"完成")+" · 选集 "+f.selected+" · 修改 "+f.changed+" · 越界 "+f.out+" · 撞位 "+f.clash;
+            if(req.preview() || plan==null){f.applied=!req.preview();complete.accept(f);return;}
+            var staged=new ChartManifest();staged.notes=chart.notes;plan.apply(staged);
+            var changes=new ChartManifest();changes.notes=new java.util.ArrayList<>(plan.before().values());
+            changes.notes.addAll(plan.after().values());
+            var request=new NoteWorkspacePackets.Request(UUID.randomUUID(),chart.id,track,state.revision,NoteWorkspace.Action.SET,"");
+            var job=new NoteProjection(player,request,plan,new TrackNoteFootprint(staged),success->{
+                if(success){session.notes.accepted(s,plan,state.revision);f.applied=true;}
+                else f.message="修改未完成，已恢复原轨道";
+                if(server.getPlayerManager().getPlayer(id)==player)regionReply(player,req,f);
+            });
+            var task=new EditorTrackSwitch(world,chart,track,track,trackFootprint(chart),false,job,
+                    new TrackNoteFootprint(changes).chunks(track,track,false));
+            TRACK_SWITCHES.put(world.getRegistryKey(),task);
+            sendTrackState(world,chart,0,"正在更新音符",false);
+        }catch(RuntimeException error){
+            f.message=error instanceof IllegalArgumentException && error.getMessage()!=null?error.getMessage():"区域参数无效，请重新选区";
+            regionReply(player,req,f);
         }
-        if (!isWorldEditTrackBlock(blockId) || !isValidNotePosition(new BlockPos(x, y, z), chart, world)) return WorldEditWriteTarget.DENIED;
-        int type = worldEditNoteType(blockId);
-        return type < 0 || !pastSong(chart,z) && isAllowedNoteTypeAtHeight(y, type)
-                ? WorldEditWriteTarget.TRACK_NOTE : WorldEditWriteTarget.DENIED;
-    }
-
-    public static void syncWorldEditTrackNote(UUID playerId, int x, int y, int z, String blockId) {
-        MinecraftServer server = activeServer;
-        if (server == null || playerId == null) return;
-        ServerPlayerEntity player = server.getPlayerManager().getPlayer(playerId);
-        if (player == null || !(player.getEntityWorld() instanceof ServerWorld world) || !isEditorWorld(world)
-                || rejectEditorTrackAdjustment(player)) return;
-        ChartManifest chart = loadActiveChart(player, server);
-        if (chart == null) return;
-        if (worldEditNoteType(blockId)>=0 && pastSong(chart,z)) return;
-        BlockPos pos = new BlockPos(x, y, z);
-        if (chart.notes == null) chart.notes = new java.util.ArrayList<>();
-        chart.notes.removeIf(note -> onActiveTrack(chart, note) && isBlockNoteAt(note, pos));
-        int type = worldEditNoteType(blockId);
-        if (type >= 0) {
-            ChartManifest.Note note = new ChartManifest.Note();
-            note.id = UUID.randomUUID().toString();
-            note.type = type;
-            note.trackId = activeNoteTrack(chart);
-            note.x = x;
-            note.y = y;
-            note.z = z;
-            note.beat = PlaybackCoordinates.editorBeatAtBlockZ(chart, z);
-            note.time = ChartTiming.beatToSeconds(chart, note.beat);
-            chart.notes.add(note);
-        }
-        updateChartTotalBeats(chart);
-        invalidateTrackSnapUndo(playerId);
-        try { saveChart(server, chart); } catch (IOException exception) { LOGGER.warn("Failed to sync WorldEdit note", exception); }
-        refreshNoteDisplays(world, chart);
-    }
-
-    private static boolean isWorldEditTrackBlock(String blockId) {
-        return "minecraft:air".equals(blockId) || "minecraft:cave_air".equals(blockId)
-                || "minecraft:void_air".equals(blockId) || worldEditNoteType(blockId) >= 0;
-    }
-
-    private static int worldEditNoteType(String blockId) {
-        return switch (blockId) {
-            case "minecraft:tnt" -> 0;
-            case "minecraft:observer" -> 1;
-            case "minecraft:diamond_block" -> 2;
-            case "minecraft:redstone_block" -> 3;
-            default -> -1;
-        };
     }
     private static SceneEditStorage.Scene sceneAtPosition(ServerWorld world, BlockPos pos, ChartManifest chart) {
         try {

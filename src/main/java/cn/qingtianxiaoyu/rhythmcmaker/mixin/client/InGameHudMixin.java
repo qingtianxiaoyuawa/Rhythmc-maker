@@ -27,6 +27,7 @@ abstract class InGameHudMixin {
 
     @Inject(method = "render", at = @At("HEAD"), cancellable = true)
     private void rhythmcMaker$hideEditorHud(DrawContext context, RenderTickCounter tickCounter, CallbackInfo callback) {
+        cn.qingtianxiaoyu.rhythmcmaker.client.RegionClient.hud(context);
         var screen = MinecraftClient.getInstance().currentScreen;
         if (RhythmcMakerClient.shouldHideEditorHud(screen)) {
             if (RhythmcMakerClient.isEditorStageView()) {
