@@ -522,3 +522,4 @@
 - 修正测试资源后 runClient 通过并保存全部维度。真实 Keyboard.onKey 在轨道、粘贴、场景验证 R 优先于临时同键聊天，T 正常入队，Shift+右键不改变选区，Ctrl 调距正常。旧预设隐藏覆盖清零，堆叠默认 A/B 与批量选集独立。检查 854×480 和 1220×720 画面，9 项拍长输入模拟通过。准备执行 deploy --offline --build-cache --console=plain，自动递增 2.4.169 → 2.4.170。
 - deploy --offline --build-cache --console=plain 成功，2m 21s，52 项任务中 49 项执行、3 项已是最新。
 - 43 项回归任务通过。PCL Rhythmc 3.0/mods/rhythmc-maker-2.4.170.jar 已验证文件名、内嵌版本、HUD 的 R 键提示及菜单控件，SHA-256 EB07A409F6CC4630CA52EB1BD6FC4ACAC755A032EEE27A375765BC59B74BAA27。75 个目录不变，备份 10 份。实测采用隔离实例，未另行重启 PCL。
+- 功能提交 d90bff8 已通过 git push origin HEAD:refs/heads/main 推送，git ls-remote 确认 main 已同步。
