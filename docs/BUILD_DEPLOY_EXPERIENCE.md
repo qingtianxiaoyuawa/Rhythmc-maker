@@ -488,3 +488,6 @@
 - 按用户追加要求拆分 GUI 图标和手持模型，参考本机 1.21.11 原版 assets/minecraft/items/spyglass.json 的 display_context。增加 textures/item/，已更新 PROJECT_STRUCTURE 两处，目录基线仅增加该目录至 75；108 个手持构件、材质引用与独立 GUI 路径核对通过。编写图标时 .NET 相对路径基于进程目录导致首次保存失败，已改用工作树绝对路径。候选 2.4.166 → 2.4.167。
 - 2.4.167 deploy --offline --build-cache --console=plain 全量验证通过，2m09s，52 项任务。src/docs/gradle 实际目录均有登记，未检出失效目录条目。
 - 部署并核对 Rhythmc 3.0/mods/rhythmc-maker-2.4.167.jar，内嵌版本、模型与图标、SHA-256 B86F144FD66D95F70EB1732AC5E26F35E9E7A8BF4D552756D51A3001BA35EE39 一致，备份清单 10 项，目录 75 项，验收工具另行重映射通过。
+- PCL 用户手动点击启动（WPF 自绘按钮无法后台触发），1.21.11 全部原有模组保留，含 WorldEdit 7.4.2，临时单次验收模组将加载项从 115 增至 116。使用 studioqa162 的隔离副本。2.4.167 最终 347 条断言全部通过，13 个菜单页进入，G 生成 32 个；30 排列逐种读回谱面，17 插值逐种预览、生成、撤销；HOLD 与 TAP/LOOK 各有 6 个首尾和 9 个对应中间音符。8 种填充、5 种几何、3 个旋转角度、2 个镜像、预览后立即确认、粘贴、预设、拒绝越界和跳过非法目标通过。写入 5120/16384 时取消，检查回执和首个已写位置恢复。第 9 格打开 SceneSettingsScreen。
+- 854×480 实机截取快捷栏、选区、手持和临时放大物品栏视图。原生文件选择器、所有筛选组合、每个控件实体点击、左手与第三人称未单独实测。世界保存并退出后已校验清除测试 JAR、测试副本及测试预设，恢复 18 个常规模组文件。构建输出 build/regionPclQA16701.txt 和 build/region-{selected,gui,scene,editor,tools}.png 为本机证据，未提交。
+- 功能提交 35f98dc、1aed541、5fc8db9，codex/chart-export-menu。推送 origin/main 未成功，SSH 公钥被拒，HTTPS 非交互认证不可用。
