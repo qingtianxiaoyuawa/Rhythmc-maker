@@ -838,18 +838,24 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     private static void renderHudEvents(DrawContext context) {
         MinecraftClient client = MinecraftClient.getInstance();
         int scale = Math.max(1, (int) client.getWindow().getScaleFactor());
-        int sidebarHeight = client.currentScreen == null && sidebarSnapshot != null
-                ? WebSidebarHud.viewportHeight(sidebarSnapshot.hubContent(), !sidebarSnapshot.editingTrack().isEmpty(), scale) : 0;
+        int sidebarHeight = RegionClient.showsHud() ? WebSidebarHud.viewportHeight(false,false,scale,true)
+                : client.currentScreen == null && sidebarSnapshot != null
+                ? WebSidebarHud.viewportHeight(sidebarSnapshot.hubContent(), !sidebarSnapshot.editingTrack().isEmpty(), scale,false) : 0;
         HudEventOverlay.getInstance().render(context, sidebarHeight);
     }
 
     private static void renderEditorSidebar(DrawContext drawContext) {
         MinecraftClient client = MinecraftClient.getInstance();
-        if (client.player == null || client.currentScreen != null || sidebarSnapshot == null) return;
+        if (client.player == null || client.currentScreen != null || client.options.hudHidden) return;
+        var region=RegionClient.hud();
         SidebarSnapshot snapshot = sidebarSnapshot;
+        if(snapshot==null) {
+            if(region==null)return;
+            snapshot=new SidebarSnapshot("制谱器","","",0,new String[0],false);
+        }
         WEB_SIDEBAR.render(drawContext, sidebarSnapshotContext,
                 new WebSidebarHud.Content(snapshot.status(), snapshot.currentTime(), snapshot.totalTime(),
-                        snapshot.progress(), snapshot.details(), snapshot.hubContent(), snapshot.editingTrack()));
+                        snapshot.progress(), snapshot.details(), snapshot.hubContent(), snapshot.editingTrack(), region));
     }
 
     private static void updateEditorSidebarSnapshot(MinecraftClient client) {

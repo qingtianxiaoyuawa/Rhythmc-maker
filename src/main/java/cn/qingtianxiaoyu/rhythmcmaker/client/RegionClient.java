@@ -7,13 +7,14 @@ import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.client.rendering.v1.world.*;
 import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.gui.DrawContext;
+import cn.qingtianxiaoyu.rhythmcmaker.client.render.WebSidebarHud;
 import net.minecraft.client.input.KeyInput;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.render.*;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.util.math.*;
 import net.minecraft.util.shape.VoxelShapes;
+import net.minecraft.world.debug.gizmo.GizmoDrawing;
 import static org.lwjgl.glfw.GLFW.*;
 
 public final class RegionClient {
@@ -39,7 +40,8 @@ public final class RegionClient {
         generate=KeyBindingHelper.registerKeyBinding(new KeyBinding("key.rhythmc_maker.region_generate",InputUtil.Type.KEYSYM,GLFW_KEY_G,category));
         ClientPlayNetworking.registerGlobalReceiver(Reply.ID,(packet,context)->context.client().execute(()->receive(packet)));
         ClientTickEvents.END_CLIENT_TICK.register(RegionClient::tick);
-        WorldRenderEvents.AFTER_ENTITIES.register(RegionClient::render);
+        WorldRenderEvents.AFTER_ENTITIES.register(RegionClient::renderSamples);
+        WorldRenderEvents.BEFORE_DEBUG_RENDER.register(RegionClient::render);
     }
     public static boolean held(){
         var mc=MinecraftClient.getInstance();
@@ -192,34 +194,40 @@ public final class RegionClient {
         var mc=MinecraftClient.getInstance();
         if(mc.currentScreen==null)displayed=target();
         if(displayed==null)return;
-        var camera=mc.gameRenderer.getCamera().getCameraPos();
-        var matrices=ctx.matrices();matrices.push();
-        try{
-            matrices.translate(-camera.x,-camera.y,-camera.z);
-            var buf=ctx.consumers().getBuffer(RenderLayers.linesTranslucent());
+        try(var ignored=mc.worldRenderer.startDrawingGizmos()){
             Point p=s.a!=null?s.a:displayed,q=s.b!=null?s.b:displayed;
             if(s.a!=null||s.b!=null){
                 double x=Math.min(p.x(),q.x()),y=Math.min(p.y(),q.y()),z=Math.min(p.z(),q.z());
                 double X=Math.max(p.x(),q.x())+1,Y=Math.max(p.y(),q.y())+1,Z=Math.max(p.z(),q.z())+1;
                 if(!scene && bounds!=null){
                     if(s.range>=2){x=bounds.min().x();X=bounds.max().x()+1;}
-                    if((s.range&1)==1){y=65;Y=bounds.max().y()+1;}
+                    if((s.range&1)==1){y=bounds.min().y();Y=bounds.max().y()+1;}
+                    if(s.a!=null && s.b!=null){
+                        if(s.start>=0)Z=-2-s.start*bounds.divisions();
+                        if(s.end>=0)z=-3-s.end*bounds.divisions();
+                    }
                 }
-                int color=s.a!=null&&s.b!=null?0xCCFF655F:0xAAFFFFFF;
-                outline(ctx,buf,x,y,z,X,Y,Z,color,1.8f);
-                int spacing=Math.max(1,(int)Math.ceil((Z-z)/32));
-                for(double k=z+spacing;k<Z;k+=spacing)outline(ctx,buf,x,y,k,X,Y,k+.002,0x46FF8278,1);
+                if(z<Z)RegionOutline.selection(x,y,z,X,Y,Z,s.a!=null&&s.b!=null,scene,bounds==null?0:bounds.divisions());
             }
-            marker(ctx,buf,s.a,0xFF54EF88,.03);marker(ctx,buf,s.b,0xFF5199FF,.03);
-            marker(ctx,buf,displayed,bounds==null?0xFFBBBBDD:bounds.valid(displayed)?0xFF85FAFF:0xFFFF2222,.065);
+            RegionOutline.marker(s.a,RegionOutline.A,false);
+            RegionOutline.marker(s.b,RegionOutline.B,false);
+            boolean outside=bounds!=null&&!bounds.valid(displayed);
+            if(outside || !displayed.equals(s.a) && !displayed.equals(s.b))
+                RegionOutline.marker(displayed,outside?RegionOutline.INVALID:RegionOutline.TARGET,true);
+        }
+    }
+    private static void renderSamples(WorldRenderContext ctx){
+        if(!active || !held() || result.samples.isEmpty())return;
+        var camera=MinecraftClient.getInstance().gameRenderer.getCamera().getCameraPos();
+        var matrices=ctx.matrices();matrices.push();
+        try{
+            matrices.translate(-camera.x,-camera.y,-camera.z);
+            var buf=ctx.consumers().getBuffer(RenderLayers.linesTranslucent());
             for(var n:result.samples){
-                int color=n.kind()<0?0xFFFF2323:n.kind()==4?0xFF75FB8C:s.op==Op.CURVE?0xDD5AFFEE:0xDDFFAE42;
+                int color=n.kind()<0?RegionOutline.INVALID:n.kind()==4?RegionOutline.A:s.op==Op.CURVE?0xDD5AFFEE:0xDDFFAE42;
                 outline(ctx,buf,n.x()+.1,n.y()+.1,n.z()+.1,n.x()+.9,n.y()+.9,n.z()+.9,color,1.6f);
             }
         }finally{matrices.pop();}
-    }
-    private static void marker(WorldRenderContext ctx,VertexConsumer buf,Point p,int color,double margin){
-        if(p!=null)outline(ctx,buf,p.x()-margin,p.y()-margin,p.z()-margin,p.x()+1+margin,p.y()+1+margin,p.z()+1+margin,color,2.7f);
     }
     private static void outline(WorldRenderContext ctx,VertexConsumer buf,double x,double y,double z,double X,double Y,double Z,int color,float width){
         VertexRendering.drawOutline(ctx.matrices(),buf,VoxelShapes.cuboid(x,y,z,X,Y,Z),0,0,0,color,width);
@@ -230,27 +238,18 @@ public final class RegionClient {
         int d=bounds.divisions(),k=-3-p.z();
         return "X "+p.x()+"  Y "+(p.y()==65?"HOLD":p.y()-66)+"  拍点 "+Math.floorDiv(k,d)+" + "+Math.floorMod(k,d)+"/"+d;
     }
-    public static void hud(DrawContext context){
+    static boolean showsHud(){
         var mc=MinecraftClient.getInstance();
-        if(!active || !held() || mc.currentScreen!=null || displayed==null || mc.options.hudHidden)return;
-        var lines=new java.util.ArrayList<String>();
-        lines.add(scene?"区域编辑器 · 场景":"区域编辑器 · 轨道 "+(bounds==null?"…":bounds.track()));
-        lines.add("目标  "+describe(displayed)+"  ·  "+distance+" 格");
-        if(bounds!=null&&!bounds.valid(displayed))lines.add("当前位置超出允许放置范围");
-        if(s.a!=null)lines.add("A   "+describe(s.a));
-        if(s.b!=null)lines.add("B   "+describe(s.b));
-        if(!scene)lines.add(generateKey()+" 生成  "+(quick==Op.CURVE?s.curve.label:s.pattern.label)+"  1/"+s.division);
-        lines.add(stamp?"右键放置  ·  左键退出粘贴":"左键 A  ·  右键 B  ·  潜行 + 右键 菜单");
-        lines.add("潜行 + 滚轮 调距  ·  潜行 + 左键 清除");
-        if(!status.isEmpty())lines.add(status);
-        int width=Math.min(context.getScaledWindowWidth()-16,Math.max(180,lines.stream().mapToInt(mc.textRenderer::getWidth).max().orElse(0)+14));
-        int y=Math.max(6,context.getScaledWindowHeight()/2-lines.size()*6);
-        context.fill(6,y-5,6+width,y+lines.size()*12,0xBA101827);
-        context.fill(6,y-5,8,y+lines.size()*12,scene?0xFFBD91FF:0xFF52E4EE);
-        for(int i=0;i<lines.size();i++){
-            String line=lines.get(i);
-            context.drawTextWithShadow(mc.textRenderer,mc.textRenderer.trimToWidth(line,width-12),13,y+12*i,
-                i==0?0xFF87EAFF:line.contains("超出")?0xFFFF7777:0xFFF1F5FF);
-        }
+        return active && held() && displayed!=null && mc.currentScreen==null && !mc.options.hudHidden;
+    }
+
+    static WebSidebarHud.Region hud(){
+        if(!showsHud())return null;
+        String feedback=status.startsWith("已设置 ") || status.equals("已清除选区")?"":status;
+        boolean outside=bounds!=null && !bounds.valid(displayed);
+        String rule=scene?"":(quick==Op.CURVE?s.curve.label:s.pattern.label)+" · 1/"+s.division;
+        return new WebSidebarHud.Region(scene,stamp,outside,distance,describe(displayed),
+                s.a==null?"":describe(s.a),s.b==null?"":describe(s.b),generateKey(),rule,feedback,
+                MinecraftClient.getInstance().options.sneakKey.getBoundKeyLocalizedText().getString());
     }
 }

@@ -491,3 +491,11 @@
 - PCL 用户手动点击启动（WPF 自绘按钮无法后台触发），1.21.11 全部原有模组保留，含 WorldEdit 7.4.2，临时单次验收模组将加载项从 115 增至 116。使用 studioqa162 的隔离副本。2.4.167 最终 347 条断言全部通过，13 个菜单页进入，G 生成 32 个；30 排列逐种读回谱面，17 插值逐种预览、生成、撤销；HOLD 与 TAP/LOOK 各有 6 个首尾和 9 个对应中间音符。8 种填充、5 种几何、3 个旋转角度、2 个镜像、预览后立即确认、粘贴、预设、拒绝越界和跳过非法目标通过。写入 5120/16384 时取消，检查回执和首个已写位置恢复。第 9 格打开 SceneSettingsScreen。
 - 854×480 实机截取快捷栏、选区、手持和临时放大物品栏视图。原生文件选择器、所有筛选组合、每个控件实体点击、左手与第三人称未单独实测。世界保存并退出后已校验清除测试 JAR、测试副本及测试预设，恢复 18 个常规模组文件。构建输出 build/regionPclQA16701.txt 和 build/region-{selected,gui,scene,editor,tools}.png 为本机证据，未提交。
 - 功能提交 35f98dc、1aed541、5fc8db9，codex/chart-export-menu。推送 origin/main 未成功，SSH 公钥被拒，HTTPS 非交互认证不可用。
+
+## 2026-12-20 · 2.4.168 区域编辑界面（基线 67279a0 / 2.4.167）
+- 对齐官方本地 WorldEditCuiRenderer 的面网格与 A/B 颜色，仅参考视觉原则。合并至现有 WebSidebarHud，调整区域编辑器菜单及世界选框。compileJava processResources regionEditorRegression regionPatternRegression trackHudFeedbackRegression --offline --build-cache 通过，10s。
+- 首轮 runClient 隔离存档，854×480 已见 WebGUI、ImGui 导航和底部操作、物品切换恢复。轨道墙面遮挡部分边缘线，菜单底部多出外滚动条。退出时检测到既有 WebGUI/JCEF CefClient.cleanupBrowser 的 ConcurrentModificationException，所有维度已保存，runClient 返回 0。
+- WebGUI 2.7.1 本地依赖字节码确认 WebviewJoinHud 读取 WebviewServerConfig.autoHudOnJoin()；新增 Mixin 仅拦截默认 URL 且含教程原文的示例页，保留文件和定制内容。第二轮 runClient 重启保留原始示例文件，左上提示消失，右上选点、越界、预览、两模式菜单和遮挡网格可见，退出状态 0，仍出现之前的 CEF 退出警告。
+- 第三轮 runClient 调低选框描边强度后复测，场景选区、轨道预设生成、越界、收起、切换物品及菜单均有实机截图，默认 WebGUI 示例仍未出现，所有维度已保存。准备执行 deploy --offline --build-cache --console=plain，版本由 2.4.167 自动递增至 2.4.168。
+- Gradle deploy 完整构建与 check 回归通过，耗时 2m 10s，52 项任务，49 项执行、3 项已是最新。部署前核实 PCL 上次实际加载 2.4.167 和 WebGUI 2.7.1，本轮实机使用隔离 runClient，未重启 PCL。
+- 已校验 PCL Rhythmc 3.0/mods/rhythmc-maker-2.4.168.jar，版本文件、包名、内嵌版本一致，SHA-256 DEB0EDBE9E447D8CEC896B13C1ACB59A3131717EEC69B459C9412A1E7B6F332A。根目录 backups/releases 已备份 2.4.167 并更新 10 份清单，75 个目录不变。未更改实例配置。

@@ -25,8 +25,11 @@ public final class WebSidebarHud {
     private Content sentContent;
     private String sentIdentity;
 
+    public record Region(boolean scene, boolean stamp, boolean outside, int distance, String target,
+                         String a, String b, String key, String rule, String feedback, String sneak) {}
+
     public record Content(String status, String currentTime, String totalTime,
-                          double progress, String[] details, boolean hubContent, String editingTrack) {
+                          double progress, String[] details, boolean hubContent, String editingTrack, Region region) {
         public Content {
             progress = Double.isFinite(progress) ? Math.clamp(progress, 0.0, 1.0) : 0.0;
         }
@@ -56,10 +59,12 @@ public final class WebSidebarHud {
         int scale = Math.max(1, (int) MinecraftClient.getInstance().getWindow().getScaleFactor());
         int margin = Math.max(2, 10 / scale);
         int width = width(screenWidth, scale, margin);
-        int height = Math.min(screenHeight - 2 * margin, viewportHeight(content.hubContent(), !content.editingTrack().isEmpty(), scale));
+        int height = Math.min(screenHeight - 2 * margin, viewportHeight(content.hubContent(), !content.editingTrack().isEmpty(), scale, content.region()!=null));
         if(!readiness.ready(browser,loaded,this::close)){
             HudReadiness.card(context,margin,Math.min(screenWidth-2*margin,Math.max(156,width)),margin,
-                    content.status()+"  "+content.currentTime()+" / "+content.totalTime(),readiness.phase(),-1);
+                    content.region()==null ? content.status()+"  "+content.currentTime()+" / "+content.totalTime()
+                            : "区域编辑器 · "+content.region().distance()+" 格",
+                    content.region()==null ? readiness.phase() : content.region().target(),-1);
             if(browser==null&&readiness.canOpen()){
                 try {browser=WebBrowser.create(pageUrl(),true);}
                 catch(RuntimeException unavailable){readiness.failed();}
@@ -91,7 +96,8 @@ public final class WebSidebarHud {
         return Math.min(screenWidth - 2 * margin, Math.min(360 / scale, Math.max(180 / scale, screenWidth * 2 / 5)));
     }
 
-    public static int viewportHeight(boolean hubContent, boolean hasEditingTrack, int scale) {
+    public static int viewportHeight(boolean hubContent, boolean hasEditingTrack, int scale, boolean region) {
+        if(region)return Math.ceilDiv(244,scale);
         return (hubContent ? 200 : hasEditingTrack ? 156 : 126) / scale;
     }
 
@@ -99,7 +105,7 @@ public final class WebSidebarHud {
         return b != null && a.progress() == b.progress() && a.hubContent() == b.hubContent()
                 && a.status().equals(b.status()) && a.currentTime().equals(b.currentTime())
                 && a.totalTime().equals(b.totalTime()) && a.editingTrack().equals(b.editingTrack())
-                && Arrays.equals(a.details(), b.details());
+                && Arrays.equals(a.details(), b.details()) && Objects.equals(a.region(),b.region());
     }
 
     private void close() {

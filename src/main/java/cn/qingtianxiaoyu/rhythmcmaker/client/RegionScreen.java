@@ -40,11 +40,11 @@ final class RegionScreen extends Screen {
         if(!ImGuiRuntime.beginFrame(mc))return;
         try{
             float w=ImGui.getIO().getDisplaySizeX(),h=ImGui.getIO().getDisplaySizeY();
-            float width=Math.min(w-16,Math.max(540,w*.76f)),height=Math.min(h-16,Math.max(375,h*.82f));
+            float width=Math.min(w-16,Math.clamp(w*.86f,806f,1160f)),height=Math.min(h-16,Math.clamp(h*.88f,440f,816f));
             ImGui.setNextWindowPos((w-width)/2,(h-height)/2,ImGuiCond.FirstUseEver);
             ImGui.setNextWindowSize(width,height,ImGuiCond.FirstUseEver);
-            ImGui.setNextWindowSizeConstraints(Math.min(355,w-16),Math.min(320,h-16),w-16,h-16);
-            ImGui.setNextWindowBgAlpha(.94f);
+            ImGui.setNextWindowSizeConstraints(Math.min(w>=800?770:355,w-16),Math.min(h>=450?420:320,h-16),w-16,h-16);
+            ImGui.setNextWindowBgAlpha(.98f);
             if(ImGui.begin("区域编辑器 · "+(scene?"场景":"制谱器轨道")+"###region-tool",ImGuiWindowFlags.NoCollapse|ImGuiWindowFlags.NoDocking)){
                 ImGuiRuntime.keepFloatingWindowVisible(w,h);
                 draw();
@@ -55,76 +55,145 @@ final class RegionScreen extends Screen {
             if(mc.currentScreen!=this)ImGuiRuntime.discardPendingDrawData();
         }
     }
+    private static final int CYAN=0xfff2df82, PURPLE=0xffffbbce, MUTED=0xffcfb9a7;
+    private static final int GREEN=0xffaaed73, BLUE=0xffffb885, WARNING=0xff91adff;
+    private int accent(){return scene?PURPLE:CYAN;}
     private void draw(){
+        ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing,8,6);
+        ImGui.pushStyleVar(ImGuiStyleVar.FramePadding,8,5);
+        ImGui.pushStyleColor(ImGuiCol.ChildBg,20,30,43,250);
+        try{layout();}finally{ImGui.popStyleColor();ImGui.popStyleVar(2);}
+    }
+    private void layout(){
         changed=false;
+        op=null;
         float width=ImGui.getContentRegionAvailX();
-        boolean narrow=width<520;
-        if(narrow)page=combo("功能",page,titles);
-        else ImGui.text((scene?"场景编辑":"当前轨道  "+(bounds==null?"…":bounds.track()))+"     ·     "+titles[page]);
-        ImGui.separator();
-        float body=Math.max(90,ImGui.getContentRegionAvailY()-ImGui.getFrameHeightWithSpacing()*(width>680?3:4)-10);
+        boolean narrow=width<520, wide=width>=742;
+        boolean split=width<(scene?590:512);
+        float space=ImGui.getContentRegionAvailY();
+        float feedbackHeight=ImGui.getTextLineHeightWithSpacing()*(width<560?2:1);
+        float footer=ImGui.getFrameHeightWithSpacing()*(split?2:1)+feedbackHeight+16;
+        if(narrow){
+            page=combo("功能",page,titles);
+            space=ImGui.getContentRegionAvailY();
+        }
+        float body=Math.max(68,space-footer);
+        float rail=wide?Math.clamp(width*.25f,198f,246f):0;
         if(!narrow){
-            if(ImGui.beginChild("##region-nav",Math.min(165,width*.23f),body,true)){
-                for(int i=0;i<titles.length;i++)if(ImGuiRuntime.sidebarItem(titles[i],page==i)){page=i;changed=true;}
+            float nav=Math.clamp(width*.17f,116f,158f);
+            if(ImGui.beginChild("##region-nav",nav,body,true)){
+                ImGui.textColored(MUTED,scene?"场景编辑":"轨道  "+(bounds==null?"…":bounds.track()));
                 ImGui.separator();
-                ImGui.textWrapped("左键 A 点\n右键 B 点\n潜行 + 滚轮 调距");
-                if(!scene)ImGui.textWrapped(generateKey()+"  生成当前预设");
-                ImGui.textWrapped("撤销 Ctrl+Z\n恢复 Ctrl+Y");
+                float row=Math.clamp((body-94)/titles.length-6,23f,35f);
+                for(int i=0;i<titles.length;i++){
+                    if(ImGuiRuntime.listItem(titles[i]+"##page"+i,page==i,row) && page!=i){
+                        page=i;changed=true;
+                    }
+                }
+                ImGui.separator();
+                if(ImGui.collapsingHeader("快捷操作")){
+                    if(!scene)ImGui.textWrapped(generateKey()+"  生成预设");
+                    ImGui.textWrapped("左键 A   右键 B\n潜行滚轮调距\nCtrl+Z  撤销\nCtrl+Y  恢复");
+                }
             }
             ImGui.endChild();ImGui.sameLine();
         }
         pages[mode]=page;
-        boolean wide=width>790;
-        if(ImGui.beginChild("##region-body",Math.max(1,ImGui.getContentRegionAvailX()-(wide?218:0)),body,true)){
+        float main=Math.max(1,ImGui.getContentRegionAvailX()-(wide?rail+8:0));
+        if(ImGui.beginChild("##region-body-"+mode+"-"+page,main,body,true)){
             ImGui.pushID(page+100*mode);
-            if(!wide)summary();
-            op=null;
-            switch(titles[page]){
-                case "多选","选区" -> selection();
-                case "批量编辑","基础操作" -> edit();
-                case "堆叠" -> stack();
-                case "音符生成" -> generator(false);
-                case "插值" -> generator(true);
-                case "填充","替换","几何生成" -> blocks();
-                default -> presets();
-            }
-            if(op!=null){
+            try{
+                ImGui.textColored(accent(),titles[page]);
                 ImGui.separator();
-                s.skip=toggle("跳过越界或撞位（仅新增或填充）",s.skip);
-                live=toggle("实时预览",live);
-                if(changed && op!=Op.DELETE && op!=Op.STORE)schedule(op);
-            }
-            ImGui.popID();
+                if(!wide)summary();
+                switch(titles[page]){
+                    case "多选","选区" -> selection();
+                    case "批量编辑","基础操作" -> edit();
+                    case "堆叠" -> stack();
+                    case "音符生成" -> generator(false);
+                    case "插值" -> generator(true);
+                    case "填充","替换","几何生成" -> blocks();
+                    default -> presets();
+                }
+                if(op!=null){
+                    section("预览与保护");
+                    live=toggle("实时预览",live);
+                    s.skip=toggle("跳过越界或撞位（仅新增或填充）",s.skip);
+                    if(changed && op!=Op.DELETE && op!=Op.STORE)schedule(op);
+                }
+            }finally{ImGui.popID();}
         }
         ImGui.endChild();
         if(wide){
             ImGui.sameLine();
-            if(ImGui.beginChild("##region-stats",0,body,true)){
-                ImGui.text("选区信息");ImGui.separator();summary();
-                ImGui.textWrapped("目标  "+describe(s.target));
-                if(bounds!=null)ImGui.textWrapped(scene?"仅限当前场景搭建范围":"轨道宽度  "+(bounds.max().x()-bounds.min().x()+1)+"\n轨道高度  "+(bounds.max().y()-65)+"\n每 Beat 分数  "+bounds.divisions());
-                ImGui.separator();ImGui.text("越界  "+result.out+"     撞位  "+result.clash);
-                ImGui.text("预计修改  "+result.changed);
+            if(ImGui.beginChild("##region-stats",Math.max(1,ImGui.getContentRegionAvailX()),body,true)){
+                ImGui.textColored(accent(),"选区信息");
+                ImGui.separator();
+                summary();
+                labelValue("目标",describe(s.target).replace(" + ","+"),accent());
+                if(bounds!=null){
+                    if(scene)ImGui.textWrapped("仅限当前场景搭建范围");
+                    else ImGui.textWrapped("轨道  "+(bounds.max().x()-bounds.min().x()+1)+" × "+(bounds.max().y()-65)+"   "+bounds.divisions()+" 分/Beat");
+                }
+                section("操作统计");
+                ImGui.text("预计修改   "+result.changed);
+                ImGui.textColored(result.out>0||result.clash>0?WARNING:MUTED,"越界  "+result.out+"    撞位  "+result.clash);
             }
             ImGui.endChild();
         }
-        ImGui.textWrapped(status.isEmpty()?"选择 A / B 点，或直接从目标位置生成":status);
-        if(ImGui.button("撤销"))send(Op.UNDO,false);ImGui.sameLine();
-        if(ImGui.button("恢复"))send(Op.REDO,false);ImGui.sameLine();
-        if(ImGui.button("清除选区"))clear();
-        if(width>680)ImGui.sameLine();
-        if(op!=null){
-            if(ImGui.button("预览"))send(op,true);ImGui.sameLine();
-            String label=scene && op==Op.SELECT?"统计":scene && op==Op.FLIP?"前后镜像":op==Op.GENERATE?"一键生成":op==Op.CURVE?"生成":op==Op.SELECT?"更新选集":op.label;
-            if(ImGui.button(label+"##apply"))send(op,false);
+        ImGui.separator();
+        String hint=scene?"左键、右键选择 A/B 点，或在选区页指定坐标。":"选择 A/B 点，或直接从目标位置生成音符。";
+        if(ImGui.beginChild("##region-feedback",Math.max(1,width),feedbackHeight,false)){
+            ImGui.pushStyleColor(ImGuiCol.Text,result.out>0||result.clash>0?WARNING:MUTED);
+            ImGui.textWrapped(status.isEmpty()?hint:status);
+            if(!status.isEmpty() && ImGui.isItemHovered())ImGui.setTooltip(status);
+            ImGui.popStyleColor();
+        }
+        ImGui.endChild();
+        footer(width,split);
+    }
+
+    private void footer(float width,boolean split){
+        float height=ImGui.getFrameHeight();
+        float start=ImGui.getCursorPosX();
+        if(ImGui.button("撤销",54,height))send(Op.UNDO,false);
+        ImGui.sameLine();
+        if(ImGui.button("恢复",54,height))send(Op.REDO,false);
+        ImGui.sameLine();
+        if(ImGui.button("清除选区",84,height))clear();
+        if(scene && !split){
+            ImGui.sameLine();
+            if(ImGui.button("取消操作",86,height))send(Op.CANCEL,false);
+        }
+        if(!split)ImGui.sameLine();
+        else if(scene){
+            if(ImGui.button("取消操作",82,height))send(Op.CANCEL,false);
             ImGui.sameLine();
         }
-        if(scene && ImGui.button("取消操作"))send(Op.CANCEL,false);
-        if(scene)ImGui.sameLine();
-        if(ImGui.button("关闭"))close();
+        float primary=Math.clamp(width*.17f,88f,135f);
+        float needed=60+(op==null?0:76+primary);
+        ImGui.setCursorPosX(Math.max(ImGui.getCursorPosX(),start+width-needed));
+        if(ImGui.button("关闭",60,height))close();
+        if(op==null)return;
+        ImGui.sameLine();
+        if(ImGui.button("预览",60,height))send(op,true);
+        ImGui.sameLine();
+        String label=scene && op==Op.SELECT?"统计":scene && op==Op.FLIP?"前后镜像":op==Op.GENERATE?"一键生成":op==Op.CURVE?"生成":op==Op.SELECT?"更新选集":op.label;
+        ImGui.pushStyleColor(ImGuiCol.Button,op==Op.DELETE?0xff4145aa:scene?0xffab5864:0xff916315);
+        ImGui.pushStyleColor(ImGuiCol.ButtonHovered,op==Op.DELETE?0xff5051cc:scene?0xffce6978:0xffb67b21);
+        boolean submit=ImGui.button(label+"###apply",primary,height);
+        ImGui.popStyleColor(2);
+        if(submit)send(op,false);
+    }
+    private void section(String label){
+        ImGui.spacing();ImGui.separator();ImGui.textColored(accent(),label);
+    }
+    private void labelValue(String label,String value,int color){
+        ImGui.textColored(color,label);ImGui.sameLine();ImGui.textWrapped(value);
     }
     private void summary(){
-        ImGui.textWrapped("A   "+describe(s.a)+"     B   "+describe(s.b));
+        labelValue("A",s.a==null?"左键选点":describe(s.a),GREEN);
+        labelValue("B",s.b==null?"右键选点":describe(s.b),BLUE);
         if(scene && s.a!=null && s.b!=null){
             long w=1L+Math.abs(s.a.x()-s.b.x()),h=1L+Math.abs(s.a.y()-s.b.y()),d=1L+Math.abs(s.a.z()-s.b.z());
             ImGui.textWrapped(w+" × "+h+" × "+d+"   ·   "+w*h*d+" 格");
@@ -141,9 +210,9 @@ final class RegionScreen extends Screen {
         if(!scene){
             s.range=combo("选区方式",s.range,"自由框选","全高度","全宽度","整段");
             if(ImGui.button("全选当前轨道") && bounds!=null){s.a=bounds.min();s.b=bounds.max();s.range=3;s.start=s.end=-1;changed=true;}
-            ImGui.text("音符类型");
+            section("筛选音符");
             for(int i=0;i<4;i++){
-                if(i%2==1)ImGui.sameLine();
+                if(i%2==1)ImGui.sameLine(146);
                 if(toggle(TYPES[i],(s.mask & 1<<i)!=0))s.mask|=1<<i;else s.mask&=~(1<<i);
             }
             s.combine=combo("选集操作",s.combine,"替换选集","追加到选集","从选集移除","选区内反选");
@@ -156,7 +225,7 @@ final class RegionScreen extends Screen {
         if(changed)s.selected=false;
     }
     private Point point(String id,Point p){
-        ImGui.separator();ImGui.text(id+" 点");
+        section(id+" 点坐标");
         if(!scene && bounds!=null){
             int x=integer(id+" X 相对坐标",p.x(),-30000000,30000000);
             int y=integer(id+" Y 相对坐标（-1 为 HOLD）",p.y()-66,-4000,4000);
@@ -170,6 +239,7 @@ final class RegionScreen extends Screen {
         if(ImGui.button("剪切"))send(Op.CUT,false);ImGui.sameLine();
         if(ImGui.button("粘贴预览"))startStamp();
         if(scene)s.air=toggle("粘贴空气",s.air);else s.absolute=toggle("粘贴时只平移拍点",s.absolute);
+        section(scene?"变换方块":"修改音符");
         var ops=scene?BLOCK_OPS:NOTE_OPS;
         actions[mode]=action=combo("操作",action,Arrays.stream(ops).map(o->scene&&o==Op.FLIP?"前后镜像":o.label).toArray(String[]::new));
         op=ops[action];
@@ -207,11 +277,12 @@ final class RegionScreen extends Screen {
             s.span=toggle("按选区跨度",s.span);if(!s.span)s.step=num("步长（拍）",s.step,-100000,100000);else division();
         }
         s.alternate=toggle("交替镜像",s.alternate);
-        ImGui.text("每份偏移");offsets();
+        section("每份偏移");offsets();
         saveRule();
     }
     private void beats(){
-        ImGui.textWrapped("拍点取自选区。设为 -1 可恢复自动定位。");
+        section("拍点范围");
+        ImGui.textWrapped("默认使用选区拍点，填 -1 恢复自动定位。");
         s.start=num("起始拍点",s.start,-1,1000000);s.end=num("结束拍点",s.end,-1,1000000);
     }
     private void division(){s.division=integer("分音  1/",s.division,1,192);}
@@ -222,8 +293,8 @@ final class RegionScreen extends Screen {
     private void cards(){
         if(!ImGui.collapsingHeader("浏览音符排列"))return;
         category=combo("分类",category,"全部","基础","交替","阶梯","混合","HOLD","我的收藏","最近使用");
-        ImGui.inputText("查找",filter);
-        if(ImGui.beginChild("##patterns",0,192,true)){
+        ImGui.inputText(field("查找"),filter);
+        if(ImGui.beginChild("##patterns",Math.max(1,ImGui.getContentRegionAvailX()),192,true)){
             float available=ImGui.getContentRegionAvailX();
             int columns=Math.max(1,(int)(available/138));
             float width=(available-10*(columns-1))/columns;
@@ -263,7 +334,7 @@ final class RegionScreen extends Screen {
         StringBuilder grid=new StringBuilder(s.custom);
         if(grid.length()%3!=0 || !s.custom.matches("[0-4]{3,384}"))return;
         ImGui.text("分音     左       中       右");
-        if(ImGui.beginChild("##arrangement",0,170,true)){
+        if(ImGui.beginChild("##arrangement",Math.max(1,ImGui.getContentRegionAvailX()),170,true)){
             for(int i=0;i<grid.length();i++){
                 if(i%3==0)ImGui.text(String.format("%3d",1+i/3));
                 ImGui.sameLine();int code=grid.charAt(i)-48;
@@ -289,7 +360,7 @@ final class RegionScreen extends Screen {
             if(s.pattern==Pattern.CUSTOM){
                 ImGui.textWrapped("每三个数字代表一个分音的左、中、右位置。0 空，1 TAP，2 LOOK，3 HOLD，4 DODGE。");
                 grid();
-                if(ImGui.inputText("排列",arrangement)){s.custom=arrangement.get();changed=true;}
+                if(ImGui.inputText(field("排列"),arrangement)){s.custom=arrangement.get();changed=true;}
             }
             if(s.pattern.ordinal()>=Pattern.HOLD.ordinal() && s.pattern!=Pattern.CUSTOM)s.hold=num("HOLD 持续拍数",s.hold,.01,4096);
             if(s.pattern==Pattern.GAP){
@@ -297,6 +368,7 @@ final class RegionScreen extends Screen {
                 if(spacing!=Math.max(2,s.every))s.every=spacing;
             }else s.every=integer("间隔 / 交替次数",s.every,1,128);
         }
+        section("音符与分音");
         s.type=combo("音符类型",s.type,TYPES);division();
         s.length=num("单点生成长度（拍）",s.length,.01,100000);
         s.y=num("Y 相对坐标",s.y,0,4);
@@ -309,12 +381,17 @@ final class RegionScreen extends Screen {
     }
     private void blocks(){
         op=page==2?Op.FILL:page==3?Op.REPLACE:Op.SHAPE;
-        if(op==Op.REPLACE && ImGui.button("原始方块  "+s.from))pick(true);
-        if(ImGui.button("目标方块  "+s.block))pick(false);
+        if(op==Op.REPLACE)blockPicker("原始方块",s.from,true);
+        blockPicker("目标方块",s.block,false);
         if(op==Op.FILL)s.form=fillForm=combo("填充方式",fillForm,"实心","空心","外壳","墙壁","底部","顶部","边框","仅空气");
         if(op==Op.SHAPE)s.form=shapeForm=combo("形状",shapeForm,"球体","圆柱","圆环","直线","曲线");
         s.thickness=integer("厚度",s.thickness,1,128);
         ImGui.textWrapped("仅限已加载的搭建区域，单次最多 65536 格。涉及方块实体的操作会停止。");
+    }
+    private void blockPicker(String label,String id,boolean from){
+        field(label);
+        if(ImGui.button(id+"###"+label,Math.max(1,ImGui.getContentRegionAvailX()),ImGui.getFrameHeight()))pick(from);
+        if(ImGui.isItemHovered())ImGui.setTooltip(id);
     }
     private void pick(boolean from){
         MinecraftClient.getInstance().setScreen(new ItemPickerScreen(this,stack->{
@@ -324,9 +401,9 @@ final class RegionScreen extends Screen {
             }
         },item->item instanceof BlockItem b && !b.getBlock().getDefaultState().hasBlockEntity()));
     }
-    private void titleInput(){if(ImGui.inputText("预设名称",name))s.name=name.get();}
+    private void titleInput(){if(ImGui.inputText(field("预设名称"),name))s.name=name.get();}
     private void saveRule(){
-        ImGui.separator();titleInput();
+        section("保存参数");titleInput();
         if(ImGui.button("保存为"+(op==Op.STACK?"堆叠":op==Op.CURVE?"插值":"音符生成")+"预设")){
             var copy=s.copy();copy.op=op;RegionLibrary.save(copy);
         }
@@ -337,12 +414,12 @@ final class RegionScreen extends Screen {
         ImGui.sameLine();if(ImGui.button("载入并粘贴"))send(Op.LOAD,false);
         ImGui.textWrapped("按名称载入当前玩家的预设，粘贴到目标位置。同名保存将更新原预设。");
         if(scene)return;
-        ImGui.separator();ImGui.text("本地生成、插值与堆叠预设");ImGui.inputText("搜索",query);
+        ImGui.separator();ImGui.text("本地生成、插值与堆叠预设");ImGui.inputText(field("搜索"),query);
         if(ImGui.button("导入"))RegionLibrary.open();
         for(var rule:RegionLibrary.list()){
             if(!rule.name.contains(query.get()))continue;
             ImGui.pushID(rule.name);
-            if(ImGui.button(rule.name+" · "+rule.op.label)){
+            if(ImGui.button(rule.name+" · "+rule.op.label+"###load",Math.max(1,ImGui.getContentRegionAvailX()),ImGui.getFrameHeight())){
                 RegionClient.load(rule);name.set(s.name);arrangement.set(s.custom);
                 pages[0]=page=rule.op==Op.STACK?2:rule.op==Op.CURVE?3:4;
                 schedule(rule.op);
@@ -360,17 +437,29 @@ final class RegionScreen extends Screen {
     private boolean toggle(String label,boolean value){
         var field=new ImBoolean(value);if(ImGui.checkbox(label,field))changed=true;return field.get();
     }
+    private String field(String label){
+        float left=ImGui.getCursorPosX(),width=ImGui.getContentRegionAvailX();
+        var size=new imgui.ImVec2();
+        ImGui.calcTextSize(size,label);
+        float column=Math.clamp(width*.38f,118f,172f);
+        boolean stacked=size.x+8>column || width-column<132;
+        if(!stacked)ImGui.alignTextToFramePadding();
+        ImGui.textColored(MUTED,label);
+        if(!stacked)ImGui.sameLine(left+column);
+        ImGui.setNextItemWidth(Math.max(1,ImGui.getContentRegionAvailX()));
+        return "##"+label;
+    }
     private int combo(String label,int value,String... choices){
-        var field=new ImInt(Math.clamp(value,0,choices.length-1));ImGui.setNextItemWidth(Math.max(75,ImGui.getContentRegionAvailX()*.54f));
-        if(ImGui.combo(label,field,choices))changed=true;return field.get();
+        var field=new ImInt(Math.clamp(value,0,choices.length-1));
+        if(ImGui.combo(field(label),field,choices))changed=true;return field.get();
     }
     private int integer(String label,int value,int min,int max){
-        var field=new ImInt(value);ImGui.setNextItemWidth(Math.max(90,ImGui.getContentRegionAvailX()*.5f));
-        if(ImGui.inputInt(label,field))changed=true;return Math.clamp(field.get(),min,max);
+        var field=new ImInt(value);
+        if(ImGui.inputInt(field(label),field))changed=true;return Math.clamp(field.get(),min,max);
     }
     private double num(String label,double value,double min,double max){
-        var field=new ImDouble(value);ImGui.setNextItemWidth(Math.max(80,ImGui.getContentRegionAvailX()*.5f));
-        if(ImGui.inputDouble(label,field))changed=true;
+        var field=new ImDouble(value);
+        if(ImGui.inputDouble(field(label),field,0,0,"%.6g"))changed=true;
         return Double.isFinite(field.get())?Math.clamp(field.get(),min,max):value;
     }
     @Override public boolean charTyped(CharInput input){return true;}
