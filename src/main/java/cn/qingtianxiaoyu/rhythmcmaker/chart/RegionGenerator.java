@@ -9,13 +9,21 @@ import java.util.*;
 /** Musical intervals are half-open. The end of a HOLD is an endpoint, never a truncated pair. */
 public final class RegionGenerator {
     private RegionGenerator() {}
-    public static List<Note> generate(Settings s, Bounds box, int firstGroup) {
-        s.check();
+    public record Interval(double start, double end) {}
+    public static Interval interval(Settings s,Bounds box){
         boolean both=s.a!=null && s.b!=null;
         Point a=both?s.a:s.target, b=both?s.b:a;
         require(a!=null,"请指定起点");
         double start=s.start>=0?s.start:min(box.beat(a.z()),box.beat(b.z()));
         double end=s.end>=0?s.end:both && a.z()!=b.z()?max(box.beat(a.z()),box.beat(b.z())):start+s.length;
+        return new Interval(start,end);
+    }
+    public static List<Note> generate(Settings s, Bounds box, int firstGroup) {
+        s.check();
+        boolean both=s.a!=null && s.b!=null;
+        Point a=both?s.a:s.target, b=both?s.b:a;
+        var interval=interval(s,box);
+        double start=interval.start(),end=interval.end();
         require(end>start,"结束拍点须晚于起始拍点");
         boolean curve=s.op==Op.CURVE || s.op==Op.REGENERATE && s.curveMode;
         Pattern p=s.pattern;
@@ -34,6 +42,11 @@ public final class RegionGenerator {
         boolean full=s.range>=2 || !both;
         double l=s.auto?(full?box.min().x():min(a.x(),b.x())):s.low;
         double r=s.auto?(full?box.max().x():max(a.x(),b.x())):s.high;
+        if(curve && (both || s.curve.centered())){
+            // The endpoints or the curve centre own X. Ignore a previous pattern's manual limits.
+            l=both && s.range<2?min(a.x(),b.x()):box.min().x();
+            r=both && s.range<2?max(a.x(),b.x()):box.max().x();
+        }
         require(l<=r,"X 范围无效");
         double mid=(l+r)/2, top=box.max().y()-66;
         var out=new ArrayList<Note>();

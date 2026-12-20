@@ -504,3 +504,13 @@
 ## 2026-12-20 · GitHub 认证恢复与 2.4.168 积压提交同步
 - 本机原 SSH 身份路径已失效。通过 Git Credential Manager 浏览器授权，将仓库 origin 切换至 HTTPS。直连 GitHub 超时，使用 Windows 已启用的本机代理后恢复，仅为该仓库的 origin 保存代理设置。若系统代理端口发生变化或停用，需要相应更新或移除 remote.origin.proxy。
 - git push origin HEAD:refs/heads/main 快进推送 30 个提交，从 0e8110a 到 2953576。未设置临时代理重新执行 git ls-remote origin refs/heads/main、git push --dry-run origin HEAD:refs/heads/main 通过，GitHub 侧独立核对一致。无源码变更，构建、部署不适用。
+
+## 2026-12-20 · 区域编辑器交互修订（3310c4d / 2.4.168）
+- 首次 compileJava 失败。当前 imgui-java 的静态 calcTextSize 需要显式传 ImVec2，改为现有图卡使用的重载。
+- 改用显式文本尺寸后 compileJava processResources regionEditorRegression regionPatternRegression trackHudFeedbackRegression --offline --build-cache 通过，12s，包括 30 种排列和 17 种曲线。
+- 首轮隔离 runClient，真实 Keyboard.onKey 在轨道、连续粘贴、场景按 T 均打开区域菜单且聊天未入队，缩放窗口后仍居中。远端区块未在计数时保持加载，不能以生成前后均为 0 证明实体移除，改到附近区块再验。退出时出现既有 CEF 清理异常，Gradle 成功。
+- 第二轮隔离测试编译通过，测试探针在地形加载阶段过早发送进入指令，停留大厅。正常关闭该隔离实例，改为等待世界可交互再执行。
+- 第三轮隔离 runClient 成功并保存所有维度。通过测试专用 Mixin 模拟 GLFW 左右 Ctrl、左右 Shift，验证 Ctrl 双向调距，Shift 与无修饰键均放行；Keyboard.onKey 验证 T 在正常与连续粘贴时开菜单且无聊天。近处生成 15 个 HOLD/TAP 音符，48 个新增展示实体，另注入异位副本，剪切后新增实体及预览样本均为 0。实际窗口 854×480 与 1220×720 居中，模拟客户端失焦及恢复后同一菜单正常。未执行系统独占全屏 Alt+Tab。准备执行 deploy --offline --build-cache --console=plain，自动版本 2.4.168 → 2.4.169。
+- 独立参数校验 RegionParameterCheck 通过，覆盖准星起点、A/B 同拍、异拍、手动范围，逐项比对 30 种排列的类型/节奏锁定与 17 种曲线的参数有效性。测试文件仅位于忽略的 build 目录。
+- deploy --offline --build-cache --console=plain 完整 check 与发布构建通过，耗时 2m 14s，52 项任务，49 项执行、3 项已是最新。
+- 43 项回归任务通过。PCL 旧包已释放，完成备份与直接替换。Rhythmc 3.0/mods/rhythmc-maker-2.4.169.jar 已校验版本和 SHA-256 D28F3543638FB5D698A986351E7B2D2A08220F49329FA9077CD0009D93D1CA31，75 个目录未变化，根目录保留 10 个备份。PCL 未另行重启。

@@ -29,6 +29,16 @@ public final class RegionTool {
         TWIN("双 HOLD"), HOLD_TAP("HOLD 与 TAP"), HOLD_LOOK("HOLD 与 LOOK"), CROSS("交错 HOLD"), CUSTOM("自定义排列");
         public final String label;
         Pattern(String label) { this.label = label; }
+        public boolean fixedRhythm(){return this==DOWN || this==UP || this==TRIPLETS;}
+        public boolean holdPairs(){
+            return switch(this){case HOLD,ALTERNATE,TWIN,HOLD_TAP,HOLD_LOOK,CROSS -> true;default -> false;};
+        }
+        public boolean fixedType(){
+            return holdPairs() || switch(this){case TL,TD,END_LOOK,PERIOD_DODGE,CUSTOM -> true;default -> false;};
+        }
+        public boolean usesEvery(){
+            return switch(this){case LR,LC,CR,CHORD,VERTICAL,DIAGONAL,CENTER,SPREAD,TL,TD,END_LOOK,PERIOD_DODGE,ALTERNATE -> true;default -> false;};
+        }
     }
     public enum Curve {
         LINE("直线"), STAIRS("阶梯"), SINE("正弦波 Sine"), COS("余弦波 Cosine"), TRI("三角波"), SAW("锯齿波"),
@@ -36,6 +46,13 @@ public final class RegionTool {
         EIGHT("8 字"), HEART("心形"), ROSE("玫瑰线"), BEZIER("三次贝塞尔"), TAN("正切 Tangent");
         public final String label;
         Curve(String label) { this.label=label; }
+        public boolean centered(){
+            return switch(this){case CIRCLE,ELLIPSE,SPIRAL,EIGHT,HEART,ROSE -> true;default -> false;};
+        }
+        public boolean wave(){
+            return switch(this){case SINE,COS,TRI,SAW,SQUARE,TAN -> true;default -> false;};
+        }
+        public boolean periodic(){return centered() || wave() || this==BOUNCE;}
     }
     public record Point(int x,int y,int z) {}
     public record Bounds(Point min,Point max,int divisions,double limit,int track,String scope) {

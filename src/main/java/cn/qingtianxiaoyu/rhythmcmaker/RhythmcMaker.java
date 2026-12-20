@@ -2669,11 +2669,24 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
 
     private record NoteProjection(ServerPlayerEntity player, NoteWorkspacePackets.Request request, NoteWorkspace.Plan plan, TrackNoteFootprint after, java.util.function.Consumer<Boolean> region) {}
 
+    // Display entities may be centred on chunk borders or displaced from their saved position.
+    // Sweep once by exact note identity, independent of spatial queries, before publishing the edit.
+    private static void discardRemovedNoteDisplays(EditorTrackSwitch task) {
+        var plan=task.edit.plan;
+        var removed=new java.util.HashSet<String>();
+        for(var id:plan.before().keySet())
+            if(!plan.after().containsKey(id))removed.add(noteTag(task.chart.id,id));
+        if(removed.isEmpty())return;
+        for(var display:task.world.getEntitiesByType(EntityType.BLOCK_DISPLAY,
+                entity -> entity.getCommandTags().stream().anyMatch(removed::contains)))display.discard();
+    }
+
     private static void finishNoteProjection(EditorTrackSwitch task) throws IOException {
         var job=task.edit; var chart=task.chart; var server=task.world.getServer();
         var state=CHART_CACHE_BY_ID.get(chart.id);
         if (!task.rollback) {
             if (state.revision!=job.request.revision()) throw new IllegalStateException("谱面在修改期间已变化");
+            if(job.region!=null)discardRemovedNoteDisplays(task);
             synchronized(state){ job.plan.apply(chart); state.noteTargetIndex=null; state.trackFootprint=null; updateChartTotalBeats(chart); }
             for(var p:task.world.getPlayers()) invalidateTrackSnapUndo(p.getUuid());
             try {
@@ -2757,7 +2770,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                     place = (edit!=null && !rollback?edit.after:footprint).notes(target(), cell);
                     String notePrefix = "rhythmc_note:" + chart.id + ":", holdPrefix = "rhythmc_hold_fill:" + chart.id + ":";
                     var bounds = new net.minecraft.util.math.Box(key.getStartX(), world.getBottomY(), key.getStartZ(),
-                            key.getEndX() + 1, world.getTopYInclusive() + 1, key.getEndZ() + 1);
+                            key.getEndX() + 1, world.getTopYInclusive() + 1, key.getEndZ() + 1).expand(.001);
                     for (var display : world.getEntitiesByClass(DisplayEntity.BlockDisplayEntity.class, bounds,
                             entity -> entity.getChunkPos().equals(key)
                             && entity.getCommandTags().stream().anyMatch(tag -> tag.startsWith(notePrefix) || tag.startsWith(holdPrefix)))) {
@@ -7681,7 +7694,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         ChartManifest chart = chartForWorld(world);
         if (chart == null) return;
         var bounds = new net.minecraft.util.math.Box(chunkPos.getStartX(), world.getBottomY(), chunkPos.getStartZ(),
-                chunkPos.getStartX() + 16, world.getBottomY() + world.getHeight(), chunkPos.getStartZ() + 16);
+                chunkPos.getStartX() + 16, world.getBottomY() + world.getHeight(), chunkPos.getStartZ() + 16).expand(.001);
         cleanupStaleNoteDisplays(world, chart, world.getEntitiesByClass(DisplayEntity.BlockDisplayEntity.class, bounds,
                 entity -> entity.getChunkPos().equals(chunkPos)));
     }

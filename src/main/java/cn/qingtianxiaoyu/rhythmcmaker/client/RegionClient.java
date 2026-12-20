@@ -118,6 +118,7 @@ public final class RegionClient {
             bounds=f.bounds;
         }
         if(f.message.isEmpty()){if(status.startsWith("正在读取"))status="";return;}
+        if(f.applied && (s.op==Op.CUT || s.op==Op.DELETE))f.samples.clear();
         status=f.message;result=f;
         if(f.applied && !scene && s.op==Op.GENERATE)RegionLibrary.recent(s.pattern);
         if(f.applied && !scene && (f.changed>0 || s.op==Op.SELECT))s.selected=s.op!=Op.DELETE && s.op!=Op.CUT;
@@ -130,24 +131,33 @@ public final class RegionClient {
         if(!confirming)pending=0;
         s.a=s.b=null;s.start=s.end=-1;s.selected=false;stamp=false;preview=null;result=new Feedback();status="已清除选区";
     }
-    private static void endStamp(){
+    static void endStamp(){
         if(!confirming)pending=0;
-        stamp=false;preview=null;result=new Feedback();
+        stamp=false;preview=null;result=new Feedback();status="";
     }
     static void startStamp(){
         stamp=true;lastTarget=null;
         MinecraftClient.getInstance().setScreen(null);
     }
+    private static void openMenu(MinecraftClient mc){
+        if(!active)tick(mc);
+        if(!active)return;
+        s.target=displayed!=null?displayed:target();
+        preview=null;
+        lastTarget=null; // resume at the current cursor when the menu closes
+        mc.setScreen(new RegionScreen());
+    }
     public static boolean click(boolean right,boolean fresh){
         var mc=MinecraftClient.getInstance();
         if(!held() || mc.currentScreen!=null)return false;
         if(!fresh || !active)return true;
+        if(right && shift(mc)){openMenu(mc);return true;}
         if(stamp){
             if(right){s.target=displayed!=null?displayed:target();send(Op.PASTE,false);}else endStamp();
             return true;
         }
         if(shift(mc)){
-            if(right)mc.setScreen(new RegionScreen());else clear();
+            clear();
             return true;
         }
         Point p=displayed!=null?displayed:target();
@@ -159,7 +169,9 @@ public final class RegionClient {
     }
     public static boolean scroll(double dy){
         var mc=MinecraftClient.getInstance();
-        if(!held()||mc.currentScreen!=null||!shift(mc)||dy==0)return false;
+        if(!held() || mc.currentScreen!=null || dy==0)return false;
+        long window=mc.getWindow().getHandle();
+        if(!pressed(window,GLFW_KEY_LEFT_CONTROL) && !pressed(window,GLFW_KEY_RIGHT_CONTROL))return false;
         distance=Math.clamp(distance+(dy>0?1:-1),1,128);displayed=target();return true;
     }
     static String generateKey(){
@@ -167,6 +179,12 @@ public final class RegionClient {
     }
     public static boolean key(long window,int action,KeyInput input){
         if(action==GLFW_RELEASE || !held() || MinecraftClient.getInstance().currentScreen!=null)return false;
+        // Handle T at Keyboard.onKey HEAD, before vanilla queues chat. No global binding conflict.
+        if(input.key()==GLFW_KEY_T && !pressed(window,GLFW_KEY_F3)
+                && (input.modifiers() & (GLFW_MOD_CONTROL|GLFW_MOD_ALT|GLFW_MOD_SUPER))==0){
+            if(action==GLFW_PRESS)openMenu(MinecraftClient.getInstance());
+            return true;
+        }
         // Vanilla delivers one press to every binding on that key (including swap hands).
         if(active && !scene && generate!=null && !generate.isUnbound() && generate.matchesKey(input)
                 && !pressed(window,GLFW_KEY_F3) && (input.modifiers() & (GLFW_MOD_CONTROL|GLFW_MOD_ALT|GLFW_MOD_SUPER))==0){
@@ -247,7 +265,7 @@ public final class RegionClient {
         if(!showsHud())return null;
         String feedback=status.startsWith("已设置 ") || status.equals("已清除选区")?"":status;
         boolean outside=bounds!=null && !bounds.valid(displayed);
-        String rule=scene?"":(quick==Op.CURVE?s.curve.label:s.pattern.label)+" · 1/"+s.division;
+        String rule=scene?"":(quick==Op.CURVE?s.curve.label:s.pattern.label)+" · "+(quick==Op.GENERATE && s.pattern.fixedRhythm()?s.pattern==Pattern.TRIPLETS?"每拍 3 次":"每拍 1 次":"1/"+s.division);
         return new WebSidebarHud.Region(scene,stamp,outside,distance,describe(displayed),
                 s.a==null?"":describe(s.a),s.b==null?"":describe(s.b),generateKey(),rule,feedback,
                 MinecraftClient.getInstance().options.sneakKey.getBoundKeyLocalizedText().getString());
