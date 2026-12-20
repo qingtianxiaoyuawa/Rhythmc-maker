@@ -514,3 +514,4 @@
 - 独立参数校验 RegionParameterCheck 通过，覆盖准星起点、A/B 同拍、异拍、手动范围，逐项比对 30 种排列的类型/节奏锁定与 17 种曲线的参数有效性。测试文件仅位于忽略的 build 目录。
 - deploy --offline --build-cache --console=plain 完整 check 与发布构建通过，耗时 2m 14s，52 项任务，49 项执行、3 项已是最新。
 - 43 项回归任务通过。PCL 旧包已释放，完成备份与直接替换。Rhythmc 3.0/mods/rhythmc-maker-2.4.169.jar 已校验版本和 SHA-256 D28F3543638FB5D698A986351E7B2D2A08220F49329FA9077CD0009D93D1CA31，75 个目录未变化，根目录保留 10 个备份。PCL 未另行重启。
+- 本地功能提交 d6d402b，git push origin HEAD:refs/heads/main 成功，git ls-remote 已核对远端与本地一致。
