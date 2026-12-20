@@ -500,3 +500,7 @@
 - Gradle deploy 完整构建与 check 回归通过，耗时 2m 10s，52 项任务，49 项执行、3 项已是最新。部署前核实 PCL 上次实际加载 2.4.167 和 WebGUI 2.7.1，本轮实机使用隔离 runClient，未重启 PCL。
 - 已校验 PCL Rhythmc 3.0/mods/rhythmc-maker-2.4.168.jar，版本文件、包名、内嵌版本一致，SHA-256 DEB0EDBE9E447D8CEC896B13C1ACB59A3131717EEC69B459C9412A1E7B6F332A。根目录 backups/releases 已备份 2.4.167 并更新 10 份清单，75 个目录不变。未更改实例配置。
 - 本地功能提交 b7a20f5，codex/chart-export-menu；git push origin HEAD:refs/heads/main 被 SSH 公钥认证拒绝，同一 GitHub 仓库的 HTTPS 非交互认证也不可用，未推送。
+
+## 2026-12-20 · GitHub 认证恢复与 2.4.168 积压提交同步
+- 本机原 SSH 身份路径已失效。通过 Git Credential Manager 浏览器授权，将仓库 origin 切换至 HTTPS。直连 GitHub 超时，使用 Windows 已启用的本机代理后恢复，仅为该仓库的 origin 保存代理设置。若系统代理端口发生变化或停用，需要相应更新或移除 remote.origin.proxy。
+- git push origin HEAD:refs/heads/main 快进推送 30 个提交，从 0e8110a 到 2953576。未设置临时代理重新执行 git ls-remote origin refs/heads/main、git push --dry-run origin HEAD:refs/heads/main 通过，GitHub 侧独立核对一致。无源码变更，构建、部署不适用。
