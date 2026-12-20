@@ -26,6 +26,8 @@ public final class RegionClient {
     static String status="";
     static int distance=5;
     static boolean scene,stamp,live=true;
+    // Choosing the source of a stack must not change the selection used by other tools.
+    static boolean stackFromSelection;
     static Op quick=Op.GENERATE;
     private static KeyBinding generate;
     private static Object world;
@@ -100,6 +102,10 @@ public final class RegionClient {
             if(!test)preview=null;
         }
         var data=op==Op.INFO?new Settings():s;
+        if(op==Op.STACK && !scene){
+            data=s.copy();
+            data.selected=stackFromSelection;
+        }
         data.op=op;
         if(op!=Op.INFO)try{data.check();}catch(IllegalArgumentException e){status=e.getMessage();return;}
         pending=++serial;confirming=!test;reading=op==Op.INFO;sent=System.currentTimeMillis();
@@ -124,12 +130,18 @@ public final class RegionClient {
         if(f.applied && !scene && (f.changed>0 || s.op==Op.SELECT))s.selected=s.op!=Op.DELETE && s.op!=Op.CUT;
     }
     static void load(Settings rule){
-        var copy=rule.copy();copy.a=s.a;copy.b=s.b;copy.target=s.target;s=track=copy;
+        var copy=rule.copy();
+        copy.a=s.a;copy.b=s.b;copy.target=s.target;
+        // Legacy presets must not silently override the visible selection.
+        copy.start=copy.end=-1;
+        copy.combine=copy.phase=0;
+        copy.selected=stackFromSelection=false;
+        s=track=copy;
         if(rule.op!=Op.STACK)quick=rule.op;
     }
     static void clear(){
         if(!confirming)pending=0;
-        s.a=s.b=null;s.start=s.end=-1;s.selected=false;stamp=false;preview=null;result=new Feedback();status="已清除选区";
+        s.a=s.b=null;s.start=s.end=-1;s.selected=stackFromSelection=false;stamp=false;preview=null;result=new Feedback();status="已清除选区";
     }
     static void endStamp(){
         if(!confirming)pending=0;
@@ -151,7 +163,7 @@ public final class RegionClient {
         var mc=MinecraftClient.getInstance();
         if(!held() || mc.currentScreen!=null)return false;
         if(!fresh || !active)return true;
-        if(right && shift(mc)){openMenu(mc);return true;}
+        if(right && shift(mc))return true; // The retired shortcut must not accidentally place a stamp.
         if(stamp){
             if(right){s.target=displayed!=null?displayed:target();send(Op.PASTE,false);}else endStamp();
             return true;
@@ -162,7 +174,7 @@ public final class RegionClient {
         }
         Point p=displayed!=null?displayed:target();
         if(right)s.b=p;else s.a=p;
-        s.selected=false;s.start=s.end=-1;
+        s.selected=stackFromSelection=false;s.start=s.end=-1;
         result=new Feedback();status=right?"已设置 B 点":"已设置 A 点";
         if(s.a!=null&&s.b!=null)schedule(Op.SELECT);
         return true;
@@ -179,10 +191,11 @@ public final class RegionClient {
     }
     public static boolean key(long window,int action,KeyInput input){
         if(action==GLFW_RELEASE || !held() || MinecraftClient.getInstance().currentScreen!=null)return false;
-        // Handle T at Keyboard.onKey HEAD, before vanilla queues chat. No global binding conflict.
-        if(input.key()==GLFW_KEY_T && !pressed(window,GLFW_KEY_F3)
-                && (input.modifiers() & (GLFW_MOD_CONTROL|GLFW_MOD_ALT|GLFW_MOD_SUPER))==0){
-            if(action==GLFW_PRESS)openMenu(MinecraftClient.getInstance());
+        // Reserve R before Minecraft dispatches the key to vanilla or other bindings.
+        if(input.key()==GLFW_KEY_R){
+            if(action==GLFW_PRESS && !pressed(window,GLFW_KEY_F3)
+                    && (input.modifiers() & (GLFW_MOD_CONTROL|GLFW_MOD_ALT|GLFW_MOD_SUPER))==0)
+                openMenu(MinecraftClient.getInstance());
             return true;
         }
         // Vanilla delivers one press to every binding on that key (including swap hands).
@@ -220,10 +233,6 @@ public final class RegionClient {
                 if(!scene && bounds!=null){
                     if(s.range>=2){x=bounds.min().x();X=bounds.max().x()+1;}
                     if((s.range&1)==1){y=bounds.min().y();Y=bounds.max().y()+1;}
-                    if(s.a!=null && s.b!=null){
-                        if(s.start>=0)Z=-2-s.start*bounds.divisions();
-                        if(s.end>=0)z=-3-s.end*bounds.divisions();
-                    }
                 }
                 if(z<Z)RegionOutline.selection(x,y,z,X,Y,Z,s.a!=null&&s.b!=null,scene,bounds==null?0:bounds.divisions());
             }

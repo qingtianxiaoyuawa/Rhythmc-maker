@@ -515,3 +515,10 @@
 - deploy --offline --build-cache --console=plain 完整 check 与发布构建通过，耗时 2m 14s，52 项任务，49 项执行、3 项已是最新。
 - 43 项回归任务通过。PCL 旧包已释放，完成备份与直接替换。Rhythmc 3.0/mods/rhythmc-maker-2.4.169.jar 已校验版本和 SHA-256 D28F3543638FB5D698A986351E7B2D2A08220F49329FA9077CD0009D93D1CA31，75 个目录未变化，根目录保留 10 个备份。PCL 未另行重启。
 - 本地功能提交 d6d402b，git push origin HEAD:refs/heads/main 成功，git ls-remote 已核对远端与本地一致。
+
+## 2026-12-20 · 区域编辑器菜单与拍长（60eda54 / 2.4.169）
+- 使用现有 KeyboardMixin 在手持状态消费 R，T 交还聊天。保留 Ctrl 调距。普通生成脱离拍点范围控件，载入旧规则时清除隐藏覆盖，堆叠来源独立。compileJava processResources regionEditorRegression regionPatternRegression trackHudFeedbackRegression --offline --build-cache 通过，10s，30 种排列与 17 种曲线。
+- 隔离启动时测试模组 makerqa 缺少 Mixin 描述文件，确认 JavaCompile 清理了 doFirst 写入的测试资源。临时测试任务改为 doLast 写入，正式构建与模组配置不涉及。
+- 修正测试资源后 runClient 通过并保存全部维度。真实 Keyboard.onKey 在轨道、粘贴、场景验证 R 优先于临时同键聊天，T 正常入队，Shift+右键不改变选区，Ctrl 调距正常。旧预设隐藏覆盖清零，堆叠默认 A/B 与批量选集独立。检查 854×480 和 1220×720 画面，9 项拍长输入模拟通过。准备执行 deploy --offline --build-cache --console=plain，自动递增 2.4.169 → 2.4.170。
+- deploy --offline --build-cache --console=plain 成功，2m 21s，52 项任务中 49 项执行、3 项已是最新。
+- 43 项回归任务通过。PCL Rhythmc 3.0/mods/rhythmc-maker-2.4.170.jar 已验证文件名、内嵌版本、HUD 的 R 键提示及菜单控件，SHA-256 EB07A409F6CC4630CA52EB1BD6FC4ACAC755A032EEE27A375765BC59B74BAA27。75 个目录不变，备份 10 份。实测采用隔离实例，未另行重启 PCL。

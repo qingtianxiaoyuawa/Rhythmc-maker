@@ -35,7 +35,10 @@ final class RegionScreen extends Screen {
     private boolean focused;
     private Op op;
     private final RegionDiagram diagram=new RegionDiagram();
-    RegionScreen(){super(Text.literal("区域编辑器"));}
+    RegionScreen(){
+        super(Text.literal("区域编辑器"));
+        stackFromSelection=false;
+    }
     @Override public boolean shouldPause(){return false;}
     @Override public void renderBackground(DrawContext context,int x,int y,float delta){}
     @Override public void render(DrawContext context,int x,int y,float delta){
@@ -103,7 +106,7 @@ final class RegionScreen extends Screen {
                 ImGui.separator();
                 if(ImGui.collapsingHeader("快捷操作")){
                     if(!scene)ImGui.textWrapped(generateKey()+"  生成预设");
-                    ImGui.textWrapped("T  打开菜单\n左键 A   右键 B\nCtrl+滚轮  调距\nCtrl+Z  撤销\nCtrl+Y  恢复");
+                    ImGui.textWrapped("R  打开菜单\n左键 A   右键 B\nCtrl+滚轮  调距\nCtrl+Z  撤销\nCtrl+Y  恢复");
                 }
             }
             ImGui.endChild();ImGui.sameLine();
@@ -129,10 +132,12 @@ final class RegionScreen extends Screen {
                     default -> presets();
                 }
                 if(op!=null){
-                    section("预览与保护");
+                    ImGui.separator();
                     live=toggle("实时预览",live);
-                    if(op==Op.STACK || op==Op.GENERATE || op==Op.CURVE || op==Op.SHAPE || op==Op.FILL || op==Op.REPLACE)
+                    if(op==Op.STACK || op==Op.GENERATE || op==Op.CURVE || op==Op.SHAPE || op==Op.FILL || op==Op.REPLACE){
+                        if(ImGui.getContentRegionAvailX()>=330)ImGui.sameLine(140);
                         s.skip=toggle(scene?"跳过越界方块":"跳过越界或撞位的音符",s.skip);
+                    }
                     if(changed && op!=Op.DELETE && op!=Op.STORE)schedule(op);
                 }
             }finally{ImGui.popID();}
@@ -219,27 +224,24 @@ final class RegionScreen extends Screen {
         distance=integer("定位距离（格）",distance,1,128);
         if(ImGui.button("交换 A/B")){var a=s.a;s.a=s.b;s.b=a;changed=true;}
         ImGui.sameLine();
-        if(ImGui.button("目标设为 A")){s.a=s.target;changed=true;}
-        ImGui.sameLine();if(ImGui.button("目标设为 B")){s.b=s.target;changed=true;}
+        if(ImGui.button("准星设为 A")){s.a=s.target;changed=true;}
+        ImGui.sameLine();if(ImGui.button("准星设为 B")){s.b=s.target;changed=true;}
         if(!scene){
             s.range=combo("选区方式",s.range,"自由框选","全高度","全宽度","整段");
             if(ImGui.button("全选当前轨道") && bounds!=null){s.a=bounds.min();s.b=bounds.max();s.range=3;s.start=s.end=-1;changed=true;}
-            section("筛选音符");
+            section("音符类型");
             for(int i=0;i<4;i++){
                 if(i%2==1)ImGui.sameLine(146);
                 if(toggle(TYPES[i],(s.mask & 1<<i)!=0))s.mask|=1<<i;else s.mask&=~(1<<i);
             }
-            s.combine=combo("选集操作",s.combine,"替换选集","追加到选集","从选集移除","选区内反选");
-            s.phase=combo("拍点位置",s.phase,"全部","正拍","反拍");
-            s.expand=toggle("框到任一成员时选中整个 HOLD 组",s.expand);
-            beats();
+            s.expand=toggle("选中任一成员时，选中整组 HOLD",s.expand);
         }
         if(s.a!=null)s.a=point("A",s.a);
         if(s.b!=null)s.b=point("B",s.b);
-        if(changed)s.selected=false;
+        if(changed)s.selected=stackFromSelection=false;
     }
     private Point point(String id,Point p){
-        section(id+" 点坐标");
+        if(!ImGui.collapsingHeader(id+" 点坐标"))return p;
         if(!scene && bounds!=null){
             int x=integer(id+" X 相对坐标",p.x(),-30000000,30000000);
             int y=integer(id+" Y 相对坐标（-1 为 HOLD）",p.y()-66,-4000,4000);
@@ -267,7 +269,7 @@ final class RegionScreen extends Screen {
             case SNAP -> division();
             case ATTR -> {
                 s.scale=num("缩放",s.scale,.1,3);s.rotation=num("Z 旋转",s.rotation,-180,180);
-                s.disable=toggle("禁用入场",s.disable);s.delay=num("入场延迟（拍）",s.delay,0,10000);
+                s.disable=toggle("禁用入场",s.disable);s.delay=beatInput("入场延迟（拍）",s.delay,0,10000);
             }
             case DELETE -> ImGui.textWrapped(scene?"清空选区内的方块。":"删除选集内音符，HOLD 组整体处理。");
             default -> {}
@@ -282,21 +284,23 @@ final class RegionScreen extends Screen {
         }else{
             s.dx=num("X 相对位移",s.dx,-256,256);s.dy=num("Y 相对位移",s.dy,-256,256);
         }
-        if(!scene && op==Op.MOVE)s.shift=num("拍点平移",s.shift,-100000,100000);
+        if(!scene && op==Op.MOVE)s.shift=beatInput("平移拍数",s.shift,-100000,100000);
     }
     private void stack(){
         op=Op.STACK;
-        ImGui.textWrapped(scene?"保留原选区。每复制一份，再沿相同方向移动一次。":"保留原音符。每份副本从上一份的起点再移动一个步长。");
+        ImGui.textWrapped(scene?"保留原件，每份沿相同方向平移。":"原音符保留，副本按相同间隔排列。");
         s.count=integer("新增副本数",s.count,1,128);
         if(!scene){
-            s.selected=combo("复制来源",s.selected?1:0,"A/B 选区内的音符","上次操作的选集")==1;
+            stackFromSelection=combo("复制来源",stackFromSelection?1:0,"A/B 选区","上次操作的选集")==1;
+            if(!stackFromSelection && (s.a==null || s.b==null))
+                ImGui.textColored(WARNING,"请先设置 A、B 两点，或改用上次选集。");
             s.span=combo("排列方式",s.span?0:1,"首尾相接","指定起点间隔")==0;
             if(s.span){
                 division();
-                ImGui.textWrapped("步长 = 最后与最早音符的拍差 + "+decimal(4.0/s.division)+" 拍。");
+                ImGui.textWrapped("每份从上一份的末音符后 "+decimal(4.0/s.division)+" 拍开始。");
             }else{
-                s.step=num("每份间隔（拍）",s.step,-100000,100000);
-                ImGui.textWrapped("第 1 份偏移 "+decimal(s.step)+" 拍，最后一份偏移 "+decimal(s.step*s.count)+" 拍。负数往前复制。");
+                s.step=beatInput("起点间隔（拍）",s.step,-100000,100000);
+                ImGui.textWrapped("最后一份相对原件"+(s.step<0?"提前 ":"推后 ")+decimal(Math.abs(s.step)*s.count)+" 拍。负数表示提前。");
             }
         }else{
             if(s.a!=null && s.b!=null){
@@ -330,29 +334,40 @@ final class RegionScreen extends Screen {
     private static String decimal(double v){
         return java.math.BigDecimal.valueOf(v).setScale(4,java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
     }
-    private void beats(){
-        boolean generating=op==Op.GENERATE || op==Op.CURVE;
-        boolean both=s.a!=null && s.b!=null;
-        boolean span=both && s.a.z()!=s.b.z();
-        boolean manual=s.start>=0 || s.end>=0;
-        boolean ready=bounds!=null && bounds.divisions()>0 && (both || s.target!=null);
-        section("拍点范围");
-        if(ready && (generating || both)){
-            var interval=RegionGenerator.interval(s,bounds);
-            double end=!generating && both && !span && s.end<0?bounds.beat(s.a.z()):interval.end();
-            ImGui.textWrapped("第 "+decimal(interval.start())+" 拍  至  第 "+decimal(end)+" 拍"+(generating?"  ·  不含结束拍，HOLD 尾除外":"  ·  含首尾"));
-            int choice=combo("范围来源",manual?1:0,generating&&!both?"准星目标":span?"跟随 A/B 两点":"跟随选区","手动指定拍点");
-            if(choice==0){
-                s.start=s.end=-1;
-                if(generating && !span)s.length=num("持续拍数",s.length,.01,100000);
-            }else{
-                s.start=num("起始拍点",interval.start(),0,1000000);
-                s.end=num("结束拍点",end,0,1000000);
-                if(generating?s.end<=s.start:s.end<s.start)ImGui.textColored(WARNING,"请检查起止拍点顺序");
-            }
-        }else ImGui.textWrapped("请先指定选区或目标位置。");
+    // Keep the wire format and existing presets in beats. Only the editor uses n / m.
+    private final Map<String,Integer> denominators=new HashMap<>();
+    private int trackDivisions;
+    private double beatInput(String label,double beats,double min,double max){
+        int divisions=bounds==null?0:bounds.divisions();
+        if(divisions<=0){
+            labelValue(label,"正在读取每 Beat 分数…",MUTED);
+            return beats;
+        }
+        if(trackDivisions!=divisions){
+            denominators.clear();
+            trackDivisions=divisions;
+        }
+        int denominator=denominators.getOrDefault(label,divisions);
+        var n=new ImDouble(beats*denominator);
+        var d=new ImInt(denominator);
+        String id=field(label);
+        float space=ImGui.getContentRegionAvailX();
+        float right=Math.clamp(space*.32f,44f,90f);
+        ImGui.setNextItemWidth(Math.max(28,space-right-30));
+        boolean edited=ImGui.inputDouble(id+"-n",n,0,0,"%.9g");
+        if(ImGui.isItemHovered())ImGui.setTooltip("输入分子。例如 "+denominator+" / "+denominator+" = 1 拍");
+        ImGui.sameLine();ImGui.alignTextToFramePadding();ImGui.textColored(MUTED,"/");ImGui.sameLine();
+        ImGui.setNextItemWidth(Math.max(1,Math.min(right,ImGui.getContentRegionAvailX())));
+        edited|=ImGui.inputInt(id+"-m",d,0,0);
+        if(ImGui.isItemHovered())ImGui.setTooltip("分母默认使用当前谱面的每 Beat 分数（"+divisions+"）");
+        if(!edited || !Double.isFinite(n.get()) || d.get()<1 || d.get()>Math.max(4096,divisions))return beats;
+        double value=n.get()/d.get();
+        if(value<min || value>max)return beats;
+        denominators.put(label,d.get());
+        changed=true;
+        return value;
     }
-    private void division(){s.division=integer("分音  1/",s.division,1,192);}
+    private void division(){s.division=integer("分音（1/n）",s.division,1,192);}
     private final Map<Pattern,List<cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest.Note>> thumbnails=new EnumMap<>(Pattern.class);
     private final ImString filter=new ImString(96);
     private int category;
@@ -379,7 +394,7 @@ final class RegionScreen extends Screen {
                 var draw=ImGui.getWindowDrawList();
                 List<cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest.Note> notes=thumbnails.computeIfAbsent(p,key->{
                     var a=new Settings();a.pattern=key;a.length=4;a.target=new Point(0,66,-3);
-                    return cn.qingtianxiaoyu.rhythmcmaker.chart.RegionGenerator.generate(a,
+                    return RegionGenerator.generate(a,
                         new Bounds(new Point(-1,65,-130),new Point(1,68,-3),4,32,0,""),0);
                 });
                 for(var n:notes){
@@ -444,15 +459,15 @@ final class RegionScreen extends Screen {
                 if(ImGui.inputText(field("排列"),arrangement)){s.custom=arrangement.get();changed=true;}
             }
         }
-        if(!curve && p.holdPairs())s.hold=num("HOLD 持续拍数",s.hold,.01,4096);
+        if(!curve && p.holdPairs())s.hold=beatInput("HOLD 拍长",s.hold,.01,4096);
         if(!curve && p==Pattern.GAP){
             int spacing=integer("每几个分音放置一次",Math.max(2,s.every),2,128);
             if(spacing!=Math.max(2,s.every))s.every=spacing;
         }else if(!curve && p.usesEvery())s.every=integer("每组重复次数",s.every,1,128);
-        beats();
+        if(!both || s.a.z()==s.b.z())s.length=beatInput("生成拍长",s.length,.01,100000);
         section(curve?"曲线参数":"位置与方向");
         if(curve){
-            if(path.periodic() && (!holdOnly || path.centered()))s.period=num("周期（拍）",s.period,.01,4096);
+            if(path.periodic() && (!holdOnly || path.centered()))s.period=beatInput("曲线周期（拍）",s.period,.01,4096);
             if(path!=Curve.LINE && path!=Curve.STAIRS && (!holdOnly || path.centered()))
                 s.amplitude=num(path.centered()?"半径（格）":"振幅（格）",s.amplitude,0,64);
             if(path.centered())s.centerX=num("中心 X",s.centerX,-64,64);
@@ -520,6 +535,7 @@ final class RegionScreen extends Screen {
             ImGui.pushID(rule.name);
             if(ImGui.button(rule.name+" · "+rule.op.label+"###load",Math.max(1,ImGui.getContentRegionAvailX()),ImGui.getFrameHeight())){
                 RegionClient.load(rule);name.set(s.name);arrangement.set(s.custom);
+                denominators.clear();
                 pages[0]=page=rule.op==Op.STACK?2:3;
                 schedule(rule.op);
             }
