@@ -479,3 +479,7 @@
 - 修正按键分发、互相覆盖的参数、异步预览抢占和场景路径后，compileJava regionEditorRegression noteWorkspaceRegression --offline --build-cache 通过（11 s），30 种排列、17 种插值和音符工作区回归通过。候选 2.4.164 → 2.4.165，deploy 负责构建前递增。
 - 2.4.165 deploy --offline --build-cache --console=plain 完整构建通过，51 项任务，2m08s。新增用户要求的模型精修将单独构建验证。
 - 2.4.165 已校验部署到 PCL Rhythmc 3.0，SHA-256 B1F81F21BB5080D3BBCB67B8329A5CE8EE9DC4B190EE1456A28E8307F5635AF7，保留 10 个备份，74 个目录无变化。验收入口改用游戏 Keyboard.onKey 分发并单独重映射通过。
+- 35f98dc 已提交，SSH publickey 拒绝、HTTPS transport 128。PCL 2.4.165 复测，279 条通过、20 条需复核（模板区间原有音符，圆形撞位、批量计数 17 对 16；再次 SELECT 复用了旧选集）。确认 G、Ctrl 组合键、场景全部检查通过。发现轨道进度提示重复、前后镜像回执误称上下。
+- 2.4.166 候选，修复多选复用、轨道切换误提示、前后镜像回执；重建原生区域编辑器模型。92 个部件、18 个纹理引用（含粒子）、8 个显示姿态通过本机 1.21.11 客户端 JAR 纹理与 JSON 面/UV 检查。compileJava regionEditorRegression trackHudFeedbackRegression processResources 离线通过（9s）。发布任务递增 2.4.165 → 2.4.166。
+- 2.4.166 deploy --offline --build-cache --console=plain 通过，2m08s，51 项任务，含发布资源打包和完整回归。
+- 已核对 Rhythmc 3.0 实例 2.4.166 内嵌版本、模型 92 个部件以及构建与部署 SHA-256 286653C88CDC03E382DA2F02A9783943E5D35216D4FEA4E866CCD1AC39E3432F。备份 10 个、目录 74 个。独立验收模组重映射通过。

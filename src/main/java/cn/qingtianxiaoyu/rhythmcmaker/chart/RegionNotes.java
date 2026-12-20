@@ -37,7 +37,7 @@ public final class RegionNotes {
     }
     private boolean matches(Note n,Settings s,Bounds box){
         if((s.mask & 1<<n.type)==0)return false;
-        if(s.selected)return selection.contains(n.id);
+        if(s.selected && s.op!=Op.SELECT)return selection.contains(n.id);
         if(s.a==null || s.b==null)return false;
         double from=s.start>=0?s.start:min(box.beat(s.a.z()),box.beat(s.b.z()));
         double to=s.end>=0?s.end:max(box.beat(s.a.z()),box.beat(s.b.z()));

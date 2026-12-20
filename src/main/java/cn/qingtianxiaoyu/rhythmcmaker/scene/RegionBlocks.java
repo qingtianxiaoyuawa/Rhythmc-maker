@@ -250,7 +250,7 @@ public final class RegionBlocks {
                 }
                 f.applied=true;
             }
-            f.message=(preview?"预览":s.op.label+"完成")+" · "+f.selected+" 格 · 非空气 "+f.nonAir+" · 修改 "+f.changed+" · 越界 "+f.out;
+            f.message=(preview?"预览":(s.op==Op.FLIP?"前后镜像":s.op.label)+"完成")+" · "+f.selected+" 格 · 非空气 "+f.nonAir+" · 修改 "+f.changed+" · 越界 "+f.out;
             complete.accept(f);
         }
     }

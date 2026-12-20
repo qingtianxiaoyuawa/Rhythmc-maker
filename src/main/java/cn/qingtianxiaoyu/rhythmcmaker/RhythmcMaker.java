@@ -2692,7 +2692,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         } else if(job.region!=null)job.region.accept(false);
         else if(server.getPlayerManager().getPlayer(job.player.getUuid())==job.player) noteWorkspaceError(job.player,job.request,"音符更新失败，已恢复原轨道，请刷新");
         task.release(); TRACK_SWITCHES.remove(task.world.getRegistryKey(),task);
-        sendTrackState(task.world,chart,task.rollback?-1:100,task.rollback?"音符更新已撤回":"音符画面已同步",false);
+        sendTrackState(task.world,chart,task.rollback?-1:100,task.rollback?"音符更新已撤回":job.region!=null?"":"音符画面已同步",false);
     }
 
     private static final class EditorTrackSwitch {
@@ -2800,7 +2800,8 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                     int progress = task.progress();
                     if (!task.initial && progress != task.lastPercent) {
                         task.lastPercent = progress;
-                        sendTrackState(task.world, task.chart, progress, task.rollback ? "正在恢复原轨道" : "正在替换音符方块", false);
+                        if(task.edit==null || task.edit.region==null || task.rollback)
+                            sendTrackState(task.world, task.chart, progress, task.rollback ? "正在恢复原轨道" : "正在替换音符方块", false);
                     }
                     continue;
                 }
@@ -4739,7 +4740,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             var task=new EditorTrackSwitch(world,chart,track,track,trackFootprint(chart),false,job,
                     new TrackNoteFootprint(changes).chunks(track,track,false));
             TRACK_SWITCHES.put(world.getRegistryKey(),task);
-            sendTrackState(world,chart,0,"正在更新音符",false);
+            sendTrackState(world,chart,0,"",false);
         }catch(RuntimeException error){
             f.message=error instanceof IllegalArgumentException && error.getMessage()!=null?error.getMessage():"区域参数无效，请重新选区";
             regionReply(player,req,f);

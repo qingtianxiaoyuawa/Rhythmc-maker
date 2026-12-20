@@ -101,7 +101,7 @@ public final class RegionClient {
         data.op=op;
         if(op!=Op.INFO)try{data.check();}catch(IllegalArgumentException e){status=e.getMessage();return;}
         pending=++serial;confirming=!test;reading=op==Op.INFO;sent=System.currentTimeMillis();
-        if(!test)status="正在处理 · "+op.label;
+        if(!test)status="正在处理 · "+(scene && op==Op.FLIP?"前后镜像":op.label);
         ClientPlayNetworking.send(new Command(pending,bounds==null?"":bounds.scope(),test,JSON.toJson(data)));
     }
     private static void receive(Reply packet){
