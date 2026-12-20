@@ -55,21 +55,21 @@ public final class RegionTool {
         public int range=3, mask=15, type, division=16, count=2, every=1, form, angle=1, thickness=1;
         public double dx,dy,dz,shift,step=4,length=4,hold=1,amplitude=1,period=4,scale=1,rotation,delay;
         public double start=-1,end=-1, low=-1,high=1,y,centerX,centerY=1;
-        public boolean auto=true,skip,alternate,reverse,span=true,air,disable,absolute,expand,selected,curveMode;
+        public boolean auto=true,skip,alternate,reverse,span=true,air,disable,absolute,moveAbsolute,expand,selected,curveMode;
         public String block="minecraft:white_concrete", from="minecraft:stone", name="我的预设", custom="100001010100";
         public int easingX,easingY,phase,combine;
         public Settings copy(){return JSON.fromJson(JSON.toJson(this),Settings.class);}
         public void check() {
             require(op!=null && pattern!=null && curve!=null && range>=0 && range<=3 && type>=0 && type<=3
                 && division>0 && division<=192 && count>0 && count<=128 && every>0 && every<=128
-                && form>=0 && form<=8 && thickness>=1 && thickness<=128 && angle>=1 && angle<=3,"参数无效");
+                && form>=0 && form<=(op==Op.SHAPE?4:7) && thickness>=1 && thickness<=128 && angle>=1 && angle<=3,"参数无效");
             for(double v:new double[]{dx,dy,dz,shift,step,length,hold,amplitude,period,scale,rotation,delay,start,end,low,high,y,centerX,centerY})
                 require(Double.isFinite(v) && Math.abs(v)<=1_000_000,"数值超出范围");
             require(length>0 && hold>0 && period>0 && scale>0 && scale<=16 && delay>=0 && Math.abs(rotation)<=360,"请检查时长、缩放或旋转");
             for(Point p:new Point[]{a,b,target}) if(p!=null)
                 require(Math.abs((long)p.x)<=30000000 && Math.abs((long)p.z)<=30000000 && Math.abs((long)p.y)<=4096,"坐标无效");
             if(op==Op.STORE || op==Op.LOAD)require(name!=null && name.length()<=64 && !name.isBlank(),"请填写预设名称");
-            if(pattern==Pattern.CUSTOM)require(custom!=null && custom.matches("[0-4]{3,384}") && custom.length()%3==0,"每行须为三个 0–4 的数字");
+            if(pattern==Pattern.CUSTOM && (op==Op.GENERATE || op==Op.REGENERATE && !curveMode))require(custom!=null && custom.matches("[0-4]{3,384}") && custom.length()%3==0,"每行须为三个 0–4 的数字");
         }
     }
     public static void require(boolean ok,String message){if(!ok)throw new IllegalArgumentException(message);}

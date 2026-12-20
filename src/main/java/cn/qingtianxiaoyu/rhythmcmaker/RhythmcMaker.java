@@ -4617,7 +4617,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         final RegionBlocks blocks=new RegionBlocks();
         final Map<String,RegionNotes.Clip> presets=new java.util.LinkedHashMap<>();
         String scope="";
-        long serial;int ticks;
+        long serial;int ticks;boolean preview;
     }
     private static void clearRegion(UUID id) {
         var session=REGIONS.remove(id);
@@ -4693,6 +4693,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             if(s.op==RegionTool.Op.CANCEL){
                 session.blocks.cancel();f.message="已取消区域操作";regionReply(player,req,f);return;
             }
+            if(sceneId!=null && session.blocks.busy() && session.preview)session.blocks.cancel();
             if(s.op==RegionTool.Op.LOAD){
                 if(preset==null){
                     RegionPresetStore.read(id,s.name,sceneId!=null,CHART_PERSISTENCE_EXECUTOR).whenComplete((value,error)->server.execute(()->{
@@ -4716,7 +4717,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                 }else regionReply(player,req,answer);
             };
             if(sceneId!=null){
-                session.blocks.start(world,f.bounds,s,req.preview(),f,complete);session.serial=req.serial();return;
+                session.blocks.start(world,f.bounds,s,req.preview(),f,complete);session.serial=req.serial();session.preview=req.preview();return;
             }
             RegionTool.require(!hasPendingEditorTrackDisplayWork(world.getRegistryKey()) &&
                 world.getPlayers().stream().noneMatch(p->trackEditBlockedByPlayback(p,true) || isEditorOperationBusy(p.getUuid())

@@ -79,6 +79,21 @@ public final class RegionBlocks {
         s.check();
         job=new Job(world,bounds,s,preview,f,done);
     }
+    // Follow the actual A -> B diagonal. Oversample the quadratic axis to keep adjacent voxels connected.
+    private static Set<BlockPos> trace(BlockPos a,BlockPos b,boolean curve){
+        int dx=b.getX()-a.getX(),dy=b.getY()-a.getY(),dz=b.getZ()-a.getZ();
+        int length=max(abs(dx),max(abs(dy),abs(dz)));
+        if(length==0)return Set.of(a);
+        boolean bendY=curve && dy!=0 && (dx!=0 || dz!=0);
+        boolean bendZ=curve && dy==0 && dx!=0 && dz!=0;
+        int steps=length*(bendY || bendZ?2:1);
+        var cells=new HashSet<BlockPos>();
+        for(int i=0;i<=steps;i++){
+            double t=(double)i/steps, eased=t*(2-t);
+            cells.add(a.add((int)round(dx*t),(int)round(dy*(bendY?eased:t)),(int)round(dz*(bendZ?eased:t))));
+        }
+        return cells;
+    }
     private final class Job {
         final ServerWorld world;
         final Bounds bounds;
@@ -91,6 +106,7 @@ public final class RegionBlocks {
         int x,y,z,w,h,d,total,read,written;
         boolean planned;
         BlockState fill,from;
+        Set<BlockPos> path=Set.of();
         Job(ServerWorld world,Bounds bounds,Settings s,boolean preview,Feedback f,Consumer<Feedback> done){
             this.world=world;this.bounds=bounds;this.s=s;this.preview=preview;this.f=f;complete=done;
             if(s.op==Op.UNDO || s.op==Op.REDO){
@@ -112,6 +128,7 @@ public final class RegionBlocks {
             total=w*h*d;
             if(s.op==Op.FILL || s.op==Op.REPLACE || s.op==Op.SHAPE)fill=block(s.block);
             if(s.op==Op.REPLACE)from=block(s.from);
+            if(s.op==Op.SHAPE && (s.form==3 || s.form==4))path=trace(a,b,s.form==4);
         }
         void put(BlockPos p,BlockState state){
             if(!inside(bounds,p)){f.out++;f.mark(p.getX(),p.getY(),p.getZ(),-1);return;}
@@ -153,11 +170,7 @@ public final class RegionBlocks {
                     if(switch(s.form){
                         case 0 -> rad+b*b<=1;case 1 -> rad<=1;
                         case 2 -> rad<=1 && rad>=pow(max(0,1-2.0*t/min(w,d)),2);
-                        case 3,4 -> {
-                            int max=max(w,max(h,d));double progress=(w==max?i:h==max?j:k)/(double)Math.max(1,max-1);
-                            double bend=s.form==4 && h!=max?4*progress*(1-progress):progress;
-                            yield i==round((w-1)*progress)&&j==round((h-1)*bend)&&k==round((d-1)*progress);
-                        }
+                        case 3,4 -> path.contains(p);
                         default -> false;
                     })put(p,fill);
                 }
@@ -204,7 +217,10 @@ public final class RegionBlocks {
             }
             f.changed=changes.size();
             if(preview)return true;
-            require(f.out==0 || s.skip && s.op!=Op.MOVE && s.op!=Op.ROTATE && s.op!=Op.MIRROR && s.op!=Op.FLIP && s.op!=Op.CUT,
+            require(f.out==0 || s.skip && switch(s.op){
+                case FILL,REPLACE,SHAPE,PASTE,LOAD,STACK -> true;
+                default -> false;
+            },
                     "越界 "+f.out+" 格，未修改场景");
             if(s.op==Op.COPY || s.op==Op.STORE || s.op==Op.CUT)require(!source.isEmpty(),"选区为空");
             for(int i=0;i<512 && written<changes.size();i++){

@@ -68,7 +68,7 @@ final class RegionScreen extends Screen {
                 for(int i=0;i<titles.length;i++)if(ImGuiRuntime.sidebarItem(titles[i],page==i)){page=i;changed=true;}
                 ImGui.separator();
                 ImGui.textWrapped("左键 A 点\n右键 B 点\n潜行 + 滚轮 调距");
-                if(!scene)ImGui.textWrapped("G  生成当前预设");
+                if(!scene)ImGui.textWrapped(generateKey()+"  生成当前预设");
                 ImGui.textWrapped("撤销 Ctrl+Z\n恢复 Ctrl+Y");
             }
             ImGui.endChild();ImGui.sameLine();
@@ -189,7 +189,7 @@ final class RegionScreen extends Screen {
         }
     }
     private void offsets(){
-        if(!scene && op==Op.MOVE)s.absolute=toggle("设为指定位置",s.absolute);
+        if(!scene && op==Op.MOVE)s.moveAbsolute=toggle("设为指定位置",s.moveAbsolute);
         if(scene){
             s.dx=integer("X 位移（格）",(int)s.dx,-256,256);
             s.dy=integer("Y 位移（格）",(int)s.dy,-256,256);
@@ -218,6 +218,7 @@ final class RegionScreen extends Screen {
     private final Map<Pattern,List<cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest.Note>> thumbnails=new EnumMap<>(Pattern.class);
     private final ImString filter=new ImString(96);
     private int category;
+    private static int fillForm, shapeForm;
     private void cards(){
         if(!ImGui.collapsingHeader("浏览音符排列"))return;
         category=combo("分类",category,"全部","基础","交替","阶梯","混合","HOLD","我的收藏","最近使用");
@@ -228,7 +229,7 @@ final class RegionScreen extends Screen {
             float width=(available-10*(columns-1))/columns;
             int count=0;
             for(Pattern p:RegionLibrary.order(category==7)){
-                int index=p.ordinal(),group=index<7?1:index<14?2:index<18?3:index<22?4:index<29?5:0;
+                int index=p.ordinal(),group=index<7?1:index<15?2:index<19?3:index<23?4:index<29?5:0;
                 if(!p.label.contains(filter.get()) || category>0 && category<=5 && group!=category
                     || category==6 && !RegionLibrary.favorite(p))continue;
                 if(count++%columns!=0)ImGui.sameLine(0,10);
@@ -307,8 +308,8 @@ final class RegionScreen extends Screen {
         op=page==2?Op.FILL:page==3?Op.REPLACE:Op.SHAPE;
         if(op==Op.REPLACE && ImGui.button("原始方块  "+s.from))pick(true);
         if(ImGui.button("目标方块  "+s.block))pick(false);
-        if(op==Op.FILL)s.form=combo("填充方式",s.form,"实心","空心","外壳","墙壁","底部","顶部","边框","仅空气");
-        if(op==Op.SHAPE)s.form=combo("形状",s.form,"球体","圆柱","圆环","直线","曲线");
+        if(op==Op.FILL)s.form=fillForm=combo("填充方式",fillForm,"实心","空心","外壳","墙壁","底部","顶部","边框","仅空气");
+        if(op==Op.SHAPE)s.form=shapeForm=combo("形状",shapeForm,"球体","圆柱","圆环","直线","曲线");
         s.thickness=integer("厚度",s.thickness,1,128);
         ImGui.textWrapped("仅限已加载的搭建区域，单次最多 65536 格。涉及方块实体的操作会停止。");
     }

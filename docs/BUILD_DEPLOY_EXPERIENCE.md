@@ -471,3 +471,11 @@
 - 发布物 build/libs/rhythmc-maker-2.4.164.jar 和 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.164.jar 的 Fabric 标识、内嵌版本、关键资源和 SHA-256 5DEE10D9C408999AAB9C7A4D603462916272AB9E66238B8DCFCD81632A63605F 一致，29,265,325 字节，无 WorldEdit 类或测试探针。上一份日志运行 2.4.162，部署前唯一文件为 2.4.163，已核对前轮哈希后备份至 backups/releases/rhythmc-maker-2.4.163-before-2.4.164-20261220-094721.jar。目录保留 10 个版本，维护 SHA256SUMS.txt。未变更 PCL 中独立安装的 WorldEdit。
 - 2.4.164 最终实机：gradlew.bat -I build/regionqa.gradle runClient --offline --build-cache --console=plain，Minecraft 1.21.11 Fabric 独立客户端，无 WorldEdit。测试存档 regionqa164 为 studioqa162 副本。背景截图确认音符生成页、菜单、HUD 与物品位置；游戏内探针触发 G 生成、落点核对、音符预设保存载入 32 个、撤销、越界 32 个拒绝；场景 2 快捷栏、12 格填充、建筑预设保存载入、撤销、越界 1 格整批拒绝，REGION QA PASS。选集计数修正为 32，切场景未再等待 15 秒。退出时 WebGUI 的 CefClient.cleanupBrowser 仍有 ConcurrentModificationException，随后日志确认所有维度保存。未在 PCL 启动混合模组环境，未逐一实机测试全部预设、多人和大型场景。
 - 本地功能提交 5e1aebec60fa314fe556ef139b85f880e73bfd20，逐项暂存 26 个文件且 git diff --cached --check 通过。git push origin HEAD:refs/heads/main 遇到 SSH 公钥拒绝。首次 HTTPS 包装命令的正则引号被字符串替换展开，改用拼接后同一 GitHub 目标的非交互 HTTPS 无可用认证。未推送，未强推。独立 runClient 退出码 0（1 分 12 秒）。
+
+## 2026-12-20 · PCL 完整模组验收（基线 3dbbb54 / 2.4.164）
+- 独立验收入口通过 build/pclqa.gradle 的 pclQaRemap 离线试编，正式源码无重编。PCL 已选 Rhythmc 3.0，待使用隔离副本验证。
+- 完整验收用临时模组 pclQaRemap 成功，逐项断言包含选点、生成和双模式写入。已核对测试 JAR 哈希并武装一次性隔离世界入口。
+- PCL 首次进入原 115 模组环境时测试包尚未就位。重启加载 116（含临时验收模组）后，2.4.164 的空气选点、调距、菜单、本地三类规则通过。G 生成中断，实际按键设置中交换副手和快速操作均使用 G，KeyBinding.onKeyPressed 通过 forAllKeyBinds 分发。已核对 Yarn 1.21.11 build.6 本地字节码，后续失败归因于手持物切换，待复测。
+- 修正按键分发、互相覆盖的参数、异步预览抢占和场景路径后，compileJava regionEditorRegression noteWorkspaceRegression --offline --build-cache 通过（11 s），30 种排列、17 种插值和音符工作区回归通过。候选 2.4.164 → 2.4.165，deploy 负责构建前递增。
+- 2.4.165 deploy --offline --build-cache --console=plain 完整构建通过，51 项任务，2m08s。新增用户要求的模型精修将单独构建验证。
+- 2.4.165 已校验部署到 PCL Rhythmc 3.0，SHA-256 B1F81F21BB5080D3BBCB67B8329A5CE8EE9DC4B190EE1456A28E8307F5635AF7，保留 10 个备份，74 个目录无变化。验收入口改用游戏 Keyboard.onKey 分发并单独重映射通过。

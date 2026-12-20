@@ -130,7 +130,7 @@ public final class RegionNotes {
                             if(s.alternate && k%2==1)n.x=-n.x;
                             n.x+=s.dx*k;if(n.type!=2)n.y+=s.dy*k;
                         }
-                        case MOVE -> {n.x=s.absolute?s.dx:n.x+s.dx;if(n.type!=2)n.y=s.absolute?66+s.dy:n.y+s.dy;n.beat+=s.shift;}
+                        case MOVE -> {n.x=s.moveAbsolute?s.dx:n.x+s.dx;if(n.type!=2)n.y=s.moveAbsolute?66+s.dy:n.y+s.dy;n.beat+=s.shift;}
                         case MIRROR -> n.x=-n.x;
                         case FLIP -> {if(n.type!=2)n.y=box.max().y()+66-n.y;}
                         case SWAP -> {if(n.type!=2){double x=n.x;n.x=n.y-66;n.y=x+66;}}

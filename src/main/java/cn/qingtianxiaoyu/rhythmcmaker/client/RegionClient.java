@@ -89,7 +89,7 @@ public final class RegionClient {
     static void send(Op op,boolean test){
         if(!held() || !ClientPlayNetworking.canSend(Command.ID)){status="服务端未启用区域编辑器";return;}
         if(op!=Op.INFO && bounds==null){status="请等待读取编辑范围";return;}
-        if(op!=Op.CANCEL && pending!=0 && !reading && (confirming || scene && op!=Op.INFO)){status="正在处理上一次操作";return;}
+        if(op!=Op.CANCEL && pending!=0 && !reading && confirming){status="正在处理上一次操作";return;}
         if(op!=Op.INFO){
             if(MinecraftClient.getInstance().currentScreen==null && displayed!=null)s.target=displayed;
             if(s.target==null)s.target=target();
@@ -128,6 +128,10 @@ public final class RegionClient {
         if(!confirming)pending=0;
         s.a=s.b=null;s.start=s.end=-1;s.selected=false;stamp=false;preview=null;result=new Feedback();status="已清除选区";
     }
+    private static void endStamp(){
+        if(!confirming)pending=0;
+        stamp=false;preview=null;result=new Feedback();
+    }
     static void startStamp(){
         stamp=true;lastTarget=null;
         MinecraftClient.getInstance().setScreen(null);
@@ -137,7 +141,7 @@ public final class RegionClient {
         if(!held() || mc.currentScreen!=null)return false;
         if(!fresh || !active)return true;
         if(stamp){
-            if(right){s.target=displayed!=null?displayed:target();send(Op.PASTE,false);}else{stamp=false;preview=null;result=new Feedback();}
+            if(right){s.target=displayed!=null?displayed:target();send(Op.PASTE,false);}else endStamp();
             return true;
         }
         if(shift(mc)){
@@ -156,17 +160,27 @@ public final class RegionClient {
         if(!held()||mc.currentScreen!=null||!shift(mc)||dy==0)return false;
         distance=Math.clamp(distance+(dy>0?1:-1),1,128);displayed=target();return true;
     }
+    static String generateKey(){
+        return generate.getBoundKeyLocalizedText().getString();
+    }
     public static boolean key(long window,int action,KeyInput input){
-        if(!held()||MinecraftClient.getInstance().currentScreen!=null || action!=GLFW_PRESS)return false;
+        if(action==GLFW_RELEASE || !held() || MinecraftClient.getInstance().currentScreen!=null)return false;
+        // Vanilla delivers one press to every binding on that key (including swap hands).
+        if(active && !scene && generate!=null && !generate.isUnbound() && generate.matchesKey(input)
+                && !pressed(window,GLFW_KEY_F3) && (input.modifiers() & (GLFW_MOD_CONTROL|GLFW_MOD_ALT|GLFW_MOD_SUPER))==0){
+            if(action==GLFW_PRESS)send(quick,false);
+            return true;
+        }
+        if(action!=GLFW_PRESS)return false;
         int key=input.key();
-        if(key==GLFW_KEY_ESCAPE && scene && pending!=0 && !reading){send(Op.CANCEL,false);return true;}
-        if(key==GLFW_KEY_ESCAPE && stamp){stamp=false;preview=null;result=new Feedback();return true;}
+        if(key==GLFW_KEY_ESCAPE && scene && pending!=0 && !reading && confirming){send(Op.CANCEL,false);return true;}
+        if(key==GLFW_KEY_ESCAPE && stamp){endStamp();return true;}
         if(key==GLFW_KEY_DELETE){send(Op.DELETE,false);return true;}
-        if(!pressed(window,GLFW_KEY_LEFT_CONTROL)&&!pressed(window,GLFW_KEY_RIGHT_CONTROL))return false;
+        if((input.modifiers() & GLFW_MOD_CONTROL)==0)return false;
         switch(key){
             case GLFW_KEY_C -> send(Op.COPY,false);
             case GLFW_KEY_X -> send(Op.CUT,false);
-            case GLFW_KEY_V -> {if(stamp){stamp=false;result=new Feedback();}else startStamp();}
+            case GLFW_KEY_V -> {if(stamp)endStamp();else startStamp();}
             case GLFW_KEY_Z -> send(Op.UNDO,false);
             case GLFW_KEY_Y -> send(Op.REDO,false);
             default -> {return false;}
@@ -225,7 +239,7 @@ public final class RegionClient {
         if(bounds!=null&&!bounds.valid(displayed))lines.add("当前位置超出允许放置范围");
         if(s.a!=null)lines.add("A   "+describe(s.a));
         if(s.b!=null)lines.add("B   "+describe(s.b));
-        if(!scene)lines.add(generate.getBoundKeyLocalizedText().getString()+" 生成  "+(quick==Op.CURVE?s.curve.label:s.pattern.label)+"  1/"+s.division);
+        if(!scene)lines.add(generateKey()+" 生成  "+(quick==Op.CURVE?s.curve.label:s.pattern.label)+"  1/"+s.division);
         lines.add(stamp?"右键放置  ·  左键退出粘贴":"左键 A  ·  右键 B  ·  潜行 + 右键 菜单");
         lines.add("潜行 + 滚轮 调距  ·  潜行 + 左键 清除");
         if(!status.isEmpty())lines.add(status);
