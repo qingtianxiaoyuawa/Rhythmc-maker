@@ -499,3 +499,4 @@
 - 第三轮 runClient 调低选框描边强度后复测，场景选区、轨道预设生成、越界、收起、切换物品及菜单均有实机截图，默认 WebGUI 示例仍未出现，所有维度已保存。准备执行 deploy --offline --build-cache --console=plain，版本由 2.4.167 自动递增至 2.4.168。
 - Gradle deploy 完整构建与 check 回归通过，耗时 2m 10s，52 项任务，49 项执行、3 项已是最新。部署前核实 PCL 上次实际加载 2.4.167 和 WebGUI 2.7.1，本轮实机使用隔离 runClient，未重启 PCL。
 - 已校验 PCL Rhythmc 3.0/mods/rhythmc-maker-2.4.168.jar，版本文件、包名、内嵌版本一致，SHA-256 DEB0EDBE9E447D8CEC896B13C1ACB59A3131717EEC69B459C9412A1E7B6F332A。根目录 backups/releases 已备份 2.4.167 并更新 10 份清单，75 个目录不变。未更改实例配置。
+- 本地功能提交 b7a20f5，codex/chart-export-menu；git push origin HEAD:refs/heads/main 被 SSH 公钥认证拒绝，同一 GitHub 仓库的 HTTPS 非交互认证也不可用，未推送。
