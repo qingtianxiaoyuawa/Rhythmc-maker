@@ -105,7 +105,8 @@ public final class SettingsImGuiView {
         ImGui.separator();
         renderDouble("自动保存间隔 (s)", autosave, MIN_AUTOSAVE, MAX_AUTOSAVE, 10.0, "%.2f");
         renderDouble("谱面信息刷新间隔 (s)", refresh, MIN_REFRESH, MAX_REFRESH, 0.05, "%.2f");
-        renderDouble("制谱器流速", speed, MIN_SPEED, MAX_SPEED, 0.1, "%.2f");
+        renderDouble("制谱器流速倍率", speed, MIN_SPEED, MAX_SPEED, 0.1, "%.2f");
+        ImGui.textWrapped("1.00 按谱面原速显示。倍率只影响音符移动，不改变音乐和判定时间。");
         renderInteger("默认每 beat 分数", beatScore, MIN_BEAT_SCORE, MAX_BEAT_SCORE, 1);
     }
 
@@ -186,7 +187,7 @@ public final class SettingsImGuiView {
     private void applyDouble(String label, double value) {
         if (label.startsWith("自动保存")) config.autosaveIntervalSeconds = value;
         else if (label.startsWith("谱面信息")) config.sidebarRefreshIntervalSeconds = value;
-        else if (label.startsWith("制谱器流速")) config.playerSpeed = value;
+        else if (label.equals("制谱器流速倍率")) config.playerSpeed = value;
         else if (label.startsWith("音乐音量")) config.musicVolumeMultiplier = value;
         else if (label.startsWith("音符判定")) config.noteJudgementVolumeMultiplier = value;
         save();

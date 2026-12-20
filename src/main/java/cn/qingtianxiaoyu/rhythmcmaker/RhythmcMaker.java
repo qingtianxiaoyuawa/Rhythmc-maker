@@ -27,6 +27,7 @@ import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.EditorTrackBuildPolicy;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.EditorNoteLayout;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.playback.PlaybackCoordinates;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.TrackPlayback;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.PlaybackApproach;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.PlaybackScore;
 import cn.qingtianxiaoyu.rhythmcmaker.client.playback.HoldPlaybackStateMachine;
 import cn.qingtianxiaoyu.rhythmcmaker.client.playback.PotionEffectClearPolicy;
@@ -272,17 +273,14 @@ public final class RhythmcMaker implements ModInitializer {
     private static final int SCENE_SIZE = SceneManifest.MAX_SIZE;
     private static final int SCENE_WORK_CENTER_Y = SceneEditStorage.SCENE_CENTER_Y;
     private static final double PLAYBACK_FRAME_Z = PlaybackCoordinates.CHART_ORIGIN_Z;
-    private static final double PLAYBACK_APPROACH_DISTANCE = 25.0;
     private static final int PLAYBACK_RENDER_LEAD_TICKS = 1;
     private static final int PLAYBACK_MAX_PRELOADS_PER_TICK = 64;
     private static final int PLAYBACK_MAX_EFFECTS_PER_TICK = 8192;
     private static final int PLAYBACK_MAX_NOTE_EVENTS_PER_TICK = 256;
     private static final int PLAYBACK_MAX_ACTIVE_DISPLAYS = 256;
-    private static final double PLAYBACK_MAX_PRELOAD_SECONDS = 15.0;
     // The note always disappears at this fixed world-space line, independent of playerSpeed.
     // Remove on the judgment line so the model and hit sound stay synchronized.
     private static final int PLAYBACK_DISPLAY_UPDATE_INTERVAL_TICKS = 1;
-    // Playback distance uses a 5x visual flow multiplier.
 
     private static final int PLAYBACK_START_DELAY_TICKS = 0;
     private static final float EFFECT_PREVIEW_DISPLAY_VIEW_RANGE = 32.0f;
@@ -5461,7 +5459,8 @@ private static void showSceneBoundary(MinecraftServer server) {
                 session.frameTracks.clear();
                 session.sourceTrackPositions.clear(); session.visualTrackPositions.clear();
                 session.advanceHoldPlayback(session.currentPlaybackBeat, player);
-                session.updateHoldDisplays(player, songTime, displaySongTime, updateDisplayPositions);
+                double lastBeat = session.approach.lastBeat(session.score, session.currentPlaybackBeat, session.editorReturnPreview != null);
+                session.updateHoldDisplays(player, songTime, displaySongTime, updateDisplayPositions, lastBeat);
                 for (var iterator = session.displays.entrySet().iterator(); iterator.hasNext();) {
                     var entry = iterator.next();
                     ChartManifest.Note note = session.notesById.get(entry.getKey());
@@ -5476,7 +5475,7 @@ private static void showSceneBoundary(MinecraftServer server) {
                         session.applyNotePose(display, note, displaySongTime, session.relativeDistance(note, true), false);
                     }
                 }
-                session.restoreVisibleNotes(songTime);
+                session.restoreVisibleNotes(songTime, lastBeat);
             }
             if (songTime >= session.endSeconds) {
                 if (session.editorReturnPreview == null) stopPlayback(server, player, session.formal);
@@ -6169,6 +6168,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         private final float returnYaw, returnPitch;
         private final ChartManifest chart;
         private PlaybackScore score;
+        private PlaybackApproach approach;
         private final PlaybackDiagnostics diagnostics = new PlaybackDiagnostics();
         private boolean sceneChanged;
         private String activeSceneId = "";
@@ -6383,15 +6383,20 @@ private static void showSceneBoundary(MinecraftServer server) {
             if (editorReturnPreview == null) throw new IllegalStateException("非编辑器播放");
             lastDisplayUpdateTick = Long.MIN_VALUE;
             if (track) {
-                var updated = new PlaybackScore(draft, config.playerSpeed);
+                var updated = new PlaybackScore(draft, score.speedMultiplier());
+                boolean distanceChanged = chart.tracks.size() != draft.tracks.size();
                 for (var next : draft.tracks) {
                     var previous = ChartTrackRules.find(chart, next.id);
                     if (previous == null || previous.unitSpeedInGaps != next.unitSpeedInGaps ||
                             cn.qingtianxiaoyu.rhythmcmaker.chart.playback.EditorSpeedCoverage.changed(previous.speedEvents,next.speedEvents)) {
-                        notePositions.clear(); sourceTrackPositions.clear(); visualTrackPositions.clear();
-                        clearHoldDisplays(); holdPaths.clear();
+                        distanceChanged = true;
                         break;
                     }
+                }
+                if (distanceChanged) {
+                    approach = new PlaybackApproach(updated, notes);
+                    notePositions.clear(); sourceTrackPositions.clear(); visualTrackPositions.clear();
+                    clearHoldDisplays(); holdPaths.clear();
                 }
                 score = updated;
                 chart.tracks = draft.tracks;
@@ -6513,6 +6518,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             indexEffects(trackOnly || chart.effects == null ? List.of() : chart.effects);
             this.notes.removeIf(note -> note == null || note.id == null || !Double.isFinite(note.beat));
             this.notes.sort(java.util.Comparator.comparingDouble(note -> note.beat));
+            this.approach = new PlaybackApproach(score, notes);
             for (ChartManifest.Note note : this.notes) {
                 notesById.put(note.id, note);
                 double noteTime = score.secondsAt(note.beat);
@@ -6569,17 +6575,15 @@ private static void showSceneBoundary(MinecraftServer server) {
         private void playHoldBoundarySound(ServerPlayerEntity player, boolean start) {
             RhythmcMaker.playHoldBoundarySound(world, player, start);
         }
-        private void updateHoldDisplays(ServerPlayerEntity player, double songTime, double displaySeconds, boolean updatePositions) {
-            double lastBeat = score.lastDemandBeat(songTime, PLAYBACK_MAX_PRELOAD_SECONDS);
-            double ordinaryLastBeat = score.beatAt(songTime + PLAYBACK_MAX_PRELOAD_SECONDS);
+        private void updateHoldDisplays(ServerPlayerEntity player, double songTime, double displaySeconds,
+                                        boolean updatePositions, double lastBeat) {
             for (int i = firstBeatAtLeast(holdIntervals, currentPlaybackBeat, HoldInterval::startBeat); i < holdIntervals.size(); i++) {
                 HoldInterval interval = holdIntervals.get(i);
                 if (interval.startBeat() > lastBeat) break;
                 if (holdDisplays.containsKey(interval.id())) continue;
                 var head = interval.members().getFirst();
                 // A farther head on another track must not stall visible intervals behind it.
-                if (!shouldHide(head) && score.inDemandWindow(head, currentPlaybackBeat, ordinaryLastBeat)
-                        && visible(head, songTime, relativeDistance(head, false)))
+                if (!shouldHide(head) && visible(head, songTime, relativeDistance(head, false)))
                     createHoldDisplays(interval);
             }
             for (String intervalId : activeHoldIntervalIds) {
@@ -6677,21 +6681,19 @@ private static void showSceneBoundary(MinecraftServer server) {
             }
             return low;
         }
-        private void restoreVisibleNotes(double songTime) {
+        private void restoreVisibleNotes(double songTime, double lastBeat) {
             int restored = 0;
-            double lastBeat = score.lastDemandBeat(songTime, PLAYBACK_MAX_PRELOAD_SECONDS);
-            double ordinaryLastBeat = score.beatAt(songTime + PLAYBACK_MAX_PRELOAD_SECONDS);
-            for (int i = firstBeatAtLeast(notes, score.beatAt(songTime - .220), n -> n.beat); i < notes.size(); i++) {
+            for (int i = firstBeatAtLeast(notes, score.beatAt(songTime - PlaybackScore.LATE_SECONDS), n -> n.beat); i < notes.size(); i++) {
                 var note = notes.get(i);
                 if (note.beat > lastBeat || restored >= PLAYBACK_MAX_PRELOADS_PER_TICK || displays.size() >= PLAYBACK_MAX_ACTIVE_DISPLAYS) break;
-                if (shouldHide(note) || isGroupedHoldNote(note) || displays.containsKey(note.id)
-                        || !score.inDemandWindow(note, currentPlaybackBeat, ordinaryLastBeat)) continue;
+                if (shouldHide(note) || isGroupedHoldNote(note) || displays.containsKey(note.id)) continue;
                 double distance = relativeDistance(note, false);
                 if (visible(note, songTime, distance) && spawnNote(note, songTime, distance)) restored++;
             }
         }
         private boolean visible(ChartManifest.Note note, double seconds, double travel) {
-            return score.stageVisible(note, seconds, travel, PLAYBACK_APPROACH_DISTANCE);
+            return editorReturnPreview == null ? score.playbackVisible(note, seconds, travel)
+                    : score.stageVisible(note, seconds, travel, PlaybackScore.APPEAR_DISTANCE);
         }
         private boolean spawnNote(ChartManifest.Note note, double songTime, double distance) {
             if (displays.containsKey(note.id) || displays.size() >= PLAYBACK_MAX_ACTIVE_DISPLAYS) return false;

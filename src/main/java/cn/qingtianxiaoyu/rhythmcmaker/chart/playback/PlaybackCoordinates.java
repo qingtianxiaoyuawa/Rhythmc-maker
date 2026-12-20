@@ -2,20 +2,15 @@ package cn.qingtianxiaoyu.rhythmcmaker.chart.playback;
 
 import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartTiming;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.PlaybackScore;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.TrackPlayback;
 
 public final class PlaybackCoordinates {
-    private static final double PLAYBACK_FLOW_MULTIPLIER = 5.0;
     public static final double CHART_ORIGIN_Z = -2.5;
     private PlaybackCoordinates() {}
 
     public static TrackPlayback.Prepared prepareDefaultTrack(ChartManifest chart) {
-        if (chart != null && chart.tracks != null) {
-            for (ChartManifest.Track track : chart.tracks) {
-                if (track != null && track.id == 0) return TrackPlayback.prepare(track, chart.speedEvents);
-            }
-        }
-        return TrackPlayback.prepare(null, chart == null ? null : chart.speedEvents);
+        return new PlaybackScore(chart == null ? new ChartManifest() : chart, 1.0).track(0);
     }
 
     public static double beatAtSongTime(ChartManifest chart, ChartTiming.Prepared timing, double songTime) {
@@ -33,17 +28,17 @@ public final class PlaybackCoordinates {
     }
 
     public static double distanceAtBeat(ChartManifest chart, TrackPlayback.Prepared track, double beat, double playerSpeed) {
-        return track.distanceAt(beat) * normalizedPlayerSpeed(playerSpeed) * PLAYBACK_FLOW_MULTIPLIER;
+        return track.distanceAt(beat) * PlaybackScore.BASE_BLOCKS_PER_SECOND * PlaybackScore.normalizeMultiplier(playerSpeed);
     }
 
     public static double distanceBetweenBeats(ChartManifest chart, TrackPlayback.Prepared track, double fromBeat, double toBeat, double playerSpeed) {
         return (track.distanceAt(toBeat) - track.distanceAt(fromBeat))
-                * normalizedPlayerSpeed(playerSpeed) * PLAYBACK_FLOW_MULTIPLIER;
+                * PlaybackScore.BASE_BLOCKS_PER_SECOND * PlaybackScore.normalizeMultiplier(playerSpeed);
     }
 
     public static double beatAtWorldZ(ChartManifest chart, TrackPlayback.Prepared track, double worldZ, double playerSpeed) {
         double targetDistance = Math.max(0.0, CHART_ORIGIN_Z - worldZ);
-        double factor = normalizedPlayerSpeed(playerSpeed) * PLAYBACK_FLOW_MULTIPLIER;
+        double factor = PlaybackScore.BASE_BLOCKS_PER_SECOND * PlaybackScore.normalizeMultiplier(playerSpeed);
         double high = Math.max(1.0, chart == null ? 1.0 : Math.max(chart.totalBeats, chart.beatCount * 32.0) + 1.0);
         while (track.distanceAt(high) * factor < targetDistance && high < 1_000_000.0) high *= 2.0;
         double low = 0.0;
@@ -79,9 +74,5 @@ public final class PlaybackCoordinates {
 
     private static double divisionsPerBeat(ChartManifest chart) {
         return chart == null ? 1.0 : Math.max(1, Math.min(32, chart.divisionsPerBeat));
-    }
-
-    private static double normalizedPlayerSpeed(double playerSpeed) {
-        return Double.isFinite(playerSpeed) ? Math.max(0.1, Math.min(5.0, playerSpeed)) : 1.0;
     }
 }

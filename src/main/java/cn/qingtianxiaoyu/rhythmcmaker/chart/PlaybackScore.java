@@ -10,7 +10,12 @@ public final class PlaybackScore {
     private final Map<Integer, TrackPlayback.Prepared> tracks = new HashMap<>();
     private final Map<Integer, ChartManifest.TrackEntrance> entrances = new HashMap<>();
     private final Map<Integer, NoteEntranceAnimation.Definition> animations = new HashMap<>();
-    private final double blocksPerSecond;
+    // Official TIME_DOMAIN playback. Track distance is the speed curve integrated over song seconds.
+    public static final double BASE_BLOCKS_PER_SECOND = 20.0;
+    public static final double APPEAR_DISTANCE = 25.0;
+    public static final double LATE_SECONDS = 0.220;
+    static final double ENTRANCE_PREVIEW_DISTANCE = 128.0;
+    private final double speedMultiplier;
     private double longestEntranceLead;
 
     public PlaybackScore(ChartManifest chart, double speedMultiplier) {
@@ -21,7 +26,7 @@ public final class PlaybackScore {
     public PlaybackScore(ChartManifest chart, double speedMultiplier, java.util.List<ChartManifest.Track> profiles) {
         timing = ChartTiming.prepare(chart);
         offset = chart.offsetMillis / 1000.0;
-        blocksPerSecond = 20.0 * speedMultiplier;
+        this.speedMultiplier = normalizeMultiplier(speedMultiplier);
         if (profiles != null) for (var t : profiles) {
             if (t != null) {
                 tracks.put(t.id, new TrackPlayback.Prepared(t, t.id == 0 ? chart.speedEvents : null, timing));
@@ -32,7 +37,7 @@ public final class PlaybackScore {
                 }
             }
         }
-        tracks.computeIfAbsent(0, id -> new TrackPlayback.Prepared(null, chart.speedEvents, timing));
+        tracks.computeIfAbsent(0, id -> new TrackPlayback.Prepared(new ChartManifest.Track(0), chart.speedEvents, timing));
     }
 
     public NoteEntranceAnimation.Pose entrance(ChartManifest.Note note, double beat) {
@@ -47,11 +52,19 @@ public final class PlaybackScore {
     }
     public TrackPlayback.Prepared track(int id) { return tracks.getOrDefault(id, tracks.get(0)); }
 
-    public double position(int trackId, double beat) { return track(trackId).distanceAt(beat) * blocksPerSecond; }
+    public static double normalizeMultiplier(double value) {
+        return Double.isFinite(value) ? Math.max(0.1, Math.min(5.0, value)) : 1.0;
+    }
+
+    public double speedMultiplier() { return speedMultiplier; }
+
+    public double position(int trackId, double beat) {
+        return track(trackId).distanceAt(beat) * BASE_BLOCKS_PER_SECOND * speedMultiplier;
+    }
 
     public double travel(int trackId, double fromBeat, double toBeat) {
         var track = track(trackId);
-        return (track.distanceAt(toBeat) - track.distanceAt(fromBeat)) * blocksPerSecond;
+        return (track.distanceAt(toBeat) - track.distanceAt(fromBeat)) * BASE_BLOCKS_PER_SECOND * speedMultiplier;
     }
 
     public double depth(ChartManifest.Note note, double seconds, double travel) {
@@ -72,6 +85,19 @@ public final class PlaybackScore {
 
     /** Ordinary visibility is distance-based. An authored entrance owns its visual window through approach. */
     public boolean stageVisible(ChartManifest.Note note, double seconds, double travel, double normalFar) {
+        return visibleWithEntrance(note, seconds, travel, normalFar, Math.max(normalFar, ENTRANCE_PREVIEW_DISTANCE));
+    }
+
+    double approachDistance(int trackId, boolean preview) {
+        return preview && animations.get(trackId) != null ? ENTRANCE_PREVIEW_DISTANCE : APPEAR_DISTANCE;
+    }
+
+    public boolean playbackVisible(ChartManifest.Note note, double seconds, double travel) {
+        return visibleWithEntrance(note, seconds, travel, APPEAR_DISTANCE, APPEAR_DISTANCE);
+    }
+
+    private boolean visibleWithEntrance(ChartManifest.Note note, double seconds, double travel,
+                                        double normalFar, double entranceFar) {
         var binding = entrances.get(note.trackId);
         if (binding == null || note.animationDisabled || animations.get(note.trackId) == null)
             return visible(note, seconds, travel, normalFar);
@@ -79,11 +105,11 @@ public final class PlaybackScore {
         if (beat + 1e-9 < NoteEntranceAnimation.startBeat(binding, note))
             return !binding.hideBeforeStart && visible(note, seconds, travel, normalFar);
         // Never spawn arbitrarily distant entities for a long lead/high speed.
-        return visible(note, seconds, travel, Math.max(normalFar, 128.0));
+        return visible(note, seconds, travel, entranceFar);
     }
 
     public boolean visible(ChartManifest.Note note, double seconds, double travel, double far) {
-        if (seconds - secondsAt(note.beat) > 0.220) return false;
+        if (seconds - secondsAt(note.beat) > LATE_SECONDS) return false;
         double near = switch (note.type) { case 2 -> 1; case 3 -> -2; default -> 0; };
         double depth = depth(note, seconds, travel);
         return depth >= near && depth < far;

@@ -508,6 +508,14 @@ tasks.register("chartMenuExportRegression", JavaExec) {
 }
 tasks.named("check") { dependsOn tasks.named("chartMenuExportRegression") }
 
+tasks.register("playbackApproachRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.PlaybackApproachRegression"
+}
+tasks.named("check") { dependsOn tasks.named("playbackApproachRegression") }
+
 tasks.register("trackTempoRegression", JavaExec) {
     group = "verification"
     dependsOn testClasses
