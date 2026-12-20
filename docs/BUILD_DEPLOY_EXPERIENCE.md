@@ -529,3 +529,4 @@
 - Microsoft JDK 25，gradlew.bat compileJava processResources playbackApproachRegression trackTempoRegression audioPlaybackSyncRegression stageEntranceRegression playbackFlowRegression playbackDemandRegression --offline --build-cache --console=plain 通过，含新回归与 Fabric Knot 展示实体测试。变 BPM 叠加线性轨速距离 85 格，1.5 倍为 127.5 格。未改谱面或音频时钟。
 - gradlew.bat deploy --offline --build-cache --console=plain 自动递增 2.4.170 → 2.4.171，BUILD SUCCESSFUL，2m 57s，53 项任务中 50 项执行、3 项已是最新。
 - 发布日志去重后 43 项 Regression 通过。已部署 PCL Rhythmc 3.0/mods/rhythmc-maker-2.4.171.jar，文件名、版本属性、嵌入元数据、播放类与设置文案一致。构建及安装 SHA-256 C5637A59B949FA85635C77D12ED1E83E342B31DD68E23CD8617A0D1F43585C8B。备份 10 份，75 个受管理目录不变。未启动 PCL 目测变速播放、音符远端或设置界面。
+- 功能提交 a807833 已通过 git push origin HEAD:refs/heads/main 推送，git ls-remote 核验远端 main 为 a807833529e4c3b3ec8cae3d8a412fe0a56929a9。
