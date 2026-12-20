@@ -19,11 +19,12 @@ public final class RegionGenerator {
         require(end>start,"结束拍点须晚于起始拍点");
         boolean curve=s.op==Op.CURVE || s.op==Op.REGENERATE && s.curveMode;
         Pattern p=s.pattern;
-        double delta=4.0/s.division;
+        double subdivision=4.0/s.division;
+        double delta=subdivision;
         if(!curve) delta=switch(p) {
             case DOWN, UP -> 1;
             case TRIPLETS -> 1.0/3;
-            case GAP -> delta*s.every;
+            case GAP -> subdivision*max(2,s.every);
             case HOLD,ALTERNATE,TWIN,HOLD_TAP,HOLD_LOOK,CROSS -> s.hold+delta;
             default -> delta;
         };
@@ -100,7 +101,8 @@ public final class RegionGenerator {
                     if(p==Pattern.TWIN)pair(out,r,beat,s.hold,firstGroup++);
                     if(p==Pattern.CROSS && beat+1.5*s.hold<=end)pair(out,r,beat+s.hold*.5,s.hold,firstGroup++);
                     if(p==Pattern.HOLD_TAP || p==Pattern.HOLD_LOOK)
-                        for(int k=1;k*delta<s.hold;k++)add(out,p==Pattern.HOLD_TAP?0:1,r,y,beat+k*delta);
+                        for(int k=1;k*subdivision<s.hold-1e-9;k++)
+                            add(out,p==Pattern.HOLD_TAP?0:1,r,y,beat+k*subdivision);
                     continue;
                 }
                 case CUSTOM -> {

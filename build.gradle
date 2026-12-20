@@ -435,7 +435,13 @@ tasks.register("regionEditorRegression", JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.RegionEditorRegression"
 }
-tasks.named("check") { dependsOn tasks.named("regionEditorRegression") }
+tasks.register("regionPatternRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.RegionPatternRegression"
+}
+tasks.named("check") { dependsOn tasks.named("regionEditorRegression"), tasks.named("regionPatternRegression") }
 
 tasks.register("noteWorkspaceRegression", JavaExec) {
     group = "verification"

@@ -92,6 +92,7 @@
 | `assets/rhythmc_maker/models/` | 物品模型根目录 |
 | `assets/rhythmc_maker/models/item/` | 区域编辑器模型 |
 | `assets/rhythmc_maker/lang/` | 翻译文本 |
+| `assets/rhythmc_maker/textures/item/` | 区域编辑器的原生像素物品栏图标 |
 | `assets/rhythmc_maker/textures/gui/` | GUI 和 HUD 贴图及动画元数据 |
 | `assets/minecraft/font/` | 有意覆盖/扩展原版字体；资源命名空间不能随 Java 包名改变 |
 | `data/minecraft/tags/worldgen/world_preset/` | 原版世界预设标签覆盖/扩展 |
@@ -182,6 +183,7 @@
 | `src/main/resources/assets/rhythmc_maker/models/` | 物品模型根目录 |
 | `src/main/resources/assets/rhythmc_maker/models/item/` | 区域编辑器模型 |
 | `src/main/resources/assets/rhythmc_maker/lang/` | 本地化文本 |
+| `src/main/resources/assets/rhythmc_maker/textures/item/` | 区域编辑器的原生像素物品栏图标 |
 | `src/main/resources/assets/rhythmc_maker/textures/gui/` | GUI/HUD 贴图和动画元数据 |
 | `src/main/resources/data/minecraft/tags/worldgen/world_preset/` | 原版世界预设标签扩展 |
 | `src/main/resources/data/rhythmc_maker/` | 模组数据包命名空间 |

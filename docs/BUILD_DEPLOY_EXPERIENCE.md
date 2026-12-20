@@ -483,3 +483,8 @@
 - 2.4.166 候选，修复多选复用、轨道切换误提示、前后镜像回执；重建原生区域编辑器模型。92 个部件、18 个纹理引用（含粒子）、8 个显示姿态通过本机 1.21.11 客户端 JAR 纹理与 JSON 面/UV 检查。compileJava regionEditorRegression trackHudFeedbackRegression processResources 离线通过（9s）。发布任务递增 2.4.165 → 2.4.166。
 - 2.4.166 deploy --offline --build-cache --console=plain 通过，2m08s，51 项任务，含发布资源打包和完整回归。
 - 已核对 Rhythmc 3.0 实例 2.4.166 内嵌版本、模型 92 个部件以及构建与部署 SHA-256 286653C88CDC03E382DA2F02A9783943E5D35216D4FEA4E866CCD1AC39E3432F。备份 10 个、目录 74 个。独立验收模组重映射通过。
+- 1aed541 已提交，SSH 公钥和 HTTPS 非交互认证均未通过。PCL 2.4.166 空白测试副本 316 条执行断言通过，包含圆形插值、HOLD 组选中、连续粘贴与边界实块。额外逐项复核计数发现混合 HOLD 只有 6 个首尾，漏中间 9 个音符。为此在 build.gradle 加入独立 regionPatternRegression，修复前首次执行按预期失败于 HOLD_TAP；未发布失败构建。
+- 改用分音步长生成混合 HOLD 内音符，默认间隔至少两个分音；regionPatternRegression regionEditorRegression 离线通过，7s。第一人称姿态调试期间收到用户要求，需要进一步区分背包与手持模型，待同轮构建。
+- 按用户追加要求拆分 GUI 图标和手持模型，参考本机 1.21.11 原版 assets/minecraft/items/spyglass.json 的 display_context。增加 textures/item/，已更新 PROJECT_STRUCTURE 两处，目录基线仅增加该目录至 75；108 个手持构件、材质引用与独立 GUI 路径核对通过。编写图标时 .NET 相对路径基于进程目录导致首次保存失败，已改用工作树绝对路径。候选 2.4.166 → 2.4.167。
+- 2.4.167 deploy --offline --build-cache --console=plain 全量验证通过，2m09s，52 项任务。src/docs/gradle 实际目录均有登记，未检出失效目录条目。
+- 部署并核对 Rhythmc 3.0/mods/rhythmc-maker-2.4.167.jar，内嵌版本、模型与图标、SHA-256 B86F144FD66D95F70EB1732AC5E26F35E9E7A8BF4D552756D51A3001BA35EE39 一致，备份清单 10 项，目录 75 项，验收工具另行重映射通过。

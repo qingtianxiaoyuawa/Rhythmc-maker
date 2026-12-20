@@ -292,7 +292,10 @@ final class RegionScreen extends Screen {
                 if(ImGui.inputText("排列",arrangement)){s.custom=arrangement.get();changed=true;}
             }
             if(s.pattern.ordinal()>=Pattern.HOLD.ordinal() && s.pattern!=Pattern.CUSTOM)s.hold=num("HOLD 持续拍数",s.hold,.01,4096);
-            s.every=integer("间隔 / 交替次数",s.every,1,128);
+            if(s.pattern==Pattern.GAP){
+                int spacing=integer("每几个分音放置一次",Math.max(2,s.every),2,128);
+                if(spacing!=Math.max(2,s.every))s.every=spacing;
+            }else s.every=integer("间隔 / 交替次数",s.every,1,128);
         }
         s.type=combo("音符类型",s.type,TYPES);division();
         s.length=num("单点生成长度（拍）",s.length,.01,100000);
