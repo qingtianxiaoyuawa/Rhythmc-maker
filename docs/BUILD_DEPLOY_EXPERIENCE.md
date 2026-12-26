@@ -633,3 +633,4 @@
 - QA.3 在 PCL Rhythmc 3.0（Minecraft 1.21.11、Fabric Loader 0.19.5，111 个模组）隔离存档跑完，STYLE QA PASS。共 58 项成功记录，含 8 张 1920×1080 帧图。两次移动标记均恢复自定义整拍材质，起点及播放平台真实方块、尺寸切换、菜单还原和草稿恢复通过。
 - gradlew.bat deploy --offline --build-cache --console=plain 成功，3 分 2 秒，48 个回归、check、verifyMakerDistribution 全部通过。正式 JAR 的 CRC、18 个嵌套依赖、7 个经典模板资源与羊毛模型正常。512 个正式类中 511 个与 QA.3 字节一致，另一个类仅撤销测试配置路径重定向。正式包无测试入口，临时存档已移出实例。
 - 已部署并核对 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.180.jar，SHA-256 09699B8D146B8020D76559839891BD7654E089CE2D48359C4B0F2FF8E2DC160A，仅留这一份 Maker。构建脚本仅登记新增回归，gradle.properties 由发布任务递增，新增物品模型描述用于白色羊毛，源码与输入混入用于接入外观及音效。实机自动检查使用隔离配置和存档，未逐一手点原生文件选择器、主观听辨音色或强制终止进程模拟崩溃。
+- 实现提交 d714adc 已推送 GitHub main，使用 git -c http.version=HTTP/1.1 ls-remote 核对远端与本地一致。
