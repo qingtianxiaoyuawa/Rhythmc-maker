@@ -1,6 +1,6 @@
 {
   "model": {
     "type": "minecraft:model",
-    "model": "minecraft:item/minecart"
+    "model": "rhythmc_maker:item/track_editor"
   }
 }

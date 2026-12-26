@@ -12,8 +12,8 @@ import static java.lang.Math.*;
 public final class RegionNotes {
     public record Clip(List<Note> notes,double x,double y,double beat) {}
     private Clip clipboard;
-    public void reset(){revision=-1;clipboard=null;selection=last=Set.of();undo.clear();redo.clear();}
-    private Set<String> selection=Set.of(), last=Set.of();
+    public void reset(){revision=-1;clipboard=null;last=Set.of();undo.clear();redo.clear();}
+    private Set<String> last=Set.of();
     private final Deque<Plan> undo=new ArrayDeque<>(), redo=new ArrayDeque<>();
     private long revision=-1;
     private record Cell(long x,long y,long beat) {
@@ -35,23 +35,31 @@ public final class RegionNotes {
         var tmp=new ChartManifest();tmp.notes=group;
         require(HoldGroupRules.isValidGroup(tmp,group.getFirst()),"HOLD 组首尾无效，无法拆分");
     }
-    private boolean matches(Note n,Settings s,Bounds box){
+    private static boolean matches(Note n,Settings s,Bounds box){
         if((s.mask & 1<<n.type)==0)return false;
-        if(s.selected && s.op!=Op.SELECT)return selection.contains(n.id);
         if(s.a==null || s.b==null)return false;
-        double from=s.start>=0?s.start:min(box.beat(s.a.z()),box.beat(s.b.z()));
-        double to=s.end>=0?s.end:max(box.beat(s.a.z()),box.beat(s.b.z()));
+        double from=min(box.beat(s.a.z()),box.beat(s.b.z()));
+        double to=max(box.beat(s.a.z()),box.beat(s.b.z()));
         return n.beat>=from-1e-8 && n.beat<=to+1e-8
-            && (s.phase==0 || abs(n.beat-floor(n.beat)-(s.phase==1?0:.5))<1e-7)
             && (s.range>=2 || n.x>=min(s.a.x(),s.b.x()) && n.x<=max(s.a.x(),s.b.x()))
             && (s.range%2==1 || n.y>=min(s.a.y(),s.b.y()) && n.y<=max(s.a.y(),s.b.y()));
+    }
+    private static boolean hit(List<Note> real,Settings s,Bounds box){
+        return !real.isEmpty() && (s.expand?real.stream().anyMatch(n->matches(n,s,box)):real.stream().allMatch(n->matches(n,s,box)));
+    }
+    public static int countSelected(ChartManifest chart,Bounds box,Settings s){
+        if(s.a==null || s.b==null)return 0;
+        int count=0;
+        for(var group:groups(chart.notes.stream().filter(n->n!=null && !n.visualOnly && n.trackId==box.track()).toList()).values())
+            if(hit(group,s,box))count+=group.size();
+        return count;
     }
     private static Set<String> ids(Collection<Note> notes){
         var out=new HashSet<String>();for(var n:notes)if(!n.visualOnly)out.add(n.id);return out;
     }
     public Plan plan(ChartManifest chart,Bounds box,Settings s,Feedback f,long rev,boolean preview,Map<String,Clip> presets){
         s.check();
-        if(rev!=revision){undo.clear();redo.clear();selection=Set.of();last=Set.of();revision=rev;}
+        if(rev!=revision){undo.clear();redo.clear();last=Set.of();revision=rev;}
         if(s.op==Op.UNDO || s.op==Op.REDO){
             var p=s.op==Op.UNDO?undo.peek():redo.peek();require(p!=null,"没有可撤销或恢复的操作");
             if(s.op==Op.UNDO)p=NoteChanges.reverse(p);
@@ -66,22 +74,16 @@ public final class RegionNotes {
         if(!paste && (!generate || s.op==Op.REGENERATE))for(var g:groups(all).values()){
             var real=g.stream().filter(n->!n.visualOnly).toList();
             if(real.isEmpty())continue;
-            boolean hit=s.expand?real.stream().anyMatch(n->matches(n,s,box)):real.stream().allMatch(n->matches(n,s,box));
-            if(s.op==Op.SELECT && s.combine==1)hit|=selection.contains(real.getFirst().id);
-            if(s.op==Op.SELECT && s.combine==2)hit=selection.contains(real.getFirst().id)&&!hit;
-            if(s.op==Op.SELECT && s.combine==3)hit=hit&&!selection.contains(real.getFirst().id);
-            if(s.op==Op.REGENERATE?!last.contains(real.getFirst().id):!hit)continue;
+            if(!hit(real,s,box) || s.op==Op.REGENERATE && !last.contains(real.getFirst().id))continue;
             require(chosen.size()+real.size()<=4096,"选集超过 4096 个音符");
             chosen.addAll(real);
-            if(!paste && (!generate || s.op==Op.REGENERATE) && s.op!=Op.STACK)
-                for(var n:g)before.put(n.id,n);
+            for(var n:g)before.put(n.id,n);
         }
         f.selected=chosen.size();
         if(s.op==Op.SELECT || s.op==Op.COPY || s.op==Op.CUT || s.op==Op.STORE){
             for(var n:chosen)f.mark(n.x,n.y,n.z,4);
             if(!preview){
                 if(s.op!=Op.SELECT)require(!chosen.isEmpty(),"选集为空");
-                selection=ids(chosen);
                 if(s.op!=Op.SELECT){
                     Clip clip=new Clip(chosen.stream().map(NoteChanges::copy).toList(),chosen.stream().mapToDouble(n->n.x).min().orElseThrow(),
                         chosen.stream().mapToDouble(n->n.y).min().orElseThrow(),chosen.stream().mapToDouble(n->n.beat).min().orElseThrow());
@@ -92,6 +94,10 @@ public final class RegionNotes {
             if(s.op!=Op.CUT)return null;
         }
         if(!generate && !paste || s.op==Op.REGENERATE)require(!chosen.isEmpty(),"没有匹配音符，请检查选区与 HOLD 组");
+        if(s.op==Op.ATTR && s.attributes==0){
+            require(preview,"请选择要修改的属性");
+            return new Plan(before,before);
+        }
         for(var n:before.values())require(valid(box,n),"原音符超出当前边界");
         if(s.op==Op.DELETE || s.op==Op.CUT){
             f.changed=chosen.size();for(var n:chosen)f.mark(n.x,n.y,n.z,4);return new Plan(before,Map.of());
@@ -103,58 +109,62 @@ public final class RegionNotes {
             Clip clip=paste?(s.op==Op.LOAD?presets.get(s.name):clipboard):null;
             if(paste)require(clip!=null && s.target!=null,"请先复制或载入预设并指定目标");
             List<Note> base=paste?clip.notes:chosen;
-            int copies=s.op==Op.STACK?s.count:1;
-            require((long)base.size()*copies<=4096,"单次最多编辑 4096 个音符");
+            require(base.size()<=4096,"单次最多编辑 4096 个音符");
             candidate=new ArrayList<>();
             double first=base.stream().mapToDouble(n->n.beat).min().orElseThrow();
             double end=base.stream().mapToDouble(n->n.beat).max().orElseThrow();
-            double span=end-first+4.0/s.division;
-            for(int k=1;k<=copies;k++){
-                Map<Integer,Integer> remap=new HashMap<>();
-                for(var src:base){
-                    var n=NoteChanges.copy(src);
-                    if(paste || s.op==Op.STACK){
-                        n.id=UUID.randomUUID().toString();
-                        if(n.holdGroup>=0){
-                            if(!remap.containsKey(n.holdGroup))remap.put(n.holdGroup,next++);
-                            n.holdGroup=remap.get(n.holdGroup);
-                        }
+            Map<Integer,Integer> remap=new HashMap<>();
+            for(var src:base){
+                var n=NoteChanges.copy(src);
+                if(paste){
+                    n.id=UUID.randomUUID().toString();
+                    if(n.holdGroup>=0){
+                        if(!remap.containsKey(n.holdGroup))remap.put(n.holdGroup,next++);
+                        n.holdGroup=remap.get(n.holdGroup);
                     }
-                    switch(s.op){
-                        case PASTE,LOAD -> {
-                            n.beat+=box.beat(s.target.z())-clip.beat;
-                            if(!s.absolute){n.x+=s.target.x()-clip.x;if(n.type!=2)n.y+=s.target.y()-clip.y;}
-                        }
-                        case STACK -> {
-                            n.beat+=k*(s.span?span:s.step);
-                            if(s.alternate && k%2==1)n.x=-n.x;
-                            n.x+=s.dx*k;if(n.type!=2)n.y+=s.dy*k;
-                        }
-                        case MOVE -> {n.x=s.moveAbsolute?s.dx:n.x+s.dx;if(n.type!=2)n.y=s.moveAbsolute?66+s.dy:n.y+s.dy;n.beat+=s.shift;}
-                        case MIRROR -> n.x=-n.x;
-                        case FLIP -> {if(n.type!=2)n.y=box.max().y()+66-n.y;}
-                        case SWAP -> {if(n.type!=2){double x=n.x;n.x=n.y-66;n.y=x+66;}}
-                        case REVERSE -> {
-                            n.beat=first+end-n.beat;
-                            if(n.holdRole==HoldRole.HEAD)n.holdRole=HoldRole.TAIL;
-                            else if(n.holdRole==HoldRole.TAIL)n.holdRole=HoldRole.HEAD;
-                        }
-                        case SCALE -> n.beat=first+(n.beat-first)*s.scale;
-                        case SNAP -> n.beat=round(n.beat*s.division/4)*4.0/s.division;
-                        case TYPE -> {
-                            require(n.holdGroup<0||s.type==2,"HOLD 组不能拆分修改类型");
-                            if(s.type==2)n.y=65;else if(n.type==2)n.y=66+s.y;
-                            n.type=s.type;
-                        }
-                        case ATTR -> {
-                            require(s.scale>=.1 && s.scale<=3 && abs(s.rotation)<=180,"缩放须为 0.1–3，旋转须为 ±180° 以内");
-                            n.scaleX=n.scaleY=n.scaleZ=s.scale;n.rotationZ=s.rotation;
-                            n.animationDisabled=s.disable;n.animationDelayBeats=s.delay;
-                        }
-                        default -> throw new IllegalArgumentException("不支持的音符操作");
-                    }
-                    candidate.add(n);
                 }
+                switch(s.op){
+                    case PASTE,LOAD -> {
+                        n.beat+=box.beat(s.target.z())-clip.beat;
+                        if(!s.absolute){n.x+=s.target.x()-clip.x;if(n.type!=2)n.y+=s.target.y()-clip.y;}
+                    }
+                    // Retired local callers can inspect the source, never create copies.
+                    case STACK -> require(preview,"操作已移除");
+                    case MOVE -> {n.x=s.moveAbsolute?s.dx:n.x+s.dx;if(n.type!=2)n.y=s.moveAbsolute?66+s.dy:n.y+s.dy;n.beat+=s.shift;}
+                    case MIRROR -> n.x=-n.x;
+                    case FLIP -> {if(n.type!=2)n.y=box.max().y()+66-n.y;}
+                    case SWAP -> {
+                        if(n.type!=2){
+                            double centerY=(box.max().y()+66)*.5, x=n.x;
+                            n.x=n.y-centerY;n.y=x+centerY;
+                        }
+                    }
+                    case REVERSE -> {
+                        n.beat=first+end-n.beat;
+                        if(n.holdRole==HoldRole.HEAD)n.holdRole=HoldRole.TAIL;
+                        else if(n.holdRole==HoldRole.TAIL)n.holdRole=HoldRole.HEAD;
+                    }
+                    case SCALE -> n.beat=first+(n.beat-first)*s.scale;
+                    case SNAP -> n.beat=round(n.beat*s.division/4)*4.0/s.division;
+                    case TYPE -> {
+                        require(n.holdGroup<0||s.type==2,"HOLD 组不能拆分修改类型");
+                        if(s.type==2)n.y=65;else if(n.type==2)n.y=66+s.y;
+                        n.type=s.type;
+                    }
+                    case ATTR -> {
+                        int mask=s.attributes;
+                        if((mask&1)!=0)n.scaleX=s.scales[0];
+                        if((mask&2)!=0)n.scaleY=s.scales[1];
+                        if((mask&4)!=0)n.scaleZ=s.scales[2];
+                        if((mask&8)!=0)n.rotationX=s.rotations[0];
+                        if((mask&16)!=0)n.rotationY=s.rotations[1];
+                        if((mask&32)!=0)n.rotationZ=s.rotations[2];
+                        if((mask&64)!=0)n.animationDisabled=s.disable;
+                        if((mask&128)!=0)n.animationDelayBeats=s.delay;
+                    }
+                    default -> throw new IllegalArgumentException("不支持的音符操作");
+                }
+                candidate.add(n);
             }
         }
         var occupied=new HashSet<Cell>();
@@ -195,7 +205,16 @@ public final class RegionNotes {
         if(s.op==Op.UNDO)redo.push(undo.pop());
         else if(s.op==Op.REDO)undo.push(redo.pop());
         else {redo.clear();undo.push(p);if(undo.size()>20)undo.removeLast();}
-        selection=ids(p.after().values());
-        last=s.op==Op.GENERATE||s.op==Op.CURVE||s.op==Op.REGENERATE?selection:Set.of();
+        last=s.op==Op.GENERATE||s.op==Op.CURVE||s.op==Op.REGENERATE?ids(p.after().values()):Set.of();
+        // Give a single-point generation a concrete range, including its final subdivision.
+        if(!last.isEmpty() && s.a==null && s.b==null){
+            var notes=p.after().values();
+            s.a=new Point((int)floor(notes.stream().mapToDouble(n->n.x).min().orElseThrow()),
+                    (int)floor(notes.stream().mapToDouble(n->n.y).min().orElseThrow()),
+                    (int)ceil(notes.stream().mapToDouble(n->n.z).max().orElseThrow()));
+            s.b=new Point((int)ceil(notes.stream().mapToDouble(n->n.x).max().orElseThrow()),
+                    (int)ceil(notes.stream().mapToDouble(n->n.y).max().orElseThrow()),
+                    (int)floor(notes.stream().mapToDouble(n->n.z).min().orElseThrow()));
+        }
     }
 }

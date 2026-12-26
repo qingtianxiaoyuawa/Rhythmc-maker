@@ -19,11 +19,13 @@ import net.minecraft.registry.Registries;
 import net.minecraft.text.Text;
 
 final class RegionScreen extends Screen {
-    private static final String[] TRACK={"多选设置","批量编辑","堆叠","音符生成","预设管理"};
-    private static final String[] SCENE={"选区设置","基础操作","填充","替换","堆叠","几何生成","建筑预设"};
+    private static final String[] TRACK={"多选设置","批量编辑","音符生成","预设管理"};
+    private static final String[] SCENE={"选区设置","基础操作","填充","替换","几何生成","建筑预设"};
     private static final String[] TYPES={"TAP 音符","LOOK 音符","HOLD 音符","DODGE 音符"};
     private static final String[] EASE={"线性","缓入","缓出","缓入缓出"};
-    private static final Op[] NOTE_OPS={Op.MOVE,Op.MIRROR,Op.FLIP,Op.SWAP,Op.REVERSE,Op.SCALE,Op.SNAP,Op.TYPE,Op.ATTR,Op.DELETE};
+    private static final Op[] NOTE_OPS={Op.COPY,Op.CUT,Op.PASTE,Op.MOVE,Op.MIRROR,Op.FLIP,Op.SWAP,Op.TYPE,Op.ATTR,
+            Op.REVERSE,Op.SCALE,Op.SNAP,Op.DELETE};
+    private static final String[] TOOL_NAMES={"复制","剪切","粘贴","移动","左右镜像","上下镜像","XY 互换","音符类型","音符属性"};
     private static final Op[] BLOCK_OPS={Op.MOVE,Op.ROTATE,Op.MIRROR,Op.FLIP,Op.DELETE};
     private static final int[] pages={1,1}, tools={1,1}, actions=new int[2];
     private final String[] titles=scene?SCENE:TRACK;
@@ -40,7 +42,10 @@ final class RegionScreen extends Screen {
     private final RegionDiagram diagram=new RegionDiagram();
     RegionScreen(){
         super(Text.literal("区域编辑器"));
-        stackFromSelection=false;
+    }
+    boolean inSettings(){return settingsPage>=0;}
+    static Op trackAction(){
+        return tools[0]==1?NOTE_OPS[actions[0]]:s.curveMode?Op.CURVE:Op.GENERATE;
     }
     @Override public boolean shouldPause(){return false;}
     @Override public void renderBackground(DrawContext context,int x,int y,float delta){}
@@ -55,6 +60,10 @@ final class RegionScreen extends Screen {
     @Override public void render(DrawContext context,int x,int y,float delta){
         var mc=MinecraftClient.getInstance();
         if(!held() || mode!=(scene?1:0)){close();return;}
+        if(inSettings()){
+            context.applyBlur();
+            context.fill(0,0,width,height,0x84101b2b);
+        }
         renderPanels(mc,true);
     }
     private void renderPanels(MinecraftClient mc,boolean interactive){
@@ -68,6 +77,7 @@ final class RegionScreen extends Screen {
                 focusSettings=true;
             }else if(chosen>=0){
                 settingsPage=-1;
+                if(page!=chosen)toolChanged();
                 page=chosen;
                 detailsOpen=true;
                 refreshDiagram=true;
@@ -77,21 +87,27 @@ final class RegionScreen extends Screen {
             float width=Math.min(w-2*margin,Math.clamp(Math.round(w*.28f),362,466));
             float top=Math.max(margin+RegionToolbar.HEIGHT+10,Math.round(h*.16f));
             float height=Math.min(h-top-margin,Math.clamp(Math.round(h*.70f),480,790));
-            boolean editable=interactive && settingsPage<0;
+            if(interactive && inSettings()){
+                drawSettings(w,h,margin);
+                return;
+            }
+            boolean editable=interactive;
             ImGui.setNextWindowPos(margin,top,ImGuiCond.Always);
+            if(!scene && page==1){
+                Op active=trackAction();
+                int rows=switch(active){case ATTR -> (s.attributes&128)!=0?9:8;case MOVE -> 5;case PASTE -> 4;case TYPE -> 3;default -> 1;};
+                if(stamp || active!=Op.PASTE && (s.a==null || s.b==null))rows++;
+                height=Math.min(h-top-margin,304+rows*ImGui.getFrameHeightWithSpacing());
+            }
             ImGui.setNextWindowSize(width,detailsOpen?height:46,ImGuiCond.Always);
             ImGui.setNextWindowBgAlpha(.96f);
             ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding,10,8);
             if(ImGui.begin("##region-detail",RegionToolbar.FLAGS | (editable?0:ImGuiWindowFlags.NoInputs))){
-                ImGui.beginDisabled(!editable);
-                try{
-                    detailHeader();
-                    if(detailsOpen && ImGui.getWindowHeight()>46)draw();
-                }finally{ImGui.endDisabled();}
+                detailHeader();
+                if(detailsOpen && ImGui.getWindowHeight()>46)draw();
             }
             ImGui.end();
             ImGui.popStyleVar();
-            if(interactive && settingsPage>=0)drawSettings(w,h,margin);
         }finally{
             ImGuiRuntime.endFrame();
             if(interactive && mc.currentScreen!=this)ImGuiRuntime.discardPendingDrawData();
@@ -144,7 +160,7 @@ final class RegionScreen extends Screen {
 
     private void rememberPage(){
         pages[mode]=page;
-        if(page!=0 && page!=titles.length-1)tools[mode]=!scene && page==2?1:page;
+        if(page!=0 && page!=titles.length-1)tools[mode]=page;
     }
 
     private void detailHeader(){
@@ -155,7 +171,7 @@ final class RegionScreen extends Screen {
         if(hover)pen.addRectFilled(x,y,x+width,y+30,0xff3d2f21,5);
         pen.addRectFilled(x+3,y+7,x+6,y+23,accent(),2);
         float textY=y+15-ImGui.getFontSize()/2;
-        pen.addText(x+15,textY,0xfffdf6ef,"详细参数");
+        pen.addText(x+15,textY,0xfffdf6ef,!scene && page==1?"编辑工具":"详细参数");
         pen.addText(x+width-60,textY,hover?accent():MUTED,detailsOpen?"收起":"展开");
         RegionToolbar.chevron(pen,x+width-13,y+15,detailsOpen,hover?accent():MUTED);
         if(toggle)detailsOpen=!detailsOpen;
@@ -174,12 +190,6 @@ final class RegionScreen extends Screen {
         op=null;
         float width=ImGui.getContentRegionAvailX();
         boolean split=width<(scene?590:512);
-        if(!scene && (page==1 || page==2)){
-            float cell=(width-8)*.5f;
-            if(tabButton("编辑音符",page==1,cell))page=1;
-            ImGui.sameLine();
-            if(tabButton("堆叠",page==2,cell))page=2;
-        }
         rememberPage();
         float space=ImGui.getContentRegionAvailY();
         float footer=ImGui.getFrameHeightWithSpacing()*(split?2:1)+16;
@@ -194,18 +204,19 @@ final class RegionScreen extends Screen {
                 }
                 switch(titles[page]){
                     case "批量编辑","基础操作" -> edit();
-                    case "堆叠" -> stack();
                     case "音符生成" -> generator();
                     case "填充","替换","几何生成" -> blocks();
                 }
                 if(op!=null){
-                    ImGui.separator();
-                    live=toggle("实时预览",live);
-                    if(op==Op.STACK || op==Op.GENERATE || op==Op.CURVE || op==Op.SHAPE || op==Op.FILL || op==Op.REPLACE){
+                    if(scene || page!=1){
+                        ImGui.separator();
+                        live=toggle("实时预览",live);
+                    }
+                    if(op==Op.GENERATE || op==Op.CURVE || op==Op.SHAPE || op==Op.FILL || op==Op.REPLACE){
                         if(ImGui.getContentRegionAvailX()>=330)ImGui.sameLine(140);
                         s.skip=toggle(scene?"跳过越界方块":"跳过越界或撞位的音符",s.skip);
                     }
-                    if(changed && op!=Op.DELETE && op!=Op.STORE)schedule(op);
+                    if(changed && op!=Op.DELETE && op!=Op.STORE && !stamp)schedule(op);
                 }
             }finally{ImGui.popID();}
         }
@@ -239,20 +250,20 @@ final class RegionScreen extends Screen {
             if(ImGui.button("取消操作",82,height))send(Op.CANCEL,false);
             ImGui.sameLine();
         }
-        float primary=Math.clamp(width*.17f,88f,135f);
+        float primary=scene?Math.clamp(width*.17f,88f,135f):Math.max(90,width-136);
         float needed=60+(op==null?0:76+primary);
         ImGui.setCursorPosX(Math.max(ImGui.getCursorPosX(),start+width-needed));
-        if(ImGui.button("关闭",60,height))close();
+        if(ImGui.button("退出",60,height))close();
         if(op==null)return;
         ImGui.sameLine();
-        if(ImGui.button("预览",60,height))send(op,true);
+        if(ImGui.button("预览",60,height))send(!scene && stamp?Op.PASTE:op,true);
         ImGui.sameLine();
-        String label=scene && op==Op.SELECT?"统计":scene && op==Op.FLIP?"前后镜像":op==Op.GENERATE?"一键生成":op==Op.CURVE?"一键生成":op==Op.SELECT?"更新选集":op.label;
-        ImGui.pushStyleColor(ImGuiCol.Button,op==Op.DELETE?0xff4145aa:scene?0xffab5864:0xff916315);
-        ImGui.pushStyleColor(ImGuiCol.ButtonHovered,op==Op.DELETE?0xff5051cc:scene?0xffce6978:0xffb67b21);
+        String label=scene?(op==Op.FLIP?"前后镜像":op.label):(stamp?"粘贴":op==Op.DELETE?"删除":"应用")+"   ·   "+generateKey();
+        ImGui.pushStyleColor(ImGuiCol.Button,op==Op.DELETE && !stamp?0xff4145aa:scene?0xffab5864:0xff916315);
+        ImGui.pushStyleColor(ImGuiCol.ButtonHovered,op==Op.DELETE && !stamp?0xff5051cc:scene?0xffce6978:0xffb67b21);
         boolean submit=ImGui.button(label+"###apply",primary,height);
         ImGui.popStyleColor(2);
-        if(submit)send(op,false);
+        if(submit)send(!scene && stamp?Op.PASTE:op,false);
     }
     private void section(String label){
         ImGui.spacing();ImGui.separator();ImGui.textColored(accent(),label);
@@ -283,7 +294,6 @@ final class RegionScreen extends Screen {
         }
         if(s.a!=null)s.a=point("A",s.a);
         if(s.b!=null)s.b=point("B",s.b);
-        if(changed)s.selected=stackFromSelection=false;
     }
     private Point point(String id,Point p){
         if(!ImGui.collapsingHeader(id+" 点坐标"))return p;
@@ -296,29 +306,101 @@ final class RegionScreen extends Screen {
         return new Point(integer(id+" X",p.x(),-30000000,30000000),integer(id+" Y",p.y(),-4096,4096),integer(id+" Z",p.z(),-30000000,30000000));
     }
     private void edit(){
+        if(!scene){noteTools();return;}
         if(ImGui.button("复制"))send(Op.COPY,false);ImGui.sameLine();
         if(ImGui.button("剪切"))send(Op.CUT,false);ImGui.sameLine();
         if(ImGui.button("粘贴预览"))startStamp();
-        if(scene)s.air=toggle("粘贴空气",s.air);else s.absolute=toggle("粘贴时只平移拍点",s.absolute);
+        s.air=toggle("粘贴空气",s.air);
         s.skip=toggle(scene?"粘贴时跳过越界方块":"粘贴时跳过越界或撞位",s.skip);
         ImGui.separator();
-        var ops=scene?BLOCK_OPS:NOTE_OPS;
-        actions[mode]=action=combo("操作",action,Arrays.stream(ops).map(o->scene&&o==Op.FLIP?"前后镜像":o.label).toArray(String[]::new));
-        op=ops[action];
-        if(!scene)s.selected=toggle("使用上次操作的选集",s.selected);
+        actions[mode]=action=combo("操作",action,Arrays.stream(BLOCK_OPS).map(o->o==Op.FLIP?"前后镜像":o.label).toArray(String[]::new));
+        op=BLOCK_OPS[action];
         switch(op){
             case MOVE -> offsets();
             case ROTATE -> s.angle=1+combo("旋转角度",s.angle-1,"90°","180°","270°");
-            case SCALE -> s.scale=num("时间倍率",s.scale,.01,16);
-            case TYPE -> {s.type=combo("音符类型",s.type,TYPES);if(s.type!=2)s.y=num("HOLD 转换后的 Y",s.y,0,4);}
-            case SNAP -> division();
-            case ATTR -> {
-                s.scale=num("缩放",s.scale,.1,3);s.rotation=num("Z 旋转",s.rotation,-180,180);
-                s.disable=toggle("禁用入场",s.disable);s.delay=beatInput("入场延迟（拍）",s.delay,0,10000);
-            }
-            case DELETE -> ImGui.textWrapped(scene?"清空选区内的方块。":"删除选集内音符，HOLD 组整体处理。");
+            case DELETE -> ImGui.textWrapped("清空选区内的方块。");
             default -> {}
         }
+    }
+    private void choose(int index){
+        if(action==index && !stamp)return;
+        action=actions[0]=index;
+        toolChanged();
+        changed=true;
+    }
+    private void noteTools(){
+        float cell=(ImGui.getContentRegionAvailX()-16)/3;
+        for(int i=0;i<TOOL_NAMES.length;i++){
+            if(i%3!=0)ImGui.sameLine();
+            if(tabButton(TOOL_NAMES[i],action==i,cell))choose(i);
+        }
+        float more=ImGui.getContentRegionAvailX()-116;
+        ImGui.setNextItemWidth(more);
+        if(ImGui.beginCombo("##more",action<9?"时间与删除":NOTE_OPS[action].label)){
+            for(int i=9;i<NOTE_OPS.length;i++)if(ImGui.selectable(NOTE_OPS[i].label,action==i))choose(i);
+            ImGui.endCombo();
+        }
+        ImGui.sameLine();
+        live=toggle("实时预览",live);
+        op=NOTE_OPS[action];
+        ImGui.separator();
+        if(op!=Op.PASTE && (s.a==null || s.b==null)){
+            ImGui.textColored(WARNING,"请用左、右键设置 A、B 两点");
+        }
+        switch(op){
+            case COPY -> ImGui.textWrapped("复制选区内的音符。按 Ctrl+V 预览粘贴位置。");
+            case CUT -> ImGui.textWrapped("复制后移除选区内的音符。按 Ctrl+V 粘贴。");
+            case PASTE -> {
+                s.absolute=toggle("只移动拍点，保留 X、Y",s.absolute);
+                s.skip=toggle("跳过越界或撞位的音符",s.skip);
+                if(!stamp && ImGui.button("跟随准星连续粘贴"))startStamp();
+            }
+            case MOVE -> offsets();
+            case MIRROR -> ImGui.textWrapped("以轨道中心为轴，交换左右位置。");
+            case FLIP -> ImGui.textWrapped("以轨道中间高度为轴，交换上下位置。HOLD 保持原位。");
+            case SWAP -> ImGui.textWrapped("以轨道中心为原点，交换 X、Y 坐标。HOLD 保持原位。");
+            case REVERSE -> ImGui.textWrapped("反转首尾音符之间的拍点顺序。");
+            case SCALE -> s.scale=num("时间倍率",s.scale,.01,16);
+            case TYPE -> {
+                convertType=combo("改为",convertType,TYPES);
+                if(convertType==2)ImGui.textColored(MUTED,"HOLD 固定在专用高度 Y = -1");
+                else if((s.mask&4)!=0)convertHeight=num("单个 HOLD 转出后的 Y",convertHeight,0,bounds==null?4:bounds.max().y()-66);
+            }
+            case SNAP -> division();
+            case ATTR -> attributes();
+            case DELETE -> ImGui.textColored(WARNING,"删除当前选区内符合筛选条件的音符。");
+            default -> {}
+        }
+    }
+    private boolean attribute(int bit,String label){
+        if(toggle(label,(s.attributes&bit)!=0))s.attributes|=bit;else s.attributes&=~bit;
+        return (s.attributes&bit)!=0;
+    }
+    private void attributes(){
+        ImGui.textColored(MUTED,"只修改勾选的属性");
+        for(int group=0;group<2;group++){
+            var values=group==0?s.scales:s.rotations;
+            float cell=(ImGui.getContentRegionAvailX()-16)/3;
+            for(int axis=0;axis<3;axis++){
+                if(axis!=0)ImGui.sameLine();
+                ImGui.beginGroup();
+                String id=(group==0?"缩放 ":"旋转 ")+"XYZ".charAt(axis);
+                boolean enabled=attribute(1<<(group*3+axis),id);
+                ImGui.beginDisabled(!enabled);
+                ImGui.setNextItemWidth(cell);
+                var value=new ImDouble(values[axis]);
+                if(ImGui.inputDouble("##"+id,value,0,0,group==0?"%.3g":"%.4g°") && Double.isFinite(value.get())){
+                    values[axis]=group==0?Math.clamp(value.get(),.1,3):Math.clamp(value.get(),-180,180);
+                    changed=true;
+                }
+                ImGui.endDisabled();
+                ImGui.endGroup();
+            }
+        }
+        int entrance=combo("入场动画",(s.attributes&64)==0?0:s.disable?2:1,"保持原样","启用入场","禁用入场");
+        s.attributes=entrance==0?s.attributes&~64:s.attributes|64;
+        s.disable=entrance==2;
+        if(attribute(128,"修改入场延迟"))s.delay=beatInput("延迟拍数",s.delay,0,10000);
     }
     private void offsets(){
         if(!scene && op==Op.MOVE)s.moveAbsolute=toggle("设为指定位置",s.moveAbsolute);
@@ -327,54 +409,9 @@ final class RegionScreen extends Screen {
             s.dy=integer("Y 位移（格）",(int)s.dy,-256,256);
             s.dz=integer("Z 位移（格）",(int)s.dz,-256,256);
         }else{
-            s.dx=num("X 相对位移",s.dx,-256,256);s.dy=num("Y 相对位移",s.dy,-256,256);
+            s.dx=num(s.moveAbsolute?"目标 X":"X 位移",s.dx,-256,256);s.dy=num(s.moveAbsolute?"目标 Y":"Y 位移",s.dy,-256,256);
         }
         if(!scene && op==Op.MOVE)s.shift=beatInput("平移拍数",s.shift,-100000,100000);
-    }
-    private void stack(){
-        op=Op.STACK;
-        ImGui.textWrapped(scene?"保留原件，每份沿相同方向平移。":"原音符保留，副本按相同间隔排列。");
-        s.count=integer("新增副本数",s.count,1,128);
-        if(!scene){
-            stackFromSelection=combo("复制来源",stackFromSelection?1:0,"A/B 选区","上次操作的选集")==1;
-            if(!stackFromSelection && (s.a==null || s.b==null))
-                ImGui.textColored(WARNING,"请先设置 A、B 两点，或改用上次选集。");
-            s.span=combo("排列方式",s.span?0:1,"首尾相接","指定起点间隔")==0;
-            if(s.span){
-                division();
-                ImGui.textWrapped("每份从上一份的末音符后 "+decimal(4.0/s.division)+" 拍开始。");
-            }else{
-                s.step=beatInput("起点间隔（拍）",s.step,-100000,100000);
-                ImGui.textWrapped("最后一份相对原件"+(s.step<0?"提前 ":"推后 ")+decimal(Math.abs(s.step)*s.count)+" 拍。负数表示提前。");
-            }
-        }else{
-            if(s.a!=null && s.b!=null){
-                ImGui.textColored(MUTED,"按选区尺寸紧邻复制");
-                int columns=ImGui.getContentRegionAvailX()>=270?6:3;
-                for(int i=0;i<6;i++){
-                    if(i%columns!=0)ImGui.sameLine();
-                    int sign=i%2==0?1:-1;
-                    if(ImGui.button((sign>0?"+":"-")+"XYZ".charAt(i/2),38,24)){
-                        s.dx=i/2==0?sign*(1+Math.abs(s.a.x()-s.b.x())):0;
-                        s.dy=i/2==1?sign*(1+Math.abs(s.a.y()-s.b.y())):0;
-                        s.dz=i/2==2?sign*(1+Math.abs(s.a.z()-s.b.z())):0;
-                        changed=true;
-                    }
-                }
-            }
-            offsets();
-            s.air=toggle("同时复制空气",s.air);
-        }
-        s.alternate=toggle("奇数份左右镜像",s.alternate);
-        RegionDiagram.copies(s.count,s.alternate,!scene && !s.span && s.step<0);
-        if(scene){
-            if(s.dx==0 && s.dy==0 && s.dz==0)ImGui.textColored(WARNING,"位移为零，副本将与原件重合。");
-            else ImGui.textWrapped("最后一份相对原件偏移  X "+(int)s.dx*s.count+"   Y "+(int)s.dy*s.count+"   Z "+(int)s.dz*s.count+" 格");
-        }else{
-            section("每份的空间偏移");
-            offsets();
-            saveRule();
-        }
     }
     private static String decimal(double v){
         return java.math.BigDecimal.valueOf(v).setScale(4,java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
@@ -474,9 +511,9 @@ final class RegionScreen extends Screen {
         if(changed){s.custom=grid.toString();arrangement.set(s.custom);}
     }
     private void generator(){
-        boolean curve=combo("生成方式",quick==Op.CURVE?1:0,"音符排列","曲线插值")==1;
+        boolean curve=combo("生成方式",s.curveMode?1:0,"音符排列","曲线插值")==1;
         op=curve?Op.CURVE:Op.GENERATE;
-        quick=op;s.curveMode=curve;
+        s.curveMode=curve;
         if(curve){
             s.curve=Curve.values()[combo("插值曲线",s.curve.ordinal(),Arrays.stream(Curve.values()).map(c->c.label).toArray(String[]::new))];
         }else{
@@ -487,9 +524,9 @@ final class RegionScreen extends Screen {
         var p=s.pattern;
         var path=s.curve;
         boolean ownsType=!curve && p.fixedType();
-        boolean holdOnly=!ownsType && s.type==2;
         if(!ownsType)s.type=combo("音符类型",s.type,TYPES);
         else ImGui.textColored(MUTED,p==Pattern.CUSTOM?"音符类型由下方网格指定":"音符类型由排列固定");
+        boolean holdOnly=!ownsType && s.type==2;
         if(curve || !p.fixedRhythm())division();
         else ImGui.textColored(MUTED,p==Pattern.TRIPLETS?"固定节奏   每拍 3 次":p==Pattern.UP?"固定节奏   从半拍开始，每拍 1 次":"固定节奏   每拍 1 次");
         diagram.show(s,bounds,op,changed || refreshDiagram);
@@ -532,7 +569,7 @@ final class RegionScreen extends Screen {
         if(curve || switch(p){case RUN,GAP,DOUBLE,TRIPLE,DOWN,UP,TRIPLETS,HOLD,TWIN,HOLD_TAP,HOLD_LOOK,CROSS -> false;default -> true;})
             s.reverse=toggle("时间反转",s.reverse);
         refreshDiagram=changed;
-        if(ImGui.button("替换上次生成的音符"))send(Op.REGENERATE,false);
+        if(both && ImGui.button("替换选区内上次生成的音符"))send(Op.REGENERATE,false);
         saveRule();
     }
     private void blocks(){
@@ -563,7 +600,7 @@ final class RegionScreen extends Screen {
         ImGui.separator();
         if(!ImGui.collapsingHeader("保存为本地预设"))return;
         titleInput();
-        if(ImGui.button("保存为"+(op==Op.STACK?"堆叠":op==Op.CURVE?"插值":"音符生成")+"预设")){
+        if(ImGui.button("保存为"+(op==Op.CURVE?"插值":"音符生成")+"预设")){
             var copy=s.copy();copy.op=op;RegionLibrary.save(copy);
         }
     }
@@ -573,7 +610,7 @@ final class RegionScreen extends Screen {
         ImGui.sameLine();if(ImGui.button("载入并粘贴"))send(Op.LOAD,false);
         ImGui.textWrapped("按名称载入当前玩家的预设，粘贴到目标位置。同名保存将更新原预设。");
         if(scene)return;
-        ImGui.separator();ImGui.text("本地生成、插值与堆叠预设");ImGui.inputText(field("搜索"),query);
+        ImGui.separator();ImGui.text("本地生成与插值预设");ImGui.inputText(field("搜索"),query);
         if(ImGui.button("导入"))RegionLibrary.open();
         for(var rule:RegionLibrary.list()){
             if(!rule.name.contains(query.get()))continue;
@@ -583,7 +620,8 @@ final class RegionScreen extends Screen {
                 denominators.clear();
                 settingsPage=-1;
                 detailsOpen=refreshDiagram=true;
-                page=rule.op==Op.STACK?2:3;
+                page=2;
+                toolChanged();
                 rememberPage();
                 schedule(rule.op);
             }

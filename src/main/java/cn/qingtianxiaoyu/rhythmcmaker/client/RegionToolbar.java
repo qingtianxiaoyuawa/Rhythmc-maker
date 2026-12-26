@@ -13,8 +13,8 @@ final class RegionToolbar {
             | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoSavedSettings
             | ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoNav | ImGuiWindowFlags.NoFocusOnAppearing;
     static final float HEIGHT = 48;
-    private static final int[] TRACK_TOOLS = {1, 3}, TRACK_SETTINGS = {0, 4};
-    private static final int[] SCENE_TOOLS = {1, 2, 3, 4, 5}, SCENE_SETTINGS = {0, 6};
+    private static final int[] TRACK_TOOLS = {1, 2}, TRACK_SETTINGS = {0, 3};
+    private static final int[] SCENE_TOOLS = {1, 2, 3, 4}, SCENE_SETTINGS = {0, 5};
     private static final int INK = 0xfffdf6ef, SOFT = 0xffcebba7;
     private static final int CYAN = 0xffffdf79, LILAC = 0xffffb9d1;
     private RegionToolbar() {}
@@ -42,7 +42,7 @@ final class RegionToolbar {
             boolean pick = ImGui.invisibleButton("##tool", control, 36);
             boolean hover = interactive && ImGui.isItemHovered();
             pen.addRectFilled(x, y, x + control, y + 36, hover ? 0xff584334 : scene ? 0xff473329 : 0xff423224, 6);
-            glyph(pen, x + 18, y + 18, !scene && tool == 3, accent);
+            glyph(pen, x + 18, y + 18, !scene && tool == 2, accent);
             pen.addText(x + 36, y + 18 - ImGui.getFontSize() / 2, INK, labels[tool]);
             chevron(pen, x + control - 17, y + 18, false, accent);
             if (interactive && pick) ImGui.openPopup("##tools");

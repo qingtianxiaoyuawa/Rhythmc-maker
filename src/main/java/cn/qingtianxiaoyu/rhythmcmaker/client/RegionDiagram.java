@@ -67,26 +67,5 @@ final class RegionDiagram {
         }
     }
 
-    static void copies(int count,boolean mirror,boolean backwards){
-        float x=ImGui.getCursorScreenPosX(), y=ImGui.getCursorScreenPosY();
-        float width=Math.max(1,ImGui.getContentRegionAvailX());
-        int visible=Math.min(count,Math.max(1,Math.min(4,(int)(width/68)-1)));
-        float cell=width/(1+visible);
-        var pen=ImGui.getWindowDrawList();
-        ImGui.dummy(width,55);
-        for(int i=0;i<=visible;i++){
-            float u=x+cell*(backwards?visible-i:i),mid=u+cell*.5f;
-            int ink=i==0?START:END;
-            pen.addRectFilled(u+2,y,u+cell-3,y+52,i==0?0xff353526:0xff432f20,5);
-            boolean flip=mirror && i%2==1;
-            for(int j=0;j<3;j++){
-                float px=mid+(flip?1-j:j-1)*10;
-                pen.addCircleFilled(px,y+21-j*5,3.2f,ink,8);
-            }
-            String title=i==0?"原件":i==visible && count>visible?"… "+count:"第 "+i+" 份";
-            var size=new imgui.ImVec2();
-            ImGui.calcTextSize(size,title);
-            pen.addText(mid-size.x/2,y+29,ink,title);
-        }
-    }
+
 }

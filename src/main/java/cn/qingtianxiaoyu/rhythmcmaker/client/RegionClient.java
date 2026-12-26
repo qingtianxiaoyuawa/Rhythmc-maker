@@ -25,11 +25,9 @@ public final class RegionClient {
     static Feedback result=new Feedback();
     private static int selectedNotes;
     static String status="";
-    static int distance=5;
+    static int distance=5,convertType;
+    static double convertHeight;
     static boolean scene,stamp,live=true;
-    // Choosing the source of a stack must not change the selection used by other tools.
-    static boolean stackFromSelection;
-    static Op quick=Op.GENERATE;
     private static KeyBinding generate;
     private static Object world;
     private static boolean active;
@@ -63,12 +61,12 @@ public final class RegionClient {
         boolean g=false;while(generate.wasPressed())g=true;
         if(!held()){
             if(active){RegionScreen.releasePanel();active=false;pending=0;displayed=null;preview=null;stamp=false;bounds=null;result=new Feedback();}
-            if(mc.world!=world){world=mc.world;track.a=track.b=building.a=building.b=null;track.selected=false;selectedNotes=0;}
+            if(mc.world!=world){world=mc.world;track.a=track.b=building.a=building.b=null;selectedNotes=0;}
             return;
         }
         boolean mode=mc.player.getInventory().getStack(RhythmcMaker.SCENE_SETTINGS_SLOT).isOf(RhythmcMaker.SCENE_SETTINGS_ITEM);
         if(!active || mode!=scene || world!=mc.world){
-            if(world!=mc.world || mode!=scene){track.a=track.b=building.a=building.b=null;track.selected=false;selectedNotes=0;}
+            if(world!=mc.world || mode!=scene){track.a=track.b=building.a=building.b=null;selectedNotes=0;}
             RegionScreen.releasePanel();
             world=mc.world;active=true;scene=mode;s=scene?building:track;bounds=null;pending=lastInfo=0;displayed=null;
             status="正在读取编辑范围…";stamp=false;preview=null;
@@ -81,7 +79,7 @@ public final class RegionClient {
         }
         if(mc.currentScreen==null){
             s.target=displayed!=null?displayed:target();
-            if(g && !scene)send(quick,false);
+            if(g && !scene)applyCurrent();
             if(stamp && !java.util.Objects.equals(s.target,lastTarget)){
                 lastTarget=s.target;preview=Op.PASTE;due=now+100;
             }
@@ -89,7 +87,7 @@ public final class RegionClient {
         if(preview!=null && pending==0 && now>=due && bounds!=null){var op=preview;preview=null;send(op,true);}
     }
     static void schedule(Op op){
-        if(!live)return;
+        if(!live && (op!=Op.SELECT || scene))return;
         preview=op;due=System.currentTimeMillis()+180;
     }
     static void send(Op op,boolean test){
@@ -100,13 +98,13 @@ public final class RegionClient {
             if(MinecraftClient.getInstance().currentScreen==null && displayed!=null)s.target=displayed;
             if(s.target==null)s.target=target();
             s.op=op;
-            if(op==Op.CURVE || op==Op.GENERATE){quick=op;s.curveMode=op==Op.CURVE;}
             if(!test)preview=null;
         }
         var data=op==Op.INFO?new Settings():s;
-        if(op==Op.STACK && !scene){
+        if(!scene && op==Op.TYPE){
             data=s.copy();
-            data.selected=stackFromSelection;
+            data.type=convertType;
+            data.y=convertHeight;
         }
         data.op=op;
         if(op!=Op.INFO)try{data.check();}catch(IllegalArgumentException e){status=e.getMessage();return;}
@@ -122,7 +120,7 @@ public final class RegionClient {
         if(f.bounds!=null){
             if((f.bounds.divisions()==0)!=scene){bounds=null;return;}
             if(!lastScope.isEmpty() && !lastScope.equals(f.bounds.scope()) || bounds!=null && !bounds.equals(f.bounds))clear();
-            boolean recheck=bounds==null && !scene && s.a!=null && s.b!=null && !s.selected;
+            boolean recheck=bounds==null && !scene && s.a!=null && s.b!=null;
             lastScope=f.bounds.scope();
             bounds=f.bounds;
             if(recheck)schedule(Op.SELECT);
@@ -132,23 +130,33 @@ public final class RegionClient {
         // A placement preview or an INFO refresh does not change the current selection.
         if(!scene && (s.op==Op.SELECT || f.applied && (f.changed>0 || s.op==Op.COPY || s.op==Op.STORE)))
             selectedNotes=f.selected;
-        status=f.message;result=f;
+        status=f.message;
+        if(!scene && s.op==Op.SELECT && f.message.startsWith("预览"))status="";
+        if(!live && s.op==Op.SELECT)f.samples.clear();
+        result=f;
         if(f.applied && !scene && s.op==Op.GENERATE)RegionLibrary.recent(s.pattern);
-        if(f.applied && !scene && (f.changed>0 || s.op==Op.SELECT))s.selected=s.op!=Op.DELETE && s.op!=Op.CUT;
+    }
+    static void toolChanged(){
+        preview=null;
+        result=new Feedback();
+        status="";
+        if(stamp)endStamp();
+    }
+    private static void applyCurrent(){
+        send(stamp?Op.PASTE:RegionScreen.trackAction(),false);
     }
     static void load(Settings rule){
         var copy=rule.copy();
         copy.a=s.a;copy.b=s.b;copy.target=s.target;
         // Legacy presets must not silently override the visible selection.
         copy.start=copy.end=-1;
-        copy.combine=copy.phase=0;
-        copy.selected=stackFromSelection=false;
+        copy.mask=s.mask;copy.range=s.range;copy.expand=s.expand;
+        copy.curveMode=rule.op==Op.CURVE;
         s=track=copy;
-        if(rule.op!=Op.STACK)quick=rule.op;
     }
     static void clear(){
         if(!confirming)pending=0;
-        s.a=s.b=null;s.start=s.end=-1;s.selected=stackFromSelection=false;stamp=false;preview=null;result=new Feedback();selectedNotes=0;status="已清除选区";
+        s.a=s.b=null;s.start=s.end=-1;stamp=false;preview=null;result=new Feedback();selectedNotes=0;status="已清除选区";
     }
     static void endStamp(){
         if(!confirming)pending=0;
@@ -182,7 +190,7 @@ public final class RegionClient {
         }
         Point p=displayed!=null?displayed:target();
         if(right)s.b=p;else s.a=p;
-        s.selected=stackFromSelection=false;s.start=s.end=-1;
+        s.start=s.end=-1;
         result=new Feedback();selectedNotes=0;status=right?"已设置 B 点":"已设置 A 点";
         if(s.a!=null&&s.b!=null)schedule(Op.SELECT);
         return true;
@@ -211,14 +219,14 @@ public final class RegionClient {
             }
             return true;
         }
-        if(mc.currentScreen!=null)return false;
         // Vanilla delivers one press to every binding on that key (including swap hands).
         if(active && !scene && generate!=null && !generate.isUnbound() && generate.matchesKey(input)
                 && !pressed(window,GLFW_KEY_F3) && (input.modifiers() & (GLFW_MOD_CONTROL|GLFW_MOD_ALT|GLFW_MOD_SUPER))==0){
-            if(action==GLFW_PRESS)send(quick,false);
+            if(mc.currentScreen instanceof RegionScreen screen && (screen.editingText() || screen.inSettings()))return false;
+            if(action==GLFW_PRESS)applyCurrent();
             return true;
         }
-        if(action!=GLFW_PRESS)return false;
+        if(mc.currentScreen!=null || action!=GLFW_PRESS)return false;
         int key=input.key();
         if(key==GLFW_KEY_ESCAPE && scene && pending!=0 && !reading && confirming){send(Op.CANCEL,false);return true;}
         if(key==GLFW_KEY_ESCAPE && stamp){endStamp();return true;}
@@ -289,7 +297,8 @@ public final class RegionClient {
         if(!showsHud())return null;
         String feedback=status.startsWith("已设置 ") || status.equals("已清除选区")?"":status;
         boolean outside=bounds!=null && !bounds.valid(displayed);
-        String rule=scene?"":(quick==Op.CURVE?s.curve.label:s.pattern.label)+" · "+(quick==Op.GENERATE && s.pattern.fixedRhythm()?s.pattern==Pattern.TRIPLETS?"每拍 3 次":"每拍 1 次":"1/"+s.division);
+        var action=RegionScreen.trackAction();
+        String rule=scene?"":action!=Op.GENERATE && action!=Op.CURVE?action.label:"生成　"+(action==Op.CURVE?s.curve.label:s.pattern.label)+" · "+(action==Op.GENERATE && s.pattern.fixedRhythm()?s.pattern==Pattern.TRIPLETS?"每拍 3 次":"每拍 1 次":"1/"+s.division);
         return new WebSidebarHud.Region(scene,stamp,outside,distance,describe(displayed),
                 s.a==null?"":describe(s.a),s.b==null?"":describe(s.b),selectedNotes,generateKey(),rule,feedback,
                 MinecraftClient.getInstance().options.sneakKey.getBoundKeyLocalizedText().getString());

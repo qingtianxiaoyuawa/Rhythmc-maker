@@ -11,6 +11,7 @@
     "CameraMixin",
     "GameRendererCameraMixin",
     "GameRendererMixin",
+    "RegionHandMixin",
     "NoteDisplayRendererMixin",
     "InGameHudMixin",
     "ClientPlayerEntityMixin"

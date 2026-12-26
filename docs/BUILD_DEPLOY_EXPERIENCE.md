@@ -563,3 +563,12 @@
 - JDK 25，gradlew.bat deploy --offline --build-cache --console=plain 运行 2m 41s 成功。deploy 的 bumpPatchVersion 按候选提升 2.4.173 → 2.4.174，44 项回归通过。已检查产物无独立音符编辑器的界面、物品文件、网络协议和测试夹具。
 - PCL Rhythmc 3.0/mods/rhythmc-maker-2.4.174.jar 已安装，版本及 SHA-256 ED4A45DABF937C29909A10A0518215092BBA1D647D9D9AC582C168ACC3A9B17F 与构建件一致。旧版已备份，保留最近 10 个版本和校验清单，受管目录前后 75 个。实机为隔离开发客户端，本次未启动 PCL。
 - 功能提交 9588e9e 已推送并核验 origin/main。旧回归使用的 NOTE_WORKSPACE_ITEM 常量仅指向空气，未注册任何替代物品。未改动现有回归用例或其他工程数据。
+
+### 2.4.175 区域编辑工具与手持模型
+- 7b07153 干净起步，界面基线 9588e9e。JDK 25 离线 regionEditorRegression regionPatternRegression 成功（30 种排列、17 种曲线），29 秒。旧 Java 回归引用的退役操作仅允许查看原件，网络请求拒绝。
+- 首轮隔离客户端 runClient -I build/toolbar175.gradle 成功，TOOLBAR QA PASS，已核对设置虚化及六轴控件提交画面。退出日志出现 CefClient.cleanupBrowser，世界保存及进程退出正常。小窗持斧偏大，继续调整。
+- 增加 regionBatchRegression，和 regionEditorRegression、regionPatternRegression 一并通过（24 秒）。覆盖逐轴修改、未选轴保留、入场开关、数值越界、HOLD 限高、选区重算与中心互换。
+- 第二轮隔离 runClient（77 秒）通过，TOOLBAR QA PASS。实测 G 复制、菜单内 G 属性、生成模式路由、缩放 X 与旋转 Y 联选、收起后保留左右镜像、切换物品、设置虚化。未复现首轮退出异常。原版 handheld 默认第一人称音叉靠右，继续校准。
+- 第三轮隔离 runClient（84 秒）通过，TOOLBAR QA PASS。G 正式写入单个测试音符的 X 缩放及 Y 旋转，确认修改数和选中数均为 1。音叉第一人称位置已校正，退出存档正常。交互分组参考 https://axiomdocs.moulberry.com/editor/intro.html 的 Tool Options、复制与翻转。
+- gradlew.bat deploy --offline --build-cache --console=plain（JDK 25）3m 48s 成功，45 项回归通过，bumpPatchVersion 将 2.4.174 递增到 2.4.175。build.gradle 仅登记新增回归，客户端 Mixin、语言和物品资源用于手持动画、应用键说明及模型。
+- 2.4.175 产物 build/libs/rhythmc-maker-2.4.175.jar，版本、类、模型资源与 SHA-256 03C5FEAB42574AF7BA83C560DBC5DE60B5C2DCB6AFCD354AFAC98A32ABD0C4D9 校验通过。PCL Rhythmc 3.0/mods/rhythmc-maker-2.4.174.jar 独占检测失败，旧包已备份并校验，留存 10 份及清单。部署 pending replace，主工程 tools/deployment/replace-2.4.175-20261226-231850.ps1，PID 4340 从 2026-12-26 23:19:27 +08:00 起限时两小时。PowerShell ChangeExtension 空后缀保留句点，按实际文件名 replace-2.4.175-20261226-231850..json 和 replace-2.4.175-20261226-231850..log 复查，已确认进程和首条等待日志。未终止游戏，后续核对标记和实例 JAR。

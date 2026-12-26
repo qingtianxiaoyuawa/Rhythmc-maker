@@ -12,9 +12,9 @@ public final class RegionTool {
     public static final Gson JSON = new Gson();
     public enum Op {
         CANCEL("取消操作"), INFO("选区信息"), SELECT("多选"), COPY("复制"), CUT("剪切"), PASTE("粘贴"), DELETE("删除"),
-        MOVE("平移"), MIRROR("左右镜像"), FLIP("上下镜像"), SWAP("XY 互换"), REVERSE("时间反转"),
+        MOVE("移动"), MIRROR("左右镜像"), FLIP("上下镜像"), SWAP("XY 互换"), REVERSE("时间反转"),
         SCALE("时间拉伸"), SNAP("拍点吸附"), TYPE("修改音符类型"), ATTR("音符属性"),
-        STACK("堆叠"), CURVE("插值"), GENERATE("生成音符"), REGENERATE("重新生成"),
+        @Deprecated STACK("已停用"), CURVE("插值"), GENERATE("生成音符"), REGENERATE("重新生成"),
         FILL("填充"), REPLACE("替换"), ROTATE("旋转"), SHAPE("几何生成"), UNDO("撤销"), REDO("恢复"),
         STORE("保存选区预设"), LOAD("载入并粘贴");
         public final String label;
@@ -69,20 +69,27 @@ public final class RegionTool {
         public Pattern pattern=Pattern.LR;
         public Curve curve=Curve.LINE;
         public Point a,b,target;
-        public int range=3, mask=15, type, division=16, count=2, every=1, form, angle=1, thickness=1;
-        public double dx,dy,dz,shift,step=4,length=4,hold=1,amplitude=1,period=4,scale=1,rotation,delay;
+        public int range=3, mask=15, type, division=16, every=1, form, angle=1, thickness=1;
+        public double dx,dy,dz,shift,length=4,hold=1,amplitude=1,period=4,scale=1,delay;
         public double start=-1,end=-1, low=-1,high=1,y,centerX,centerY=1;
-        public boolean auto=true,skip,alternate,reverse,span=true,air,disable,absolute,moveAbsolute,expand,selected,curveMode;
+        public boolean auto=true,skip,alternate,reverse,air,disable,absolute,moveAbsolute,expand,curveMode;
+        // Source compatibility for legacy Java callers only. Never accepted over the wire.
+        @Deprecated public transient boolean selected,span;
+        @Deprecated public transient double step;
+        public int attributes;
+        public double[] scales={1,1,1}, rotations={0,0,0};
         public String block="minecraft:white_concrete", from="minecraft:stone", name="我的预设", custom="100001010100";
-        public int easingX,easingY,phase,combine;
+        public int easingX,easingY;
         public Settings copy(){return JSON.fromJson(JSON.toJson(this),Settings.class);}
         public void check() {
             require(op!=null && pattern!=null && curve!=null && range>=0 && range<=3 && type>=0 && type<=3
-                && division>0 && division<=192 && count>0 && count<=128 && every>0 && every<=128
+                && division>0 && division<=192 && every>0 && every<=128
                 && form>=0 && form<=(op==Op.SHAPE?4:7) && thickness>=1 && thickness<=128 && angle>=1 && angle<=3,"参数无效");
-            for(double v:new double[]{dx,dy,dz,shift,step,length,hold,amplitude,period,scale,rotation,delay,start,end,low,high,y,centerX,centerY})
+            for(double v:new double[]{dx,dy,dz,shift,length,hold,amplitude,period,scale,delay,start,end,low,high,y,centerX,centerY})
                 require(Double.isFinite(v) && Math.abs(v)<=1_000_000,"数值超出范围");
-            require(length>0 && hold>0 && period>0 && scale>0 && scale<=16 && delay>=0 && Math.abs(rotation)<=360,"请检查时长、缩放或旋转");
+            require(length>0 && hold>0 && period>0 && scale>0 && scale<=16 && delay>=0,"请检查时长或缩放");
+            require(scales!=null && rotations!=null && scales.length==3 && rotations.length==3 && (attributes & ~255)==0,"属性参数无效");
+            for(int i=0;i<3;i++)require(scales[i]>=.1 && scales[i]<=3 && Math.abs(rotations[i])<=180,"缩放须为 0.1–3，旋转须为 ±180° 以内");
             for(Point p:new Point[]{a,b,target}) if(p!=null)
                 require(Math.abs((long)p.x)<=30000000 && Math.abs((long)p.z)<=30000000 && Math.abs((long)p.y)<=4096,"坐标无效");
             if(op==Op.STORE || op==Op.LOAD)require(name!=null && name.length()<=64 && !name.isBlank(),"请填写预设名称");

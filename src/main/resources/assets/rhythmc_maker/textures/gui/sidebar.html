@@ -212,7 +212,7 @@
     $('selection').hidden = r.scene;
     $('selection').textContent = r.scene ? '' : '选中 ' + (r.selected ?? 0) + ' 个音符';
     $('quickKey').textContent = r.stamp ? '右键' : r.key;
-    $('preset').textContent = r.stamp ? '放置　左键或 Esc 退出' : '生成　' + r.rule;
+    $('preset').textContent = r.stamp ? '放置　左键或 Esc 退出' : r.rule;
     $('aimHelp').hidden = r.stamp;
     $('sneak').textContent = r.sneak;
     $('feedback').textContent = r.feedback;

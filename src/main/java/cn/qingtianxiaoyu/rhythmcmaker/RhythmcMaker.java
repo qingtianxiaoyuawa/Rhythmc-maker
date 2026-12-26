@@ -4526,6 +4526,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             UUID id=player.getUuid();
             if(!(player.getEntityWorld() instanceof ServerWorld world) || !isEditorWorld(world))return;
             var s=RegionTool.JSON.fromJson(req.json(),RegionTool.Settings.class);s.check();
+            RegionTool.require(s.op!=RegionTool.Op.STACK,"操作已移除");
             if(!player.getMainHandStack().isOf(REGION_EDITOR_ITEM) && s.op!=RegionTool.Op.INFO){
                 f.message="请手持区域编辑器";regionReply(player,req,f);return;
             }
@@ -4589,10 +4590,15 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                 || NOTE_SLIDER_DRAGS.containsKey(p.getUuid()) || PENDING_HOLD_GROUPS.containsKey(p.getUuid())),"请等待轨道更新或完成 HOLD 组");
             var state=cacheChart(server,chart);
             var plan=session.notes.plan(chart,f.bounds,s,f,state.revision,req.preview(),session.presets);
-            if(plan!=null && !req.preview())f.selected=(int)plan.after().values().stream().filter(n->!n.visualOnly).count();
-            f.message=(req.preview()?"预览":s.op.label+"完成")+" · 修改 "+f.changed+" · 越界 "+f.out+" · 撞位 "+f.clash;
+            if(s.op==RegionTool.Op.SELECT || s.op==RegionTool.Op.COPY){
+                f.message=(req.preview()?"预览":s.op==RegionTool.Op.COPY?"已复制":"已选中")+" "+f.selected+" 个音符";
+            }else{
+                f.message=(req.preview()?"预览":s.op.label+"完成")+" · "+f.changed+" 个音符"
+                        +(f.out>0?" · 越界 "+f.out:"")+(f.clash>0?" · 撞位 "+f.clash:"");
+            }
             if(req.preview() || plan==null){f.applied=!req.preview();complete.accept(f);return;}
             var staged=new ChartManifest();staged.notes=chart.notes;plan.apply(staged);
+            f.selected=RegionNotes.countSelected(staged,f.bounds,s);
             var changes=new ChartManifest();changes.notes=new java.util.ArrayList<>(plan.before().values());
             changes.notes.addAll(plan.after().values());
             var job=new NoteProjection(state.revision,plan,new TrackNoteFootprint(staged),success->{

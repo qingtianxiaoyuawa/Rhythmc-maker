@@ -124,7 +124,7 @@ public final class RegionBlocks {
             BlockPos a=pos(s.a),b=pos(s.b);
             x=min(a.getX(),b.getX());y=min(a.getY(),b.getY());z=min(a.getZ(),b.getZ());
             w=abs(a.getX()-b.getX())+1;h=abs(a.getY()-b.getY())+1;d=abs(a.getZ()-b.getZ())+1;
-            require((long)w*h*d*(s.op==Op.STACK?s.count:1)<=65536,"单次最多处理 65536 格，请缩小选区或减少份数");
+            require((long)w*h*d<=65536,"单次最多处理 65536 格，请缩小选区");
             total=w*h*d;
             if(s.op==Op.FILL || s.op==Op.REPLACE || s.op==Op.SHAPE)fill=block(s.block);
             if(s.op==Op.REPLACE)from=block(s.from);
@@ -174,8 +174,8 @@ public final class RegionBlocks {
                         default -> false;
                     })put(p,fill);
                 }
-                case MOVE,MIRROR,FLIP,ROTATE,STACK -> {
-                    if(s.op!=Op.STACK)desired.putIfAbsent(p,AIR);
+                case MOVE,MIRROR,FLIP,ROTATE -> {
+                    desired.putIfAbsent(p,AIR);
                     if(old.isAir()&&!s.air)return;
                     switch(s.op){
                         case MOVE -> put(p.add((int)s.dx,(int)s.dy,(int)s.dz),old);
@@ -185,12 +185,6 @@ public final class RegionBlocks {
                             int u=i,v=k,depth=d,width=w;
                             for(int q=0;q<s.angle;q++){int tmp=u;u=depth-1-v;v=tmp;int swap=width;width=depth;depth=swap;}
                             put(new BlockPos(x+u,y+j,z+v),old.rotate(BlockRotation.values()[s.angle]));
-                        }
-                        case STACK -> {
-                            for(int n=1;n<=s.count;n++){
-                                boolean mirror=s.alternate && n%2==1;
-                                put(p.add((int)s.dx*n+(mirror?w-1-2*i:0),(int)s.dy*n,(int)s.dz*n),mirror?old.mirror(BlockMirror.FRONT_BACK):old);
-                            }
                         }
                         default -> {}
                     }
@@ -218,7 +212,7 @@ public final class RegionBlocks {
             f.changed=changes.size();
             if(preview)return true;
             require(f.out==0 || s.skip && switch(s.op){
-                case FILL,REPLACE,SHAPE,PASTE,LOAD,STACK -> true;
+                case FILL,REPLACE,SHAPE,PASTE,LOAD -> true;
                 default -> false;
             },
                     "越界 "+f.out+" 格，未修改场景");
