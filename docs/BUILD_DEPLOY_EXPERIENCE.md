@@ -643,3 +643,4 @@
 - 1330×768 开发客户端实机 runClient 成功，1 分 23 秒，STYLE QA PASS。79 条成功记录含 10 张帧图。15 种尺寸各有五个不随存档保存的标注，退出清空。对照 920×550 帧图复核实际材质和菜单、目标方块与保存状态。Node 检查脚本语法、工坊与大厅往返更新通过。退出时再次出现已有的 WebGUI CefClient.cleanupBrowser 并发修改异常，所有维度正常保存，客户端退出码 0。
 - gradlew.bat deploy --offline --build-cache --console=plain 成功，3 分 14 秒。48 项回归与 verifyMakerDistribution 通过。正式包 CRC、18 项内置依赖、7 份模板、材质绘制入口、侧栏页面及无 QA 入口检查通过。发布任务更新 gradle.properties，源码与资源改动仅涉及工坊标注、管理与拉伸布局、预览和工坊侧栏。
 - 已按工程规则备份 2.4.180 并维护最近十份备份，正式包已部署至 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.181.jar，SHA-256 EB238C6FB0E2C887CFDB41B88C675BE02033C514C56447D9F317C004D330D3AB。本轮使用 58 模组开发客户端和隔离存档实测，未重新启动完整 PCL 实例。
+- 实现提交 dd64594 已推送 GitHub main，并通过 git -c http.version=HTTP/1.1 ls-remote 核实。
