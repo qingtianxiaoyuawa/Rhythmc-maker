@@ -598,3 +598,14 @@
 - `gradlew.bat deploy --offline --build-cache --console=plain` 2.4.176 → 2.4.177，3 分 22 秒 BUILD SUCCESSFUL，47 个回归任务，57 项任务中执行 54 项、3 项已最新。`build.gradle` 仅新增生成器回归任务及 check 依赖。
 - 已核验 build/libs/rhythmc-maker-2.4.177.jar（29287947 字节，SHA-256 45EBF0C02992B631142B54CB1E166B6070B01093342EEE7F63C2D5FD13283F28）、元数据、生成器类与资源。PCL Rhythmc 3.0/mods 的 2.4.176 仍被占用，已备份并校验，保留 10 份及 SHA256SUMS.txt。部署 pending replace，tools/deployment/replace-2.4.177-20261227-011819.ps1、同名 .json 和 .log，PID 19252 自 2026-12-27 01:18:27 +08:00 最多等待两小时，已检查进程及日志。下次复验目标 JAR 与标记。
 - 本地提交 862baec 已通过 Git HTTP/1.1 非强制推送；ls-remote 核实 origin/main 与 HEAD 一致。应用结果和实机截图在隔离环境中验证，PCL 部署仍为 pending replace。
+
+- 2.4.177 于 2026-12-27 01:20:00 完成替换。已核实实例版本、资源和 SHA-256 45EBF0C02992B631142B54CB1E166B6070B01093342EEE7F63C2D5FD13283F28，移除 done 标记。
+
+### 2.4.178 区域编辑器界面整理
+- 初始工作树 8381c93 干净，沿用已实测的 862baec（2.4.177）。主目录已有 505 项改动保留。
+- 首次 `gradlew.bat -I build/toolbar178.gradle runClient --offline --build-cache --console=plain` 编译失败，RegionScreen 841 行之前残留旧应用按钮条件，移除重复并复核方法数量。
+- 修正后 `gradlew.bat -I build/toolbar178.gradle runClient --offline --build-cache --console=plain` 1 分 17 秒通过，TOOLBAR QA PASS。隔离客户端实际点击页签、展开 16 张图卡、选择、自定义读取、应用预设、收起展开、R 退出；检查 854×480 和 1220×720 提交画面。发现空自定义页留白多、提示跟随鼠标遮挡预览、分数栏右端未对齐，将统一调整后复测。
+- 定向回归 `gradlew.bat regionEditorRegression regionPatternRegression regionBatchRegression regionPlacementRegression regionGenerationRegression --continue --offline --build-cache --console=plain` 25 秒通过。改动限定为 RegionScreen、PhraseView 与说明/经验文档，检查关键方法各 1 处、无重复、目录 75 个无变化。
+- `gradlew.bat -I build/toolbar178.gradle runClient --offline --build-cache --console=plain` 第二轮实机复测通过（1 分 21 秒，TOOLBAR QA PASS），已核实配置预览拖动、网格点击/清空/反选及两种分辨率的 16 张图卡。使用隔离 Fabric 客户端输入探针及帧提交截图，未启动 PCL 完整实例。
+- `gradlew.bat deploy --offline --build-cache --console=plain` 自动递增 2.4.177 → 2.4.178，2 分 32 秒 BUILD SUCCESSFUL，47 个回归任务通过，57 项任务中 54 项执行、3 项已最新。
+- PCL Rhythmc 3.0/mods 已完成替换，build/libs/rhythmc-maker-2.4.178.jar 与部署产物版本、资源和 SHA-256 一致（29291784 字节，A228E89B24834BDF4AFA74C919C5FDFD16F36F36701F70D3900E91599378651A）。backups/releases 已备份 2.4.177，保留 10 个版本并更新 SHA256SUMS.txt。
