@@ -165,6 +165,7 @@ public final class RhythmcMaker implements ModInitializer {
     public static final Item SCENE_EDITOR_ITEM = registerMenuItem("scene_editor", "场景编辑器");
     /** The former fourth slot is empty, including for callers inspecting the retired item. */
     @Deprecated public static final Item NOTE_WORKSPACE_ITEM = Items.AIR;
+    public static final Item WORKSHOP_ITEM = registerMenuItem("style_workshop", "外观工坊");
     public static final Item TRACK_EDITOR_ITEM = registerMenuItem("track_editor", "轨道编辑器");
     public static final Item EFFECT_TRACK_ITEM = registerMenuItem("effect_track", "特效编辑器");
     // Keep the old item ID readable in existing saves; it is no longer issued.
@@ -306,6 +307,7 @@ public final class RhythmcMaker implements ModInitializer {
     }
 
     @Override public void onInitialize() {
+        Workshop.register();
         PayloadTypeRegistry.playC2S().register(EditorStageView.Request.ID, EditorStageView.Request.CODEC);
         PayloadTypeRegistry.playS2C().register(EditorStageView.State.ID, EditorStageView.State.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(EditorStageView.Request.ID, (packet, context) ->
@@ -343,11 +345,16 @@ public final class RhythmcMaker implements ModInitializer {
             config = RhythmcMakerConfig.load(server);
             Path root = server.getSavePath(net.minecraft.util.WorldSavePath.ROOT).toAbsolutePath().normalize();
             installHubMap(root);
+            BUILT_STYLES.clear();
+            styleServer = isCharterSave(server) ? server : null;
+            if (styleServer!=null) Personalization.load();
         });
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             LOGGER.info("Rhythmc maker dynamic chart dimensions are loaded on demand");
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+            Workshop.stop(server);
+            styleServer=null;
             REGIONS.keySet().forEach(RhythmcMaker::clearRegion);
             for (var player : server.getPlayerManager().getPlayerList())
                 if (editorStageSession(player) != null) stopPlayback(server, player, false);
@@ -379,6 +386,7 @@ public final class RhythmcMaker implements ModInitializer {
             if (isEditorWorld(world)) configureEditorWorld(server, world);
         });
         ServerTickEvents.END_SERVER_TICK.register(server -> {
+            if (server==styleServer) Workshop.tick(server);
             updatePendingHoldGroups(server);
             for (UUID id : List.copyOf(NOTE_SLIDER_DRAGS.keySet())) {
                 var drag = NOTE_SLIDER_DRAGS.get(id);
@@ -520,6 +528,7 @@ public final class RhythmcMaker implements ModInitializer {
         });
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             ServerPlayerEntity player = handler.getPlayer();
+            Workshop.leave(player);
             finishNoteSliderDrag(player.getUuid());
             cancelPendingHoldGroup(player.getUuid());
             boolean returningFromChart = player.getEntityWorld() instanceof ServerWorld world && isEditorWorld(world);
@@ -774,6 +783,7 @@ public final class RhythmcMaker implements ModInitializer {
         });
     }
 
+    private static MinecraftServer styleServer;
     private static boolean isCharterSave(MinecraftServer server) {
         Path root = server.getSavePath(net.minecraft.util.WorldSavePath.ROOT).toAbsolutePath().normalize();
         return Files.exists(root.resolve(HUB_MAP_MARKER))
@@ -853,12 +863,20 @@ public final class RhythmcMaker implements ModInitializer {
         return removed;
     }
 
-    private static void giveCharterItems(ServerPlayerEntity player) {
-        player.getInventory().clear();
+    public static boolean inStyleHub(ServerPlayerEntity player) {
+        return player != null && player.getEntityWorld() instanceof ServerWorld world
+                && world.getServer().isOnThread() && isCharterWorld(world.getServer(),world)
+                && !isEnteringChart(player.getUuid()) && !hasPlaybackSession(player.getUuid());
+    }
+    static void restoreHubItems(ServerPlayerEntity player) {
         player.getInventory().setStack(0, menuStack(START_CHART_ITEM));
         player.getInventory().setStack(4, menuStack(ABOUT_ITEM));
         player.getInventory().setStack(8, menuStack(SETTINGS_ITEM));
         player.currentScreenHandler.sendContentUpdates();
+    }
+    private static void giveCharterItems(ServerPlayerEntity player) {
+        player.getInventory().clear();
+        restoreHubItems(player);
     }
     private static void giveEditorItems(ServerPlayerEntity player) {
         player.getInventory().clear();
@@ -908,6 +926,10 @@ public final class RhythmcMaker implements ModInitializer {
 
     private static int enterChartDimension(net.minecraft.server.command.ServerCommandSource source, String chartId) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayerEntity player = source.getPlayerOrThrow();
+        if (Workshop.editing(player)) {
+            player.sendMessage(Text.literal("请先在外观工坊保存或放弃编辑"), false);
+            return 0;
+        }
         if (isEnteringChart(player.getUuid())) return 0;
         if (!DIMENSION_TRAVEL_READY.contains(player.getUuid())) {
             player.sendMessage(Text.literal("制谱器正在完成玩家初始化，请稍后重试"), false);
@@ -1037,8 +1059,9 @@ public final class RhythmcMaker implements ModInitializer {
         if (!entry.trackInitializationStarted) {
             var worldKey = entry.editor.getRegistryKey();
             CHART_CACHE_BY_WORLD.put(worldKey, chart);
+            boolean restyle = BUILT_STYLES.get(worldKey) != Personalization.current();
             if (!EDITOR_TRACK_REBUILD_TASKS.containsKey(worldKey) && !EDITOR_AREA_TASKS.containsKey(worldKey)) {
-                if (!hasEditorTrack(chart)) {
+                if (restyle || !hasEditorTrack(chart)) {
                     restoreEditorTrackFoundation(entry.editor, 0, chart.trackLength, laneCount(chart));
                     extendEditorArea(entry.editor, 0, chart.trackLength, divisionsPerBeat(chart), laneCount(chart));
                 } else if (entry.editor.getPlayers().isEmpty()) {
@@ -1047,7 +1070,7 @@ public final class RhythmcMaker implements ModInitializer {
                     refreshNoteDisplays(entry.editor, chart);
                 }
             }
-            if (!chart.playbackStageInitialized) queueOpeningStage(server, chart);
+            if (!chart.playbackStageInitialized || restyle && openingSceneId(chart).isEmpty()) queueOpeningStage(server, chart);
             entry.trackInitializationStarted = true;
         }
         var key = entry.editor.getRegistryKey();
@@ -1288,6 +1311,7 @@ public final class RhythmcMaker implements ModInitializer {
     }
     private static int returnHub(net.minecraft.server.command.ServerCommandSource source) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayerEntity player = source.getPlayerOrThrow();
+        if (Workshop.editing(player)) return 0;
         cancelPendingHoldGroup(player.getUuid());
         ServerWorld hub = source.getServer().getOverworld();
         if (!isCharterWorld(source.getServer(), hub)) { player.sendMessage(Text.literal("当前存档没有制谱器大厅"), false); return 0; }
@@ -3763,10 +3787,10 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneStructure structure;
             SceneManifest.Anchor anchor;
             if (file == null) {
-                var defaults = defaultStage(laneCount(chart));
+                var defaults = playbackPlatform(chart);
                 structure = defaults.structure();
                 anchor = defaults.anchor();
-                if (playbackSessionId != null) frameColors = structure.captureFrameBlocks(defaults.colors());
+                if (playbackSessionId != null) frameColors = defaultFrameColors(chart);
             } else {
                 structure = cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneStructure.read(Files.readAllBytes(file));
                 sceneManifest = SceneEditStorage.manifest(server, chart.id, sceneId);
@@ -4219,38 +4243,36 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
     }
     private static void clearSelectedStartBeatColumn(ServerWorld world, ChartManifest chart, int selectedBeat) {
         int z = (int) Math.floor(PlaybackCoordinates.editorWorldZAtBeat(chart, Math.max(0, selectedBeat - 1.0)));
-        for (int x = laneWallLeftX(chart); x <= laneWallRightX(chart); x++) for (int y = 64; y <= 65 + EditorTrackLayout.MAX_HEIGHT; y++) {
-            BlockPos pos = new BlockPos(x, y, z);
-            if (world.getBlockState(pos).isOf(Blocks.LIME_CONCRETE)) world.setBlockState(pos, Blocks.RED_CONCRETE.getDefaultState(), 3);
-        }
-    }
-    private static void clearSelectedStartBeatMarkers(ServerWorld world, ChartManifest chart) {
-        int length = Math.max(Math.max(1, chart.trackLength), calculateTrackLength(chart));
-        for (int slot = 0; slot <= length; slot++) {
-            int z = (int) Math.floor(PlaybackCoordinates.editorWorldZAtBeat(chart, slot));
-            for (int x = laneWallLeftX(chart); x <= laneWallRightX(chart); x++) for (int y = 64; y <= 65 + EditorTrackLayout.MAX_HEIGHT; y++) {
-                BlockPos pos = new BlockPos(x, y, z);
-                if (world.getBlockState(pos).isOf(Blocks.LIME_CONCRETE)) world.setBlockState(pos, Blocks.RED_CONCRETE.getDefaultState(), 3);
-            }
+        // The green start marker temporarily covers a beat. Restore its actual sample, including lime cells.
+        var key = new TrackStyle.Key(new TrackStyle.Size(laneCount(chart),editorTrackHeight(world)),TrackStyle.Part.BEAT);
+        var cells = Personalization.current().get(key).blocks();
+        int left = laneWallLeftX(chart);
+        for (int dx=0;dx<key.w();dx++) for (int dy=0;dy<key.h();dy++) {
+            if (dy!=0 && dx!=0 && dx!=key.w()-1) continue;
+            BlockPos pos = new BlockPos(left+dx,64+dy,z);
+            if (!world.getBlockState(pos).isOf(Blocks.LIME_CONCRETE)) continue;
+            var original = cells.get(key.index(dx,dy,0));
+            if (!original.isOf(Blocks.LIME_CONCRETE)) world.setBlockState(pos,original,3);
         }
     }
     private static cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneStructure.Cropped defaultStage(int laneCount) {
+        return basePlatform(laneCount,3);
+    }
+    private static cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneStructure.Cropped basePlatform(int laneCount,int height) {
         int lanes = laneCount / 2;
         int wall = lanes + 1;
         int width = 2 * wall + 1;
-        int[] blocks = new int[width * 5 * 5];
-        for (int y = 0; y < 5; y++) for (int z = -2; z <= 2; z++) for (int x = -wall; x <= wall; x++) {
+        int[] blocks = new int[width * (height+2) * 5];
+        for (int y = 0; y < height+2; y++) for (int z = -2; z <= 2; z++) for (int x = -wall; x <= wall; x++) {
             boolean side = Math.abs(x) == wall;
-            int state = switch (y) {
-                case 0 -> z == -2 ? 4 : x == 0 && z == 0 ? 2 : 1;
-                case 1, 2 -> z == -2 ? (side ? 4 : 0) : z == 2 || side ? 1 : 0;
-                case 3 -> z == -2 ? (side ? 4 : 0) : z == 2 || side ? 3 : 0;
-                case 4 -> z == -2 ? 4 : z != 2 && Math.abs(x) <= lanes ? 3 : 0;
-                default -> 0;
-            };
+            int state;
+            if (y == 0) state = z == -2 ? 4 : x == 0 && z == 0 ? 2 : 1;
+            else if (y == height+1) state = z == -2 ? 4 : z != 2 && !side ? 3 : 0;
+            else if (z == -2) state = side ? 4 : 0;
+            else state = z == 2 || side ? (y == height ? 3 : 1) : 0;
             blocks[(y * 5 + z + 2) * width + x + wall] = state;
         }
-        var size = new SceneManifest.Size(width, 5, 5);
+        var size = new SceneManifest.Size(width, height+2, 5);
         var structure = new cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneStructure(size,
                 java.util.List.of("minecraft:air", "minecraft:white_concrete", "minecraft:verdant_froglight",
                         "minecraft:white_stained_glass", "minecraft:cyan_concrete"), blocks);
@@ -5426,8 +5448,12 @@ private static void showSceneBoundary(MinecraftServer server) {
             if (session.playedTapSoundThisTick) return;
             session.playedTapSoundThisTick = true;
             // RhythMC 3.0 uses the configurable note-box sound for TAP and LOOK.
-            sound = net.minecraft.sound.SoundEvents.BLOCK_NOTE_BLOCK_BASEDRUM.value();
-            pitch = 0.5f;
+            for (var layer : Personalization.layers()) {
+                session.world.playSound(null, player.getX(), player.getY(), player.getZ(), layer,
+                        net.minecraft.sound.SoundCategory.PLAYERS,
+                        (float)Math.clamp(config.noteJudgementVolumeMultiplier,0.1,5.0),Personalization.pitch());
+            }
+            return;
         }
         session.world.playSound(null, player.getX(), player.getY(), player.getZ(), sound,
             net.minecraft.sound.SoundCategory.PLAYERS, (float) Math.max(0.1, Math.min(5.0, config.noteJudgementVolumeMultiplier)), pitch);
@@ -5451,8 +5477,12 @@ private static void showSceneBoundary(MinecraftServer server) {
         } else {
             if (session.playedTapSoundThisTick) return;
             session.playedTapSoundThisTick = true;
-            sound = net.minecraft.sound.SoundEvents.BLOCK_NOTE_BLOCK_BASEDRUM.value();
-            pitch = 0.5f;
+            for (var layer : Personalization.layers()) {
+                session.world.playSound(null, player.getX(), player.getY(), player.getZ(), layer,
+                        net.minecraft.sound.SoundCategory.PLAYERS,
+                        (float)Math.clamp(config.noteJudgementVolumeMultiplier,0.1,5.0),Personalization.pitch());
+            }
+            return;
         }
         session.world.playSound(null, player.getX(), player.getY(), player.getZ(), sound,
             net.minecraft.sound.SoundCategory.PLAYERS, (float) Math.max(0.1, Math.min(5.0, config.noteJudgementVolumeMultiplier)), pitch);
@@ -6672,8 +6702,8 @@ private static void showSceneBoundary(MinecraftServer server) {
         }
         private SceneManifest.Stage loadOpeningFrame() {
             if (activeSceneId.isEmpty()) {
-                var defaults = defaultStage(laneCount(chart));
-                adoptJudgeFrame(defaults.anchor(), defaults.structure().captureFrameBlocks(defaults.colors()));
+                var defaults = playbackPlatform(chart);
+                adoptJudgeFrame(defaults.anchor(), defaultFrameColors(chart));
                 return null;
             }
             try {
@@ -6738,7 +6768,10 @@ private static void showSceneBoundary(MinecraftServer server) {
             int baseZ = PLAYBACK_PLATFORM_Z - frameAnchor.z();
             boolean applied = true;
             BlockPos.Mutable position = new BlockPos.Mutable();
+            var custom=activeSceneId.isEmpty() && blockId.equals(frameColors.border())
+                    && !Personalization.current().builtin() ? playbackKey(chart) : null;
             for (SceneManifest.FrameBlock frame : frameColors.frameBlocks()) {
+                if(custom!=null) state=Personalization.current().get(custom).blocks().get(custom.index(frame.x(),frame.y(),frame.z()));
                 position.set(baseX + frame.x(), baseY + frame.y(), baseZ + frame.z());
                 if (!world.getBlockState(position).equals(state)) applied &= world.setBlockState(position, state, 2);
             }
@@ -7914,46 +7947,66 @@ private static void showSceneBoundary(MinecraftServer server) {
         }
     }
     private static void restoreEditorTrackFoundation(ServerWorld world, int x, int length, int laneCount) {
-        int top = 65 + editorTrackHeight(world);
-        int laneHalfWidth = laneCount / 2;
-        int leftWall = -laneHalfWidth - 1;
-        int rightWall = laneHalfWidth + 1;
-        int maximumHalfWidth = EditorTrackLayout.MAX_LANE_COUNT / 2 + 1;
-        for (int dx = -maximumHalfWidth; dx <= maximumHalfWidth; dx++) for (int y = 64; y <= 66 + EditorTrackLayout.MAX_HEIGHT; y++) for (int z = -2; z <= 2; z++) {
-            world.setBlockState(new BlockPos(x + dx, y, z), Blocks.AIR.getDefaultState(), 2);
-        }
-        for (int dx = leftWall; dx <= rightWall; dx++) for (int dz = -2; dz <= 2; dz++) {
-            world.setBlockState(new BlockPos(x + dx, 65, dz), Blocks.WHITE_CONCRETE.getDefaultState(), 2);
-        }
-        world.setBlockState(new BlockPos(x, 65, 0), Blocks.VERDANT_FROGLIGHT.getDefaultState(), 2);
-        for (int y = 66; y < top; y++) {
-            for (int dx = leftWall; dx <= rightWall; dx++) world.setBlockState(new BlockPos(x + dx, y, 2), Blocks.WHITE_CONCRETE.getDefaultState(), 2);
-            for (int dz = -1; dz <= 1; dz++) {
-                world.setBlockState(new BlockPos(x + leftWall, y, dz), Blocks.WHITE_CONCRETE.getDefaultState(), 2);
-                world.setBlockState(new BlockPos(x + rightWall, y, dz), Blocks.WHITE_CONCRETE.getDefaultState(), 2);
-            }
-        }
-        for (int dx = leftWall; dx <= rightWall; dx++) world.setBlockState(new BlockPos(x + dx, top, 2), Blocks.WHITE_STAINED_GLASS.getDefaultState(), 2);
-        for (int dz = -1; dz <= 1; dz++) {
-            world.setBlockState(new BlockPos(x + leftWall, top, dz), Blocks.WHITE_STAINED_GLASS.getDefaultState(), 2);
-            world.setBlockState(new BlockPos(x + rightWall, top, dz), Blocks.WHITE_STAINED_GLASS.getDefaultState(), 2);
-        }
-        for (int dx = -laneHalfWidth; dx <= laneHalfWidth; dx++) for (int dz = -1; dz <= 1; dz++) {
-            world.setBlockState(new BlockPos(x + dx, top + 1, dz), Blocks.WHITE_STAINED_GLASS.getDefaultState(), 2);
-        }
-        for (int dx = leftWall; dx <= rightWall; dx++) {
-            world.setBlockState(new BlockPos(x + dx, top + 1, -2), Blocks.CYAN_CONCRETE.getDefaultState(), 2);
-            world.setBlockState(new BlockPos(x + dx, 65, -2), Blocks.CYAN_CONCRETE.getDefaultState(), 2);
-        }
-        for (int y = 66; y <= top; y++) {
-            world.setBlockState(new BlockPos(x + leftWall, y, -2), Blocks.CYAN_CONCRETE.getDefaultState(), 2);
-            world.setBlockState(new BlockPos(x + rightWall, y, -2), Blocks.CYAN_CONCRETE.getDefaultState(), 2);
+        var key = new TrackStyle.Key(new TrackStyle.Size(laneCount,editorTrackHeight(world)),TrackStyle.Part.START);
+        var blocks = Personalization.current().get(key).blocks();
+        int max=EditorTrackLayout.MAX_LANE_COUNT/2+1;
+        for(int dx=-max;dx<=max;dx++) for(int y=-1;y<=EditorTrackLayout.MAX_HEIGHT+1;y++) for(int z=-2;z<=2;z++) {
+            var pos = new BlockPos(x+dx,65+y,z);
+            BlockState desired = y>=0 && y<key.h() && Math.abs(dx)<=key.w()/2
+                    ? blocks.get(key.index(dx+key.w()/2,y,z+2)) : Blocks.AIR.getDefaultState();
+            if (world.getBlockState(pos)!=desired) world.setBlockState(pos,desired,2);
         }
     }
+
+    static List<BlockState> classicBlocks(TrackStyle.Key key) {
+        if(key.part().platform()) {
+            var base=basePlatform(key.size().width(),key.h()-2).structure();
+            var palette=base.palette().stream().map(RhythmcMaker::parseImportedState).toList();
+            return java.util.Arrays.stream(base.blocks()).mapToObj(palette::get).toList();
+        }
+        var template=DECORATION_TEMPLATES.get(switch(key.part()) {
+            case BEAT->"start"; case A->"yellow"; case B->"green"; default->throw new IllegalArgumentException();
+        });
+        var cells=new java.util.ArrayList<BlockState>();
+        int wall=key.w()/2;
+        for(int y=0;y<key.h();y++) for(int dx=-wall;dx<=wall;dx++) {
+            int originalY=y==key.h()-1 ? 68 : Math.min(67,64+y);
+            cells.add(decorationState(template,dx,originalY,wall-1,-wall,wall));
+        }
+        return cells;
+    }
+
+    // A recolored border remains a judge frame. Cyan decorations elsewhere never become one.
+    private static SceneManifest.Colors defaultFrameColors(ChartManifest chart) {
+        var base=defaultStage(laneCount(chart));
+        return base.structure().captureFrameBlocks(base.colors());
+    }
+    private static TrackStyle.Key playbackKey(ChartManifest chart) {
+        return new TrackStyle.Key(new TrackStyle.Size(laneCount(chart),EditorTrackLayout.of(chart).trackHeight()),TrackStyle.Part.PLAY);
+    }
+    private static cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneStructure.Cropped playbackPlatform(ChartManifest chart) {
+        var base=defaultStage(laneCount(chart));
+        var style=Personalization.current();
+        if (style.builtin()) return base;
+        var key=playbackKey(chart);
+        var cells=style.get(key).blocks();
+        var palette=new java.util.ArrayList<String>();
+        palette.add("minecraft:air");
+        int[] data=new int[cells.size()];
+        for (int i=0;i<data.length;i++) {
+            String block=TrackStyle.materialId(cells.get(i));
+            if (!palette.contains(block)) palette.add(block);
+            data[i]=palette.indexOf(block);
+        }
+        var structure=new cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneStructure(base.structure().size(),palette,data);
+        return new cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneStructure.Cropped(structure,base.anchor(),base.stage(),base.colors());
+    }
+
     private static void extendEditorArea(ServerWorld world, int x, int length) {
         extendEditorArea(world, x, length, 4, 3);
     }
 
+    private static final Map<RegistryKey<World>,TrackStyle> BUILT_STYLES = new java.util.HashMap<>();
     private static boolean hasEditorTrack(ChartManifest chart) {
         return chart.editorTrackBuiltLength == chart.trackLength
                 && chart.editorTrackBuiltLaneCount == laneCount(chart)
@@ -7963,6 +8016,7 @@ private static void showSceneBoundary(MinecraftServer server) {
     private static void markEditorTrackBuilt(MinecraftServer server, RegistryKey<World> worldKey, int length, int lanes, int divisions) {
         ChartManifest chart = CHART_CACHE_BY_WORLD.get(worldKey);
         if (chart == null) return;
+        BUILT_STYLES.put(worldKey,Personalization.current());
         chart.editorTrackBuiltLength = length;
         chart.editorTrackBuiltLaneCount = lanes;
         chart.editorTrackBuiltDivisionsPerBeat = divisions;
@@ -8482,15 +8536,18 @@ private static void showSceneBoundary(MinecraftServer server) {
         int leftWall = -laneHalfWidth - 1;
         int rightWall = laneHalfWidth + 1;
         int maximumHalfWidth = EditorTrackLayout.MAX_LANE_COUNT / 2 + 1;
+        var part=template==DECORATION_TEMPLATES.get("start") ? TrackStyle.Part.BEAT :
+                template==DECORATION_TEMPLATES.get("yellow") ? TrackStyle.Part.A : TrackStyle.Part.B;
+        var key=new TrackStyle.Key(new TrackStyle.Size(laneCount,top-65),part);
+        var blocks=Personalization.current().get(key).blocks();
         BlockPos.Mutable target = new BlockPos.Mutable();
         for (int dx = -maximumHalfWidth; dx <= maximumHalfWidth; dx++) {
             for (int y = 64; y <= 65 + EditorTrackLayout.MAX_HEIGHT; y++) {
                 target.set(x + dx, y, targetZ);
                 BlockState existing = world.getBlockState(target);
                 if (isNoteBlock(existing.getBlock())) continue;
-                int templateY = y <= 65 ? y : y == top ? 68 : Math.min(67, y);
-                BlockState desired = y > top ? Blocks.AIR.getDefaultState()
-                        : decorationState(template, dx, templateY, laneHalfWidth, leftWall, rightWall);
+                BlockState desired = y > top || dx < leftWall || dx > rightWall ? Blocks.AIR.getDefaultState()
+                        : blocks.get(key.index(dx-leftWall,y-64,0));
                 if (!existing.equals(desired)) world.setBlockState(target, desired, 2);
             }
         }

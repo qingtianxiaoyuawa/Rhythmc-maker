@@ -29,6 +29,14 @@ The RhythMC site administrator must register a **public native OAuth client** fo
 - 在普通编辑模式长按 **B**：划向轨道、松手确认；中心区或 Esc 取消，滚轮翻页。活动轨道由服务端统一管理；替换包括视距之外的真实音符方块。替换期间不能编辑或执行命令，较大的谱面会有进度条。
 - **Shift + 右键播放 → 轨道播放**：在正式播放区以当前起始拍和倍速试听选中轨道，仅播放该轨道的音符、Hold 和歌曲，不播放全局特效。普通滚动播放也只触发当前轨道的音符判定音，特效编辑器预览保持原逻辑。RMCC 导入、导出支持官方的轨道入场预设、拍数与单音符覆盖字段；较旧的游戏版本可能忽略这些字段。
 
+## 个性化设置与外观工坊
+
+- 在 **声音设置** 选择整套音符打击音，调整音高并试听。默认使用经典音色。音色和外观保存在本机实例的 `config/rhythmc_maker/`，所有谱面共用，导出谱面时不附带。
+- 在制谱器大厅的 **显示设置 → 制谱器轨道** 切换外观。进入谱面后锁定这一项。右键大厅悬浮的黄色羊毛可预览、创建、复制、重命名、删除或导入导出 `.rmstyle`。经典外观只读，选「复制并编辑」开始设计。
+- 在工坊中右键第九格白色羊毛打开菜单。选择尺寸后，从创造物品栏取出完整装饰方块。对准样板右键替换、左键还原、中键取材，Ctrl+Z 撤销，Ctrl+Y 重做。相同的整拍或分拍样板会同步更新。
+- 每套外观分别保存 15 种尺寸的整拍、分拍 A、分拍 B、制谱器起点平台和播放初始平台。播放初始平台只在未指定初始场景时使用。自动拉伸支持选择结构和目标尺寸，先预览再确认，默认跳过手动修改过的结构。
+- **保存** 更新正在编辑的外观，**保存并使用** 同时选用它。结束编辑后回到大厅出生点并恢复原物品栏。外观只改变材质，音符范围、判定和站位保持原样。
+
 ## Chart backups
 
 In an integrated single-player editor world, select a chart in the chart library and click **备份**. ZIP archives are stored in `<instance>/rhythmc maker/bak` and can be managed from **备份管理** in any world in that instance. Import creates a new chart rather than overwriting an existing one. Use the original game instance directory, not `mods/` or `saves/<world>/`.

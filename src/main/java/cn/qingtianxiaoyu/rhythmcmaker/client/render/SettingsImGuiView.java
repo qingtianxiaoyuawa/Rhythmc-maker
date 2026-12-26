@@ -115,11 +115,13 @@ public final class SettingsImGuiView {
         ImGui.separator();
         renderDouble("音乐音量", musicVolume, MIN_MUSIC_VOLUME, MAX_MUSIC_VOLUME, 0.1, "%.2f");
         renderDouble("音符判定音量", noteVolume, MIN_NOTE_VOLUME, MAX_NOTE_VOLUME, 0.1, "%.2f");
+        cn.qingtianxiaoyu.rhythmcmaker.client.StyleClient.soundControls(noteVolume.get());
     }
 
     private void renderDisplayPage() {
         ImGui.text("显示设置");
         ImGui.separator();
+        cn.qingtianxiaoyu.rhythmcmaker.client.StyleClient.styleControls();
         ImGui.text("制谱器大厅正文内容");
         ImGui.setNextItemWidth(-1.0f);
         if (ImGui.inputTextMultiline("##lobby-content", lobbyContent, -1.0f, 120.0f, ImGuiInputTextFlags.CallbackResize)) {

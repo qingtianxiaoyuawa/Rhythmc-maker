@@ -617,6 +617,17 @@ tasks.register("editorStageViewRegression", JavaExec) {
 }
 tasks.named("check") { dependsOn tasks.named("editorStageViewRegression") }
 
+tasks.register("personalizationRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.PersonalizationRegression"
+    workingDir layout.buildDirectory.dir("personalization-regression").get().asFile
+    doFirst { workingDir.mkdirs() }
+    systemProperty "fabric.remapClasspathFile", file(".gradle/loom-cache/remapClasspath.txt").absolutePath
+}
+tasks.named("check") { dependsOn tasks.named("personalizationRegression") }
+
 tasks.register("trackHudFeedbackRegression", JavaExec) {
     group = "verification"
     dependsOn testClasses

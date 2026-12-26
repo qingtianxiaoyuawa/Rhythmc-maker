@@ -21,7 +21,7 @@ abstract class MinecraftClientMixin {
 
     @Inject(method = "doAttack", at = @At("HEAD"), cancellable = true)
     private void rhythmcMaker$blockEditorAttack(CallbackInfoReturnable<Boolean> callback) {
-        if (RegionClient.click(false,true) || RhythmcMakerClient.isTimelineEditor(MinecraftClient.getInstance().currentScreen)) callback.setReturnValue(false);
+        if (cn.qingtianxiaoyu.rhythmcmaker.client.StyleClient.click(false,true) || RegionClient.click(false,true) || RhythmcMakerClient.isTimelineEditor(MinecraftClient.getInstance().currentScreen)) callback.setReturnValue(false);
     }
 
     @Inject(method = "doItemUse", at = @At("HEAD"), cancellable = true)
@@ -33,13 +33,18 @@ abstract class MinecraftClientMixin {
     private void rhythmcMaker$openNoteEditor(CallbackInfo callback) {
         MinecraftClient client = MinecraftClient.getInstance();
         boolean freshClick = RhythmcMakerClient.consumeUseClick();
-        if (RegionClient.click(true,freshClick) || RhythmcMakerClient.handleSceneSettingsUse(client, freshClick)
+        if (cn.qingtianxiaoyu.rhythmcmaker.client.StyleClient.click(true,freshClick) || RegionClient.click(true,freshClick) || RhythmcMakerClient.handleSceneSettingsUse(client, freshClick)
                 || freshClick && RhythmcMakerClient.tryOpenNoteEditor(client)) callback.cancel();
+    }
+
+    @Inject(method = "doItemPick", at = @At("HEAD"), cancellable = true)
+    private void rhythmcMaker$pickWorkshopMaterial(CallbackInfo callback) {
+        if (cn.qingtianxiaoyu.rhythmcmaker.client.StyleClient.pick()) callback.cancel();
     }
 
     @Inject(method = "handleBlockBreaking", at = @At("HEAD"), cancellable = true)
     private void rhythmcMaker$blockEditorBreaking(boolean breaking, CallbackInfo callback) {
-        if (RegionClient.held()) { callback.cancel(); return; }
+        if (cn.qingtianxiaoyu.rhythmcmaker.client.StyleClient.inWorkshop() || RegionClient.held()) { callback.cancel(); return; }
         if (RhythmcMakerClient.isTimelineEditor(MinecraftClient.getInstance().currentScreen)) callback.cancel();
     }
 

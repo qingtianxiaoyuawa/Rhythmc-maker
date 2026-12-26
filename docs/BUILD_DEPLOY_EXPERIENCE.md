@@ -619,3 +619,17 @@
 - gradlew.bat deploy --offline --build-cache --console=plain 按任务规则递增 2.4.178 → 2.4.179，3 分 26 秒通过，47 个回归任务和新增 verifyMakerDistribution 通过，58 项任务中 56 项执行。发布比较应等待 remapJar 完成。3 NBT 与 4 MCA 按新路径逐字节比对、18 个保留依赖逐字节比对、ZIP 完整性和外部前置声明通过。
 - build/libs/rhythmc-maker-2.4.179.jar 为 22965231 字节，SHA-256 F16795E9B52D8D9A9F06DADA64829A8BA69A9E7A9A3C11276C05FB8112715D8E。外部模组要求取自包内 Arcade 与 WebGUI 的 fabric.mod.json，本机 Fabric API 和 Fabric Language Kotlin 符合。PCL Rhythmc 3.0/mods 的 2.4.178 被占用，已校验旧包备份并保留最近 10 版，更新 SHA256SUMS.txt。pending replace，主工程 tools/deployment/replace-2.4.179-20261227-021112.ps1 和同名 .json/.log，PID 11136，从 02:11:27 起限时 2 小时。实机为隔离 Fabric 客户端，未在完整 PCL 重启验证。
 - 本地实现提交 8e5ac7e 通过 HTTP/1.1 推送到 GitHub main，ls-remote 与 HEAD 一致。部署脚本和状态日志已核验，仍待旧实例释放文件，下次任务复验。
+- 后续复验：2.4.179 已于 02:12:39 完成后台替换，已复验安装包版本和 SHA-256，清理 done 标记。
+
+## 2.4.180 · 个性化与外观工坊
+- 以 42cfa2d（2.4.179）为基线，在独立工作树编写工坊、声音与模板逻辑。JDK 25，gradlew.bat compileJava processResources --offline --build-cache 首轮通过。待完整验证。
+- UI 联编发现 StyleScreen 跨包访问内部路径校验，改为由外观包导出方法本身拒绝覆盖内部库。
+- gradlew.bat personalizationRegression editorTrackBuildRegression playbackFlowRegression --offline --build-cache 通过，1 分 47 秒。检查全部 75 结构、各源尺寸全量拉伸、手改保护、异常文件拒绝、文件往返与五档音效持久化。
+- 首次 QA 命令的 -Pmod_version 参数未在 PowerShell 加引号，小数点被拆分为任务名；已整体引用。
+- 2.4.180-qa.1 隔离存档 runClient 通过，7 张帧截图和服务端断言。外观工坊白色羊毛出现黑紫缺失纹理，原版定义指向 minecraft:block/white_wool。纳入集中修复。
+- PCL Rhythmc 3.0 首轮 111 模组，隔离存档自动检查 STYLE QA PASS，1920×1080 帧图确认白色羊毛贴图异常。集中修复模型引用、取材和持续挖掘拦截、预览角度和面板高度、判定框材质恢复、拉伸边缘和外观包截断检测。QA.2 以独立 init 脚本执行 remapJar 通过。
+- QA.2 的 PCL 全量复测完成，白羊毛与手持模型、拉伸预览、取材、起点和播放平台材质、离开恢复草稿等通过。新增的整拍世界方块断言失败一项。首拍有绿色起始拍标记，旧逻辑移开标记会写死红色混凝土，需按外观恢复后核对两列。
+- 整拍标记改为按尺寸读取 BEAT 样板，移开时只恢复高亮覆盖的格子。QA.3 remapJar 通过，20 秒。
+- QA.3 在 PCL Rhythmc 3.0（Minecraft 1.21.11、Fabric Loader 0.19.5，111 个模组）隔离存档跑完，STYLE QA PASS。共 58 项成功记录，含 8 张 1920×1080 帧图。两次移动标记均恢复自定义整拍材质，起点及播放平台真实方块、尺寸切换、菜单还原和草稿恢复通过。
+- gradlew.bat deploy --offline --build-cache --console=plain 成功，3 分 2 秒，48 个回归、check、verifyMakerDistribution 全部通过。正式 JAR 的 CRC、18 个嵌套依赖、7 个经典模板资源与羊毛模型正常。512 个正式类中 511 个与 QA.3 字节一致，另一个类仅撤销测试配置路径重定向。正式包无测试入口，临时存档已移出实例。
+- 已部署并核对 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.180.jar，SHA-256 09699B8D146B8020D76559839891BD7654E089CE2D48359C4B0F2FF8E2DC160A，仅留这一份 Maker。构建脚本仅登记新增回归，gradle.properties 由发布任务递增，新增物品模型描述用于白色羊毛，源码与输入混入用于接入外观及音效。实机自动检查使用隔离配置和存档，未逐一手点原生文件选择器、主观听辨音色或强制终止进程模拟崩溃。

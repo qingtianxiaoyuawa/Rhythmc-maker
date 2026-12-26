@@ -307,6 +307,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             return ActionResult.FAIL;
         });
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            StyleClient.tick(client);
             boolean inEditorDimension = isEditorDimension(client);
             if (client.player != null && previousEditorDimension != null && previousEditorDimension != inEditorDimension) {
                 HudEventOverlay.getInstance().showToast(inEditorDimension ? "进入谱面" : "返回大厅",
@@ -844,6 +845,11 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         MinecraftClient client = MinecraftClient.getInstance();
         if (client.player == null || client.options.hudHidden ||
                 (client.currentScreen != null && !(client.currentScreen instanceof RegionScreen))) return;
+        var workshop=StyleClient.hud(client);
+        if(workshop!=null) {
+            WEB_SIDEBAR.render(drawContext,"workshop",workshop);
+            return;
+        }
         var region=RegionClient.hud();
         if(region!=null && client.currentScreen==null)RegionScreen.renderToolbar(client);
         SidebarSnapshot snapshot = sidebarSnapshot;
@@ -1309,7 +1315,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     }
     private static boolean isRhythmcScreen(net.minecraft.client.gui.screen.Screen screen) {
         return screen instanceof EffectTrackScreen || screen instanceof TrackPreviewScreen || screen instanceof TrackWheelScreen || screen instanceof NoteEditScreen
-                || screen instanceof RegionScreen || screen instanceof SceneSettingsScreen || screen instanceof AboutScreen
+                || screen instanceof StyleScreen || screen instanceof RegionScreen || screen instanceof SceneSettingsScreen || screen instanceof AboutScreen
                 || screen instanceof ChartMenuScreen || screen instanceof PlaybackMenuScreen
                 || screen instanceof StartChartWorkspaceScreen
                 || screen instanceof SnapConfirmScreen || screen instanceof SupportQrScreen;
