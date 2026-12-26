@@ -27,17 +27,20 @@ public final class RegionClient {
     static String status="";
     static int distance=5,convertType;
     static double convertHeight;
-    static boolean scene,stamp,live=true;
+    static boolean scene,live=true;
+    static RegionPlacement placement;
+    private static double wheel;
+    private static boolean writing(){return pending!=0 && !reading && confirming;}
+    static boolean placing(){return placement!=null;}
     private static KeyBinding generate;
     private static Object world;
     private static boolean active;
     private static long serial, pending, sent, lastInfo, due;
     private static Op preview;
-    private static Point displayed, lastTarget;
+    private static Point displayed;
     private static boolean confirming, reading;
     private static String lastScope="";
     static void register(KeyBinding.Category category){
-        building.dz=1;
         generate=KeyBindingHelper.registerKeyBinding(new KeyBinding("key.rhythmc_maker.region_generate",InputUtil.Type.KEYSYM,GLFW_KEY_G,category));
         ClientPlayNetworking.registerGlobalReceiver(Reply.ID,(packet,context)->context.client().execute(()->receive(packet)));
         ClientTickEvents.END_CLIENT_TICK.register(RegionClient::tick);
@@ -60,7 +63,7 @@ public final class RegionClient {
     private static void tick(MinecraftClient mc){
         boolean g=false;while(generate.wasPressed())g=true;
         if(!held()){
-            if(active){RegionScreen.releasePanel();active=false;pending=0;displayed=null;preview=null;stamp=false;bounds=null;result=new Feedback();}
+            if(active){RegionScreen.releasePanel();active=false;pending=0;displayed=null;preview=null;placement=null;wheel=0;bounds=null;result=new Feedback();}
             if(mc.world!=world){world=mc.world;track.a=track.b=building.a=building.b=null;selectedNotes=0;}
             return;
         }
@@ -69,7 +72,7 @@ public final class RegionClient {
             if(world!=mc.world || mode!=scene){track.a=track.b=building.a=building.b=null;selectedNotes=0;}
             RegionScreen.releasePanel();
             world=mc.world;active=true;scene=mode;s=scene?building:track;bounds=null;pending=lastInfo=0;displayed=null;
-            status="正在读取编辑范围…";stamp=false;preview=null;
+            status="正在读取编辑范围…";placement=null;wheel=0;preview=null;
         }
         if(scene)RhythmcMakerClient.cancelSceneSelection();
         long now=System.currentTimeMillis();
@@ -79,28 +82,30 @@ public final class RegionClient {
         }
         if(mc.currentScreen==null){
             s.target=displayed!=null?displayed:target();
-            if(g && !scene)applyCurrent();
-            if(stamp && !java.util.Objects.equals(s.target,lastTarget)){
-                lastTarget=s.target;preview=Op.PASTE;due=now+100;
-            }
+            if(g && acceptsApplyKey())applyCurrent();
         }
         if(preview!=null && pending==0 && now>=due && bounds!=null){var op=preview;preview=null;send(op,true);}
     }
     static void schedule(Op op){
-        if(!live && (op!=Op.SELECT || scene))return;
+        if(placing() && op!=placement.tool())return;
+        if(!placing() && !live && (op!=Op.SELECT || scene))return;
         preview=op;due=System.currentTimeMillis()+180;
     }
     static void send(Op op,boolean test){
         if(!held() || !ClientPlayNetworking.canSend(Command.ID)){status="服务端未启用区域编辑器";return;}
         if(op!=Op.INFO && bounds==null){status="请等待读取编辑范围";return;}
         if(op!=Op.CANCEL && pending!=0 && !reading && confirming){status="正在处理上一次操作";return;}
+        if(placing() && op!=Op.INFO && op!=Op.CANCEL){
+            if(op!=placement.tool())cancelPlacement();
+            else if(placement.origin()){status="按 Alt＋滚轮移动目标";return;}
+        }
         if(op!=Op.INFO){
             if(MinecraftClient.getInstance().currentScreen==null && displayed!=null)s.target=displayed;
             if(s.target==null)s.target=target();
             s.op=op;
             if(!test)preview=null;
         }
-        var data=op==Op.INFO?new Settings():s;
+        var data=op==Op.INFO?new Settings():placing() && op==placement.tool()?placement.request(s,bounds):s;
         if(!scene && op==Op.TYPE){
             data=s.copy();
             data.type=convertType;
@@ -126,7 +131,9 @@ public final class RegionClient {
             if(recheck)schedule(Op.SELECT);
         }
         if(f.message.isEmpty()){if(status.startsWith("正在读取"))status="";return;}
-        if(f.applied && (s.op==Op.CUT || s.op==Op.DELETE))f.samples.clear();
+        if(f.applied && (s.op==Op.DELETE || s.op==Op.MOVE || s.op==Op.DUPLICATE))f.samples.clear();
+        if(f.applied && placing() && s.op==placement.tool())cancelPlacement();
+        if(placing() && !scene && s.op==placement.tool() && f.message.startsWith("预览"))selectedNotes=f.selected;
         // A placement preview or an INFO refresh does not change the current selection.
         if(!scene && (s.op==Op.SELECT || f.applied && (f.changed>0 || s.op==Op.COPY || s.op==Op.STORE)))
             selectedNotes=f.selected;
@@ -140,10 +147,19 @@ public final class RegionClient {
         preview=null;
         result=new Feedback();
         status="";
-        if(stamp)endStamp();
+        if(placing())cancelPlacement();
     }
-    private static void applyCurrent(){
-        send(stamp?Op.PASTE:RegionScreen.trackAction(),false);
+    private static boolean acceptsApplyKey(){
+        var op=RegionScreen.currentAction();
+        return !scene || placing() || op==Op.DUPLICATE || op==Op.MOVE;
+    }
+    static void applyCurrent(){
+        Op op=placing()?placement.tool():RegionScreen.currentAction();
+        if(!placing() && (op==Op.DUPLICATE || op==Op.MOVE && !RegionScreen.preciseMove())){
+            startPlacement(op);
+            return;
+        }
+        if(op!=null)send(op,false);
     }
     static void load(Settings rule){
         var copy=rule.copy();
@@ -156,34 +172,64 @@ public final class RegionClient {
     }
     static void clear(){
         if(!confirming)pending=0;
-        s.a=s.b=null;s.start=s.end=-1;stamp=false;preview=null;result=new Feedback();selectedNotes=0;status="已清除选区";
+        s.a=s.b=null;s.start=s.end=-1;placement=null;wheel=0;preview=null;result=new Feedback();selectedNotes=0;status="已清除选区";
     }
-    static void endStamp(){
+    static void cancelPlacement(){
         if(!confirming)pending=0;
-        stamp=false;preview=null;result=new Feedback();status="";
+        placement=null;wheel=0;preview=null;result=new Feedback();status="";
     }
-    static void startStamp(){
-        stamp=true;lastTarget=null;
+    private static boolean beginPlacement(Op op){
+        if(writing()){status="请等待操作完成";return false;}
+        if(bounds==null || s.a==null || s.b==null){status="请先设置 A、B 两点";return false;}
+        if(op!=Op.DUPLICATE && op!=Op.MOVE){status="请选择复制粘贴或移动";return false;}
+        cancelPlacement();
+        placement=new RegionPlacement(op,0,0,0);
+        return true;
+    }
+    static void startPlacement(Op op){
+        if(!beginPlacement(op))return;
         MinecraftClient.getInstance().setScreen(null);
+    }
+    private static Point facing(){
+        var v=MinecraftClient.getInstance().player.getRotationVec(1);
+        return RegionPlacement.direction(v.x,v.y,v.z);
+    }
+    static void nudge(double amount){
+        if(writing() || !Double.isFinite(amount))return;
+        if(!active || (!placing() && !beginPlacement(RegionScreen.currentAction())))return;
+        if(wheel*amount<0)wheel=0;
+        wheel+=Math.clamp(amount,-128,128);
+        int steps=(int)wheel;
+        if(steps==0)return;
+        wheel-=steps;
+        Point axis=facing();
+        if(!scene && placement.tool()==Op.DUPLICATE && s.absolute && axis.z()==0){
+            status="已锁定 X、Y，请沿轨道滚动";return;
+        }
+        placement=placement.step(axis,steps);
+        if(!confirming)pending=0;
+        result=new Feedback();
+        status=placement.origin()?"目标与原位相同":"";
+        preview=placement.origin()?null:placement.tool();
+        due=System.currentTimeMillis()+80;
     }
     private static void openMenu(MinecraftClient mc){
         if(!active)tick(mc);
         if(!active)return;
         if(displayed==null)displayed=target();
         s.target=displayed;
-        preview=null;
-        lastTarget=null; // resume at the current cursor when the menu closes
+        if(!placing())preview=null;
         mc.setScreen(RegionScreen.currentPanel());
     }
     public static boolean click(boolean right,boolean fresh){
         var mc=MinecraftClient.getInstance();
         if(!held() || mc.currentScreen!=null)return false;
-        if(!fresh || !active)return true;
-        if(right && shift(mc))return true; // The retired shortcut must not accidentally place a stamp.
-        if(stamp){
-            if(right){s.target=displayed!=null?displayed:target();send(Op.PASTE,false);}else endStamp();
+        if(!fresh || !active || writing())return true;
+        if(placing()){
+            if(right)applyCurrent();else cancelPlacement();
             return true;
         }
+        if(right && shift(mc))return true;
         if(shift(mc)){
             clear();
             return true;
@@ -199,6 +245,10 @@ public final class RegionClient {
         var mc=MinecraftClient.getInstance();
         if(!held() || mc.currentScreen!=null || dy==0)return false;
         long window=mc.getWindow().getHandle();
+        if(pressed(window,GLFW_KEY_LEFT_ALT) || pressed(window,GLFW_KEY_RIGHT_ALT)){
+            nudge(dy);
+            return true;
+        }
         if(!pressed(window,GLFW_KEY_LEFT_CONTROL) && !pressed(window,GLFW_KEY_RIGHT_CONTROL))return false;
         distance=Math.clamp(distance+(dy>0?1:-1),1,128);displayed=target();return true;
     }
@@ -220,7 +270,7 @@ public final class RegionClient {
             return true;
         }
         // Vanilla delivers one press to every binding on that key (including swap hands).
-        if(active && !scene && generate!=null && !generate.isUnbound() && generate.matchesKey(input)
+        if(active && acceptsApplyKey() && generate!=null && !generate.isUnbound() && generate.matchesKey(input)
                 && !pressed(window,GLFW_KEY_F3) && (input.modifiers() & (GLFW_MOD_CONTROL|GLFW_MOD_ALT|GLFW_MOD_SUPER))==0){
             if(mc.currentScreen instanceof RegionScreen screen && (screen.editingText() || screen.inSettings()))return false;
             if(action==GLFW_PRESS)applyCurrent();
@@ -229,13 +279,16 @@ public final class RegionClient {
         if(mc.currentScreen!=null || action!=GLFW_PRESS)return false;
         int key=input.key();
         if(key==GLFW_KEY_ESCAPE && scene && pending!=0 && !reading && confirming){send(Op.CANCEL,false);return true;}
-        if(key==GLFW_KEY_ESCAPE && stamp){endStamp();return true;}
-        if(key==GLFW_KEY_DELETE){send(Op.DELETE,false);return true;}
+        if(key==GLFW_KEY_ESCAPE && placing()){if(!writing())cancelPlacement();return true;}
+        if(key==GLFW_KEY_DELETE){if(!placing())send(Op.DELETE,false);return true;}
         if((input.modifiers() & GLFW_MOD_CONTROL)==0)return false;
         switch(key){
-            case GLFW_KEY_C -> send(Op.COPY,false);
-            case GLFW_KEY_X -> send(Op.CUT,false);
-            case GLFW_KEY_V -> {if(stamp)endStamp();else startStamp();}
+            case GLFW_KEY_C, GLFW_KEY_V -> {
+                if(!placing() && !writing()){
+                    RegionScreen.selectDuplicate();
+                    startPlacement(Op.DUPLICATE);
+                }
+            }
             case GLFW_KEY_Z -> send(Op.UNDO,false);
             case GLFW_KEY_Y -> send(Op.REDO,false);
             default -> {return false;}
@@ -257,9 +310,11 @@ public final class RegionClient {
                     if((s.range&1)==1){y=bounds.min().y();Y=bounds.max().y()+1;}
                 }
                 if(z<Z)RegionOutline.selection(x,y,z,X,Y,Z,s.a!=null&&s.b!=null,scene,bounds==null?0:bounds.divisions());
+                if(placing())RegionOutline.destination(x,y,z,X,Y,Z,placement,facing(),result.out+result.clash>0);
             }
             RegionOutline.marker(s.a,RegionOutline.A,false);
             RegionOutline.marker(s.b,RegionOutline.B,false);
+            if(placing())return;
             boolean outside=bounds!=null&&!bounds.valid(displayed);
             if(outside || !displayed.equals(s.a) && !displayed.equals(s.b))
                 RegionOutline.marker(displayed,outside?RegionOutline.INVALID:RegionOutline.TARGET,true);
@@ -299,8 +354,12 @@ public final class RegionClient {
         boolean outside=bounds!=null && !bounds.valid(displayed);
         var action=RegionScreen.trackAction();
         String rule=scene?"":action!=Op.GENERATE && action!=Op.CURVE?action.label:"生成　"+(action==Op.CURVE?s.curve.label:s.pattern.label)+" · "+(action==Op.GENERATE && s.pattern.fixedRhythm()?s.pattern==Pattern.TRIPLETS?"每拍 3 次":"每拍 1 次":"1/"+s.division);
-        return new WebSidebarHud.Region(scene,stamp,outside,distance,describe(displayed),
-                s.a==null?"":describe(s.a),s.b==null?"":describe(s.b),selectedNotes,generateKey(),rule,feedback,
+        if(placing()){
+            rule=placement.tool().label;
+            outside=result.out+result.clash>0;
+        }
+        return new WebSidebarHud.Region(scene,placing(),outside,distance,placing()?placement.offset(bounds.divisions()):describe(displayed),
+                s.a==null?"":describe(s.a),s.b==null?"":describe(s.b),selectedNotes,placing()?RegionPlacement.axisName(facing(),scene):generateKey(),rule,feedback,
                 MinecraftClient.getInstance().options.sneakKey.getBoundKeyLocalizedText().getString());
     }
 }

@@ -130,7 +130,8 @@
   <div class="rule" id="rule"><kbd id="quickKey"></kbd><span class="clip" id="preset"></span><span class="selection" id="selection"></span></div>
   <div class="shortcut">
     <span class="keys"><kbd>R</kbd>鼠标</span>
-    <span class="keys"><kbd>Ctrl</kbd>＋滚轮调距</span>
+    <span class="keys" id="wheelHelp"><kbd>Ctrl</kbd>＋滚轮调距</span>
+    <span class="keys" id="placementHelp" hidden><kbd>Alt</kbd>＋滚轮推拉 · 转向换轴</span>
     <span class="keys" id="aimHelp"><kbd id="sneak"></kbd>＋左键清除</span>
   </div>
   <div class="feedback" id="feedback" hidden></div>
@@ -200,9 +201,9 @@
     }
     panel.classList.toggle('scene', r.scene);
     panel.classList.toggle('outside', r.outside);
-    $('mode').textContent = r.stamp ? '连续粘贴' : r.scene ? '场景编辑' : '制谱器轨道';
-    $('distance').textContent = r.distance + ' 格';
-    $('aim').textContent = r.outside ? '越界' : '目标';
+    $('mode').textContent = r.stamp ? r.rule + '定位' : r.scene ? '场景编辑' : '制谱器轨道';
+    $('distance').textContent = r.stamp ? '上滚 ' + r.key : r.distance + ' 格';
+    $('aim').textContent = r.stamp ? (r.outside ? '冲突' : '偏移') : r.outside ? '越界' : '目标';
     showPoint('target', r.target, '等待目标');
     showPoint('pointA', r.a, r.stamp ? '未设' : '左键选点');
     showPoint('pointB', r.b, r.stamp ? '未设' : '右键选点');
@@ -212,7 +213,9 @@
     $('selection').hidden = r.scene;
     $('selection').textContent = r.scene ? '' : '选中 ' + (r.selected ?? 0) + ' 个音符';
     $('quickKey').textContent = r.stamp ? '右键' : r.key;
-    $('preset').textContent = r.stamp ? '放置　左键或 Esc 退出' : r.rule;
+    $('preset').textContent = r.stamp ? '确认　左键或 Esc 取消' : r.rule;
+    $('wheelHelp').hidden = r.stamp;
+    $('placementHelp').hidden = !r.stamp;
     $('aimHelp').hidden = r.stamp;
     $('sneak').textContent = r.sneak;
     $('feedback').textContent = r.feedback;

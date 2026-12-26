@@ -77,10 +77,10 @@ public final class RegionNotes {
             if(!hit(real,s,box) || s.op==Op.REGENERATE && !last.contains(real.getFirst().id))continue;
             require(chosen.size()+real.size()<=4096,"选集超过 4096 个音符");
             chosen.addAll(real);
-            for(var n:g)before.put(n.id,n);
+            if(s.op!=Op.DUPLICATE)for(var n:g)before.put(n.id,n);
         }
         f.selected=chosen.size();
-        if(s.op==Op.SELECT || s.op==Op.COPY || s.op==Op.CUT || s.op==Op.STORE){
+        if(s.op==Op.SELECT || s.op==Op.COPY || s.op==Op.STORE){
             for(var n:chosen)f.mark(n.x,n.y,n.z,4);
             if(!preview){
                 if(s.op!=Op.SELECT)require(!chosen.isEmpty(),"选集为空");
@@ -91,7 +91,7 @@ public final class RegionNotes {
                     else clipboard=clip;
                 }
             }
-            if(s.op!=Op.CUT)return null;
+            return null;
         }
         if(!generate && !paste || s.op==Op.REGENERATE)require(!chosen.isEmpty(),"没有匹配音符，请检查选区与 HOLD 组");
         if(s.op==Op.ATTR && s.attributes==0){
@@ -99,7 +99,7 @@ public final class RegionNotes {
             return new Plan(before,before);
         }
         for(var n:before.values())require(valid(box,n),"原音符超出当前边界");
-        if(s.op==Op.DELETE || s.op==Op.CUT){
+        if(s.op==Op.DELETE){
             f.changed=chosen.size();for(var n:chosen)f.mark(n.x,n.y,n.z,4);return new Plan(before,Map.of());
         }
         int next=HoldGroupRules.nextGroupId(chart);
@@ -116,7 +116,7 @@ public final class RegionNotes {
             Map<Integer,Integer> remap=new HashMap<>();
             for(var src:base){
                 var n=NoteChanges.copy(src);
-                if(paste){
+                if(paste || s.op==Op.DUPLICATE){
                     n.id=UUID.randomUUID().toString();
                     if(n.holdGroup>=0){
                         if(!remap.containsKey(n.holdGroup))remap.put(n.holdGroup,next++);
@@ -130,7 +130,14 @@ public final class RegionNotes {
                     }
                     // Retired local callers can inspect the source, never create copies.
                     case STACK -> require(preview,"操作已移除");
-                    case MOVE -> {n.x=s.moveAbsolute?s.dx:n.x+s.dx;if(n.type!=2)n.y=s.moveAbsolute?66+s.dy:n.y+s.dy;n.beat+=s.shift;}
+                    case DUPLICATE,MOVE -> {
+                        boolean fixed=s.op==Op.MOVE && s.moveAbsolute;
+                        if(s.op==Op.MOVE || !s.absolute){
+                            n.x=fixed?s.dx:n.x+s.dx;
+                            if(n.type!=2)n.y=fixed?66+s.dy:n.y+s.dy;
+                        }
+                        n.beat+=s.shift;
+                    }
                     case MIRROR -> n.x=-n.x;
                     case FLIP -> {if(n.type!=2)n.y=box.max().y()+66-n.y;}
                     case SWAP -> {
@@ -167,6 +174,8 @@ public final class RegionNotes {
                 candidate.add(n);
             }
         }
+        if(s.op==Op.MOVE && !preview && !s.moveAbsolute && s.dx==0 && s.shift==0)
+            require(s.dy!=0 && chosen.stream().anyMatch(note->note.type!=2),"目标与原位相同，HOLD 高度固定");
         var occupied=new HashSet<Cell>();
         for(var n:all)if(!before.containsKey(n.id))occupied.add(new Cell(n));
         var timing=ChartTiming.prepare(chart);

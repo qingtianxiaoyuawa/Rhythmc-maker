@@ -151,9 +151,9 @@ public final class RegionBlocks {
             boolean ex=min(i,w-1-i)<t,ey=min(j,h-1-j)<t,ez=min(k,d-1-k)<t;
             switch(s.op){
                 case SELECT -> {}
-                case COPY,CUT,STORE -> {
-                    source.put(new BlockPos(i,j,k),old);
-                    if(s.op==Op.CUT)put(p,AIR);
+                case COPY,STORE -> source.put(new BlockPos(i,j,k),old);
+                case DUPLICATE -> {
+                    if(!old.isAir() || s.air)put(p.add((int)s.dx,(int)s.dy,(int)s.dz),old);
                 }
                 case DELETE -> put(p,AIR);
                 case REPLACE -> {if(old.isOf(from.getBlock()))put(p,fill);}
@@ -212,11 +212,12 @@ public final class RegionBlocks {
             f.changed=changes.size();
             if(preview)return true;
             require(f.out==0 || s.skip && switch(s.op){
-                case FILL,REPLACE,SHAPE,PASTE,LOAD -> true;
+                case FILL,REPLACE,SHAPE,PASTE,LOAD,DUPLICATE -> true;
                 default -> false;
             },
                     "越界 "+f.out+" 格，未修改场景");
-            if(s.op==Op.COPY || s.op==Op.STORE || s.op==Op.CUT)require(!source.isEmpty(),"选区为空");
+            if(s.op==Op.DUPLICATE || s.op==Op.MOVE)require(!changes.isEmpty(),"目标没有变化");
+            if(s.op==Op.COPY || s.op==Op.STORE)require(!source.isEmpty(),"选区为空");
             for(int i=0;i<512 && written<changes.size();i++){
                 var c=changes.get(written);
                 require(get(c.pos)==c.before,"方块已变化，请重新预览");
@@ -232,7 +233,7 @@ public final class RegionBlocks {
         }
         void finish(){
             if(!preview){
-                if(s.op==Op.COPY || s.op==Op.CUT)clipboard=new Clip(source);
+                if(s.op==Op.COPY)clipboard=new Clip(source);
                 if(s.op==Op.STORE){require(!source.isEmpty(),"选区为空");presets.clear();presets.put(s.name,new Clip(source));}
                 if(!changes.isEmpty()){
                     if(s.op==Op.UNDO)redo.push(undo.pop());

@@ -25,6 +25,20 @@ final class RegionOutline {
         frame(x-e,y-e,z-e,X+e,Y+e,Z+e,frame,locked?1.8f:1.3f,.28,locked?0xffeefaff:0xffb6eafa);
     }
 
+    static void destination(double x,double y,double z,double X,double Y,double Z,RegionPlacement move,Point axis,boolean invalid){
+        int color=invalid?INVALID:0xffffbd48;
+        double u=x+move.x(),v=y+move.y(),w=z+move.z(),U=X+move.x(),V=Y+move.y(),W=Z+move.z();
+        frame(u-.035,v-.035,w-.035,U+.035,V+.035,W+.035,color,2.3f,.34,invalid?INVALID:0xfffff0af);
+        double a=axis.x()==0?(u+U)/2:axis.x()>0?U:u;
+        double b=axis.y()==0?(v+V)/2:axis.y()>0?V:v;
+        double c=axis.z()==0?(w+W)/2:axis.z()>0?W:w;
+        double i=a+axis.x(),j=b+axis.y(),k=c+axis.z();
+        line(a,b,c,i,j,k,color,3);
+        for(double sign:new double[]{-.21,.21}){
+            line(i,j,k,i-.32*axis.x()+sign*axis.z(),j-.32*axis.y()+sign*axis.x(),k-.32*axis.z()+sign*axis.y(),color,3);
+        }
+    }
+
     private static int step(double size){
         return Math.max(1,(int)Math.ceil(size/MAX_DIVISIONS));
     }

@@ -435,6 +435,14 @@ tasks.register("regionEditorRegression", JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.RegionEditorRegression"
 }
+tasks.register("regionPlacementRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.RegionPlacementRegression"
+}
+tasks.named("check") { dependsOn tasks.named("regionPlacementRegression") }
+
 tasks.register("regionBatchRegression", JavaExec) {
     group = "verification"
     dependsOn testClasses

@@ -573,3 +573,14 @@
 - gradlew.bat deploy --offline --build-cache --console=plain（JDK 25）3m 48s 成功，45 项回归通过，bumpPatchVersion 将 2.4.174 递增到 2.4.175。build.gradle 仅登记新增回归，客户端 Mixin、语言和物品资源用于手持动画、应用键说明及模型。
 - 2.4.175 产物 build/libs/rhythmc-maker-2.4.175.jar，版本、类、模型资源与 SHA-256 03C5FEAB42574AF7BA83C560DBC5DE60B5C2DCB6AFCD354AFAC98A32ABD0C4D9 校验通过。PCL Rhythmc 3.0/mods/rhythmc-maker-2.4.174.jar 独占检测失败，旧包已备份并校验，留存 10 份及清单。部署 pending replace，主工程 tools/deployment/replace-2.4.175-20261226-231850.ps1，PID 4340 从 2026-12-26 23:19:27 +08:00 起限时两小时。PowerShell ChangeExtension 空后缀保留句点，按实际文件名 replace-2.4.175-20261226-231850..json 和 replace-2.4.175-20261226-231850..log 复查，已确认进程和首条等待日志。未终止游戏，后续核对标记和实例 JAR。
 - 本地提交 b2ce9d5 已推送 origin/main，ls-remote 核对一致。复查 PID 4340、标记和日志正常，23:19:57 仍待旧包解除占用。
+- 上轮 2.4.175 复验已生效。2026-12-26 23:25:53 后台完成替换，核对 PCL 目标元数据、资源、SHA-256 03C5FEAB42574AF7BA83C560DBC5DE60B5C2DCB6AFCD354AFAC98A32ABD0C4D9 一致，移除 done 标记。
+
+### 2.4.176 区域定位与工具造型
+- 以 a4fc3c8 干净工作树、b2ce9d5 的界面为基线。参考 https://axiomdocs.moulberry.com/builder/buildertools/move.html 的视向滚轮逐格移动和确认机制。
+- 2.4.176 首轮 JDK 25 regionEditorRegression regionBatchRegression 通过（28 秒），选区复制保留原件，轨道纵向按分拍换算。
+- 隔离 runClient -I build/toolbar176.gradle 首测 1m47s 成功，TOOLBAR QA PASS。实测按分拍推拉、转向换轴、R 保持偏移、G 复制一个音符和撤销、越界预览、右键移动和撤销、左键及 Esc 取消。客户端退出有并发修改异常，随后所有维度已保存。
+- regionPlacementRegression、regionBatchRegression、regionEditorRegression 均通过（21 秒），覆盖视角轴向与反向、分拍换算、场景坐标、HOLD 复制分组、撞位和越界、独立撤销。
+- 二轮隔离客户端成功（88 秒），新建测试场景，3 格复制和撤销、重叠移动一格、撤销、越界整批拒绝、删除均成功，未复现首轮 WebGUI 退出异常。截图发现窄面板场景定位按钮截掉了 G，继续修复。
+- 三轮隔离客户端成功（96 秒），双模式复测和截图确认按钮完整。退出时再次出现 WebGUI CefClient.cleanupBrowser 并发修改异常，所有维度已保存，进程成功退出。滚轮由隔离测试入口注入位移，未接管物理键鼠。建模查阅 Tetra 与 Create: Pneumatic Tools 的工具分件与材料说明，原创像素网格与立体斧刃。
+- JDK 25 gradlew.bat deploy --offline --build-cache --console=plain 成功（3 分 44 秒，46 项回归），bumpPatchVersion 仅递增一次至 2.4.176。build.gradle 仅登记新增的 regionPlacementRegression。源码、模型和 WebGUI 用于定位交互、校验与手持造型。
+- 2.4.176 新版 build/libs/rhythmc-maker-2.4.176.jar 校验类文件、资源、元数据、版本和 SHA-256 92450069CF240535C31C1B32D1C72D64F9B0CD0E3EB41B38B8662723162F52EB 通过。PCL Rhythmc 3.0/mods/rhythmc-maker-2.4.175.jar 正在占用。原版已备份（保留 10 份并更新清单）。部署 pending replace，主工程 tools/deployment/replace-2.4.176-20261227-001442.ps1，日志 .log 和标记 .json 同名。PID 26204 自 2026-12-27 00:14:50 +08:00 起等待 2 小时，首条等待记录和进程已核对。脚本使用 Substring 去掉 .ps1 后缀，避免双句点。

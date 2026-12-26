@@ -11,7 +11,7 @@ public final class RegionTool {
     private RegionTool() {}
     public static final Gson JSON = new Gson();
     public enum Op {
-        CANCEL("取消操作"), INFO("选区信息"), SELECT("多选"), COPY("复制"), CUT("剪切"), PASTE("粘贴"), DELETE("删除"),
+        CANCEL("取消操作"), INFO("选区信息"), SELECT("多选"), COPY("复制"), DUPLICATE("复制粘贴"), PASTE("粘贴"), DELETE("删除"),
         MOVE("移动"), MIRROR("左右镜像"), FLIP("上下镜像"), SWAP("XY 互换"), REVERSE("时间反转"),
         SCALE("时间拉伸"), SNAP("拍点吸附"), TYPE("修改音符类型"), ATTR("音符属性"),
         @Deprecated STACK("已停用"), CURVE("插值"), GENERATE("生成音符"), REGENERATE("重新生成"),

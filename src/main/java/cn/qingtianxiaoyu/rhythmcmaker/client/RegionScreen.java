@@ -23,10 +23,10 @@ final class RegionScreen extends Screen {
     private static final String[] SCENE={"选区设置","基础操作","填充","替换","几何生成","建筑预设"};
     private static final String[] TYPES={"TAP 音符","LOOK 音符","HOLD 音符","DODGE 音符"};
     private static final String[] EASE={"线性","缓入","缓出","缓入缓出"};
-    private static final Op[] NOTE_OPS={Op.COPY,Op.CUT,Op.PASTE,Op.MOVE,Op.MIRROR,Op.FLIP,Op.SWAP,Op.TYPE,Op.ATTR,
-            Op.REVERSE,Op.SCALE,Op.SNAP,Op.DELETE};
-    private static final String[] TOOL_NAMES={"复制","剪切","粘贴","移动","左右镜像","上下镜像","XY 互换","音符类型","音符属性"};
-    private static final Op[] BLOCK_OPS={Op.MOVE,Op.ROTATE,Op.MIRROR,Op.FLIP,Op.DELETE};
+    private static final Op[] NOTE_OPS={Op.DUPLICATE,Op.MOVE,Op.DELETE,Op.MIRROR,Op.FLIP,Op.SWAP,Op.TYPE,Op.ATTR,
+            Op.REVERSE,Op.SCALE,Op.SNAP};
+    private static final String[] TOOL_NAMES={"复制粘贴","移动","删除","左右镜像","上下镜像","XY 互换","音符类型","音符属性"};
+    private static final Op[] BLOCK_OPS={Op.DUPLICATE,Op.MOVE,Op.DELETE,Op.ROTATE,Op.MIRROR,Op.FLIP};
     private static final int[] pages={1,1}, tools={1,1}, actions=new int[2];
     private final String[] titles=scene?SCENE:TRACK;
     private final int mode=scene?1:0;
@@ -35,7 +35,7 @@ final class RegionScreen extends Screen {
     private final ImString arrangement=new ImString(s.custom,400);
     private boolean changed, refreshDiagram;
     private static RegionScreen panel;
-    private boolean detailsOpen=true;
+    private boolean detailsOpen=true, precise;
     private int settingsPage=-1;
     private boolean focusSettings;
     private Op op;
@@ -46,6 +46,17 @@ final class RegionScreen extends Screen {
     boolean inSettings(){return settingsPage>=0;}
     static Op trackAction(){
         return tools[0]==1?NOTE_OPS[actions[0]]:s.curveMode?Op.CURVE:Op.GENERATE;
+    }
+    static boolean preciseMove(){return panel!=null && panel.precise && currentAction()==Op.MOVE;}
+    static Op currentAction(){
+        if(!scene)return trackAction();
+        return tools[1]==1?BLOCK_OPS[actions[1]]:null;
+    }
+    static void selectDuplicate(){
+        var p=currentPanel();
+        tools[p.mode]=pages[p.mode]=p.page=1;
+        actions[p.mode]=p.action=0;
+        toolChanged();
     }
     @Override public boolean shouldPause(){return false;}
     @Override public void renderBackground(DrawContext context,int x,int y,float delta){}
@@ -73,6 +84,7 @@ final class RegionScreen extends Screen {
             if(w<160 || h<140)return;
             int chosen=RegionToolbar.draw(scene,titles,tools[mode],settingsPage,interactive);
             if(chosen==0 || chosen==titles.length-1){
+                if(placing())cancelPlacement();
                 settingsPage=chosen;
                 focusSettings=true;
             }else if(chosen>=0){
@@ -95,9 +107,12 @@ final class RegionScreen extends Screen {
             ImGui.setNextWindowPos(margin,top,ImGuiCond.Always);
             if(!scene && page==1){
                 Op active=trackAction();
-                int rows=switch(active){case ATTR -> (s.attributes&128)!=0?9:8;case MOVE -> 5;case PASTE -> 4;case TYPE -> 3;default -> 1;};
-                if(stamp || active!=Op.PASTE && (s.a==null || s.b==null))rows++;
+                int rows=switch(active){case ATTR -> (s.attributes&128)!=0?9:8;case MOVE -> placing()?2:precise?6:2;case DUPLICATE -> placing()?2:3;case TYPE -> 3;default -> 1;};
+                if(s.a==null || s.b==null)rows++;
                 height=Math.min(h-top-margin,304+rows*ImGui.getFrameHeightWithSpacing());
+            }else if(scene && page==1 && (currentAction()==Op.DUPLICATE || currentAction()==Op.MOVE)){
+                int rows=placing()?4:currentAction()==Op.DUPLICATE?6:precise?8:5;
+                height=Math.min(h-top-margin,157+rows*ImGui.getFrameHeightWithSpacing());
             }
             ImGui.setNextWindowSize(width,detailsOpen?height:46,ImGuiCond.Always);
             ImGui.setNextWindowBgAlpha(.96f);
@@ -198,10 +213,6 @@ final class RegionScreen extends Screen {
         if(ImGui.beginChild("##region-body-"+mode+"-"+page,main,body,true)){
             ImGui.pushID(page+100*mode);
             try{
-                if(stamp){
-                    if(ImGui.button("退出连续粘贴"))endStamp();
-                    ImGui.sameLine();ImGui.textWrapped("关闭菜单后继续预览");
-                }
                 switch(titles[page]){
                     case "批量编辑","基础操作" -> edit();
                     case "音符生成" -> generator();
@@ -216,7 +227,7 @@ final class RegionScreen extends Screen {
                         if(ImGui.getContentRegionAvailX()>=330)ImGui.sameLine(140);
                         s.skip=toggle(scene?"跳过越界方块":"跳过越界或撞位的音符",s.skip);
                     }
-                    if(changed && op!=Op.DELETE && op!=Op.STORE && !stamp)schedule(op);
+                    if(changed && op!=Op.DELETE && op!=Op.STORE && op!=Op.DUPLICATE && (op!=Op.MOVE || preciseMove()))schedule(op);
                 }
             }finally{ImGui.popID();}
         }
@@ -241,29 +252,32 @@ final class RegionScreen extends Screen {
         if(ImGui.button("恢复",54,height))send(Op.REDO,false);
         ImGui.sameLine();
         if(ImGui.button("清除选区",84,height))clear();
-        if(scene && !split){
+        if(scene){
             ImGui.sameLine();
-            if(ImGui.button("取消操作",86,height))send(Op.CANCEL,false);
+            if(ImGui.button("取消操作",Math.max(76,width-216),height))send(Op.CANCEL,false);
         }
         if(!split)ImGui.sameLine();
-        else if(scene){
-            if(ImGui.button("取消操作",82,height))send(Op.CANCEL,false);
-            ImGui.sameLine();
-        }
-        float primary=scene?Math.clamp(width*.17f,88f,135f):Math.max(90,width-136);
+        float primary=Math.max(90,width-136);
         float needed=60+(op==null?0:76+primary);
         ImGui.setCursorPosX(Math.max(ImGui.getCursorPosX(),start+width-needed));
         if(ImGui.button("退出",60,height))close();
         if(op==null)return;
         ImGui.sameLine();
-        if(ImGui.button("预览",60,height))send(!scene && stamp?Op.PASTE:op,true);
+        boolean position=op==Op.DUPLICATE || op==Op.MOVE;
+        boolean begin=position && !placing() && !preciseMove();
+        if(ImGui.button(placing()?"取消":"预览",60,height)){
+            if(placing())cancelPlacement();
+            else if(begin)send(Op.SELECT,true);
+            else send(op,true);
+        }
         ImGui.sameLine();
-        String label=scene?(op==Op.FLIP?"前后镜像":op.label):(stamp?"粘贴":op==Op.DELETE?"删除":"应用")+"   ·   "+generateKey();
-        ImGui.pushStyleColor(ImGuiCol.Button,op==Op.DELETE && !stamp?0xff4145aa:scene?0xffab5864:0xff916315);
-        ImGui.pushStyleColor(ImGuiCol.ButtonHovered,op==Op.DELETE && !stamp?0xff5051cc:scene?0xffce6978:0xffb67b21);
+        String label=begin?"开始定位":placing()?"确认":scene?(op==Op.FLIP?"前后镜像":op.label):op==Op.DELETE?"删除":"应用";
+        if(!scene || placing() || position)label+="   ·   "+generateKey();
+        ImGui.pushStyleColor(ImGuiCol.Button,op==Op.DELETE?0xff4145aa:scene?0xffab5864:0xff916315);
+        ImGui.pushStyleColor(ImGuiCol.ButtonHovered,op==Op.DELETE?0xff5051cc:scene?0xffce6978:0xffb67b21);
         boolean submit=ImGui.button(label+"###apply",primary,height);
         ImGui.popStyleColor(2);
-        if(submit)send(!scene && stamp?Op.PASTE:op,false);
+        if(submit){if(position)applyCurrent();else send(op,false);}
     }
     private void section(String label){
         ImGui.spacing();ImGui.separator();ImGui.textColored(accent(),label);
@@ -307,24 +321,20 @@ final class RegionScreen extends Screen {
     }
     private void edit(){
         if(!scene){noteTools();return;}
-        if(ImGui.button("复制"))send(Op.COPY,false);ImGui.sameLine();
-        if(ImGui.button("剪切"))send(Op.CUT,false);ImGui.sameLine();
-        if(ImGui.button("粘贴预览"))startStamp();
-        s.air=toggle("粘贴空气",s.air);
-        s.skip=toggle(scene?"粘贴时跳过越界方块":"粘贴时跳过越界或撞位",s.skip);
-        ImGui.separator();
-        actions[mode]=action=combo("操作",action,Arrays.stream(BLOCK_OPS).map(o->o==Op.FLIP?"前后镜像":o.label).toArray(String[]::new));
+        int index=combo("操作",action,Arrays.stream(BLOCK_OPS).map(o->o==Op.FLIP?"前后镜像":o.label).toArray(String[]::new));
+        if(index!=action)choose(index);
         op=BLOCK_OPS[action];
         switch(op){
-            case MOVE -> offsets();
+            case MOVE,DUPLICATE -> placementOptions();
             case ROTATE -> s.angle=1+combo("旋转角度",s.angle-1,"90°","180°","270°");
             case DELETE -> ImGui.textWrapped("清空选区内的方块。");
             default -> {}
         }
     }
     private void choose(int index){
-        if(action==index && !stamp)return;
-        action=actions[0]=index;
+        if(action==index)return;
+        precise=false;
+        action=actions[mode]=index;
         toolChanged();
         changed=true;
     }
@@ -334,28 +344,23 @@ final class RegionScreen extends Screen {
             if(i%3!=0)ImGui.sameLine();
             if(tabButton(TOOL_NAMES[i],action==i,cell))choose(i);
         }
-        float more=ImGui.getContentRegionAvailX()-116;
-        ImGui.setNextItemWidth(more);
-        if(ImGui.beginCombo("##more",action<9?"时间与删除":NOTE_OPS[action].label)){
-            for(int i=9;i<NOTE_OPS.length;i++)if(ImGui.selectable(NOTE_OPS[i].label,action==i))choose(i);
+        ImGui.sameLine();
+        ImGui.setNextItemWidth(cell);
+        if(ImGui.beginCombo("##more",action<TOOL_NAMES.length?"时间":NOTE_OPS[action].label)){
+            for(int i=TOOL_NAMES.length;i<NOTE_OPS.length;i++)if(ImGui.selectable(NOTE_OPS[i].label,action==i))choose(i);
             ImGui.endCombo();
         }
-        ImGui.sameLine();
-        live=toggle("实时预览",live);
-        op=NOTE_OPS[action];
         ImGui.separator();
-        if(op!=Op.PASTE && (s.a==null || s.b==null)){
+        op=NOTE_OPS[action];
+        if(op==Op.MOVE || op==Op.DUPLICATE){
+            placementOptions();
+            return;
+        }
+        live=toggle("实时预览",live);
+        if(s.a==null || s.b==null){
             ImGui.textColored(WARNING,"请用左、右键设置 A、B 两点");
         }
         switch(op){
-            case COPY -> ImGui.textWrapped("复制选区内的音符。按 Ctrl+V 预览粘贴位置。");
-            case CUT -> ImGui.textWrapped("复制后移除选区内的音符。按 Ctrl+V 粘贴。");
-            case PASTE -> {
-                s.absolute=toggle("只移动拍点，保留 X、Y",s.absolute);
-                s.skip=toggle("跳过越界或撞位的音符",s.skip);
-                if(!stamp && ImGui.button("跟随准星连续粘贴"))startStamp();
-            }
-            case MOVE -> offsets();
             case MIRROR -> ImGui.textWrapped("以轨道中心为轴，交换左右位置。");
             case FLIP -> ImGui.textWrapped("以轨道中间高度为轴，交换上下位置。HOLD 保持原位。");
             case SWAP -> ImGui.textWrapped("以轨道中心为原点，交换 X、Y 坐标。HOLD 保持原位。");
@@ -401,6 +406,23 @@ final class RegionScreen extends Screen {
         s.attributes=entrance==0?s.attributes&~64:s.attributes|64;
         s.disable=entrance==2;
         if(attribute(128,"修改入场延迟"))s.delay=beatInput("延迟拍数",s.delay,0,10000);
+    }
+    private void placementOptions(){
+        if(placing()){
+            ImGui.textColored(accent(),placement.offset(bounds.divisions()));
+            ImGui.textWrapped("Alt＋滚轮推拉，右键确认，左键取消。");
+            return;
+        }
+        if(s.a==null || s.b==null)ImGui.textColored(WARNING,"请用左、右键设置 A、B 两点");
+        ImGui.textColored(MUTED,"Alt＋滚轮推拉，转头切换方向");
+        if(op==Op.DUPLICATE){
+            if(scene)s.air=toggle("同时复制空气",s.air);
+            else s.absolute=toggle("仅沿拍点移动",s.absolute);
+            s.skip=toggle(scene?"跳过越界方块":"跳过越界或撞位的音符",s.skip);
+        }else{
+            precise=toggle("输入精确位移",precise);
+            if(precise)offsets();
+        }
     }
     private void offsets(){
         if(!scene && op==Op.MOVE)s.moveAbsolute=toggle("设为指定位置",s.moveAbsolute);
