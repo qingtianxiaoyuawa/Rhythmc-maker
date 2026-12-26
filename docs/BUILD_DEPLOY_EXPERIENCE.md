@@ -562,3 +562,4 @@
 - 第二次隔离 runClient 通过，复测手持切换后 A/B 与音符数量一致。按 WebGUI 实际边界缩放独立设置，1220×720 单排四键、854×480 两行四键，右上角选中数均可见。两次退出时 WebGUI 的 CefClient.cleanupBrowser 均出现已有 ConcurrentModificationException，其后全部维度已保存，未改 WebGUI 关闭流程。
 - JDK 25，gradlew.bat deploy --offline --build-cache --console=plain 运行 2m 41s 成功。deploy 的 bumpPatchVersion 按候选提升 2.4.173 → 2.4.174，44 项回归通过。已检查产物无独立音符编辑器的界面、物品文件、网络协议和测试夹具。
 - PCL Rhythmc 3.0/mods/rhythmc-maker-2.4.174.jar 已安装，版本及 SHA-256 ED4A45DABF937C29909A10A0518215092BBA1D647D9D9AC582C168ACC3A9B17F 与构建件一致。旧版已备份，保留最近 10 个版本和校验清单，受管目录前后 75 个。实机为隔离开发客户端，本次未启动 PCL。
+- 功能提交 9588e9e 已推送并核验 origin/main。旧回归使用的 NOTE_WORKSPACE_ITEM 常量仅指向空气，未注册任何替代物品。未改动现有回归用例或其他工程数据。
