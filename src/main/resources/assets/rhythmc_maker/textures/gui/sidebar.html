@@ -46,55 +46,92 @@
   }
   @media (prefers-reduced-motion: reduce) { .enter { animation: none } .fill { transition: none } }
   .region {
-    --accent: #68e5ed;
-    --muted: #a3b5cd;
-    margin-left: auto; width: min(100%,352px); padding: 11px 13px;
-    color: #eff6ff; background: linear-gradient(116deg,#162635f7,#101923f7 70%);
-    border: 1px solid #425870; border-radius: 11px; box-shadow: 0 2px 4px #0004;
-    font: 13px/18px system-ui,'Microsoft YaHei UI',sans-serif; font-variant-numeric: tabular-nums;
+    --accent: #79e7f3;
+    --tint: #5de0f01b;
+    --muted: #afc2d9;
+    --line: #b7daf223;
+    margin-left: auto; width: min(100%, 344px); padding: 9px 11px 8px;
+    color: #f2f7ff; background: linear-gradient(125deg, #132a3bf7, #0e1928f9 68%);
+    border: 1px solid #486379; border-radius: 10px;
+    box-shadow: inset 0 1px #b6efff0b, 0 2px 4px #0004;
+    font: 13px/18px system-ui, 'Microsoft YaHei UI', sans-serif; font-variant-numeric: tabular-nums;
+    opacity: 0; transform-origin: top right; transform: translateY(-3px) scale(.97);
+    transition: opacity 125ms ease-in, transform 135ms ease-in;
   }
-  .region.scene { --accent: #c5acff; background: linear-gradient(116deg,#272339f7,#131b2af7 70%) }
-  .region header, .reading, .shortcut, .song, .metrics, .rule { display:flex; align-items:center; gap:7px }
-  .region header { margin-bottom:7px; font-size:15px; line-height:21px }
-  .scope { width:15px; height:15px; flex:none; border:2px solid var(--accent); border-radius:3px;
-    clip-path:polygon(0 0,40% 0,40% 25%,60% 25%,60% 0,100% 0,100% 40%,75% 40%,75% 60%,100% 60%,100% 100%,60% 100%,60% 75%,40% 75%,40% 100%,0 100%,0 60%,25% 60%,25% 40%,0 40%) }
-  .region header b, .reading strong, .region kbd { flex:none; white-space:nowrap }
-  .region .clip { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
-  .region .mode { color:var(--accent); font-size:12px; font-weight:600 }
-  .region .distance { margin-left:auto; flex:none; border-radius:5px; padding:0 7px; color:var(--accent); background:#859bb627; font-size:12px }
-  .reading { height:22px; white-space:pre; }
-  .reading strong { width:32px; text-align:center; font-size:12px; line-height:17px; border-radius:4px; color:var(--accent); background:#51cdd21c }
-  .reading .a { color:#79efb0; background:#47d78b21 }
-  .reading .b { color:#8fbaff; background:#579aff27 }
-  .reading .empty, .shortcut, .song, .metrics { color:var(--muted) }
-  .region.outside #aim, .region.outside .distance { color:#ffaaa1; background:#ff594929 }
-  .region.outside #target { color:#ffb5ae }
-  .region .rule { margin-top:5px; padding-top:6px; border-top:1px solid #344657; color:#e0f4ff }
-  .region kbd { font:600 12px/17px system-ui,'Microsoft YaHei UI',sans-serif; color:#dbeaff;
-    border-radius:4px; background:#304157; padding:0 5px }
-  .shortcut { margin-top:5px; font-size:12px; gap:6px }
-  .shortcut kbd { max-width:32%; text-overflow:ellipsis; overflow:hidden }
-  .region .feedback { margin-top:5px; color:#ffdb9a; font-size:12px; line-height:16px; overflow-wrap:anywhere;
-    display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
-  .region footer { margin-top:7px; border-top:1px solid #344657; padding-top:5px; font-size:12px }
-  .song, .metrics { justify-content:space-between; line-height:16px }
-  #songTime { flex:none }
-  .region .track { margin-top:4px; height:2px }
-  .region .fill { background:var(--accent) }
-  @media (max-width:310px) {
-    .region { padding:8px; font-size:12px }
-    .region header { font-size:13px }
-    .region .shortcut { gap:3px; font-size:11px }
-    .region .reading { gap:4px }
+  .region.visible {
+    opacity: 1; transform: none;
+    transition: opacity 155ms ease-out, transform 190ms cubic-bezier(.2,.75,.25,1);
   }
+  .region.scene {
+    --accent: #d1b7ff; --tint: #bb94ff22; border-color: #625b83;
+    background: linear-gradient(125deg, #282440f8, #11192af9 72%);
+  }
+  .region header, .shortcut, .song, .rule, .keys { display: flex; align-items: center; gap: 6px }
+  .region header { height: 20px; margin-bottom: 6px }
+  .region header b { font-size: 14px; letter-spacing: .4px; white-space: nowrap }
+  .scope { flex: none; width: 17px; height: 17px; color: var(--accent) }
+  .region .clip, .region kbd { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+  .region .mode, .region .distance { flex: none; font-size: 12px; font-weight: 600; color: var(--accent) }
+  .region .mode { border-left: 1px solid #bfd5f13b; margin-left: 2px; padding-left: 8px; line-height: 13px }
+  .region .distance { background: var(--tint); border-radius: 5px; padding: 1px 7px; margin-left: auto }
+  .readings { border-radius: 6px; background: #060e1e61; padding: 1px 6px }
+  .reading { display: grid; align-items: center; grid-template-columns: 32px minmax(0, 1fr); gap: 8px; height: 22px }
+  .reading strong { text-align: center; font-size: 12px; line-height: 17px; border-radius: 4px;
+    color: var(--accent); background: var(--tint) }
+  .reading .a { color: #88efb1; background: #47d78b21 }
+  .reading .b { color: #9fc7ff; background: #579aff27 }
+  .reading .empty, .shortcut, .song, .metrics { color: var(--muted) }
+  .coords { display: grid; grid-template-columns: 24fr 28fr 48fr; gap: 4px }
+  .scene .coords { grid-template-columns: 38fr 24fr 38fr }
+  .coords small { font-size: 11px; margin-right: 4px; color: var(--muted) }
+  .region.outside #aim, .region.outside .distance { color: #ffaaa1; background: #ff594929 }
+  .region.outside #target, .region.outside #target small { color: #ffb5ae }
+  .region .rule { margin-top: 5px; color: #e0f4ff }
+  .region kbd { flex: none; font: 600 11px/17px system-ui,'Microsoft YaHei UI',sans-serif; color: #e5f1ff;
+    border-radius: 4px; background: #304157; box-shadow: inset 0 -1px #a6ccf333; padding: 0 5px }
+  .region .rule kbd { max-width: 32%; color: var(--accent); background: var(--tint) }
+  .shortcut { margin-top: 5px; justify-content: space-between; font-size: 12px; line-height: 17px }
+  .keys { gap: 4px; min-width: 0; white-space: nowrap }
+  .keys kbd { flex-shrink: 1 }
+  .region .feedback { margin-top: 4px; color: #ffdb9a; font-size: 12px; line-height: 15px; overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
+  .region footer { margin-top: 5px; border-top: 1px solid var(--line); padding-top: 4px; font-size: 12px }
+  .song, .metrics { justify-content: space-between; line-height: 15px }
+  #songTime { flex: none; color: #d8e9ff }
+  .region .track { margin-top: 3px; height: 2px }
+  .region .fill { background: var(--accent) }
+  @media (max-width: 310px) {
+    .region { padding: 8px; font-size: 12px }
+    .region header { gap: 4px }
+    .region header b { font-size: 13px }
+    .region .mode { padding-left: 6px }
+    .region .shortcut { gap: 3px; font-size: 11px }
+    .keys { gap: 3px }
+    .region kbd { padding: 0 4px }
+    .region .reading { gap: 5px }
+    .coords small { margin-right: 3px }
+  }
+  @media (prefers-reduced-motion: reduce) { .region, .region.visible { transition: none; transform: none } }
 </style>
 <section id="region" class="region" hidden>
-  <header><i class="scope"></i><b>区域编辑器</b><span class="mode clip" id="mode"></span><span id="distance" class="distance"></span></header>
-  <div class="reading"><strong id="aim">目标</strong><span class="clip" id="target"></span></div>
-  <div class="reading"><strong class="a" id="aKey">A</strong><span class="clip" id="pointA"></span></div>
-  <div class="reading"><strong class="b" id="bKey">B</strong><span class="clip" id="pointB"></span></div>
+  <header>
+    <svg class="scope" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+      <path d="M7 2H3Q2 2 2 3V7M13 2H17Q18 2 18 3V7M18 13V17Q18 18 17 18H13M7 18H3Q2 18 2 17V13"/>
+      <rect x="7" y="7" width="6" height="6" rx="1" fill="currentColor" stroke="none"/>
+    </svg>
+    <b>区域编辑器</b><span class="mode" id="mode"></span><span id="distance" class="distance"></span>
+  </header>
+  <div class="readings">
+    <div class="reading"><strong id="aim">目标</strong><span class="clip" id="target"></span></div>
+    <div class="reading"><strong class="a" id="aKey">A</strong><span class="clip" id="pointA"></span></div>
+    <div class="reading"><strong class="b" id="bKey">B</strong><span class="clip" id="pointB"></span></div>
+  </div>
   <div class="rule" id="rule"><kbd id="quickKey"></kbd><span class="clip" id="preset"></span></div>
-  <div class="shortcut" id="shortcuts"><kbd>R</kbd><span>菜单</span><kbd>Ctrl</kbd><span>滚轮调距</span><span id="aimHelp"></span></div>
+  <div class="shortcut">
+    <span class="keys"><kbd>R</kbd>鼠标</span>
+    <span class="keys"><kbd>Ctrl</kbd>＋滚轮调距</span>
+    <span class="keys" id="aimHelp"><kbd id="sneak"></kbd>＋左键清除</span>
+  </div>
   <div class="feedback" id="feedback" hidden></div>
   <footer id="regionSong">
     <div class="song"><span id="songTrack" class="clip"></span><span id="songTime"></span></div>
@@ -117,27 +154,64 @@
   const $ = id => document.getElementById(id);
   let previousIdentity;
   let previousDetails;
-  function updateRegion(state) {
+  function showPoint(id, value, hint) {
+    const line = $(id), text = value || hint;
+    if (line.dataset.value === text) return;
+    line.dataset.value = text;
+    line.classList.toggle('empty', !value);
+    const note = /^X (-?\d+)\s+Y (\S+)\s+拍点 (.+)$/.exec(value);
+    const block = /^(-?\d+)，(-?\d+)，(-?\d+)$/.exec(value);
+    const coordinates = note || block;
+    line.classList.toggle('coords', !!coordinates);
+    if (!coordinates) {
+      line.textContent = text;
+      return;
+    }
+    line.replaceChildren(...['X', 'Y', note ? '拍点' : 'Z'].map((label, i) => {
+      const cell = document.createElement('span');
+      cell.className = 'clip';
+      const axis = document.createElement('small');
+      axis.textContent = label;
+      cell.append(axis, coordinates[i+1].replace(' + ', '+'));
+      return cell;
+    }));
+  }
+
+  function fitRegion() {
+    const panel = $('region');
+    if (panel.hidden || innerHeight < 10 || innerWidth < 10) return;
+    const key = [innerWidth, innerHeight, $('rule').hidden, $('feedback').textContent, $('regionSong').hidden].join('|');
+    if (key === panel.dataset.fit) return;
+    panel.dataset.fit = key;
+    panel.style.zoom = 1;
+    panel.style.zoom = Math.min(1, (innerHeight - 9) / panel.offsetHeight, (innerWidth - 8) / 266);
+  }
+  addEventListener('resize', fitRegion);
+
+  function updateRegion(state, exiting) {
     const r = state.region, panel = $('region');
+    const entering = panel.hidden && !!r;
     panel.hidden = !r;
     $('card').hidden = !!r;
-    if (!r) return;
+    if (!r) {
+      panel.classList.remove('visible');
+      return;
+    }
     panel.classList.toggle('scene', r.scene);
     panel.classList.toggle('outside', r.outside);
     $('mode').textContent = r.stamp ? '连续粘贴' : r.scene ? '场景编辑' : '制谱器轨道';
     $('distance').textContent = r.distance + ' 格';
     $('aim').textContent = r.outside ? '越界' : '目标';
-    $('target').textContent = r.target;
-    for (const [id, value, hint] of [['pointA', r.a, '左键选点'], ['pointB', r.b, '右键选点']]) {
-      $(id).classList.toggle('empty', !value);
-      $(id).textContent = value || (r.stamp ? '未设' : hint);
-    }
+    showPoint('target', r.target, '等待目标');
+    showPoint('pointA', r.a, r.stamp ? '未设' : '左键选点');
+    showPoint('pointB', r.b, r.stamp ? '未设' : '右键选点');
     $('aKey').textContent = r.a && !r.stamp ? 'A 左' : 'A';
     $('bKey').textContent = r.b && !r.stamp ? 'B 右' : 'B';
     $('rule').hidden = r.scene && !r.stamp;
     $('quickKey').textContent = r.stamp ? '右键' : r.key;
     $('preset').textContent = r.stamp ? '放置　左键或 Esc 退出' : '生成　' + r.rule;
-    $('aimHelp').textContent = r.stamp ? '' : r.sneak + ' 左键清除';
+    $('aimHelp').hidden = r.stamp;
+    $('sneak').textContent = r.sneak;
     $('feedback').textContent = r.feedback;
     $('feedback').hidden = !r.feedback;
     $('regionSong').hidden = r.scene || !state.currentTime;
@@ -145,17 +219,14 @@
     $('songTime').textContent = state.currentTime + ' / ' + state.totalTime;
     $('songInfo').textContent = state.details[0] || '';
     $('songFill').style.width = state.progress * 100 + '%';
-    // Fit the physical WebGUI surface without clipping the feedback or moving the reticle.
-    const fitKey = [innerWidth, innerHeight, r.scene, r.stamp, r.feedback, !!state.currentTime].join('|');
-    if (panel.dataset.fit !== fitKey) {
-      panel.dataset.fit = fitKey;
-      panel.style.zoom = 1;
-      panel.style.zoom = Math.min(1, (innerHeight - 9) / panel.offsetHeight, (innerWidth - 8) / 266);
-    }
+    fitRegion();
+    // Only visibility changes drive the transition. Cursor and playback updates keep its timeline.
+    if (entering) void panel.offsetWidth;
+    panel.classList.toggle('visible', !exiting);
   }
-  window.rhythmcHud = (state, identity) => {
+  window.rhythmcHud = (state, identity, exiting = false) => {
     const card = $('card');
-    updateRegion(state);
+    updateRegion(state, exiting);
     if (state.region) return;
     card.classList.toggle('hub', state.hubContent);
     card.classList.toggle('paused', state.status === '暂停');

@@ -24,6 +24,10 @@ public final class WebSidebarHud {
     private int pixelHeight;
     private Content sentContent;
     private String sentIdentity;
+    // Keep the region texture at its original height until the CSS exit transition has painted.
+    private static final long EXIT_NANOS = 180_000_000L;
+    private long exitUntil;
+    private boolean sentExit;
 
     public record Region(boolean scene, boolean stamp, boolean outside, int distance, String target,
                          String a, String b, String key, String rule, String feedback, String sneak) {}
@@ -51,7 +55,28 @@ public final class WebSidebarHud {
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> close());
     }
 
+    public boolean regionExiting() {
+        return exitUntil != 0 && System.nanoTime() < exitUntil;
+    }
+
+    /** A null content means the scene has no ordinary sidebar to restore. */
     public void render(DrawContext context, String identity, Content content) {
+        boolean exiting = false;
+        if (content != null && content.region() != null) {
+            exitUntil = 0;
+        } else if (sentContent != null && sentContent.region() != null) {
+            if (exitUntil == 0) exitUntil = System.nanoTime() + EXIT_NANOS;
+            if (regionExiting()) {
+                content = sentContent;
+                identity = sentIdentity;
+                exiting = true;
+            } else {
+                sentContent = null;
+                exitUntil = 0;
+            }
+        }
+        if (content == null) return;
+
         int screenWidth = context.getScaledWindowWidth();
         int screenHeight = context.getScaledWindowHeight();
         if (screenWidth < 72 || screenHeight < 48) return;
@@ -76,13 +101,15 @@ public final class WebSidebarHud {
             pixelWidth = width * scale;
             pixelHeight = height * scale;
             browser.resize(pixelWidth, pixelHeight);
+            sentIdentity = null;
         }
         if (!loaded || !browser.isTextureReady()) return;
-        if (!Objects.equals(identity, sentIdentity) || !sameContent(content, sentContent)) {
-            String state = JSON.toJson(content) + "," + JSON.toJson(identity);
+        if (exiting != sentExit || !Objects.equals(identity, sentIdentity) || !sameContent(content, sentContent)) {
+            String state = JSON.toJson(content) + "," + JSON.toJson(identity) + "," + exiting;
             browser.executeJavaScript("window.rhythmcHud?.(" + state + ");", "rhythmc-sidebar.js", 1);
             sentContent = content;
             sentIdentity = identity;
+            sentExit = exiting;
         }
         var image = browser.getTextureIdentifier();
         if (image != null) {
@@ -115,6 +142,9 @@ public final class WebSidebarHud {
         pixelWidth = 0;
         pixelHeight = 0;
         sentContent = null;
+        sentIdentity = null;
+        sentExit = false;
+        exitUntil = 0;
     }
 
     private static String pageUrl() {

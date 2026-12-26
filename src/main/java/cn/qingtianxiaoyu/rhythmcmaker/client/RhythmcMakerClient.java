@@ -838,7 +838,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     private static void renderHudEvents(DrawContext context) {
         MinecraftClient client = MinecraftClient.getInstance();
         int scale = Math.max(1, (int) client.getWindow().getScaleFactor());
-        int sidebarHeight = RegionClient.showsHud() ? WebSidebarHud.viewportHeight(false,false,scale,true)
+        int sidebarHeight = RegionClient.showsHud() || WEB_SIDEBAR.regionExiting() ? WebSidebarHud.viewportHeight(false,false,scale,true)
                 : client.currentScreen == null && sidebarSnapshot != null
                 ? WebSidebarHud.viewportHeight(sidebarSnapshot.hubContent(), !sidebarSnapshot.editingTrack().isEmpty(), scale,false) : 0;
         HudEventOverlay.getInstance().render(context, sidebarHeight);
@@ -846,11 +846,16 @@ public final class RhythmcMakerClient implements ClientModInitializer {
 
     private static void renderEditorSidebar(DrawContext drawContext) {
         MinecraftClient client = MinecraftClient.getInstance();
-        if (client.player == null || client.currentScreen != null || client.options.hudHidden) return;
+        if (client.player == null || client.options.hudHidden ||
+                (client.currentScreen != null && !(client.currentScreen instanceof RegionScreen))) return;
         var region=RegionClient.hud();
+        if(region!=null && client.currentScreen==null)RegionScreen.renderToolbar(client);
         SidebarSnapshot snapshot = sidebarSnapshot;
         if(snapshot==null) {
-            if(region==null)return;
+            if(region==null){
+                WEB_SIDEBAR.render(drawContext,sidebarSnapshotContext,null);
+                return;
+            }
             snapshot=new SidebarSnapshot("制谱器","","",0,new String[0],false);
         }
         WEB_SIDEBAR.render(drawContext, sidebarSnapshotContext,
@@ -859,7 +864,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     }
 
     private static void updateEditorSidebarSnapshot(MinecraftClient client) {
-        if (client.player == null || client.currentScreen != null) {
+        if (client.player == null || (client.currentScreen != null && !(client.currentScreen instanceof RegionScreen))) {
             clearSidebarSnapshot();
             return;
         }

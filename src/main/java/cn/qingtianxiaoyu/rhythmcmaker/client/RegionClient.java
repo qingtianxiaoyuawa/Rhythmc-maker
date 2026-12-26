@@ -154,7 +154,8 @@ public final class RegionClient {
     private static void openMenu(MinecraftClient mc){
         if(!active)tick(mc);
         if(!active)return;
-        s.target=displayed!=null?displayed:target();
+        if(displayed==null)displayed=target();
+        s.target=displayed;
         preview=null;
         lastTarget=null; // resume at the current cursor when the menu closes
         mc.setScreen(new RegionScreen());
@@ -190,14 +191,20 @@ public final class RegionClient {
         return generate.getBoundKeyLocalizedText().getString();
     }
     public static boolean key(long window,int action,KeyInput input){
-        if(action==GLFW_RELEASE || !held() || MinecraftClient.getInstance().currentScreen!=null)return false;
-        // Reserve R before Minecraft dispatches the key to vanilla or other bindings.
+        if(action==GLFW_RELEASE || !held())return false;
+        var mc=MinecraftClient.getInstance();
+        // Keep text fields usable and consume repeats so holding R cannot toggle twice.
+        if(mc.currentScreen!=null && !(mc.currentScreen instanceof RegionScreen))return false;
         if(input.key()==GLFW_KEY_R){
+            if(mc.currentScreen instanceof RegionScreen screen && screen.editingText())return false;
             if(action==GLFW_PRESS && !pressed(window,GLFW_KEY_F3)
-                    && (input.modifiers() & (GLFW_MOD_CONTROL|GLFW_MOD_ALT|GLFW_MOD_SUPER))==0)
-                openMenu(MinecraftClient.getInstance());
+                    && (input.modifiers() & (GLFW_MOD_CONTROL|GLFW_MOD_ALT|GLFW_MOD_SUPER))==0){
+                if(mc.currentScreen instanceof RegionScreen screen)screen.close();
+                else openMenu(mc);
+            }
             return true;
         }
+        if(mc.currentScreen!=null)return false;
         // Vanilla delivers one press to every binding on that key (including swap hands).
         if(active && !scene && generate!=null && !generate.isUnbound() && generate.matchesKey(input)
                 && !pressed(window,GLFW_KEY_F3) && (input.modifiers() & (GLFW_MOD_CONTROL|GLFW_MOD_ALT|GLFW_MOD_SUPER))==0){
@@ -267,7 +274,8 @@ public final class RegionClient {
     }
     static boolean showsHud(){
         var mc=MinecraftClient.getInstance();
-        return active && held() && displayed!=null && mc.currentScreen==null && !mc.options.hudHidden;
+        return active && held() && displayed!=null && !mc.options.hudHidden
+                && (mc.currentScreen==null || mc.currentScreen instanceof RegionScreen);
     }
 
     static WebSidebarHud.Region hud(){

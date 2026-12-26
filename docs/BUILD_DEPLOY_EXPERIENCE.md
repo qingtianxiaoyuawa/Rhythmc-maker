@@ -530,3 +530,12 @@
 - gradlew.bat deploy --offline --build-cache --console=plain 自动递增 2.4.170 → 2.4.171，BUILD SUCCESSFUL，2m 57s，53 项任务中 50 项执行、3 项已是最新。
 - 发布日志去重后 43 项 Regression 通过。已部署 PCL Rhythmc 3.0/mods/rhythmc-maker-2.4.171.jar，文件名、版本属性、嵌入元数据、播放类与设置文案一致。构建及安装 SHA-256 C5637A59B949FA85635C77D12ED1E83E342B31DD68E23CD8617A0D1F43585C8B。备份 10 份，75 个受管理目录不变。未启动 PCL 目测变速播放、音符远端或设置界面。
 - 功能提交 a807833 已通过 git push origin HEAD:refs/heads/main 推送，git ls-remote 核验远端 main 为 a807833529e4c3b3ec8cae3d8a412fe0a56929a9。
+
+### 2.4.172 区域编辑器工具条、R 鼠标与状态卡
+- 基线 4857010 / 2.4.171，区域界面最近版本 d90bff8。JDK 25 gradlew.bat compileJava processResources regionEditorRegression regionPatternRegression trackHudFeedbackRegression uiReadabilityRegression --offline --build-cache --console=plain 通过，36s。
+- 首次 -I build/toolbar172.gradle runClient 在测试入口被隔离存档路径断言拦下（wrong test world），未进入游戏。检查启动目录与存档副本。
+- Loom runs.client.runDir 指定独立工作目录后，第二次 runClient 成功（1m），隔离客户端真实 Keyboard.onKey 与 ImGui 内部点击通过，覆盖 R 释放/锁定、折叠、类型切换、齿轮两入口、粘贴 Esc 和场景。854×480 画面已核对，改变大小后测试截图行距失配，待重验 1220×720。
+- 第三次隔离 runClient 成功，1m 12s，TOOLBAR QA PASS，1220×720 及复焦后截图清晰。捕获退场中间帧。日志另有既有 WebGUI 的 CefClient.cleanupBrowser 并发修改异常，随后全部维度保存完成。
+- 调整齿轮菜单的列表样式，补上切物品立即按 R 的目标初始化。最终 gradlew.bat -I build/toolbar172.gradle runClient --offline --build-cache --console=plain 成功，1m 17s，隔离 Minecraft 1.21.11 再次 TOOLBAR QA PASS。确认输入框 R 不收起、退出输入后 R 收起及出现/退出动画中间帧。WebGUI 的 CefHost.close 在客户端关闭时再次报告相同异常，未改外部依赖。
+- gradlew.bat deploy --offline --build-cache --console=plain 自动递增 2.4.171 → 2.4.172，BUILD SUCCESSFUL，2m 21s，53 项任务中 50 项执行、3 项已是最新。
+- 43 项回归任务通过。PCL Rhythmc 3.0/mods/rhythmc-maker-2.4.172.jar 已核对文件名、嵌入版本、工具条与 HUD，SHA-256 10ACBF2B80CDF89F7E1A655581B0B694FBC30AE9A244195ED1D0674158ADE8DF。75 个受管理目录不变，备份保留 10 份。实机采用隔离客户端，未启动 PCL 全模组环境，未实际切换独占全屏。
