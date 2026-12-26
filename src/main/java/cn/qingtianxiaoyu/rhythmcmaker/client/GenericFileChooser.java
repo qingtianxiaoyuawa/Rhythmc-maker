@@ -7,7 +7,7 @@ import org.lwjgl.util.tinyfd.TinyFileDialogs;
 
 import java.nio.file.Path;
 import java.util.Arrays;
-import java.util.Locale;
+import java.util.List;
 import java.util.function.Consumer;
 
 final class GenericFileChooser {
@@ -18,11 +18,30 @@ final class GenericFileChooser {
     }
 
     static void choose(String filter, Path initial, Consumer<Path> selected, Runnable dismissed) {
+        choosePaths(filter, initial, false, false, files -> selected.accept(files.getFirst()), dismissed);
+    }
+
+    static void chooseFolder(Path initial, Consumer<Path> selected, Runnable dismissed) {
+        choosePaths("选择 3.0 歌曲文件夹", initial, true, false, files -> selected.accept(files.getFirst()), dismissed);
+    }
+
+    static void chooseMany(String filter, Path initial, Consumer<List<Path>> selected, Runnable dismissed) {
+        choosePaths(filter, initial, false, true, selected, dismissed);
+    }
+
+    private static void choosePaths(String filter, Path initial, boolean folder, boolean multiple,
+                                    Consumer<List<Path>> selected, Runnable dismissed) {
         MinecraftClient client = MinecraftClient.getInstance();
         Thread.ofPlatform().daemon().name("rhythmc-maker-file-chooser").start(() -> {
             try {
-                Path path = openFileDialog(filter, initial);
-                client.execute(() -> { if (path != null) selected.accept(path); else dismissed.run(); });
+                String start = initial == null ? "" : initial.toAbsolutePath().toString();
+                if (initial != null && java.nio.file.Files.isDirectory(initial)) start += java.io.File.separator;
+                String path = folder ? TinyFileDialogs.tinyfd_selectFolderDialog(filter, start)
+                        : openFileDialog(filter, start, multiple);
+                if (path == null || path.isBlank()) { client.execute(dismissed); return; }
+                List<Path> files = multiple ? Arrays.stream(path.split("\\|")).map(Path::of).distinct().toList()
+                        : List.of(Path.of(path));
+                client.execute(() -> selected.accept(files));
             } catch (RuntimeException | LinkageError exception) {
                 client.execute(() -> {
                     dismissed.run();
@@ -49,29 +68,28 @@ final class GenericFileChooser {
         });
     }
 
-    private static Path openFileDialog(String filter, Path initial) {
-        String[] supportedExtensions = extensions(filter);
+    private static String openFileDialog(String filter, String initialPath, boolean multiple) {
+        String[] patterns = patterns(filter);
         String title = filter.contains("|") ? filter.substring(0, filter.indexOf('|')) : "选择文件";
-        String initialPath = initial == null ? "" : initial.toAbsolutePath().toString();
         String path;
-        if (supportedExtensions.length == 0) {
-            path = TinyFileDialogs.tinyfd_openFileDialog(title, initialPath, null, title, false);
+        if (patterns.length == 0) {
+            path = TinyFileDialogs.tinyfd_openFileDialog(title, initialPath, null, title, multiple);
         } else {
             try (MemoryStack stack = MemoryStack.stackPush()) {
-                PointerBuffer filters = stack.mallocPointer(supportedExtensions.length);
-                for (String extension : supportedExtensions) filters.put(stack.UTF8("*." + extension));
+                PointerBuffer filters = stack.mallocPointer(patterns.length);
+                for (String extension : patterns) filters.put(stack.UTF8(extension));
                 filters.flip();
-                path = TinyFileDialogs.tinyfd_openFileDialog(title, initialPath, filters, title, false);
+                path = TinyFileDialogs.tinyfd_openFileDialog(title, initialPath, filters, title, multiple);
             }
         }
-        return path == null || path.isBlank() ? null : Path.of(path);
+        return path;
     }
 
-    private static String[] extensions(String filter) {
+    private static String[] patterns(String filter) {
         int separator = filter.indexOf('|');
         if (separator < 0) return new String[0];
         return Arrays.stream(filter.substring(separator + 1).split(";"))
-                .map(pattern -> pattern.trim().substring(pattern.trim().lastIndexOf('.') + 1).toLowerCase(Locale.ROOT))
+                .map(String::trim)
                 .filter(extension -> !extension.isBlank() && !extension.equals("*"))
                 .distinct()
                 .toArray(String[]::new);

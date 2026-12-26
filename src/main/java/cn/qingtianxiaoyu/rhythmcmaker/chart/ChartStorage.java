@@ -2,7 +2,7 @@ package cn.qingtianxiaoyu.rhythmcmaker.chart;
 
 import cn.qingtianxiaoyu.rhythmcmaker.RhythmcMaker;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.EditorTrackLayout;
-import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.EditorTrackLayoutFile;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.MakerProject;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.HoldGroupRules;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.playback.PlaybackCoordinates;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.playback.TrackEventChannel;
@@ -108,13 +108,23 @@ public final class ChartStorage {
     }
 
     public static Path stageAudio(MinecraftServer server, Path source) throws IOException {
+        return stageAudioIn(importsDirectory(server), source);
+    }
+
+    public static Path stageAudioIn(Path directory, Path source) throws IOException {
         String extension = extensionOf(source.getFileName().toString());
         if (!isSupportedAudioExtension(extension)) {
             throw new IOException("不支持的音频格式：" + extension);
         }
-        Path destination = importsDirectory(server).resolve(UUID.randomUUID() + "." + extension);
-        Files.copy(source, destination, StandardCopyOption.REPLACE_EXISTING);
-        return destination;
+        Files.createDirectories(directory);
+        Path destination = Files.createTempFile(directory, "song-", "." + extension);
+        try {
+            Files.copy(source, destination, StandardCopyOption.REPLACE_EXISTING);
+            return destination;
+        } catch (IOException failure) {
+            Files.deleteIfExists(destination);
+            throw failure;
+        }
     }
 
     public record ImportedScene(Path rma) {
@@ -174,15 +184,23 @@ public final class ChartStorage {
         return importRhythmc3(server, difficultyFile, manifestFile, null, stagedAudio, scenes);
     }
 
-    public static ChartManifest importRhythmc3(MinecraftServer server, Path difficultyFile, Path manifestFile, Path layoutFile, Path stagedAudio, List<ImportedScene> scenes) throws IOException {
-        return importRhythmc3(server, difficultyFile, manifestFile, layoutFile, stagedAudio, scenes, readAudioDuration(stagedAudio));
+    public static ChartManifest importRhythmc3(MinecraftServer server, Path difficultyFile, Path manifestFile, Path projectFile, Path stagedAudio, List<ImportedScene> scenes) throws IOException {
+        return importRhythmc3(server, difficultyFile, manifestFile, projectFile, stagedAudio, scenes, readAudioDuration(stagedAudio));
     }
 
-    public static ChartManifest importRhythmc3(MinecraftServer server, Path difficultyFile, Path manifestFile, Path layoutFile, Path stagedAudio, List<ImportedScene> scenes, double audioDuration) throws IOException {
+    public static ChartManifest importRhythmc3(MinecraftServer server, Path difficultyFile, Path manifestFile, Path projectFile, Path stagedAudio, List<ImportedScene> scenes, double audioDuration) throws IOException {
         List<ImportedScene> completeScenes = scenes == null ? List.of() : scenes.stream()
                 .filter(ChartStorage::isCompleteImportedScene)
                 .toList();
-        ChartManifest chart = importRhythmc3Parsed(server, difficultyFile, manifestFile, layoutFile, stagedAudio, audioDuration, false);
+        var files = new Rhythmc3Files(difficultyFile, manifestFile, projectFile, stagedAudio,
+                completeScenes.stream().map(ImportedScene::rma).toList());
+        var chart = prepareRhythmc3(files, audioDuration, RhythmcMaker.defaultDivisionsPerBeat());
+        return installRhythmc3(server, chart, stagedAudio, completeScenes);
+    }
+
+    public static ChartManifest installRhythmc3(MinecraftServer server, ChartManifest chart, Path stagedAudio,
+                                                 List<ImportedScene> completeScenes) throws IOException {
+        create(server, chart, stagedAudio, chart.durationSeconds, null, false);
         try {
             installImportedScenes(server, chart, completeScenes);
         } catch (IOException | RuntimeException exception) {
@@ -212,22 +230,42 @@ public final class ChartStorage {
         return importRhythmc3(server, difficultyFile, manifestFile, null, stagedAudio);
     }
 
-    public static ChartManifest importRhythmc3(MinecraftServer server, Path difficultyFile, Path manifestFile, Path layoutFile, Path stagedAudio) throws IOException {
-        return importRhythmc3(server, difficultyFile, manifestFile, layoutFile, stagedAudio, readAudioDuration(stagedAudio));
+    public static ChartManifest importRhythmc3(MinecraftServer server, Path difficultyFile, Path manifestFile, Path projectFile, Path stagedAudio) throws IOException {
+        return importRhythmc3(server, difficultyFile, manifestFile, projectFile, stagedAudio, readAudioDuration(stagedAudio));
     }
 
-    public static ChartManifest importRhythmc3(MinecraftServer server, Path difficultyFile, Path manifestFile, Path layoutFile, Path stagedAudio, double audioDuration) throws IOException {
-        return importRhythmc3Parsed(server, difficultyFile, manifestFile, layoutFile, stagedAudio, audioDuration, true);
+    public static ChartManifest importRhythmc3(MinecraftServer server, Path difficultyFile, Path manifestFile, Path projectFile, Path stagedAudio, double audioDuration) throws IOException {
+        var files = new Rhythmc3Files(difficultyFile, manifestFile, projectFile, stagedAudio, List.of());
+        var chart = prepareRhythmc3(files, audioDuration, RhythmcMaker.defaultDivisionsPerBeat());
+        create(server, chart, stagedAudio, audioDuration, null, true);
+        return chart;
     }
 
-    private static ChartManifest importRhythmc3Parsed(MinecraftServer server, Path difficultyFile, Path manifestFile,
-                                                       Path layoutFile, Path stagedAudio, double audioDuration,
-                                                       boolean ensureReferencedScenes) throws IOException {
+    /** Parse the complete selection on the import executor before publishing anything to the world. */
+    public static ChartManifest prepareRhythmc3(Rhythmc3Files files, double duration, int defaultDivisions)
+            throws IOException {
+        files.validate();
+        if (!Double.isFinite(duration) || duration <= 0) throw new IOException("歌曲时长无效");
+        try {
+            return parseRhythmc3(files, duration, defaultDivisions);
+        } catch (RuntimeException malformed) {
+            throw new IOException("3.0 谱面或编辑器数据无效：" + files.difficulty().getFileName(), malformed);
+        }
+    }
+
+    private static ChartManifest parseRhythmc3(Rhythmc3Files files, double duration, int defaultDivisions)
+            throws IOException {
+        Path difficultyFile = files.difficulty();
         JsonObject root = JsonParser.parseString(readChartText(difficultyFile)).getAsJsonObject();
         JsonObject meta = root.getAsJsonObject("meta");
-        if (meta == null) throw new IOException("3.0 难度文件缺少 meta");
+        if (meta == null || !meta.has("bpms") || meta.getAsJsonArray("bpms").isEmpty()
+                || !root.has("tracks") || !root.get("tracks").isJsonArray())
+            throw new IOException("3.0 难度文件缺少 meta.bpms 或 tracks");
+        var settings = files.project() == null ? null : MakerProject.read(files.project(), difficultyFile);
+        Rhythmc3Files.validateScenes(meta, files.scenes());
         ChartManifest chart = new ChartManifest();
-        Map<String, Object> manifest = readYaml(manifestFile);
+        Map<String, Object> manifest = readYaml(files.manifest());
+        if (yamlString(manifest, "name", "").isBlank()) throw new IOException("manifest.yml 缺少歌曲名称");
         chart.id = UUID.randomUUID().toString();
         chart.title = yamlString(manifest, "name", "未命名谱面");
         chart.artist = yamlString(manifest, "composer", "Unknown");
@@ -243,47 +281,21 @@ public final class ChartStorage {
                                 yamlString(manifest, "cover", "minecraft:note_block")));
         chart.version = yamlString(manifest, "version", "1.0");
         chart.difficulty = difficultyFromFile(difficultyFile);
-        readEditorTrackLayout(meta, difficultyFile, layoutFile).applyTo(chart);
-        chart.offsetMillis =
-                jsonNumber(meta, "offset", jsonNumber(meta, "offsetMillis", 0)).longValue();
-        chart.level = jsonNumber(meta, "level", 1).doubleValue();
-        if (meta.has("initial-arena") && meta.get("initial-arena").isJsonPrimitive())
-            chart.initialArena = meta.get("initial-arena").getAsString();
-        else if (meta.has("initialArena") && meta.get("initialArena").isJsonPrimitive())
-            chart.initialArena = meta.get("initialArena").getAsString();
-        if ((chart.charter == null || chart.charter.equals("Unknown"))
-                && meta.has("charters")
-                && meta.get("charters").isJsonArray()
-                && meta.getAsJsonArray("charters").size() > 0)
+        var grid = settings == null ? EditorTrackLayout.of(EditorTrackLayout.DEFAULT_LANE_COUNT, defaultDivisions)
+                : settings.grid();
+        grid.applyTo(chart);
+        if (meta.has("charters") && !meta.getAsJsonArray("charters").isEmpty())
             chart.charter = meta.getAsJsonArray("charters").get(0).getAsString();
-        if (meta.has("bpms") && meta.get("bpms").isJsonArray())
-            for (JsonElement valueElement : meta.getAsJsonArray("bpms")) {
-            if (!valueElement.isJsonObject()) continue;
-            JsonObject value = valueElement.getAsJsonObject();
-            double beat = jsonNumber(value, "beat", 0).doubleValue();
-            double bpm = jsonNumber(value, "bpm", 120).doubleValue();
-            if (bpm > 0) chart.bpms.add(new ChartManifest.BpmEvent(beat, bpm));
-        }
-        chart.bpms = ChartTiming.sorted(chart.bpms, 120);
-        chart.bpm = chart.bpms.get(0).bpm;
-        ChartTiming.Prepared timing = ChartTiming.prepare(chart);
-        NoteEntranceAnimation.readDefinitions(chart, root);
-        if (root.has("tracks") && root.get("tracks").isJsonArray())
-            for (JsonElement trackElement : root.getAsJsonArray("tracks")) {
-            if (!trackElement.isJsonObject()) continue;
-            importRhythmc3Track(chart, timing, trackElement.getAsJsonObject());
-        }
-        if (chart.tracks.isEmpty()) chart.tracks.add(new ChartManifest.Track(0));
-        ChartManifest.Track primary = chart.tracks.stream().filter(track -> track.id == 0).findFirst().orElse(chart.tracks.get(0));
-        chart.speedEvents = primary.speedEvents.stream().map(event -> new ChartManifest.SpeedEvent(event.startBeat, event.endBeat, event.startValue, event.endValue, event.easingType)).collect(java.util.stream.Collectors.toCollection(ArrayList::new));
-        if (root.has("effects") && root.get("effects").isJsonArray())
-            for (JsonElement effect : root.getAsJsonArray("effects"))
-                if (effect.isJsonObject())
-                    chart.effects.add(Rhythmc3EffectCodec.importEffect(effect.getAsJsonObject()));
-        EditorTrackLayoutFile.restoreEffects(layoutFile != null ? layoutFile : difficultyFile.resolveSibling(EditorTrackLayoutFile.FILE_NAME), chart);
-        create(server, chart, stagedAudio, audioDuration, null, ensureReferencedScenes);
+        chart.bpm = 120;
+        chart.durationSeconds = duration;
+        importRhythmc3Document(chart, root);
+        Rhythmc3InitialState.read(meta, chart);
+        Rhythmc3EffectTiming.read(chart);
+        chart.trackLength = calculateImportedTrackLength(chart);
+        if (settings != null) settings.restore(chart);
         return chart;
     }
+
     static void importRhythmc3Document(ChartManifest chart, JsonObject root) throws IOException {
         JsonObject meta = root.getAsJsonObject("meta");
         if (meta == null) throw new IOException("3.0 难度文件缺少 meta");
@@ -321,31 +333,6 @@ public final class ChartStorage {
                     chart.effects.add(Rhythmc3EffectCodec.importEffect(effect.getAsJsonObject()));
         // Each occurrence is an event, including identical effects at the same beat.
 
-    }
-    private static EditorTrackLayout readEditorTrackLayout(JsonObject meta, Path difficultyFile, Path selectedLayoutFile) throws IOException {
-        if (selectedLayoutFile != null) {
-            if (!Files.isRegularFile(selectedLayoutFile))
-                throw new IOException("制谱器布局文件不存在：" + selectedLayoutFile.getFileName());
-            return EditorTrackLayoutFile.read(selectedLayoutFile);
-        }
-        Path siblingLayoutFile = difficultyFile.resolveSibling(EditorTrackLayoutFile.FILE_NAME);
-        if (Files.isRegularFile(siblingLayoutFile)) return EditorTrackLayoutFile.read(siblingLayoutFile);
-        int divisionsPerBeat =
-                jsonNumber(
-                                meta,
-                                "divisionsPerBeat",
-                                jsonNumber(
-                                        meta,
-                                        "divisionsPerChunk",
-                                        jsonNumber(
-                                                meta,
-                                                "beatsPerChunk",
-                                                jsonNumber(
-                                                        meta,
-                                                        "divisions",
-                                                        RhythmcMaker.defaultDivisionsPerBeat()))))
-                        .intValue();
-        return EditorTrackLayout.of(EditorTrackLayout.DEFAULT_LANE_COUNT, divisionsPerBeat);
     }
     static void importRhythmc3Track(ChartManifest chart, ChartTiming.Prepared timing, JsonObject source) {
         ChartManifest.Track track = new ChartManifest.Track(jsonNumber(source, "id", 0).intValue());
@@ -919,7 +906,9 @@ public final class ChartStorage {
     @SuppressWarnings("unchecked")
     private static Map<String, Object> readYaml(Path file) throws IOException {
         try (InputStream input = Files.newInputStream(file)) {
-            Object value = new Yaml().load(input);
+            var options = new org.yaml.snakeyaml.LoaderOptions();
+            options.setAllowDuplicateKeys(false);
+            Object value = new Yaml(new org.yaml.snakeyaml.constructor.SafeConstructor(options)).load(input);
             return value instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
         } catch (RuntimeException exception) {
             throw new IOException("无法解析 YAML：" + file.getFileName(), exception);
@@ -1080,8 +1069,6 @@ public final class ChartStorage {
         try {
             Files.move(stagedAudio, localDirectory.resolve(chart.audioFile));
             writeLocalChart(server, chart);
-            EditorTrackLayoutFile.write(
-                    localDirectory.resolve(EditorTrackLayoutFile.FILE_NAME), chart);
             if (ensureReferencedScenes) {
                 RhythmcMaker.queueOpeningStage(server, chart);
             }

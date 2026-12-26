@@ -122,7 +122,7 @@ public final class EffectParameterSchema {
 
     private EffectParameterField duration() {
         return optional(new EffectParameterField("duration", "持续时间（beat：n + a/b）", LONG, true,
-                Long.toString(DEFAULT_DURATION_MILLIS), "以 beat 分数编辑；谱面存储与 3.0 互操作仍使用毫秒。", List.of(), List.of(), 0, Long.MAX_VALUE));
+                Long.toString(DEFAULT_DURATION_MILLIS), "按拍长编辑。导出 3.0 时会根据 BPM 变化换算为拍数。", List.of(), List.of(), 0, Long.MAX_VALUE));
     }
 
     private EffectParameterField id(String defaultValue) {

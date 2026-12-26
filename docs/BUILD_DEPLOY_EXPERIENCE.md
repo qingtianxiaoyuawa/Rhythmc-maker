@@ -540,3 +540,16 @@
 - gradlew.bat deploy --offline --build-cache --console=plain 自动递增 2.4.171 → 2.4.172，BUILD SUCCESSFUL，2m 21s，53 项任务中 50 项执行、3 项已是最新。
 - 43 项回归任务通过。PCL Rhythmc 3.0/mods/rhythmc-maker-2.4.172.jar 已核对文件名、嵌入版本、工具条与 HUD，SHA-256 10ACBF2B80CDF89F7E1A655581B0B694FBC30AE9A244195ED1D0674158ADE8DF。75 个受管理目录不变，备份保留 10 份。实机采用隔离客户端，未启动 PCL 全模组环境，未实际切换独占全屏。
 - 功能提交 9ea8ebe 已通过 git push origin HEAD:refs/heads/main 推送，git ls-remote 确认远端 main 为 9ea8ebed0fd9b81723d676fe51962bfe53f25a92。
+
+### 2.4.173 · 官方 3.0 歌曲包与 Maker 分难度编辑器设置
+- 基线 2.4.172 / a3b4306，导入面板沿用 07899d9 布局。对照本地上游 ExportFiles、ManifestWriter、RmccWriter、ArenaExportPlan。Microsoft JDK 25，gradlew.bat compileJava processResources --offline --build-cache --console=plain 通过。
+- gradlew.bat makerProjectRegression chartImportRegression chartMenuExportRegression trackTempoRegression trackPresentationRegression effectClipsRegression scenePackageRegression --offline --build-cache --console=plain 通过，新增回归覆盖四个自动入口、手动补选、双编辑器、官方无 Maker 目录、多难度、错版/错路径、缺失文件及旧版拒绝。
+- 在忽略目录用临时 Java 探针执行 gradlew.bat -I build/message173.gradle verifyMessage，真实单曲副本按四个入口和分步选择解析、重新导出并读回通过，缺少引用场景按预期拒绝。单曲内容、用户路径及临时工具不纳入 Git。
+- 加入轨道名、当前轨道、下一编号和导入取消保护后，gradlew.bat -I build/message173.gradle makerProjectRegression verifyMessage --offline --build-cache --console=plain 通过。空白谱面同样生成控制点区段，避免首次导出缺项。
+- 额外独立交叉校验首次 gradlew.bat -I build/official173.gradle checkOfficialChart 未通过。上游 RmccReadBack 间接依赖 Arena 引用的 WorldEdit Clipboard，临时校验类路径缺少该上游依赖，Maker 本身未引入。
+- 临时探针仅在编译上游时加入本地缓存 worldedit-core 的 Clipboard 类型后编译通过，官方 RmccReadBack 初次读回发现四个 EFFECT 仍保留已移除的 duration。此类问题只检查数量无法发现。
+- gradlew.bat -I build/message173.gradle -I build/official173.gradle makerProjectRegression verifyMessage checkOfficialChart --continue 通过。依官方 InitialState、EffectTiming 处理开场设置和拍长。跨 BPM 用时间轴换算，标题三段连续累进，格点仅在毫秒值可逆时吸附。迁移副本经上游回读零错误，四处时长可逆。
+- 补充持续至清除的药水片段、特效 2.0 分组及残缺项目检测后，再跑 makerProjectRegression verifyMessage checkOfficialChart 通过，迁移副本与本版重新导出的 RMCC 都通过上游 RmccReadBack。临时交叉校验依赖未加入产品构建。
+- gradlew.bat deploy --offline --build-cache --console=plain 3m 15s 成功，项目 deploy 的 bumpPatchVersion 按候选将 2.4.172 升至 2.4.173，check、build、deploy 均通过。
+- 44 项回归通过，受管目录前后均为 75 个。PCL Rhythmc 3.0/mods 仅一个 rhythmc-maker-2.4.173.jar，构建 JAR 与安装件的 fabric.mod.json 版本、模组 ID、核心类和 SHA-256 AF61DDA3CE10749994FE91E78EBC90FD7512B00D18F127248C657F17AFF723D8 均已核对。旧版已备份并维护最近 10 个版本的校验清单。没有启动 PCL，本轮没有在游戏内点选原生文件对话框。
+- 仅替换用户指定的一份歌曲包，先归档原始数据并核对摘要，再做同目录切换。以 -PverifyInstalledMessage verifyMessage checkOfficialChart 从实际路径读回通过，官方 RmccReadBack 同时验证迁移副本、新版导出和实际目标。上游场景发布另有社区编号要求，本地场景仍保留稳定 ID。

@@ -14,33 +14,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 
-/** 与难度文件同目录的制谱器轨道布局旁挂文件；RhythMC 运行时只读固定文件名，不会读取它。 */
+/** Codec for editor state. MakerProject owns the on-disk package format. */
 public final class EditorTrackLayoutFile {
-    public static final String FILE_NAME = "layout.json";
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
     private EditorTrackLayoutFile() {
-    }
-
-    public static EditorTrackLayout read(Path file) throws IOException {
-        JsonObject root = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
-        String divisionsField =
-                root.has("divisionsPerBeat") ? "divisionsPerBeat" : "divisionsPerChunk";
-        if (!root.has("laneCount") || !root.has(divisionsField)) {
-            throw new IOException("轨道布局文件缺少字段：" + file.getFileName());
-        }
-        EditorTrackLayout layout =
-                EditorTrackLayout.of(
-                        root.get("laneCount").getAsInt(),
-                        root.get(divisionsField).getAsInt(),
-                        root.has("trackHeight")
-                                ? root.get("trackHeight").getAsInt()
-                                : EditorTrackLayout.DEFAULT_HEIGHT);
-        if (root.has("divisionsPerChunk")) {
-            root.remove("divisionsPerChunk");
-            root.addProperty("divisionsPerBeat", layout.divisionsPerBeat());
-            writeJson(file, root); }
-        return layout;
     }
 
     public static void write(Path file, EditorTrackLayout layout) throws IOException {
@@ -48,7 +26,7 @@ public final class EditorTrackLayoutFile {
     }
 
     public static void write(Path file, EditorTrackLayout layout, cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectEditorLayout editor) throws IOException {
-        write(file, layout, editor, null, null, null, null);
+        writeJson(file, encode(layout, editor, null, null, null, null));
     }
 
     public static void write(Path file, cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest chart)
@@ -59,6 +37,10 @@ public final class EditorTrackLayoutFile {
     public static void write(
             Path file, cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest chart, double horizon)
             throws IOException {
+        writeJson(file, encode(chart, horizon));
+    }
+
+    static JsonObject encode(ChartManifest chart, double horizon) {
         JsonObject origin = null;
         if (chart.editorBpmAtStart) {
             origin = new JsonObject();
@@ -77,15 +59,15 @@ public final class EditorTrackLayoutFile {
                     authored.add(Integer.toString(t.id), entry);
                 }
         }
-        write(file, EditorTrackLayout.of(chart), chart.effectEditorLayout, origin, authored, pointLayout(chart, horizon),chart.playbackStart(chart.selectedStartBeat));
+        return encode(EditorTrackLayout.of(chart), chart.effectEditorLayout, origin, authored, pointLayout(chart, horizon),chart.playbackStart(chart.selectedStartBeat));
     }
 
     private static JsonObject pointLayout(ChartManifest chart, double horizon) {
-        if (chart.tracks == null || chart.tracks.isEmpty()) return null;
         JsonObject layout = new JsonObject(), tracks = new JsonObject();
         layout.addProperty("version", 1);
         layout.addProperty("throughBeat", Double.isFinite(horizon) ? horizon : 0);
         layout.add("tracks", tracks);
+        if (chart.tracks == null) return layout;
         for (var track : chart.tracks) {
             if (track == null) continue;
             var model = new TrackPoints(track, chart.divisionsPerBeat);
@@ -144,31 +126,34 @@ public final class EditorTrackLayoutFile {
         }
     }
 
-    private static void write(
-            Path file,
+    private static JsonObject encode(
             EditorTrackLayout layout,
             cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectEditorLayout editor,
             JsonObject origin,
             JsonObject authored,
-            JsonObject points, Double playbackStart)
-            throws IOException {
+            JsonObject points, Double playbackStart) {
         JsonObject root = new JsonObject();
         if (points != null) root.add("trackPoints", points);
         if(playbackStart!=null&&playbackStart>0)root.addProperty("playbackStartBeat",playbackStart);
         if (origin != null) root.add("tempoOrigin", origin);
         if (authored != null && !authored.isEmpty()) root.add("unitSpeedTracks", authored);
-        if (editor != null
-                && (editor.second != null || editor.groups != null && !editor.groups.isEmpty()))
+        if (editor != null)
             root.add("effectEditors", GSON.toJsonTree(editor));
         root.addProperty("laneCount", layout.laneCount());
         root.addProperty("divisionsPerBeat", layout.divisionsPerBeat());
         root.addProperty("trackHeight", layout.trackHeight());
-        writeJson(file, root);
+        return root;
     }
 
     public static void restoreEffects(Path file, cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest chart) throws IOException {
         if (!Files.isRegularFile(file)) return;
         JsonObject root = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+        if (!root.has("editorStateVersion") || root.get("editorStateVersion").getAsInt() != 1)
+            throw new IOException("编辑器状态版本不匹配");
+        restore(root, chart);
+    }
+
+    static void restore(JsonObject root, ChartManifest chart) {
         if (root.has("unitSpeedTracks")
                 && root.get("unitSpeedTracks").isJsonObject()
                 && chart.tracks != null) {
@@ -260,6 +245,7 @@ public final class EditorTrackLayoutFile {
     }
 
     private static void writeJson(Path file, JsonObject root) throws IOException {
+        root.addProperty("editorStateVersion", 1);
         Path temporary = file.resolveSibling(file.getFileName() + ".tmp");
         Files.writeString(temporary, GSON.toJson(root), StandardCharsets.UTF_8);
         Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);

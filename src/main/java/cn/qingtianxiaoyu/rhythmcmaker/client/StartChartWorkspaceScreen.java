@@ -2,6 +2,7 @@ package cn.qingtianxiaoyu.rhythmcmaker.client;
 
 import cn.qingtianxiaoyu.rhythmcmaker.client.render.HudEventOverlay;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.Rhythmc3Files;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartBackupStorage;
 import cn.qingtianxiaoyu.rhythmcmaker.client.render.ImGuiRuntime;
 import cn.qingtianxiaoyu.rhythmcmaker.client.render.ImportProgressDialog;
@@ -20,9 +21,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
-import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -64,7 +63,7 @@ final class StartChartWorkspaceScreen extends Screen {
     private Path audioPath;
     private Path difficultyPath;
     private Path manifestPath;
-    private Path layoutPath;
+    private Path projectPath;
     private Path importRoot;
     private int importVersionIndex = 1;
     private int importModeIndex;
@@ -223,7 +222,7 @@ final class StartChartWorkspaceScreen extends Screen {
     } }
 
     private void renderList() {
-        if (!busy && ImGui.button("导入谱面##list-import")) { page = Page.IMPORT_TYPE; importVersionIndex = 1; importModeIndex = 0; clearMessage(); }
+        if (!busy && ImGui.button("导入谱面##list-import")) { resetImport(); page = Page.IMPORT_TYPE; importVersionIndex = 1; importModeIndex = 0; clearMessage(); }
         ImGui.sameLine(); if (ImGui.button("新建谱面##list-create") && !busy) startCreate();
         ImGui.sameLine(); if (ImGui.button("备份管理##list-backup") && !busy) {
             page = Page.BACKUPS;
@@ -413,7 +412,8 @@ final class StartChartWorkspaceScreen extends Screen {
 
 
     private void renderImportType() {
-        ImGui.textWrapped("选择谱面格式与导入方式。3.0 为默认格式；一键导入时选择 .rmcc 难度文件，自动识别同目录资源。");
+        ImGui.beginDisabled(busy);
+        ImGui.textWrapped("3.0 一键导入可选择歌曲文件夹、难度文件或项目索引。多个难度共用目录时，请选择具体的 .rmcc。");
         ImGui.text("谱面类型");
         ImInt selectedVersion = new ImInt(importVersionIndex);
         ImGui.setNextItemWidth(-1);
@@ -422,13 +422,21 @@ final class StartChartWorkspaceScreen extends Screen {
             ImGui.text("导入方式");
             ImInt selectedMode = new ImInt(importModeIndex);
             ImGui.setNextItemWidth(-1);
-            if (ImGui.combo("##import-mode", selectedMode, new String[]{"一键导入 3.0", "离散导入文件"})) importModeIndex = selectedMode.get();
+            if (ImGui.combo("##import-mode", selectedMode, new String[]{"一键导入 3.0", "分步导入 3.0"})) importModeIndex = selectedMode.get();
         }
-        if (ImGui.button((importVersionIndex == 1 && importModeIndex == 0 ? "打开系统文件选择器" : "继续") + "##import-continue") && !busy) {
-            if (importVersionIndex == 0) page = Page.IMPORT_2;
-            else if (importModeIndex == 0) chooseImportRoot();
-            else page = Page.IMPORT_3;
+        if (importVersionIndex == 1 && importModeIndex == 0) {
+            importButtons();
+        } else if (ImGui.button("继续##import-continue") && !busy) {
+            page = importVersionIndex == 0 ? Page.IMPORT_2 : Page.IMPORT_3;
         }
+        ImGui.endDisabled();
+    }
+
+    private void importButtons() {
+        if (ImGui.button("选择歌曲文件夹##import3-folder") && !busy) chooseImportRoot(true);
+        ImGui.sameLine();
+        if (ImGui.button("选择谱面或项目文件##import3-file") && !busy) chooseImportRoot(false);
+        ImGui.textWrapped("支持 .rmcc、manifest.yml 和 maker/project.json");
     }
 
     private void renderSummary(ChartManifest chart) { ImGui.text("歌曲名称：" + safe(chart.title, "未命名")); ImGui.text("曲师：" + safe(chart.artist, "未填写")); ImGui.text("谱师：" + safe(chart.charter, "未填写")); ImGui.text("难度：" + safe(chart.difficulty, "未填写") + "  定数：" + chart.level); ImGui.text("BPM：" + chart.bpm); ImGui.text("音频：" + safe(chart.audioFile, "未绑定")); }
@@ -444,39 +452,77 @@ final class StartChartWorkspaceScreen extends Screen {
         if (ImGui.button("开始导入##import2-submit")) import2();
     }
 
-    private void renderImport3() {
-        ImGui.textWrapped("上传的文件可逐项替换或清除；缺少必需文件时不会创建不完整谱面。");
-        if (importModeIndex == 0) {
-            if (ImGui.button("选择 3.0 谱面文件…##import3-root")) chooseImportRoot();
-            if (importRoot != null) {
-                ImGui.sameLine();
-                if (ImGui.smallButton("清除选择##import3-clear-root") && !busy) { importRoot = null; difficultyPath = null; manifestPath = null; layoutPath = null; audioPath = null; scenes.clear(); }
-                ImGui.textWrapped("难度文件：" + pathText(difficultyPath));
-                ImGui.textWrapped("谱面信息：" + pathText(manifestPath));
-                ImGui.textWrapped("歌曲文件：" + pathText(audioPath));
-                ImGui.textWrapped("布局文件：" + pathText(layoutPath));
-            }
-        } else {
-            importPathRow("难度文件（必需）", difficultyPath, true, "难度文件|*.rmcc;*.json", path -> difficultyPath = path);
-            importPathRow("谱面信息文件（必需）", manifestPath, true, "谱面信息|manifest.yml;*.yml;*.yaml;manifests.json", path -> manifestPath = path);
-            importPathRow("布局文件", layoutPath, false, "制谱器布局|*.json", path -> layoutPath = path);
-            importPathRow("歌曲文件（必需）", audioPath, true, "音频文件|*.mp3;*.ogg;*.wav;*.flac;*.m4a;*.aac", path -> audioPath = path);
-        }
-        ImGui.separator(); ImGui.text(importModeIndex == 0 ? "目录中识别到的场景" : "场景文件（可选）");
-        for (int i = 0; i < scenes.size(); i++) {
-            SceneDraft scene = scenes.get(i);
-            ImGui.text("场景：" + pathText(scene.rma));
-            if (importModeIndex == 1) { ImGui.sameLine(); if (ImGui.smallButton("删除##scene-remove-" + i)) scenes.remove(i--); }
-        }
-        if (importModeIndex == 1 && ImGui.button("添加场景##import3-scene")) chooseScene();
-        ImGui.separator(); ImGui.beginDisabled(busy); if (ImGui.button("开始导入##import3-submit")) import3(); ImGui.endDisabled();
+    private void resetImport() {
+        difficultyPath = manifestPath = projectPath = audioPath = importRoot = null;
+        scenes.clear();
     }
 
-    private void importPathRow(String label, Path path, boolean required, String filter, java.util.function.Consumer<Path> setter) {
-        ImGui.text(label + (required ? "" : "（可选）")); ImGui.sameLine();
-        if (ImGui.button("上传##" + label)) GenericFileChooser.choose(filter, setter);
-        ImGui.sameLine(); ImGui.text(pathText(path));
-        if (path != null) { ImGui.sameLine(); if (ImGui.smallButton("清除##" + label)) setter.accept(null); }
+    private void renderImport3() {
+        ImGui.beginDisabled(busy);
+        if (importModeIndex == 0) {
+            importButtons();
+            if (importRoot != null) {
+                ImGui.textWrapped("难度文件　" + pathText(difficultyPath));
+                ImGui.textWrapped("歌曲信息　" + pathText(manifestPath));
+                ImGui.textWrapped("歌曲音频　" + pathText(audioPath));
+                ImGui.textWrapped("编辑器设置　" + (projectPath == null ? "使用默认设置" : "maker/project.json"));
+                if (ImGui.button("转为分步选择")) { importModeIndex = 1; clearMessage(); }
+                ImGui.sameLine();
+                if (ImGui.button("清除选择##import3-clear-root")) { resetImport(); clearMessage(); }
+            }
+        } else {
+            ImGui.textWrapped("分别选择难度、歌曲信息和音频。导入 Maker 导出包时，选择项目索引即可恢复该难度的全部编辑器设置。");
+            importPathRow("难度文件", difficultyPath, "难度文件|*.rmcc", path -> difficultyPath = path);
+            importPathRow("歌曲信息", manifestPath, "歌曲信息|manifest.yml", path -> manifestPath = path);
+            importPathRow("歌曲音频", audioPath, "音频文件|*.mp3;*.ogg;*.wav;*.flac;*.m4a;*.aac", path -> audioPath = path);
+            importPathRow("Maker 设置（可选）", projectPath, "Maker 编辑器设置|project.json", path -> projectPath = path);
+        }
+        ImGui.separator();
+        ImGui.text("场景包　" + scenes.size() + " 个");
+        if (importModeIndex == 1) {
+            ImGui.sameLine();
+            if (ImGui.button("添加场景（可多选）##import3-scene")) chooseScenes();
+        }
+        for (int i = 0; i < scenes.size(); i++) {
+            var scene = scenes.get(i);
+            if (importModeIndex == 1) {
+                if (ImGui.smallButton("移除##scene-remove-" + i)) { scenes.remove(i--); continue; }
+                ImGui.sameLine();
+            }
+            importFileLabel(scene.rma);
+        }
+        ImGui.separator();
+        ImGui.beginDisabled(difficultyPath == null || manifestPath == null || audioPath == null);
+        if (ImGui.button("开始导入##import3-submit")) import3();
+        ImGui.endDisabled();
+        ImGui.endDisabled();
+    }
+
+    private void importFileLabel(Path path) {
+        ImGui.textWrapped(pathText(path));
+        if (path != null && ImGui.isItemHovered()) ImGui.setTooltip(path.toString());
+    }
+
+    private void importPathRow(String label, Path path, String filter, java.util.function.Consumer<Path> setter) {
+        ImGui.text(label);
+        ImGui.sameLine();
+        if (ImGui.button((path == null ? "选择" : "更换") + "##" + label)) {
+            busy = true;
+            Path start = path != null ? path : importRoot;
+            if (path == null && importRoot != null && label.startsWith("Maker")) start = importRoot.resolve("maker");
+            GenericFileChooser.choose(filter, start, selected -> {
+                busy = false;
+                if (MinecraftClient.getInstance().currentScreen != this || page != Page.IMPORT_3) return;
+                setter.accept(selected);
+                if (selected.equals(difficultyPath) || importRoot == null) importRoot = selected.toAbsolutePath().getParent();
+            }, () -> busy = false);
+        }
+        if (path != null) {
+            ImGui.sameLine();
+            if (ImGui.smallButton("清除##" + label)) setter.accept(null);
+            ImGui.sameLine();
+            importFileLabel(path);
+        }
     }
 
     private void renderFormArea() { if (page == Page.FORM) renderForm(); else if (page == Page.INITIAL) renderInitial(); else renderComments(); }
@@ -671,10 +717,9 @@ final class StartChartWorkspaceScreen extends Screen {
         }
         beginImportView("3.0");
         try {
-            List<ClientChartAccess.ImportedScene> imported = scenes.stream()
-                    .map(scene -> new ClientChartAccess.ImportedScene(scene.rma)).toList();
-            ClientChartAccess.importRhythmc3Async(difficultyPath, manifestPath, layoutPath,
-                    ClientChartAccess.stageAudio(audioPath), imported, this::receiveImportProgress)
+            var files = new Rhythmc3Files(difficultyPath, manifestPath, projectPath, audioPath,
+                    scenes.stream().map(scene -> scene.rma).toList());
+            ClientChartAccess.importRhythmc3Async(files, this::receiveImportProgress)
                     .whenComplete((chart, failure) -> MinecraftClient.getInstance().execute(() -> {
                 if (failure != null) {
                     failImportView(failure);
@@ -713,6 +758,7 @@ final class StartChartWorkspaceScreen extends Screen {
         if (difficultyPath == null || !Files.isRegularFile(difficultyPath)) return "请选择有效的难度文件";
         if (manifestPath == null || !Files.isRegularFile(manifestPath)) return "请选择有效的谱面信息文件";
         if (audioPath == null || !Files.isRegularFile(audioPath)) return "请选择有效的歌曲文件";
+        if (projectPath != null && !Files.isRegularFile(projectPath)) return "请选择有效的 maker/project.json";
         return null;
     }
 
@@ -852,70 +898,58 @@ final class StartChartWorkspaceScreen extends Screen {
     private void openEditor(ChartManifest chart) { ClientChartAccess.setActiveChart(chart); MinecraftClient client = MinecraftClient.getInstance(); if (client.player == null) { message = "当前没有可用玩家"; return; } client.player.networkHandler.sendChatCommand("rhythmc_enter " + chart.id); }
     private void loadCharts() { try { charts = ClientChartAccess.charts(); } catch (Exception exception) { message = "读取谱面失败：" + safe(exception.getMessage(), "未知错误"); } }
 
-    private void chooseImportRoot() {
+    private void chooseImportRoot(boolean folder) {
         if (busy) return;
         var client = MinecraftClient.getInstance();
         Page requestPage = page;
         busy = true;
-        GenericFileChooser.choose("RhythMC 3.0 谱面|*.rmcc", importRoot == null ? null : difficultyPath, file -> {
+        java.util.function.Consumer<Path> scan = choice -> {
             if (client.currentScreen != this || page != requestPage) { busy = false; return; }
-            if (!extension(file).equals("rmcc")) { busy = false; message = "请选择 .rmcc 难度文件"; return; }
-            Path root = file.toAbsolutePath().getParent();
-            if (root == null) { busy = false; message = "无法从所选谱面文件确定资源目录"; return; }
-            message = "正在查找同一目录下的谱面资源…";
+            message = "正在检查歌曲文件和编辑器设置…";
             Thread.ofVirtual().name("rhythmc-maker-import-discovery").start(() -> {
                 try {
-                    if (!Files.isRegularFile(file)) throw new IOException("所选谱面文件不存在");
-                    ImportResources resources = detectImportResources(root);
+                    var files = Rhythmc3Files.discover(choice);
                     client.execute(() -> {
                         busy = false;
                         if (client.currentScreen != this || page != requestPage) return;
-                        importRoot = root;
-                        importVersionIndex = 1;
-                        importModeIndex = 0;
-                        difficultyPath = file;
-                        manifestPath = resources.manifest();
-                        layoutPath = resources.layout();
-                        audioPath = resources.audio();
+                        difficultyPath = files.difficulty();
+                        importRoot = difficultyPath.getParent();
+                        manifestPath = files.manifest();
+                        projectPath = files.project();
+                        audioPath = files.audio();
                         scenes.clear();
-                        resources.scenes().stream().map(SceneDraft::new).forEach(scenes::add);
-                        message = "";
+                        files.scenes().stream().map(SceneDraft::new).forEach(scenes::add);
+                        boolean incomplete = audioPath == null || manifestPath == null;
+                        importModeIndex = incomplete ? 1 : 0;
+                        message = incomplete ? "未找到唯一的歌曲信息或音频，请补选缺少的文件。" : "";
                         page = Page.IMPORT_3;
                     });
-                } catch (IOException | RuntimeException exception) {
+                } catch (IOException | RuntimeException failure) {
                     client.execute(() -> {
                         busy = false;
-                        if (client.currentScreen == this && page == requestPage) message = "读取谱面目录失败：" + exception.getMessage();
+                        if (client.currentScreen == this && page == requestPage) {
+                            resetImport();
+                            message = "无法读取歌曲目录：" + failure.getMessage();
+                        }
                     });
                 }
             });
+        };
+        if (folder) GenericFileChooser.chooseFolder(importRoot, scan, () -> busy = false);
+        else GenericFileChooser.choose("3.0 难度或项目|*.rmcc;manifest.yml;project.json", difficultyPath, scan, () -> busy = false);
+    }
+
+    private void chooseScenes() {
+        busy = true;
+        Path start = importRoot == null ? null : importRoot.resolve("arenas");
+        GenericFileChooser.chooseMany("RMA 场景包|*.rma", start, paths -> {
+            busy = false;
+            if (MinecraftClient.getInstance().currentScreen != this || page != Page.IMPORT_3) return;
+            for (var path : paths) {
+                if (scenes.stream().noneMatch(scene -> scene.rma.equals(path))) scenes.add(new SceneDraft(path));
+            }
         }, () -> busy = false);
     }
-    private record ImportResources(Path manifest, Path layout, Path audio, List<Path> scenes) {}
-
-    private static ImportResources detectImportResources(Path root) throws IOException {
-        Path manifest = null, layout = null, audio = null;
-        List<Path> scenes = new ArrayList<>();
-        // Maker exports put the song and manifest beside the difficulty and resources one level down.
-        boolean makerExport = Files.isRegularFile(root.resolve("export.json")) && Files.isRegularFile(root.resolve("manifest.yml"));
-        try (var paths = Files.walk(root, makerExport ? 2 : Integer.MAX_VALUE)) {
-            // Prefer files beside the chosen difficulty over files farther down in the export tree.
-            var discovered = paths.filter(Files::isRegularFile)
-                    .sorted(Comparator.comparingInt(Path::getNameCount)
-                            .thenComparing(path -> path.toString().toLowerCase(Locale.ROOT))).iterator();
-            while (discovered.hasNext()) {
-                Path path = discovered.next();
-                String name = path.getFileName().toString().toLowerCase(Locale.ROOT);
-                String ext = extension(path);
-                if (manifest == null && (name.equals("manifest.yml") || name.equals("manifests.json"))) manifest = path;
-                else if (layout == null && name.contains("layout") && ext.equals("json")) layout = path;
-                else if (audio == null && List.of("mp3", "ogg", "wav", "flac", "m4a", "aac").contains(ext)) audio = path;
-                else if (ext.equals("rma")) scenes.add(path);
-            }
-        }
-        return new ImportResources(manifest, layout, audio, scenes);
-    }
-    private void chooseScene() { GenericFileChooser.choose("RMA 场景包|*.rma", rma -> scenes.add(new SceneDraft(rma))); }
 
     static boolean chooseOption(String fallback, ImString value, String[] options, String id) { boolean changed = false; for (int i = 0; i < options.length; i++) { if (i > 0) ImGui.sameLine(); if (ImGui.button(options[i] + id + "-" + i)) { value.set(options[i]); changed = true; } } return changed; }
     private void syncInitialTimeValue() { initialTimeValue.set(parseInitialTime(initialTime.get())); }
@@ -949,7 +983,6 @@ final class StartChartWorkspaceScreen extends Screen {
     private static double clamp(double value, double min, double max) { return Double.isFinite(value) ? Math.max(min, Math.min(max, value)) : min; }
     private static String safe(String value, String fallback) { return value == null || value.isBlank() ? fallback : value; }
     private static String pathText(Path path) { return path == null ? "未选择" : path.getFileName().toString(); }
-    private static String extension(Path path) { String name = path.getFileName().toString().toLowerCase(Locale.ROOT); int dot = name.lastIndexOf('.'); return dot < 0 ? "" : name.substring(dot + 1); }
     private record SceneDraft(Path rma) {}
     private static ChartManifest newDraft() { ChartManifest chart = new ChartManifest(); chart.id = UUID.randomUUID().toString(); chart.title = ""; chart.artist = ""; chart.charter = MinecraftClient.getInstance().player == null ? "" : MinecraftClient.getInstance().player.getName().getString(); chart.version = "1.0"; chart.difficulty = "WD"; chart.level = 1; chart.bpm = 120; chart.divisionsPerBeat = ClientChartAccess.defaultDivisionsPerBeat(); chart.coverItemId = "minecraft:note_block"; chart.comments = new ArrayList<>(); return chart; }
 }
