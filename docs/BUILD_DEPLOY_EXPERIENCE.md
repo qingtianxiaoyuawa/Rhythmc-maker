@@ -655,3 +655,4 @@
 - QA.4 在 PCL Rhythmc 3.0 的 111 模组下再次完成全部 109 条成功记录（含 17 张截图），9×5 同角度复测说明已避开墙顶。复测两次 CEF 3→2→1→0，均完成全局清理，退出未见并发修改异常，所有维度已保存。
 - gradlew.bat deploy --offline --build-cache --console=plain 通过，3 分 21 秒，48 项回归、check、verifyMakerDistribution 通过。正式包 CRC、18 个嵌套依赖、模板、WebGUI 页面及清理 Mixin 正常。与实测 QA.4 对比 516 个发布类仅 Personalization 的配置根路径不同，未打入探针、截图和退出跟踪入口。
 - 已备份 2.4.181 并维护十份 SHA-256 清单，正式部署 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.182.jar，SHA-256 DA66143C4170ED3958936289A95937AFA497C5AB684D19B9E5AF79F6FDBA4434。部署目录仅一份 Maker，隔离存档已移出。工坊源码及 WebGUI 资源用于无底板、无阴影、常规字重标注和紧凑提示，客户端 Mixin 配置仅增加 JCEF 关闭遍历快照，发布任务更新版本。系统文件对话框未逐项手点，导入导出使用隔离文件。
+- 实现提交 4f8037f 已推送 GitHub main，已使用 git ls-remote 验证远端完整提交号。
