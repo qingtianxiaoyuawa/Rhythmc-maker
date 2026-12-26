@@ -644,3 +644,14 @@
 - gradlew.bat deploy --offline --build-cache --console=plain 成功，3 分 14 秒。48 项回归与 verifyMakerDistribution 通过。正式包 CRC、18 项内置依赖、7 份模板、材质绘制入口、侧栏页面及无 QA 入口检查通过。发布任务更新 gradle.properties，源码与资源改动仅涉及工坊标注、管理与拉伸布局、预览和工坊侧栏。
 - 已按工程规则备份 2.4.180 并维护最近十份备份，正式包已部署至 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.181.jar，SHA-256 EB238C6FB0E2C887CFDB41B88C675BE02033C514C56447D9F317C004D330D3AB。本轮使用 58 模组开发客户端和隔离存档实测，未重新启动完整 PCL 实例。
 - 实现提交 dd64594 已推送 GitHub main，并通过 git -c http.version=HTTP/1.1 ls-remote 核实。
+
+## 2.4.182 · PCL 外观工坊验收与 WebGUI 退出
+- 以 3882d86（2.4.181）为基线，主目录原有 505 项改动，独立工作树起始干净。JDK 25 离线 remapJar 生成首轮 QA.1 通过，24 秒。业务代码尚未修改，测试仅重定向个性化配置、加载指定隔离存档、记录界面与 CefClient 清理回调。
+- 首轮 PCL 111 模组，854×480，94 条成功记录含 17 张帧图。退出前 3 个浏览器先关闭 2 个，全局清理仅余 1 个，观察到同步回调移除自身，未抛异常。QA.2 额外打开两个本地空白 WebGUI 页面复现多视图关闭，remapJar 23 秒通过。
+- QA.2 在同一 PCL 实例准确复现：CefClient.cleanupBrowser(-1) 在 AWT 线程遍历 HashMap.values，size=3；close(true) 同步回调 cleanupBrowser(1) 后 size=2；下一次 Iterator.next 触发 ConcurrentModificationException，未返回全局清理。游戏存档正常保存。
+- 集中修改后 QA.3 remapJar 成功，20 秒。工坊 WebGUI 的 Node 状态切换、按键清理与显示通过。
+- QA.3 工坊全项复测通过，含每种尺寸的无阴影标志检查。PCL 111 模组退出清理在 AWT 线程从 3 逐步降到 0 并返回，全维度保存成功。对照截图 9×5 斜视墙顶仍遮住文字末端，追加宽度补偿后再跑相同完整流程。
+- 仅为宽轨增加标注高度补偿，QA.4 remapJar 通过，28 秒。
+- QA.4 在 PCL Rhythmc 3.0 的 111 模组下再次完成全部 109 条成功记录（含 17 张截图），9×5 同角度复测说明已避开墙顶。复测两次 CEF 3→2→1→0，均完成全局清理，退出未见并发修改异常，所有维度已保存。
+- gradlew.bat deploy --offline --build-cache --console=plain 通过，3 分 21 秒，48 项回归、check、verifyMakerDistribution 通过。正式包 CRC、18 个嵌套依赖、模板、WebGUI 页面及清理 Mixin 正常。与实测 QA.4 对比 516 个发布类仅 Personalization 的配置根路径不同，未打入探针、截图和退出跟踪入口。
+- 已备份 2.4.181 并维护十份 SHA-256 清单，正式部署 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.182.jar，SHA-256 DA66143C4170ED3958936289A95937AFA497C5AB684D19B9E5AF79F6FDBA4434。部署目录仅一份 Maker，隔离存档已移出。工坊源码及 WebGUI 资源用于无底板、无阴影、常规字重标注和紧凑提示，客户端 Mixin 配置仅增加 JCEF 关闭遍历快照，发布任务更新版本。系统文件对话框未逐项手点，导入导出使用隔离文件。

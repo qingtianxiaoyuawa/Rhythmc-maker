@@ -55,8 +55,7 @@ public final class Workshop {
             label=new DisplayEntity.TextDisplayEntity(EntityType.TEXT_DISPLAY,world) {
                 @Override public boolean shouldSave(){return false;}
             };
-            label.setText(Text.literal("§e轨道外观\n§f右键以管理"));
-            label.setBillboardMode(DisplayEntity.BillboardMode.CENTER);
+            caption(label,"轨道外观","右键以管理",0x754000);
             label.setPosition(0,66.83,4.5);
             world.spawnEntity(label);
         }
@@ -64,6 +63,15 @@ public final class Workshop {
         var rotation=new Quaternionf().rotateY(angle);
         var shift=new Vector3f(-.29f,-.29f,-.29f).rotate(rotation).add(0,(float)Math.sin(angle*2)*.07f,0);
         wool.setTransformation(new AffineTransformation(shift,rotation,new Vector3f(.58f),new Quaternionf()));
+    }
+    /** Workshop labels share a transparent, shadow-free style. Use dark ink against the open hub sky. */
+    private static void caption(DisplayEntity.TextDisplayEntity display,String title,String hint,int color) {
+        display.setText(Text.literal(title).styled(style->style.withColor(color).withBold(false))
+                .append(Text.literal("\n"+hint).styled(style->style.withColor(0x14243d).withBold(false))));
+        display.setLineWidth(230);
+        display.setDisplayFlags((byte)0);
+        display.setBackground(0);
+        display.setBillboardMode(DisplayEntity.BillboardMode.CENTER);
     }
     private static void clearPortal(){
         if(wool!=null) wool.discard();
@@ -182,24 +190,23 @@ public final class Workshop {
             int edge=-9+size.width()/2+1;
             int top=66+size.height();
             // In this four-subdivision sample, indices 8, 5, 2 are respectively a beat, A and B.
-            sign(Part.BEAT,edge,top,16,"§c","每拍的起点");
-            sign(Part.A,edge,top,19,"§e","奇数分拍");
-            sign(Part.B,edge,top,22,"§a","偶数分拍");
-            sign(Part.START,-9,top+4,27,"§b","进入谱面时站立");
-            sign(Part.PLAY,9,72,27,"§d","未设初始场景时使用");
+            sign(Part.BEAT,edge,top,16,0x921930,"每拍的起点");
+            sign(Part.A,edge,top,19,0x743700,"奇数分拍");
+            sign(Part.B,edge,top,22,0x004d36,"偶数分拍");
+            sign(Part.START,-9,top+4,27,0x063d79,"进入谱面时站立");
+            sign(Part.PLAY,9,72,27,0x572472,"未设初始场景时使用");
         }
-        void sign(Part part,int x,int y,int z,String color,String purpose) {
+        void sign(Part part,int x,int y,int z,int color,String purpose) {
             var pos=at(journal.direction,x,y,z);
             var sign=new DisplayEntity.TextDisplayEntity(EntityType.TEXT_DISPLAY,hub){
                 @Override public boolean shouldSave(){return false;}
             };
-            sign.setText(Text.literal(color+"§l"+part.label+"§r\n§f"+purpose));
-            sign.setLineWidth(230);
-            sign.setBackground(0xcf101c2a);
-            sign.setBillboardMode(DisplayEntity.BillboardMode.CENTER);
-            float scale=part.platform()?1.62f:part==Part.BEAT?1.22f:1.40f;
+            caption(sign,part.label,purpose,color);
+            float scale=part.platform()?2.12f:part==Part.BEAT?1.40f:1.58f;
             sign.setTransformation(new AffineTransformation(new Vector3f(),new Quaternionf(),new Vector3f(scale),new Quaternionf()));
-            sign.setPosition(pos.getX()+.5,pos.getY()+.75,pos.getZ()+.5);
+            // Wider samples put the wall closer to the viewing aisle. Clear its near edge at oblique angles.
+            double lift=part.platform()?0:Math.max(0,size.width()-3)*.26;
+            sign.setPosition(pos.getX()+.5,pos.getY()+.75+lift,pos.getZ()+.5);
             if(hub.spawnEntity(sign))signs.add(sign);
         }
         Session(Journal journal,TrackStyle style){this.journal=journal;this.style=style;}

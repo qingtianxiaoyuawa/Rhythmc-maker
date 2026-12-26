@@ -73,7 +73,15 @@ final class StyleScreen extends Screen {
             float dw=ImGui.getIO().getDisplaySizeX(),dh=ImGui.getIO().getDisplaySizeY();
             boolean wide=page==Page.LIBRARY || page==Page.STRETCH || page==Page.IMPORT;
             float w=Math.max(1,Math.min(dw-24,page==Page.STRETCH?752:wide?692:535));
-            float h=Math.max(1,Math.min(dh-28,page==Page.STRETCH?440:wide?414:page==Page.EDIT?348:page==Page.RESTORE?335:225));
+            float preferredHeight=switch(page){
+                case STRETCH -> 440;
+                case LIBRARY,IMPORT -> 414;
+                case EDIT -> 328;
+                case RESTORE -> 222;
+                case DELETE,DISCARD,RECOVERY -> 166;
+                default -> 186;
+            };
+            float h=Math.max(1,Math.min(dh-28,preferredHeight));
             ImGui.setNextWindowPos((dw-w)/2,(dh-h)/2,ImGuiCond.Always);
             ImGui.setNextWindowSize(w,h,ImGuiCond.Always);
             if(ImGui.begin("##appearance",ImGuiWindowFlags.NoDecoration|ImGuiWindowFlags.NoSavedSettings|ImGuiWindowFlags.NoMove)){

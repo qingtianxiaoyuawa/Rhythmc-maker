@@ -129,12 +129,10 @@ public final class StyleClient {
         String material=menu?"白色羊毛  ·  工坊菜单":usable?hand.getName().getString():
                 hand.isEmpty()?"从创造物品栏选取装饰方块":"此物品不能作为装饰方块";
         String action=menu?"右键打开菜单，切换尺寸或保存":usable?"右键替换  ·  左键还原  ·  中键取材":"中键取材  ·  左键还原";
-        var keys=new java.util.ArrayList<String>(3);
-        if(!menu)keys.add("第 9 格 · 工坊菜单");
-        if(v.undo())keys.add("Ctrl+Z 撤销");
-        if(v.redo())keys.add("Ctrl+Y 重做");
+        String menuKey=menu?"":"第 9 格 · 菜单";
         return new WebSidebarHud.Content("外观工坊","","",0,new String[]{
-                v.draft().name(),v.size().toString(),v.dirty()?"未保存":"已保存",focus,material,action,String.join(" ｜ ",keys)},
+                v.draft().name(),v.size().toString(),v.dirty()?"未保存":"已保存",focus,material,action,
+                menuKey,v.undo()?"Ctrl+Z 撤销":"",v.redo()?"Ctrl+Y 重做":""},
                 true,"",null);
     }
 

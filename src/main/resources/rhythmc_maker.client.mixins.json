@@ -12,6 +12,7 @@
     "GameRendererCameraMixin",
     "GameRendererMixin",
     "WebGuiDownloadMixin",
+    "WebGuiCleanupMixin",
     "NoteDisplayRendererMixin",
     "InGameHudMixin",
     "ClientPlayerEntityMixin"
