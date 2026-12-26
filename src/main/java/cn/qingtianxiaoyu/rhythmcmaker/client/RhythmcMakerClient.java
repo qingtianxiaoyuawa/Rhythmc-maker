@@ -132,7 +132,6 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         Runtime.getRuntime().addShutdownHook(new Thread(audioEngine::close, "rhythmc-maker-audio-shutdown"));
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> cn.qingtianxiaoyu.rhythmcmaker.client.render.ImGuiRuntime.dispose());
         RhythmcAccountUi.register();
-        NoteSelectionView.register();
         WEB_SIDEBAR.register();
         HudEventOverlay.getInstance().register();
         ClientPlayNetworking.registerGlobalReceiver(SceneSettings.Open.ID, (packet, context) ->
@@ -171,8 +170,6 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                 case SCENE -> overlay.showToast("删除场景", "场景已删除，后续场景已前移补位");
             }
         }));
-        ClientPlayNetworking.registerGlobalReceiver(cn.qingtianxiaoyu.rhythmcmaker.common.chart.NoteWorkspacePackets.Page.ID,
-                (packet, context) -> context.client().execute(() -> { if (context.client().currentScreen instanceof NoteWorkspaceScreen screen) screen.receive(packet); }));
         ClientPlayNetworking.registerGlobalReceiver(cn.qingtianxiaoyu.rhythmcmaker.common.chart.EditorStageView.State.ID,
                 (packet, context) -> context.client().execute(() -> EditorStageCamera.receive(context.client(), packet)));
         ClientPlayNetworking.registerGlobalReceiver(EditorHudNotice.ID, (packet, context) -> context.client().execute(() -> receiveEditorHud(packet)));
@@ -189,7 +186,6 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         ClientSendMessageEvents.ALLOW_COMMAND.register(command -> command.equals("rhythmc_effect_preview_close") || !CHART_ENTRY_TRANSFER.isLoading() && !TrackEditorClient.busy());
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             EditorStageCamera.clear();
-            NoteSelectionView.disconnect();
             CHART_ENTRY_TRANSFER.disconnect();
             TrackEditorClient.clear();
             canUndoTrackSnap = false;
@@ -1290,11 +1286,6 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         }
     }
     public static boolean tryOpenNoteEditor(MinecraftClient client) {
-        // Handle the workspace before vanilla block/entity interaction, just like the single-note tool.
-        if (client.player != null && client.currentScreen == null && client.player.getMainHandStack().isOf(RhythmcMaker.NOTE_WORKSPACE_ITEM)) {
-            if (!TrackEditorClient.busy() && canEditTracks(client)) client.setScreen(new NoteWorkspaceScreen());
-            return true;
-        }
         if (TrackEditorClient.busy()) return false;
         if (client.player == null || client.currentScreen != null || !isEditorDimension(client)
                 || !RhythmcMaker.isNoteEditTool(client.player.getMainHandStack())) return false;
@@ -1334,7 +1325,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                 || item == RhythmcMaker.MORE_SETTINGS_ITEM
                 || item == RhythmcMaker.MORE_OPTIONS_RETURN_ITEM
                 || item == RhythmcMaker.SCENE_EDITOR_ITEM
-                || item == RhythmcMaker.NOTE_WORKSPACE_ITEM || item == RhythmcMaker.EFFECT_TRACK_ITEM || item == RhythmcMaker.TRACK_EDITOR_ITEM || item == RhythmcMaker.SAVE_SCENE_ITEM
+                || item == RhythmcMaker.EFFECT_TRACK_ITEM || item == RhythmcMaker.TRACK_EDITOR_ITEM || item == RhythmcMaker.SAVE_SCENE_ITEM
                 || item == RhythmcMaker.REGION_EDITOR_ITEM || item == RhythmcMaker.SCENE_SETTINGS_ITEM || item == RhythmcMaker.PLAY_ITEM;
     }
     private static void sendClientFeedback(net.minecraft.client.network.ClientPlayerEntity player, Text message) {

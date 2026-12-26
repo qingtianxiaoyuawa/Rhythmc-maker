@@ -86,6 +86,7 @@
   .coords small { font-size: 11px; margin-right: 4px; color: var(--muted) }
   .region.outside #aim, .region.outside .distance { color: #ffaaa1; background: #ff594929 }
   .region.outside #target, .region.outside #target small { color: #ffb5ae }
+  .region .selection { margin-left: auto; flex: none; color: var(--accent); font-weight: 600; font-size: 12px }
   .region .rule { margin-top: 5px; color: #e0f4ff }
   .region kbd { flex: none; font: 600 11px/17px system-ui,'Microsoft YaHei UI',sans-serif; color: #e5f1ff;
     border-radius: 4px; background: #304157; box-shadow: inset 0 -1px #a6ccf333; padding: 0 5px }
@@ -126,7 +127,7 @@
     <div class="reading"><strong class="a" id="aKey">A</strong><span class="clip" id="pointA"></span></div>
     <div class="reading"><strong class="b" id="bKey">B</strong><span class="clip" id="pointB"></span></div>
   </div>
-  <div class="rule" id="rule"><kbd id="quickKey"></kbd><span class="clip" id="preset"></span></div>
+  <div class="rule" id="rule"><kbd id="quickKey"></kbd><span class="clip" id="preset"></span><span class="selection" id="selection"></span></div>
   <div class="shortcut">
     <span class="keys"><kbd>R</kbd>鼠标</span>
     <span class="keys"><kbd>Ctrl</kbd>＋滚轮调距</span>
@@ -208,6 +209,8 @@
     $('aKey').textContent = r.a && !r.stamp ? 'A 左' : 'A';
     $('bKey').textContent = r.b && !r.stamp ? 'B 右' : 'B';
     $('rule').hidden = r.scene && !r.stamp;
+    $('selection').hidden = r.scene;
+    $('selection').textContent = r.scene ? '' : '选中 ' + (r.selected ?? 0) + ' 个音符';
     $('quickKey').textContent = r.stamp ? '右键' : r.key;
     $('preset').textContent = r.stamp ? '放置　左键或 Esc 退出' : '生成　' + r.rule;
     $('aimHelp').hidden = r.stamp;

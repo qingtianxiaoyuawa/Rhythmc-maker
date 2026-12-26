@@ -7,8 +7,7 @@ import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.NoteTargetIndex;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTrackRules;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.TrackNoteFootprint;
 import cn.qingtianxiaoyu.rhythmcmaker.common.chart.TrackEditorPackets;
-import cn.qingtianxiaoyu.rhythmcmaker.common.chart.NoteWorkspacePackets;
-import cn.qingtianxiaoyu.rhythmcmaker.chart.NoteWorkspace;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.NoteChanges;
 import com.google.gson.Gson;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartStorage;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartTiming;
@@ -164,7 +163,8 @@ public final class RhythmcMaker implements ModInitializer {
     public static final Item SETTINGS_ITEM = registerMenuItem("settings", "设置");
     public static final Item MORE_SETTINGS_ITEM = registerMenuItem("more_settings", "更多选项");
     public static final Item SCENE_EDITOR_ITEM = registerMenuItem("scene_editor", "场景编辑器");
-    public static final Item NOTE_WORKSPACE_ITEM = registerMenuItem("note_workspace", "音符编辑器");
+    /** The former fourth slot is empty, including for callers inspecting the retired item. */
+    @Deprecated public static final Item NOTE_WORKSPACE_ITEM = Items.AIR;
     public static final Item TRACK_EDITOR_ITEM = registerMenuItem("track_editor", "轨道编辑器");
     public static final Item EFFECT_TRACK_ITEM = registerMenuItem("effect_track", "特效编辑器");
     // Keep the old item ID readable in existing saves; it is no longer issued.
@@ -308,14 +308,6 @@ public final class RhythmcMaker implements ModInitializer {
     }
 
     @Override public void onInitialize() {
-        PayloadTypeRegistry.playC2S().register(NoteWorkspacePackets.EntranceRequest.ID,NoteWorkspacePackets.EntranceRequest.CODEC);
-        ServerPlayNetworking.registerGlobalReceiver(NoteWorkspacePackets.EntranceRequest.ID,(p,ctx)->ctx.server().execute(()->handleNoteWorkspace(ctx.player(),p.request())));
-        PayloadTypeRegistry.playC2S().register(NoteWorkspacePackets.LiveRequest.ID,NoteWorkspacePackets.LiveRequest.CODEC);
-        ServerPlayNetworking.registerGlobalReceiver(NoteWorkspacePackets.LiveRequest.ID,(p,ctx)->ctx.server().execute(()->handleNoteWorkspace(ctx.player(),p.request())));
-        PayloadTypeRegistry.playC2S().register(NoteWorkspacePackets.Request.ID, NoteWorkspacePackets.Request.CODEC);
-        PayloadTypeRegistry.playS2C().register(NoteWorkspacePackets.Page.ID, NoteWorkspacePackets.Page.CODEC);
-        ServerPlayNetworking.registerGlobalReceiver(NoteWorkspacePackets.Request.ID, (packet, context) ->
-                context.server().execute(() -> handleNoteWorkspace(context.player(), packet)));
         PayloadTypeRegistry.playC2S().register(EditorStageView.Request.ID, EditorStageView.Request.CODEC);
         PayloadTypeRegistry.playS2C().register(EditorStageView.State.ID, EditorStageView.State.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(EditorStageView.Request.ID, (packet, context) ->
@@ -361,7 +353,6 @@ public final class RhythmcMaker implements ModInitializer {
             REGIONS.keySet().forEach(RhythmcMaker::clearRegion);
             for (var player : server.getPlayerManager().getPlayerList())
                 if (editorStageSession(player) != null) stopPlayback(server, player, false);
-            NOTE_HISTORY.clear(); NOTE_SAVE_DUE.clear();
             for (UUID id : List.copyOf(NOTE_SLIDER_DRAGS.keySet())) finishNoteSliderDrag(id);
             List.copyOf(PENDING_EDITOR_ENTRIES.values()).forEach(RhythmcMaker::finishEditorEntry);
             List.copyOf(STAGE_RESERVES.keySet()).forEach(RhythmcMaker::releaseStageReserve);
@@ -430,7 +421,6 @@ public final class RhythmcMaker implements ModInitializer {
             processEditorNoteRefreshTasks(server);
             processNoteDisplayChunkCleanupTasks(server);
             processTrackSwitches();
-            drainNoteSaves(server);
             processPendingEditorEntries(server);
             processTrackSnapTasks(server);
             for (UUID playerId : TRACK_SNAP_UNDO_INVALIDATIONS) {
@@ -531,7 +521,6 @@ public final class RhythmcMaker implements ModInitializer {
             if (exactNoteBlock) removeNote(chart, serverWorld, pos, brokenType, serverPlayer);
         });
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
-            NOTE_HISTORY.keySet().removeIf(k->k.player.equals(handler.getPlayer().getUuid()));
             ServerPlayerEntity player = handler.getPlayer();
             finishNoteSliderDrag(player.getUuid());
             cancelPendingHoldGroup(player.getUuid());
@@ -902,7 +891,6 @@ public final class RhythmcMaker implements ModInitializer {
         inventory.setStack(0, menuStack(SCENE_EDITOR_ITEM));
         inventory.setStack(1, menuStack(EFFECT_TRACK_ITEM));
         inventory.setStack(2, menuStack(TRACK_EDITOR_ITEM));
-        inventory.setStack(3, menuStack(NOTE_WORKSPACE_ITEM));
 
         inventory.setStack(7, menuStack(SETTINGS_ITEM));
         inventory.setStack(8, menuStack(MORE_OPTIONS_RETURN_ITEM));
@@ -1320,7 +1308,6 @@ public final class RhythmcMaker implements ModInitializer {
             }
         }
         releaseStageReserve(player.getUuid());
-        NOTE_HISTORY.keySet().removeIf(k->k.player.equals(player.getUuid()));
         ACTIVE_CHARTS.remove(player.getUuid());
         ACTIVE_CHART_LANES.remove(player.getUuid());
         SELECTED_START_BEATS.remove(player.getUuid());
@@ -2108,126 +2095,6 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
 
     public static boolean isSwitchingEditorTrack(ServerPlayerEntity player) { return trackSwitchBusy(player); }
 
-    private record HistoryKey(UUID player,String chart,int track) {}
-    private static final Map<HistoryKey,cn.qingtianxiaoyu.rhythmcmaker.chart.NoteGestureHistory> NOTE_HISTORY = new java.util.HashMap<>();
-    private static final Map<String,Long> NOTE_SAVE_DUE = new java.util.HashMap<>();
-    private static boolean liveNoteAction(NoteWorkspace.Action a){return switch(a){case LIVE_SET,LIVE_SHIFT,LIVE_DELETE,ADJUST,UNDO,REDO,ENTRANCE_DELAY_TO,ENTRANCE_DISABLED_TO->true;default->false;};}
-    private static void drainNoteSaves(MinecraftServer server) {
-        long now = System.nanoTime();
-        for (var it = NOTE_SAVE_DUE.entrySet().iterator(); it.hasNext();) {
-            var due = it.next();
-            if (now < due.getValue()) continue;
-            String chart = due.getKey();
-            var state = CHART_CACHE_BY_ID.get(chart);
-            if (state != null) {
-                queueChartSave(server, state, true);
-                state.saveCompletion.whenComplete((ok, failure) -> {
-                    if (failure != null) server.execute(() -> {
-                        for (var player : server.getPlayerManager().getPlayerList()) {
-                            if (chart.equals(ACTIVE_CHARTS.get(player.getUuid())) && ServerPlayNetworking.canSend(player, NoteWorkspacePackets.Page.ID))
-                                ServerPlayNetworking.send(player, new NoteWorkspacePackets.Page(new UUID(0,0), activeNoteTrack(state.chart), -1, 0, true,
-                                        "音符修改仍在内存中，但写盘失败，请检查存档", ""));
-                        }
-                    });
-                });
-            }
-            it.remove();
-        }
-    }
-    private static void ackNoteEdit(ServerPlayerEntity player,NoteWorkspacePackets.Request req,ChartManifest chart,CachedChartState state,NoteWorkspace.Plan plan) throws IOException {
-        var history=NOTE_HISTORY.computeIfAbsent(new HistoryKey(player.getUuid(),chart.id,req.track()),k->new cn.qingtianxiaoyu.rhythmcmaker.chart.NoteGestureHistory());
-        saveChart(player.getEntityWorld().getServer(),chart);
-        if(req.action()==NoteWorkspace.Action.UNDO||req.action()==NoteWorkspace.Action.REDO)history.advance(req.action()==NoteWorkspace.Action.UNDO);else history.add(req.token(),plan);
-        NOTE_SAVE_DUE.putIfAbsent(chart.id,System.nanoTime()+250_000_000L);
-        if(player.getEntityWorld().getServer().getPlayerManager().getPlayer(player.getUuid())==player)
-            ServerPlayNetworking.send(player,new NoteWorkspacePackets.Page(req.token(),req.track(),state.revision,chart.totalBeats,true,"已同步",""));
-    }
-    private static boolean localFootprint(ServerWorld w,NoteWorkspace.Plan p){
-        if(p.before().size()+p.after().size()>32)return false;
-        for(var map:List.of(p.before(),p.after()))for(var n:map.values()) {
-            if(!w.isChunkLoaded(BlockPos.ofFloored(n.x,n.y,n.z)) || !w.isChunkLoaded(BlockPos.ofFloored(n.x+.5,n.y+.5,n.z+.5)))return false;
-        }return true;
-    }
-    private static void applyLocalNotes(ServerWorld world, ChartManifest chart, NoteWorkspace.Plan p){
-        p.apply(chart);
-        for(var n:p.before().values())if(!p.after().containsKey(n.id)){
-            if(NoteEditRules.usesDisplayEntity(n)) { updateCachedNoteTarget(chart,n,null);removeNoteDisplay(world,noteTag(chart.id,n.id)); }
-            else removeStoredNote(world,chart,n);
-        }
-        for(var n:p.after().values())updateNoteWorldRepresentation(world,chart,n,p.before().getOrDefault(n.id,n));
-        updateChartTotalBeats(chart);
-    }
-    private static void noteWorkspaceError(ServerPlayerEntity player, NoteWorkspacePackets.Request req, String reason) {
-        ServerPlayNetworking.send(player, new NoteWorkspacePackets.Page(req.token(), req.track(), -1, 0, true, reason, ""));
-    }
-
-    private static void sendNoteWorkspace(ServerPlayerEntity player, NoteWorkspacePackets.Request req, ChartManifest chart, long revision, String status) {
-        var rows = new java.util.ArrayList<NoteWorkspacePackets.Row>(128);
-        for (var n : chart.notes) {
-            if (n == null || n.visualOnly || n.trackId != req.track()) continue;
-            rows.add(new NoteWorkspacePackets.Row(n, n.editorBeat));
-            if (rows.size() == 128) {
-                ServerPlayNetworking.send(player, new NoteWorkspacePackets.Page(req.token(), req.track(), revision, chart.totalBeats, false, "", CHART_SNAPSHOT_GSON.toJson(rows)));
-                rows.clear();
-            }
-        }
-        ServerPlayNetworking.send(player, new NoteWorkspacePackets.Page(req.token(), req.track(), revision, chart.totalBeats, true, status, CHART_SNAPSHOT_GSON.toJson(rows)));
-    }
-
-    private static void handleNoteWorkspace(ServerPlayerEntity player, NoteWorkspacePackets.Request req) {
-        if (!(player.getEntityWorld() instanceof ServerWorld world) || !isEditorWorld(world) || !player.getMainHandStack().isOf(NOTE_WORKSPACE_ITEM)) {
-            noteWorkspaceError(player,req,"请在谱面维度手持音符编辑器"); return;
-        }
-        var server=world.getServer(); var chart=loadActiveChart(player,server);
-        if (chart==null || !req.chart().equals(chart.id) || !world.getRegistryKey().getValue().getPath().equals(chart.dimensionId)
-                || activeNoteTrack(chart)!=req.track() || trackSwitchBusy(player) || isEnteringChart(player.getUuid())) {
-            noteWorkspaceError(player,req,"轨道已变化，请刷新"); return;
-        }
-        var state=cacheChart(server,chart);
-        if (req.action()==NoteWorkspace.Action.FETCH) { sendNoteWorkspace(player,req,chart,state.revision,""); return; }
-        if (req.revision()!=state.revision || TRACK_SAVES.contains(chart.id) || hasPendingEditorTrackDisplayWork(world.getRegistryKey())
-                || EDITOR_TRACK_REBUILD_TASKS.containsKey(world.getRegistryKey()) || isChartImporting(chart.id)
-                || world.getPlayers().stream().anyMatch(other -> trackEditBlockedByPlayback(other,true) || ACTIVE_SCENE_EDITORS.containsKey(other.getUuid())
-                    || isEditorOperationBusy(other.getUuid()) || NOTE_SLIDER_DRAGS.containsKey(other.getUuid()) || PENDING_HOLD_GROUPS.containsKey(other.getUuid()))) {
-            noteWorkspaceError(player,req,"谱面已变化或正在执行其他操作，请刷新后重试"); return;
-        }
-        try {
-            NoteWorkspace.Plan plan;
-            if(req.action()==NoteWorkspace.Action.UNDO||req.action()==NoteWorkspace.Action.REDO){
-                var h=NOTE_HISTORY.get(new HistoryKey(player.getUuid(),chart.id,req.track()));if(h==null)throw new IllegalArgumentException("没有可恢复的编辑历史");
-                plan=h.recall(req.action()==NoteWorkspace.Action.UNDO,UUID.fromString(req.edit()),chart.notes,req.track());
-            }else plan=NoteWorkspace.plan(chart,req.track(),req.action(),CHART_SNAPSHOT_GSON.fromJson(req.edit(), NoteWorkspace.Edit.class));
-            if(req.action().entranceTo()) {
-                // Entrance overrides are playback metadata: no block/entity rebuild or chunk tickets.
-                synchronized(state){
-                    plan.apply(chart); state.noteTargetIndex=null;state.trackFootprint=null;
-                    try { ackNoteEdit(player,req,chart,state,plan); }
-                    catch(IOException|RuntimeException failure){NoteWorkspace.reverse(plan).apply(chart);throw new IllegalStateException("入场覆盖修改失败，已回退", failure);}
-                }
-                return;
-            }
-            if(liveNoteAction(req.action()) && localFootprint(world,plan)){
-                synchronized(state){
-                    try { applyLocalNotes(world,chart,plan); ackNoteEdit(player,req,chart,state,plan); }
-                    catch(IOException|RuntimeException failure){applyLocalNotes(world,chart,NoteWorkspace.reverse(plan));throw new IllegalStateException("音符修改失败，已回退",failure);}
-                }
-                for(var other:world.getPlayers())invalidateTrackSnapUndo(other.getUuid());return;
-            }
-            // Reuse the chunk-ticketed, time-budgeted world writer. Old and new spatial footprints
-            // are distinct even though the track id stays the same. Never move an unloaded display in place.
-            var staged=new ChartManifest(); staged.notes=chart.notes; plan.apply(staged);
-            var changes=new ChartManifest(); changes.notes=new java.util.ArrayList<>(plan.before().values());
-            changes.notes.addAll(plan.after().values());
-            var job=new NoteProjection(player,req,plan,new TrackNoteFootprint(staged),null);
-            var task=new EditorTrackSwitch(world,chart,req.track(),req.track(),trackFootprint(chart),false,job,
-                    new TrackNoteFootprint(changes).chunks(req.track(),req.track(),false));
-            TRACK_SWITCHES.put(world.getRegistryKey(),task);
-            sendTrackState(world,chart,0,"正在更新音符",false);
-        } catch (IllegalArgumentException | com.google.gson.JsonParseException e) {
-            noteWorkspaceError(player,req,e instanceof IllegalArgumentException && e.getMessage()!=null && e.getMessage().length()<200 ? e.getMessage():"音符参数无效");
-        } catch (RuntimeException e) { LOGGER.warn("Note workspace update failed",e); noteWorkspaceError(player,req,"音符更新失败，请刷新确认状态"); }
-    }
-
     private static void handleTrackEditor(ServerPlayerEntity player, TrackEditorPackets.Request request) {
         if (!(player.getEntityWorld() instanceof ServerWorld world) || !isEditorWorld(world) || isEnteringChart(player.getUuid())) return;
         ChartManifest chart = loadActiveChart(player, world.getServer());
@@ -2528,14 +2395,6 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                                                                                                     1,
                                                                                                     Integer
                                                                                                             ::sum);
-                                                                                    NOTE_HISTORY
-                                                                                            .keySet()
-                                                                                            .removeIf(
-                                                                                                    k ->
-                                                                                                            k
-                                                                                                                    .chart
-                                                                                                                    .equals(
-                                                                                                                            next.id));
                                                                                     for (var other : world.getPlayers()) {
                                                                                         invalidateTrackSnapUndo(other.getUuid());
                                                                                         SELECTED_START_BEATS.put(other.getUuid(),next.selectedStartBeat);
@@ -2665,7 +2524,8 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         }
     }
 
-    private record NoteProjection(ServerPlayerEntity player, NoteWorkspacePackets.Request request, NoteWorkspace.Plan plan, TrackNoteFootprint after, java.util.function.Consumer<Boolean> region) {}
+    private record NoteProjection(long revision, NoteChanges.Plan plan, TrackNoteFootprint after,
+                                  java.util.function.Consumer<Boolean> completed) {}
 
     // Display entities may be centred on chunk borders or displaced from their saved position.
     // Sweep once by exact note identity, independent of spatial queries, before publishing the edit.
@@ -2683,27 +2543,20 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         var job=task.edit; var chart=task.chart; var server=task.world.getServer();
         var state=CHART_CACHE_BY_ID.get(chart.id);
         if (!task.rollback) {
-            if (state.revision!=job.request.revision()) throw new IllegalStateException("谱面在修改期间已变化");
-            if(job.region!=null)discardRemovedNoteDisplays(task);
+            if (state.revision!=job.revision) throw new IllegalStateException("谱面在修改期间已变化");
+            discardRemovedNoteDisplays(task);
             synchronized(state){ job.plan.apply(chart); state.noteTargetIndex=null; state.trackFootprint=null; updateChartTotalBeats(chart); }
             for(var p:task.world.getPlayers()) invalidateTrackSnapUndo(p.getUuid());
             try {
-                if(job.region!=null){saveChart(server,chart);job.region.accept(true);}
-                else if(liveNoteAction(job.request.action()))ackNoteEdit(job.player,job.request,chart,state,job.plan);
-                else updateChartAndWaitForPersistence(server,chart).whenComplete((ok,error)->server.execute(()->{
-                    if(server.getPlayerManager().getPlayer(job.player.getUuid())!=job.player) return;
-                    if(error!=null) noteWorkspaceError(job.player,job.request,"修改已在内存中应用，但写盘失败，请检查存档");
-                    else if(job.player.getEntityWorld()!=task.world || activeNoteTrack(chart)!=job.request.track()) noteWorkspaceError(job.player,job.request,"修改已保存，请刷新当前轨道");
-                    else sendNoteWorkspace(job.player,job.request,chart,state.revision,"音符修改已保存");
-                }));
+                saveChart(server,chart);
+                job.completed.accept(true);
             } catch (IOException | RuntimeException failure) {
-                synchronized(state){ new NoteWorkspace.Plan(job.plan.after(),job.plan.before()).apply(chart); state.noteTargetIndex=null; state.trackFootprint=null; updateChartTotalBeats(chart); }
+                synchronized(state){ NoteChanges.reverse(job.plan).apply(chart); state.noteTargetIndex=null; state.trackFootprint=null; updateChartTotalBeats(chart); }
                 throw failure;
             }
-        } else if(job.region!=null)job.region.accept(false);
-        else if(server.getPlayerManager().getPlayer(job.player.getUuid())==job.player) noteWorkspaceError(job.player,job.request,"音符更新失败，已恢复原轨道，请刷新");
+        } else job.completed.accept(false);
         task.release(); TRACK_SWITCHES.remove(task.world.getRegistryKey(),task);
-        sendTrackState(task.world,chart,task.rollback?-1:100,task.rollback?"音符更新已撤回":job.region!=null?"":"音符画面已同步",false);
+        sendTrackState(task.world,chart,task.rollback?-1:100,task.rollback?"音符更新已撤回":"",false);
     }
 
     private static final class EditorTrackSwitch {
@@ -2811,7 +2664,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                     int progress = task.progress();
                     if (!task.initial && progress != task.lastPercent) {
                         task.lastPercent = progress;
-                        if(task.edit==null || task.edit.region==null || task.rollback)
+                        if(task.edit==null || task.rollback)
                             sendTrackState(task.world, task.chart, progress, task.rollback ? "正在恢复原轨道" : "正在替换音符方块", false);
                     }
                     continue;
@@ -3013,7 +2866,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
     }
 
     private static boolean queueChartSave(MinecraftServer server, CachedChartState state) {
-        return queueChartSave(server,state,state.chart!=null && NOTE_SAVE_DUE.containsKey(state.chart.id));
+        return queueChartSave(server, state, false);
     }
     private static boolean queueChartSave(MinecraftServer server, CachedChartState state, boolean liveNotes) {
         long revision;
@@ -4737,13 +4590,12 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             var state=cacheChart(server,chart);
             var plan=session.notes.plan(chart,f.bounds,s,f,state.revision,req.preview(),session.presets);
             if(plan!=null && !req.preview())f.selected=(int)plan.after().values().stream().filter(n->!n.visualOnly).count();
-            f.message=(req.preview()?"预览":s.op.label+"完成")+" · 选集 "+f.selected+" · 修改 "+f.changed+" · 越界 "+f.out+" · 撞位 "+f.clash;
+            f.message=(req.preview()?"预览":s.op.label+"完成")+" · 修改 "+f.changed+" · 越界 "+f.out+" · 撞位 "+f.clash;
             if(req.preview() || plan==null){f.applied=!req.preview();complete.accept(f);return;}
             var staged=new ChartManifest();staged.notes=chart.notes;plan.apply(staged);
             var changes=new ChartManifest();changes.notes=new java.util.ArrayList<>(plan.before().values());
             changes.notes.addAll(plan.after().values());
-            var request=new NoteWorkspacePackets.Request(UUID.randomUUID(),chart.id,track,state.revision,NoteWorkspace.Action.SET,"");
-            var job=new NoteProjection(player,request,plan,new TrackNoteFootprint(staged),success->{
+            var job=new NoteProjection(state.revision,plan,new TrackNoteFootprint(staged),success->{
                 if(success){session.notes.accepted(s,plan,state.revision);f.applied=true;}
                 else f.message="修改未完成，已恢复原轨道";
                 if(server.getPlayerManager().getPlayer(id)==player)regionReply(player,req,f);

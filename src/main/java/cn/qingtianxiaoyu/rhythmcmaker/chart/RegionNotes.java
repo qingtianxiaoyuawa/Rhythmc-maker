@@ -2,7 +2,7 @@ package cn.qingtianxiaoyu.rhythmcmaker.chart;
 
 import java.util.*;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest.Note;
-import cn.qingtianxiaoyu.rhythmcmaker.chart.NoteWorkspace.Plan;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.NoteChanges.Plan;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.HoldGroupRules;
 import cn.qingtianxiaoyu.rhythmcmaker.common.note.*;
 import static cn.qingtianxiaoyu.rhythmcmaker.common.chart.RegionTool.*;
@@ -54,7 +54,7 @@ public final class RegionNotes {
         if(rev!=revision){undo.clear();redo.clear();selection=Set.of();last=Set.of();revision=rev;}
         if(s.op==Op.UNDO || s.op==Op.REDO){
             var p=s.op==Op.UNDO?undo.peek():redo.peek();require(p!=null,"没有可撤销或恢复的操作");
-            if(s.op==Op.UNDO)p=NoteWorkspace.reverse(p);
+            if(s.op==Op.UNDO)p=NoteChanges.reverse(p);
             for(var map:List.of(p.before(),p.after()))for(var n:map.values())require(valid(box,n),"历史记录已超出当前边界");
             f.changed=max(p.before().size(),p.after().size());return p;
         }
@@ -83,7 +83,7 @@ public final class RegionNotes {
                 if(s.op!=Op.SELECT)require(!chosen.isEmpty(),"选集为空");
                 selection=ids(chosen);
                 if(s.op!=Op.SELECT){
-                    Clip clip=new Clip(chosen.stream().map(NoteWorkspace::copy).toList(),chosen.stream().mapToDouble(n->n.x).min().orElseThrow(),
+                    Clip clip=new Clip(chosen.stream().map(NoteChanges::copy).toList(),chosen.stream().mapToDouble(n->n.x).min().orElseThrow(),
                         chosen.stream().mapToDouble(n->n.y).min().orElseThrow(),chosen.stream().mapToDouble(n->n.beat).min().orElseThrow());
                     if(s.op==Op.STORE){presets.clear();presets.put(s.name,clip);}
                     else clipboard=clip;
@@ -112,7 +112,7 @@ public final class RegionNotes {
             for(int k=1;k<=copies;k++){
                 Map<Integer,Integer> remap=new HashMap<>();
                 for(var src:base){
-                    var n=NoteWorkspace.copy(src);
+                    var n=NoteChanges.copy(src);
                     if(paste || s.op==Op.STACK){
                         n.id=UUID.randomUUID().toString();
                         if(n.holdGroup>=0){

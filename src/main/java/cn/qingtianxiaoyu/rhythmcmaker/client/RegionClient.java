@@ -23,6 +23,7 @@ public final class RegionClient {
     static Settings s=track;
     static Bounds bounds;
     static Feedback result=new Feedback();
+    private static int selectedNotes;
     static String status="";
     static int distance=5;
     static boolean scene,stamp,live=true;
@@ -61,13 +62,14 @@ public final class RegionClient {
     private static void tick(MinecraftClient mc){
         boolean g=false;while(generate.wasPressed())g=true;
         if(!held()){
-            if(active){active=false;pending=0;displayed=null;preview=null;stamp=false;bounds=null;result=new Feedback();}
-            if(mc.world!=world){world=mc.world;track.a=track.b=building.a=building.b=null;track.selected=false;}
+            if(active){RegionScreen.releasePanel();active=false;pending=0;displayed=null;preview=null;stamp=false;bounds=null;result=new Feedback();}
+            if(mc.world!=world){world=mc.world;track.a=track.b=building.a=building.b=null;track.selected=false;selectedNotes=0;}
             return;
         }
         boolean mode=mc.player.getInventory().getStack(RhythmcMaker.SCENE_SETTINGS_SLOT).isOf(RhythmcMaker.SCENE_SETTINGS_ITEM);
         if(!active || mode!=scene || world!=mc.world){
-            if(world!=mc.world || mode!=scene){track.a=track.b=building.a=building.b=null;track.selected=false;}
+            if(world!=mc.world || mode!=scene){track.a=track.b=building.a=building.b=null;track.selected=false;selectedNotes=0;}
+            RegionScreen.releasePanel();
             world=mc.world;active=true;scene=mode;s=scene?building:track;bounds=null;pending=lastInfo=0;displayed=null;
             status="正在读取编辑范围…";stamp=false;preview=null;
         }
@@ -120,11 +122,16 @@ public final class RegionClient {
         if(f.bounds!=null){
             if((f.bounds.divisions()==0)!=scene){bounds=null;return;}
             if(!lastScope.isEmpty() && !lastScope.equals(f.bounds.scope()) || bounds!=null && !bounds.equals(f.bounds))clear();
+            boolean recheck=bounds==null && !scene && s.a!=null && s.b!=null && !s.selected;
             lastScope=f.bounds.scope();
             bounds=f.bounds;
+            if(recheck)schedule(Op.SELECT);
         }
         if(f.message.isEmpty()){if(status.startsWith("正在读取"))status="";return;}
         if(f.applied && (s.op==Op.CUT || s.op==Op.DELETE))f.samples.clear();
+        // A placement preview or an INFO refresh does not change the current selection.
+        if(!scene && (s.op==Op.SELECT || f.applied && (f.changed>0 || s.op==Op.COPY || s.op==Op.STORE)))
+            selectedNotes=f.selected;
         status=f.message;result=f;
         if(f.applied && !scene && s.op==Op.GENERATE)RegionLibrary.recent(s.pattern);
         if(f.applied && !scene && (f.changed>0 || s.op==Op.SELECT))s.selected=s.op!=Op.DELETE && s.op!=Op.CUT;
@@ -141,7 +148,7 @@ public final class RegionClient {
     }
     static void clear(){
         if(!confirming)pending=0;
-        s.a=s.b=null;s.start=s.end=-1;s.selected=stackFromSelection=false;stamp=false;preview=null;result=new Feedback();status="已清除选区";
+        s.a=s.b=null;s.start=s.end=-1;s.selected=stackFromSelection=false;stamp=false;preview=null;result=new Feedback();selectedNotes=0;status="已清除选区";
     }
     static void endStamp(){
         if(!confirming)pending=0;
@@ -158,7 +165,7 @@ public final class RegionClient {
         s.target=displayed;
         preview=null;
         lastTarget=null; // resume at the current cursor when the menu closes
-        mc.setScreen(new RegionScreen());
+        mc.setScreen(RegionScreen.currentPanel());
     }
     public static boolean click(boolean right,boolean fresh){
         var mc=MinecraftClient.getInstance();
@@ -176,7 +183,7 @@ public final class RegionClient {
         Point p=displayed!=null?displayed:target();
         if(right)s.b=p;else s.a=p;
         s.selected=stackFromSelection=false;s.start=s.end=-1;
-        result=new Feedback();status=right?"已设置 B 点":"已设置 A 点";
+        result=new Feedback();selectedNotes=0;status=right?"已设置 B 点":"已设置 A 点";
         if(s.a!=null&&s.b!=null)schedule(Op.SELECT);
         return true;
     }
@@ -284,7 +291,7 @@ public final class RegionClient {
         boolean outside=bounds!=null && !bounds.valid(displayed);
         String rule=scene?"":(quick==Op.CURVE?s.curve.label:s.pattern.label)+" · "+(quick==Op.GENERATE && s.pattern.fixedRhythm()?s.pattern==Pattern.TRIPLETS?"每拍 3 次":"每拍 1 次":"1/"+s.division);
         return new WebSidebarHud.Region(scene,stamp,outside,distance,describe(displayed),
-                s.a==null?"":describe(s.a),s.b==null?"":describe(s.b),generateKey(),rule,feedback,
+                s.a==null?"":describe(s.a),s.b==null?"":describe(s.b),selectedNotes,generateKey(),rule,feedback,
                 MinecraftClient.getInstance().options.sneakKey.getBoundKeyLocalizedText().getString());
     }
 }

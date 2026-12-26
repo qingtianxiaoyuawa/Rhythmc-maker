@@ -18,7 +18,7 @@ public final class NoteEditorDraft {
     public static ChartManifest liveSnapshot(ChartManifest chart) {
         var snapshot=GSON.fromJson(METADATA.toJsonTree(chart),ChartManifest.class);
         snapshot.notes=new java.util.ArrayList<>(chart.notes.size());
-        for(var n:chart.notes){if(n==null){snapshot.notes.add(null);continue;}var copy=cn.qingtianxiaoyu.rhythmcmaker.chart.NoteWorkspace.copy(n);
+        for(var n:chart.notes){if(n==null){snapshot.notes.add(null);continue;}var copy=cn.qingtianxiaoyu.rhythmcmaker.chart.NoteChanges.copy(n);
             if(copy.editorBeat!=null&&!copy.editorBeat.represents(copy.beat))copy.editorBeat=null;snapshot.notes.add(copy);}
         return snapshot;
     }

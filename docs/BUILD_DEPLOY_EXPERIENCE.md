@@ -554,3 +554,11 @@
 - 44 项回归通过，受管目录前后均为 75 个。PCL Rhythmc 3.0/mods 仅一个 rhythmc-maker-2.4.173.jar，构建 JAR 与安装件的 fabric.mod.json 版本、模组 ID、核心类和 SHA-256 AF61DDA3CE10749994FE91E78EBC90FD7512B00D18F127248C657F17AFF723D8 均已核对。旧版已备份并维护最近 10 个版本的校验清单。没有启动 PCL，本轮没有在游戏内点选原生文件对话框。
 - 仅替换用户指定的一份歌曲包，先归档原始数据并核对摘要，再做同目录切换。以 -PverifyInstalledMessage verifyMessage checkOfficialChart 从实际路径读回通过，官方 RmccReadBack 同时验证迁移副本、新版导出和实际目标。上游场景发布另有社区编号要求，本地场景仍保留稳定 ID。
 - 功能、回归及格式说明仅暂存本轮 16 个文件，提交 ef80b86 已推送至 origin/main 并核对远端。未提交任何歌曲包、临时校验脚本、依赖缓存或用户数据。
+
+### 2.4.174 · 区域编辑器独立设置和常驻详情
+- 基线 d496c19，区域界面沿用 9ea8ebe。首次 gradlew.bat compileTestJava --offline --build-cache --console=plain 失败。移除独立音符编辑器时发现轨道构建仍使用三参数 queueChartSave 的轻量快照，需保留共享保存路径。
+- 保留轨道共用的保存入口，移除独立编辑器的物品注册、面板、网络和绘制钩子，历史回归用到的专用类型只编入测试源集。gradlew.bat regionEditorRegression regionPatternRegression chartMenuExportRegression noteWorkspaceRegression noteWorkspaceRepairRegression instantNoteWorkspaceRegression noteEditingRegression --offline --build-cache --console=plain 全部通过，旧快捷栏槽位为空。
+- 首轮隔离 gradlew.bat -I build/toolbar174.gradle runClient 通过。屏幕提交后的帧已验证常驻、R 和 Esc、输入框、连续粘贴、空槽和物品未注册。1220×720 下旧版居中尺寸会遮挡 WebGUI 的一部分，继续为右侧预留实际宽度。
+- 第二次隔离 runClient 通过，复测手持切换后 A/B 与音符数量一致。按 WebGUI 实际边界缩放独立设置，1220×720 单排四键、854×480 两行四键，右上角选中数均可见。两次退出时 WebGUI 的 CefClient.cleanupBrowser 均出现已有 ConcurrentModificationException，其后全部维度已保存，未改 WebGUI 关闭流程。
+- JDK 25，gradlew.bat deploy --offline --build-cache --console=plain 运行 2m 41s 成功。deploy 的 bumpPatchVersion 按候选提升 2.4.173 → 2.4.174，44 项回归通过。已检查产物无独立音符编辑器的界面、物品文件、网络协议和测试夹具。
+- PCL Rhythmc 3.0/mods/rhythmc-maker-2.4.174.jar 已安装，版本及 SHA-256 ED4A45DABF937C29909A10A0518215092BBA1D647D9D9AC582C168ACC3A9B17F 与构建件一致。旧版已备份，保留最近 10 个版本和校验清单，受管目录前后 75 个。实机为隔离开发客户端，本次未启动 PCL。

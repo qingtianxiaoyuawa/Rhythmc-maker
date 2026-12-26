@@ -30,7 +30,7 @@ public final class WebSidebarHud {
     private boolean sentExit;
 
     public record Region(boolean scene, boolean stamp, boolean outside, int distance, String target,
-                         String a, String b, String key, String rule, String feedback, String sneak) {}
+                         String a, String b, int selected, String key, String rule, String feedback, String sneak) {}
 
     public record Content(String status, String currentTime, String totalTime,
                           double progress, String[] details, boolean hubContent, String editingTrack, Region region) {
@@ -121,6 +121,15 @@ public final class WebSidebarHud {
 
     static int width(int screenWidth, int scale, int margin) {
         return Math.min(screenWidth - 2 * margin, Math.min(360 / scale, Math.max(180 / scale, screenWidth * 2 / 5)));
+    }
+
+    /** Left edge of the right-aligned sidebar in ImGui window coordinates. */
+    public static float regionLeft(float displayWidth) {
+        var window = MinecraftClient.getInstance().getWindow();
+        int scale = Math.max(1, (int) window.getScaleFactor());
+        int margin = Math.max(2, 10 / scale);
+        int guiWidth = Math.max(1, window.getScaledWidth());
+        return displayWidth * (guiWidth - margin - width(guiWidth, scale, margin)) / guiWidth;
     }
 
     public static int viewportHeight(boolean hubContent, boolean hasEditingTrack, int scale, boolean region) {

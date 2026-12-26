@@ -3,6 +3,7 @@ package cn.qingtianxiaoyu.rhythmcmaker.client;
 import static cn.qingtianxiaoyu.rhythmcmaker.common.chart.RegionTool.*;
 import static cn.qingtianxiaoyu.rhythmcmaker.client.RegionClient.*;
 import cn.qingtianxiaoyu.rhythmcmaker.client.render.ImGuiRuntime;
+import cn.qingtianxiaoyu.rhythmcmaker.client.render.WebSidebarHud;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.RegionGenerator;
 import imgui.ImGui;
 import imgui.flag.*;
@@ -31,7 +32,10 @@ final class RegionScreen extends Screen {
     private final ImString name=new ImString(s.name,256), query=new ImString(100);
     private final ImString arrangement=new ImString(s.custom,400);
     private boolean changed, refreshDiagram;
+    private static RegionScreen panel;
     private boolean detailsOpen=true;
+    private int settingsPage=-1;
+    private boolean focusSettings;
     private Op op;
     private final RegionDiagram diagram=new RegionDiagram();
     RegionScreen(){
@@ -40,24 +44,30 @@ final class RegionScreen extends Screen {
     }
     @Override public boolean shouldPause(){return false;}
     @Override public void renderBackground(DrawContext context,int x,int y,float delta){}
+    static RegionScreen currentPanel(){
+        if(panel==null || panel.mode!=(scene?1:0))panel=new RegionScreen();
+        return panel;
+    }
+    static void releasePanel(){panel=null;}
     static void renderToolbar(MinecraftClient mc){
-        if(mc.currentScreen!=null || !ImGuiRuntime.beginFrame(mc))return;
-        try{
-            if(ImGui.getIO().getDisplaySizeX()>=160 && ImGui.getIO().getDisplaySizeY()>=140){
-                int i=scene?1:0;
-                RegionToolbar.draw(scene,scene?SCENE:TRACK,tools[i],pages[i],false);
-            }
-        }finally{ImGuiRuntime.endFrame();}
+        if(mc.currentScreen==null)currentPanel().renderPanels(mc,false);
     }
     @Override public void render(DrawContext context,int x,int y,float delta){
         var mc=MinecraftClient.getInstance();
         if(!held() || mode!=(scene?1:0)){close();return;}
+        renderPanels(mc,true);
+    }
+    private void renderPanels(MinecraftClient mc,boolean interactive){
         if(!ImGuiRuntime.beginFrame(mc))return;
         try{
             float w=ImGui.getIO().getDisplaySizeX(),h=ImGui.getIO().getDisplaySizeY();
             if(w<160 || h<140)return;
-            int chosen=RegionToolbar.draw(scene,titles,tools[mode],page,true);
-            if(chosen>=0){
+            int chosen=RegionToolbar.draw(scene,titles,tools[mode],settingsPage,interactive);
+            if(chosen==0 || chosen==titles.length-1){
+                settingsPage=chosen;
+                focusSettings=true;
+            }else if(chosen>=0){
+                settingsPage=-1;
                 page=chosen;
                 detailsOpen=true;
                 refreshDiagram=true;
@@ -67,20 +77,69 @@ final class RegionScreen extends Screen {
             float width=Math.min(w-2*margin,Math.clamp(Math.round(w*.28f),362,466));
             float top=Math.max(margin+RegionToolbar.HEIGHT+10,Math.round(h*.16f));
             float height=Math.min(h-top-margin,Math.clamp(Math.round(h*.70f),480,790));
+            boolean editable=interactive && settingsPage<0;
             ImGui.setNextWindowPos(margin,top,ImGuiCond.Always);
             ImGui.setNextWindowSize(width,detailsOpen?height:46,ImGuiCond.Always);
             ImGui.setNextWindowBgAlpha(.96f);
             ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding,10,8);
-            if(ImGui.begin("##region-detail",RegionToolbar.FLAGS)){
-                detailHeader();
-                if(detailsOpen && ImGui.getWindowHeight()>46)draw();
+            if(ImGui.begin("##region-detail",RegionToolbar.FLAGS | (editable?0:ImGuiWindowFlags.NoInputs))){
+                ImGui.beginDisabled(!editable);
+                try{
+                    detailHeader();
+                    if(detailsOpen && ImGui.getWindowHeight()>46)draw();
+                }finally{ImGui.endDisabled();}
             }
             ImGui.end();
             ImGui.popStyleVar();
+            if(interactive && settingsPage>=0)drawSettings(w,h,margin);
         }finally{
             ImGuiRuntime.endFrame();
-            if(mc.currentScreen!=this)ImGuiRuntime.discardPendingDrawData();
+            if(interactive && mc.currentScreen!=this)ImGuiRuntime.discardPendingDrawData();
         }
+    }
+
+    private void drawSettings(float w,float h,float margin){
+        float right=WebSidebarHud.regionLeft(w);
+        if(right<368)right=w;
+        float width=Math.min(right-margin*2,Math.clamp(w*.86f,806f,1160f));
+        float top=margin+RegionToolbar.HEIGHT+10;
+        float height=Math.min(h-top-margin,Math.clamp(h*.88f,440f,816f));
+        ImGui.setNextWindowPos(Math.min((w-width)*.5f,right-margin-width),Math.max(top,(h-height)*.5f),ImGuiCond.Always);
+        ImGui.setNextWindowSize(width,height,ImGuiCond.Always);
+        if(focusSettings){ImGui.setNextWindowFocus();focusSettings=false;}
+        ImGui.setNextWindowBgAlpha(.99f);
+        ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding,16,14);
+        ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing,8,7);
+        ImGui.pushStyleVar(ImGuiStyleVar.FramePadding,8,5);
+        if(ImGui.begin("##region-settings",RegionToolbar.FLAGS)){
+            int last=titles.length-1;
+            float tab=(ImGui.getContentRegionAvailX()-8)/2;
+            if(tabButton(titles[0],settingsPage==0,tab))settingsPage=0;
+            ImGui.sameLine();
+            if(tabButton(titles[last],settingsPage==last,tab))settingsPage=last;
+            boolean select=settingsPage==0;
+            float body=Math.max(72,ImGui.getContentRegionAvailY()-ImGui.getFrameHeightWithSpacing()-10);
+            changed=false;
+            if(ImGui.beginChild("##region-settings-body-"+mode+"-"+settingsPage,0,body,true)){
+                if(select){
+                    selection();
+                    ImGui.separator();
+                    live=toggle("实时预览",live);
+                    if(changed)schedule(Op.SELECT);
+                }else presets();
+            }
+            ImGui.endChild();
+            if(select){
+                if(ImGui.button("预览",78,0))send(Op.SELECT,true);
+                ImGui.sameLine();
+                if(ImGui.button(scene?"统计":"更新选集",110,0))send(Op.SELECT,false);
+                ImGui.sameLine();
+            }
+            ImGui.setCursorPosX(Math.max(ImGui.getCursorPosX(),ImGui.getWindowWidth()-128));
+            if(ImGui.button("返回编辑",108,0))settingsPage=-1;
+        }
+        ImGui.end();
+        ImGui.popStyleVar(3);
     }
 
     private void rememberPage(){
@@ -97,13 +156,12 @@ final class RegionScreen extends Screen {
         pen.addRectFilled(x+3,y+7,x+6,y+23,accent(),2);
         float textY=y+15-ImGui.getFontSize()/2;
         pen.addText(x+15,textY,0xfffdf6ef,"详细参数");
-        if(width>242)pen.addText(x+100,textY,accent(),titles[page]);
         pen.addText(x+width-60,textY,hover?accent():MUTED,detailsOpen?"收起":"展开");
         RegionToolbar.chevron(pen,x+width-13,y+15,detailsOpen,hover?accent():MUTED);
         if(toggle)detailsOpen=!detailsOpen;
     }
     private static final int CYAN=0xfff2df82, PURPLE=0xffffbbce, MUTED=0xffcfb9a7;
-    private static final int GREEN=0xffaaed73, BLUE=0xffffb885, WARNING=0xff91adff;
+    private static final int WARNING=0xff91adff;
     private int accent(){return scene?PURPLE:CYAN;}
     private void draw(){
         ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing,8,6);
@@ -118,14 +176,13 @@ final class RegionScreen extends Screen {
         boolean split=width<(scene?590:512);
         if(!scene && (page==1 || page==2)){
             float cell=(width-8)*.5f;
-            if(batchTab("编辑音符",1,cell))page=1;
+            if(tabButton("编辑音符",page==1,cell))page=1;
             ImGui.sameLine();
-            if(batchTab("堆叠",2,cell))page=2;
+            if(tabButton("堆叠",page==2,cell))page=2;
         }
         rememberPage();
         float space=ImGui.getContentRegionAvailY();
-        float feedbackHeight=ImGui.getTextLineHeightWithSpacing()*2;
-        float footer=ImGui.getFrameHeightWithSpacing()*(split?2:1)+feedbackHeight+16;
+        float footer=ImGui.getFrameHeightWithSpacing()*(split?2:1)+16;
         float body=Math.max(68,space-footer);
         float main=Math.max(1,width);
         if(ImGui.beginChild("##region-body-"+mode+"-"+page,main,body,true)){
@@ -135,14 +192,11 @@ final class RegionScreen extends Screen {
                     if(ImGui.button("退出连续粘贴"))endStamp();
                     ImGui.sameLine();ImGui.textWrapped("关闭菜单后继续预览");
                 }
-                summary();
                 switch(titles[page]){
-                    case "多选设置","选区设置" -> selection();
                     case "批量编辑","基础操作" -> edit();
                     case "堆叠" -> stack();
                     case "音符生成" -> generator();
                     case "填充","替换","几何生成" -> blocks();
-                    default -> presets();
                 }
                 if(op!=null){
                     ImGui.separator();
@@ -153,36 +207,14 @@ final class RegionScreen extends Screen {
                     }
                     if(changed && op!=Op.DELETE && op!=Op.STORE)schedule(op);
                 }
-                if(ImGui.collapsingHeader("选区信息")){
-                    labelValue("目标",describe(s.target).replace(" + ","+"),accent());
-                    if(bounds!=null){
-                        if(scene)ImGui.textWrapped("仅限当前场景搭建范围");
-                        else ImGui.textWrapped("轨道  "+(bounds.max().x()-bounds.min().x()+1)+" × "+(bounds.max().y()-65)+"   "+bounds.divisions()+" 分/Beat");
-                    }
-                    ImGui.text("预计修改   "+result.changed);
-                    ImGui.textColored(result.out>0||result.clash>0?WARNING:MUTED,"越界  "+result.out+"    撞位  "+result.clash);
-                }
-                if(ImGui.collapsingHeader("快捷操作")){
-                    if(!scene)ImGui.textWrapped(generateKey()+"  生成预设");
-                    ImGui.textWrapped("R  切换鼠标\n左键 A   右键 B\nCtrl+滚轮  调距\nCtrl+Z  撤销\nCtrl+Y  恢复");
-                }
             }finally{ImGui.popID();}
         }
         ImGui.endChild();
         ImGui.separator();
-        String hint=scene?"左键、右键选择 A/B 点，或在选区设置中指定坐标。":"选择 A/B 点，或直接从目标位置生成音符。";
-        if(ImGui.beginChild("##region-feedback",Math.max(1,width),feedbackHeight,false)){
-            ImGui.pushStyleColor(ImGuiCol.Text,result.out>0||result.clash>0?WARNING:MUTED);
-            ImGui.textWrapped(status.isEmpty()?hint:status);
-            if(!status.isEmpty() && ImGui.isItemHovered())ImGui.setTooltip(status);
-            ImGui.popStyleColor();
-        }
-        ImGui.endChild();
         footer(width,split);
     }
 
-    private boolean batchTab(String label,int index,float width){
-        boolean selected=page==index;
+    private boolean tabButton(String label,boolean selected,float width){
         ImGui.pushStyleColor(ImGuiCol.Button,selected?0xff66492a:0xff332819);
         ImGui.pushStyleColor(ImGuiCol.Text,selected?CYAN:MUTED);
         boolean click=ImGui.button(label,width,ImGui.getFrameHeight());
@@ -228,25 +260,20 @@ final class RegionScreen extends Screen {
     private void labelValue(String label,String value,int color){
         ImGui.textColored(color,label);ImGui.sameLine();ImGui.textWrapped(value);
     }
-    private void summary(){
-        labelValue("A",s.a==null?"左键选点":describe(s.a),GREEN);
-        labelValue("B",s.b==null?"右键选点":describe(s.b),BLUE);
-        if(scene && s.a!=null && s.b!=null){
-            long w=1L+Math.abs(s.a.x()-s.b.x()),h=1L+Math.abs(s.a.y()-s.b.y()),d=1L+Math.abs(s.a.z()-s.b.z());
-            ImGui.textWrapped(w+" × "+h+" × "+d+"   ·   "+w*h*d+" 格");
-        }else if(!scene)ImGui.text("选集  "+result.selected+" 个音符");
-        ImGui.separator();
-    }
     private void selection(){
-        op=Op.SELECT;
         distance=integer("定位距离（格）",distance,1,128);
-        if(ImGui.button("交换 A/B")){var a=s.a;s.a=s.b;s.b=a;changed=true;}
+        float available=ImGui.getContentRegionAvailX();
+        boolean wrap=available<(scene?304:420);
+        float cell=(available-(wrap?8:scene?16:24))/(wrap?2:scene?3:4);
+        if(ImGui.button("交换 A/B",cell,0)){var a=s.a;s.a=s.b;s.b=a;changed=true;}
         ImGui.sameLine();
-        if(ImGui.button("准星设为 A")){s.a=s.target;changed=true;}
-        ImGui.sameLine();if(ImGui.button("准星设为 B")){s.b=s.target;changed=true;}
+        if(ImGui.button("准星设为 A",cell,0)){s.a=s.target;changed=true;}
+        if(!wrap)ImGui.sameLine();
+        if(ImGui.button("准星设为 B",cell,0)){s.b=s.target;changed=true;}
         if(!scene){
+            ImGui.sameLine();
+            if(ImGui.button("全选当前轨道",cell,0) && bounds!=null){s.a=bounds.min();s.b=bounds.max();s.range=3;s.start=s.end=-1;changed=true;}
             s.range=combo("选区方式",s.range,"自由框选","全高度","全宽度","整段");
-            if(ImGui.button("全选当前轨道") && bounds!=null){s.a=bounds.min();s.b=bounds.max();s.range=3;s.start=s.end=-1;changed=true;}
             section("音符类型");
             for(int i=0;i<4;i++){
                 if(i%2==1)ImGui.sameLine(146);
@@ -274,7 +301,7 @@ final class RegionScreen extends Screen {
         if(ImGui.button("粘贴预览"))startStamp();
         if(scene)s.air=toggle("粘贴空气",s.air);else s.absolute=toggle("粘贴时只平移拍点",s.absolute);
         s.skip=toggle(scene?"粘贴时跳过越界方块":"粘贴时跳过越界或撞位",s.skip);
-        section(scene?"变换方块":"修改音符");
+        ImGui.separator();
         var ops=scene?BLOCK_OPS:NOTE_OPS;
         actions[mode]=action=combo("操作",action,Arrays.stream(ops).map(o->scene&&o==Op.FLIP?"前后镜像":o.label).toArray(String[]::new));
         op=ops[action];
@@ -554,6 +581,8 @@ final class RegionScreen extends Screen {
             if(ImGui.button(rule.name+" · "+rule.op.label+"###load",Math.max(1,ImGui.getContentRegionAvailX()),ImGui.getFrameHeight())){
                 RegionClient.load(rule);name.set(s.name);arrangement.set(s.custom);
                 denominators.clear();
+                settingsPage=-1;
+                detailsOpen=refreshDiagram=true;
                 page=rule.op==Op.STACK?2:3;
                 rememberPage();
                 schedule(rule.op);
@@ -601,5 +630,5 @@ final class RegionScreen extends Screen {
     }
     @Override public boolean charTyped(CharInput input){return true;}
     @Override public boolean keyPressed(KeyInput input){if(input.isEscape()){close();return true;}return super.keyPressed(input);}
-    @Override public void removed(){ImGuiRuntime.discardPendingDrawData();ImGuiRuntime.saveWindowSettings();}
+    @Override public void removed(){settingsPage=-1;focusSettings=false;ImGuiRuntime.discardPendingDrawData();ImGuiRuntime.saveWindowSettings();}
 }
