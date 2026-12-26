@@ -618,3 +618,4 @@
 - 最终 runClient 通过，原版矿车、钻石斧在快捷栏和第一人称均已截图核实。WebGUI 页面加载结束、纹理就绪、教学窗关闭、轨道模板和 HOLD 均通过。目录索引对照 73 个 src/docs/gradle 子目录，展开文档 Java 缩写后遗漏和失效路径均为 0。
 - gradlew.bat deploy --offline --build-cache --console=plain 按任务规则递增 2.4.178 → 2.4.179，3 分 26 秒通过，47 个回归任务和新增 verifyMakerDistribution 通过，58 项任务中 56 项执行。发布比较应等待 remapJar 完成。3 NBT 与 4 MCA 按新路径逐字节比对、18 个保留依赖逐字节比对、ZIP 完整性和外部前置声明通过。
 - build/libs/rhythmc-maker-2.4.179.jar 为 22965231 字节，SHA-256 F16795E9B52D8D9A9F06DADA64829A8BA69A9E7A9A3C11276C05FB8112715D8E。外部模组要求取自包内 Arcade 与 WebGUI 的 fabric.mod.json，本机 Fabric API 和 Fabric Language Kotlin 符合。PCL Rhythmc 3.0/mods 的 2.4.178 被占用，已校验旧包备份并保留最近 10 版，更新 SHA256SUMS.txt。pending replace，主工程 tools/deployment/replace-2.4.179-20261227-021112.ps1 和同名 .json/.log，PID 11136，从 02:11:27 起限时 2 小时。实机为隔离 Fabric 客户端，未在完整 PCL 重启验证。
+- 本地实现提交 8e5ac7e 通过 HTTP/1.1 推送到 GitHub main，ls-remote 与 HEAD 一致。部署脚本和状态日志已核验，仍待旧实例释放文件，下次任务复验。
