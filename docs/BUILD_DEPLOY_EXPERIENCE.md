@@ -667,3 +667,4 @@
 - 第三轮隔离 runClient 通过，窗口内点击添加色标、应用渐变、RGBA 改色、菱形打帧、动画禁用及恢复均写回，禁用期间手动帧保留。11 张截图。测试辅助入口只通过 build/ 下的临时 Gradle init 加载。
 - gradlew.bat deploy --offline --build-cache --console=plain 正式构建 2.4.183 成功，耗时 2m 56s。49 项 Regression 与 verifyMakerDistribution 通过。build.gradle 只新增 textMotionRegression 并接入 check，gradle.properties 由发布任务递增一次。
 - 发布包 23,090,202 字节，18 个内置依赖、CRC、版本、模板资源和临时探针排除检查通过。已备份 2.4.182 并维护最近 10 版 SHA-256 清单，部署 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.183.jar 并校验 SHA-256 0F88CA8E98152AC1BDDDA1C63C9A15640996F22E46C81787E584020828D81AA7。本轮未启动 PCL 整包，未逐一实机播放全部 30 种效果。
+- 实现提交 74c6f8b，git -c http.version=HTTP/1.1 push origin HEAD:refs/heads/main 成功，ls-remote 已确认 74c6f8b80c5d5f1c4a0f1ac78346ee3bede536d1。保持主工作目录已有改动不动，开发和发布使用 codex/chart-export-menu 独立工作树。
