@@ -584,3 +584,4 @@
 - 三轮隔离客户端成功（96 秒），双模式复测和截图确认按钮完整。退出时再次出现 WebGUI CefClient.cleanupBrowser 并发修改异常，所有维度已保存，进程成功退出。滚轮由隔离测试入口注入位移，未接管物理键鼠。建模查阅 Tetra 与 Create: Pneumatic Tools 的工具分件与材料说明，原创像素网格与立体斧刃。
 - JDK 25 gradlew.bat deploy --offline --build-cache --console=plain 成功（3 分 44 秒，46 项回归），bumpPatchVersion 仅递增一次至 2.4.176。build.gradle 仅登记新增的 regionPlacementRegression。源码、模型和 WebGUI 用于定位交互、校验与手持造型。
 - 2.4.176 新版 build/libs/rhythmc-maker-2.4.176.jar 校验类文件、资源、元数据、版本和 SHA-256 92450069CF240535C31C1B32D1C72D64F9B0CD0E3EB41B38B8662723162F52EB 通过。PCL Rhythmc 3.0/mods/rhythmc-maker-2.4.175.jar 正在占用。原版已备份（保留 10 份并更新清单）。部署 pending replace，主工程 tools/deployment/replace-2.4.176-20261227-001442.ps1，日志 .log 和标记 .json 同名。PID 26204 自 2026-12-27 00:14:50 +08:00 起等待 2 小时，首条等待记录和进程已核对。脚本使用 Substring 去掉 .ps1 后缀，避免双句点。
+- 功能提交 15989dd 已推送 origin/main，ls-remote 复核一致。复查部署标记 pending，未终止游戏。
