@@ -597,3 +597,4 @@
 - 补充覆盖 `gradlew.bat -I build/toolbar177x.gradle runClient -x compileJava -x processResources --offline --build-cache --console=plain` 复用已编译代码，1 分 40 秒 EXTRA QA PASS。17 条曲线和 16 张配置逐一请求真实服务器预览，核验 X/Y 尺寸、冲突计数、白噪声 DODGE、空网格、仅一个 XY、固定拍长 HOLD 与非法高度拒绝，世界保存完成。测试通过客户端内部探针设置参数，部分控件未逐一手动点击。复核 16 个交付文件、关键方法唯一、75 个目录无变化。
 - `gradlew.bat deploy --offline --build-cache --console=plain` 2.4.176 → 2.4.177，3 分 22 秒 BUILD SUCCESSFUL，47 个回归任务，57 项任务中执行 54 项、3 项已最新。`build.gradle` 仅新增生成器回归任务及 check 依赖。
 - 已核验 build/libs/rhythmc-maker-2.4.177.jar（29287947 字节，SHA-256 45EBF0C02992B631142B54CB1E166B6070B01093342EEE7F63C2D5FD13283F28）、元数据、生成器类与资源。PCL Rhythmc 3.0/mods 的 2.4.176 仍被占用，已备份并校验，保留 10 份及 SHA256SUMS.txt。部署 pending replace，tools/deployment/replace-2.4.177-20261227-011819.ps1、同名 .json 和 .log，PID 19252 自 2026-12-27 01:18:27 +08:00 最多等待两小时，已检查进程及日志。下次复验目标 JAR 与标记。
+- 本地提交 862baec 已通过 Git HTTP/1.1 非强制推送；ls-remote 核实 origin/main 与 HEAD 一致。应用结果和实机截图在隔离环境中验证，PCL 部署仍为 pending replace。
