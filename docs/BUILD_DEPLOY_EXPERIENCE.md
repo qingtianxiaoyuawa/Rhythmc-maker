@@ -553,3 +553,4 @@
 - gradlew.bat deploy --offline --build-cache --console=plain 3m 15s 成功，项目 deploy 的 bumpPatchVersion 按候选将 2.4.172 升至 2.4.173，check、build、deploy 均通过。
 - 44 项回归通过，受管目录前后均为 75 个。PCL Rhythmc 3.0/mods 仅一个 rhythmc-maker-2.4.173.jar，构建 JAR 与安装件的 fabric.mod.json 版本、模组 ID、核心类和 SHA-256 AF61DDA3CE10749994FE91E78EBC90FD7512B00D18F127248C657F17AFF723D8 均已核对。旧版已备份并维护最近 10 个版本的校验清单。没有启动 PCL，本轮没有在游戏内点选原生文件对话框。
 - 仅替换用户指定的一份歌曲包，先归档原始数据并核对摘要，再做同目录切换。以 -PverifyInstalledMessage verifyMessage checkOfficialChart 从实际路径读回通过，官方 RmccReadBack 同时验证迁移副本、新版导出和实际目标。上游场景发布另有社区编号要求，本地场景仍保留稳定 ID。
+- 功能、回归及格式说明仅暂存本轮 16 个文件，提交 ef80b86 已推送至 origin/main 并核对远端。未提交任何歌曲包、临时校验脚本、依赖缓存或用户数据。
