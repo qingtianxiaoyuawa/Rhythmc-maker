@@ -455,6 +455,12 @@ public final class EffectClipFrames {
                     props.addProperty("type", "LINEAR_TRANSFORMATION");
                     for (String key : List.of("position", "rotation", "scale"))
                         props.add(key, state.get(key));
+                    // Authoring curves use radians, the official LINEAR_TRANSFORMATION consumes degrees.
+                    if(d.has("degreeTransforms")){
+                        var degrees=new JsonArray();
+                        for(var axis:state.getAsJsonArray("rotation"))degrees.add(Math.toDegrees(axis.getAsDouble()));
+                        props.add("rotation",degrees);
+                    }
                     out.add(event("TEXT_DISPLAY_EFFECT", at, props));
                 }
             } else if (t.equals("HOLOGRAM")) {

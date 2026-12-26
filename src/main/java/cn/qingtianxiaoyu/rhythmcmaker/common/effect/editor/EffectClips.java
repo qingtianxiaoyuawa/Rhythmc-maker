@@ -65,7 +65,11 @@ public final class EffectClips {
         if (!SPANS.contains(t)) return;
         JsonObject p = d.getAsJsonObject("properties");
         d.addProperty("span", 2);
-        if(t.equals("TEXT_DISPLAY"))d.addProperty("initialState",true);
+        if(t.equals("TEXT_DISPLAY")){
+            d.addProperty("initialState",true);
+            // Old layouts verify their original generated event bytes before they can be reopened.
+            d.addProperty("degreeTransforms",true);
+        }
         d.add("frames", new JsonArray());
         if (t.equals("HOLOGRAM") || t.equals("TEXT_DISPLAY")) {
             List<JsonObject> used = new ArrayList<>(chart.effects);
@@ -403,6 +407,7 @@ public final class EffectClips {
             var d = g.draft.deepCopy();
             double start = number(d, "beat", 0), m = map.applyAsDouble(start);
             if (d.has("span")) d.addProperty("span", map.applyAsDouble(start + span(d)) - m);
+            TextMotion.retime(d,at->map.applyAsDouble(start+at)-m);
             for(String name:List.of("trimOrigin","trimTimeStart","trimTimeEnd"))if(d.has(name))
                 d.addProperty(name,map.applyAsDouble(start+number(d,name,0))-m);
             for (String list : List.of("frames","trimKeys")) if (d.has(list))
@@ -482,6 +487,7 @@ public final class EffectClips {
     public static List<JsonObject> compile(ChartManifest chart, JsonObject d) {
         String t = type(d);
         double start = number(d, "beat", 0), length = span(d);
+        if(d.has("motions"))d=TextMotion.bake(d);
         JsonObject p = d.getAsJsonObject("properties").deepCopy();
         List<JsonObject> out = new ArrayList<>();
         if (!Double.isFinite(start) || start < 0 || !Double.isFinite(length) || length < 0)

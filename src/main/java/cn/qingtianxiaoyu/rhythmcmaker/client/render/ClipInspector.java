@@ -11,7 +11,9 @@ import imgui.type.*;
 import java.util.*;
 
 final class ClipInspector {
-    private static String labelForCurve(int id) {
+    final InspectorPanel panel=new InspectorPanel();
+    private final EffectPalette palette=new EffectPalette();
+    static String labelForCurve(int id) {
         if (id == 0) return "线性";
         String[] families = {"正弦", "二次", "三次", "四次", "五次", "指数", "圆形", "回退", "弹性", "弹跳", "阶跃"};
         return families[(id - 1) / 3] + " · " + new String[] {"缓入", "缓出", "缓入缓出"}[(id - 1) % 3];
@@ -49,7 +51,7 @@ final class ClipInspector {
         };
     }
 
-    private static void sketch(String curve) {
+    static void sketch(String curve) {
         int id =
                 switch (curve) {
                     case "linear" -> 0;
@@ -87,7 +89,7 @@ final class ClipInspector {
         if (!time && !EffectClipFrames.studioCurve(EffectClips.type(d), ch)) return false;
         if(!time&&ImGui.smallButton("编辑到本帧的曲线"))curves.open(k);
         if (next == null) {
-            ImGui.textDisabled("没有下一同属性关键帧");
+            if(ImGui.isItemHovered())ImGui.setTooltip("没有下一同属性关键帧");
             return false;
         }
         String curve = next.get("curve").getAsString();
@@ -241,6 +243,8 @@ final class ClipInspector {
             if(!one)relativeValues=true;
             if(ImGui.smallButton(relativeValues?"相对增量":"统一设为")&&one)relativeValues=!relativeValues;
             if(ImGui.inputDouble("调整值",adjustment,0,0,"%.5f"))changeValues=true;
+            if(picked.stream().anyMatch(k->EffectClipFrames.base(k.get("channel").getAsString()).equals("rotation")))
+                ImGui.textDisabled("旋转按度调整");
         }
         if(curves&&ImGui.beginCombo("到所选帧",curveChoice<0?"保留曲线":labelForCurve(curveChoice))){
             if(ImGui.selectable("保留曲线",curveChoice<0))curveChoice=-1;
@@ -264,7 +268,6 @@ final class ClipInspector {
             }
             return animatedField(d,ch,beat,before,changed);
         }
-        ImGui.textDisabled(EffectClipFrames.label(ch));
         for(int i=0;i<3;i++){
             String axis=ch+"."+"XYZ".charAt(i);
             ImGui.pushID(axis);
@@ -281,7 +284,7 @@ final class ClipInspector {
 
 
     private JsonPrimitive adjusted(String ch,JsonElement v){
-        double n=(relativeValues?v.getAsDouble():0)+adjustment.get();
+        double n=(relativeValues?v.getAsDouble():0)+(ch.equals("rotation")?Math.toRadians(adjustment.get()):adjustment.get());
         return switch(ch){
             case "color","targetOpacity"->new JsonPrimitive(Math.clamp(Math.round(n),0,255));
             case "scale"->new JsonPrimitive(Math.max(0,n));
@@ -290,6 +293,37 @@ final class ClipInspector {
         };
     }
 
+    private void jump(JsonObject d,String ch,double time){
+        seek.accept(StudioEdit.start(d)+time);
+        var key=atBeat(d,time,ch);
+        if(focused(d)&&key!=null)pick(d,key,true,false);
+    }
+    private boolean heading(String ch,boolean keyed,boolean inside,double prev,double next,JsonObject d){
+        String title=EffectClipFrames.label(ch).replace("（弧度）"," (度)").replace("跟随轨道（-1 取消）","跟随轨道");
+        float avail=ImGui.getContentRegionAvailX(),size=ImGui.getTextLineHeight()+6;
+        float right=ImGui.getCursorPosX()+avail-size*3-8;
+        ImGui.textColored(keyed?InspectorPanel.MINT:0xffe2dcd6,title);
+        if(ImGui.isItemHovered())ImGui.setTooltip(keyed?"此拍已设置关键帧":inside?"点击空心菱形设置关键帧":"播放头移到片段内部后可添加关键帧");
+        var titleSize=new imgui.ImVec2();ImGui.calcTextSize(titleSize,title);
+        if(avail>titleSize.x+size*3+12)ImGui.sameLine(right);
+        ImGui.beginDisabled(prev<0);
+        if(ImGui.button("<",size,size)&&prev>=0)jump(d,ch,prev);
+        if(ImGui.isItemHovered())ImGui.setTooltip("上一关键帧");
+        ImGui.endDisabled();ImGui.sameLine(0,4);
+        ImGui.beginDisabled(!inside);
+        float x=ImGui.getCursorScreenPosX(),y=ImGui.getCursorScreenPosY();
+        boolean clicked=ImGui.button("##key",size,size);
+        var draw=ImGui.getWindowDrawList();
+        ClipStyle.diamond(draw,x+size/2,y+size/2,size*.33f,keyed?InspectorPanel.MINT:inside?0xffc3bdb4:0xff746c65);
+        if(!keyed)ClipStyle.diamond(draw,x+size/2,y+size/2,size*.22f,0xff312922);
+        if(ImGui.isItemHovered())ImGui.setTooltip(keyed?"移除此属性关键帧":"在此拍添加属性关键帧");
+        ImGui.endDisabled();ImGui.sameLine(0,4);
+        ImGui.beginDisabled(!Double.isFinite(next));
+        if(ImGui.button(">",size,size)&&Double.isFinite(next))jump(d,ch,next);
+        if(ImGui.isItemHovered())ImGui.setTooltip("下一关键帧");
+        ImGui.endDisabled();
+        return clicked;
+    }
     // A field with no animation continues to use the original form and its validation.
     boolean animatedField(JsonObject d,String ch,double beat,Runnable before,Runnable changed){
         if(!EffectClipFrames.canAuthorKeys(EffectClips.type(d))||!EffectClipFrames.valid(EffectClips.type(d),ch))return false;
@@ -304,27 +338,7 @@ final class ClipInspector {
         var here=atBeat(d,at,ch);
         boolean inside=at>1e-8&&at<EffectClips.span(d)-1e-8;
         boolean animated=here!=null||prev>=0||Double.isFinite(next);
-        boolean nav=animated||ImGui.isMouseHoveringRect(ImGui.getCursorScreenPosX(),ImGui.getCursorScreenPosY(),
-                ImGui.getCursorScreenPosX()+ImGui.getContentRegionAvailX(),ImGui.getCursorScreenPosY()+ImGui.getTextLineHeight()+5,true);
-        if(nav){
-            ImGui.beginDisabled(prev<0);
-            if(ImGui.smallButton("<"))seek.accept(StudioEdit.start(d)+prev);
-            ImGui.endDisabled();ImGui.sameLine();
-        }
-        ImGui.beginDisabled(!inside);
-        float x=ImGui.getCursorScreenPosX(),y=ImGui.getCursorScreenPosY(),size=ImGui.getTextLineHeight();
-        boolean toggle=ImGui.button("##key",size,size);
-        var draw=ImGui.getWindowDrawList();
-        ClipStyle.diamond(draw,x+size/2,y+size/2,size*.37f,here==null?0xffb7b4a6:0xff8bdfff);
-        if(here==null)ClipStyle.diamond(draw,x+size/2,y+size/2,size*.23f,0xff312922);
-        if(ImGui.isItemHovered())ImGui.setTooltip(here==null?"在播放头添加属性关键帧":"移除当前属性关键帧");
-        ImGui.endDisabled();
-        if(nav){
-            ImGui.sameLine();ImGui.beginDisabled(!Double.isFinite(next));
-            if(ImGui.smallButton(">"))seek.accept(StudioEdit.start(d)+next);
-            ImGui.endDisabled();
-        }
-        if(EffectClipFrames.axis(ch)>=0&&ImGui.getContentRegionAvailX()>130)ImGui.sameLine();
+        boolean toggle=heading(ch,here!=null,inside,prev,next,d);
         if(toggle){
             before.run();
             if(here==null){
@@ -334,7 +348,7 @@ final class ClipInspector {
             changed.run();return false;
         }
         if(!animated||!inside)return false;
-        if(EffectClipFrames.axis(ch)<0)ImGui.textDisabled(EffectClipFrames.label(ch)+" · 自动关键帧");
+        if(here==null)ImGui.textColored(InspectorPanel.MINT,"修改时自动添加关键帧");
         var value=edit(ch,EffectClipFrames.sample(d,ch,at,ch.equals("time")?timeOrigin.applyAsLong(d):0));
         if(value!=null){
             before.run();
@@ -458,13 +472,14 @@ final class ClipInspector {
     }
 
     boolean extraFields(JsonObject d,double beat,Runnable before,Runnable changed){
-        if(!ImGui.collapsingHeader("外观与跟随动画"))return false;
+        if(panel.motion())return panel.animations(d,beat,before);
         var props=d.getAsJsonObject("properties");
         for(String ch:List.of("targetOpacity","color","shadowed","glowing","track")){
+            if(!panel.show(ch))continue;
+            ImGui.separator();
             ImGui.pushID(ch);
             try{
                 if(!animatedField(d,ch,beat,before,changed)){
-                    ImGui.textDisabled(EffectClipFrames.label(ch));
                     var value=edit(ch,EffectClipFrames.initial(props,ch));
                     if(value!=null){before.run();d.addProperty("initialState",true);props.add(ch,value);return true;}
                 }
@@ -478,18 +493,13 @@ final class ClipInspector {
         var p = d.getAsJsonObject("properties");
         if (type.equals("TEXT_DISPLAY")) {
             ImGui.spacing();
-            if (!ImGui.collapsingHeader("初始外观")) return false;
+            if(!panel.show("text"))return false;
+            ImGui.textDisabled("文本行宽");
+            ImGui.setNextItemWidth(-1);
             ImInt width = new ImInt((int) EffectClips.number(p, "lineWidth", 200));
-            if (ImGui.inputInt("文本行宽", width)) {
+            if (ImGui.inputInt("##lineWidth", width)) {
                 before.run();
                 p.addProperty("lineWidth", Math.clamp(width.get(), 1, 4096));
-                return true;
-            }
-            ImBoolean shadow = new ImBoolean(p.has("shadowed") && p.get("shadowed").getAsBoolean());
-            if (ImGui.checkbox("初始文字阴影", shadow)) {
-                before.run();
-                d.addProperty("initialState",true);
-                p.addProperty("shadowed", shadow.get());
                 return true;
             }
             return false;
@@ -550,60 +560,69 @@ final class ClipInspector {
 
     boolean render(ChartManifest chart, JsonObject d, double playhead, Runnable before) {
         var channels = EffectClipFrames.editable(d);
+        if(EffectClips.type(d).equals("TEXT_DISPLAY")){
+            var order=List.of("text","position","rotation","scale","targetOpacity","color","shadowed","glowing","track");
+            channels.sort(Comparator.comparingInt(ch->order.indexOf(EffectClipFrames.base(ch))));
+        }
         if (!EffectClipFrames.canAuthorKeys(EffectClips.type(d))) return false;
         double start = EffectClips.number(d, "beat", 0);
         if (!focused(d)) {
+            if(panel.motion())return false;
             boolean interior =
                     playhead > start + 1e-8 && playhead < start + EffectClips.span(d) - 1e-8;
-            boolean available = interior && atBeat(d, playhead - start, null) == null;
+            var target=channels.stream().filter(panel::show).findFirst();
+            if(target.isEmpty())return false;
+            boolean available=interior&&atBeat(d,playhead-start,null)==null;
             ImGui.beginDisabled(!available);
             boolean clicked =
-                    ImGui.button("在播放头新增关键帧", Math.max(1, ImGui.getContentRegionAvailX()), 0);
+                    ImGui.button("添加"+EffectClipFrames.label(target.get()).replace("（-1 取消）","")+"关键帧", Math.max(1, ImGui.getContentRegionAvailX()), 0);
             ImGui.endDisabled();
             ImGui.textWrapped(
                     !interior
                             ? "请将播放头移入长条（不含首尾）。"
-                            : !available ? "点击长条上的菱形编辑此拍。" : "也可在长条内右键，在鼠标位置新增关键帧。");
-            return clicked && create(d, playhead, before);
+                            : !available ? "点击实心菱形移除该属性的关键帧。" : "点击属性右侧的空心菱形可单独打帧。");
+            if(!clicked)return false;
+            return insert(d,target.get(),playhead,before);
         }
         if(picked.size()>1 && (individual||picked.stream().anyMatch(k->!same(at(),EffectClips.number(k,"at",0)))))return multi(d,before);
         double relative = at();
-        // Match the one-based ruler. Internal clip offsets remain zero-based.
+        panel.header(d,selected,channels.stream().map(InspectorPanel::section).toList());
+        if(panel.motion())return panel.animations(d,playhead,before);
         var beat=new ImDouble(1+start+relative);
+        ImGui.setNextItemWidth(Math.max(30,ImGui.getContentRegionAvailX()-65));
         if(ImGui.inputDouble("拍点",beat,0,0,"%.4f")&&Double.isFinite(beat.get())&&shift(d,selected,beat.get()-1,before)){sort(d);return true;}
-        boolean changed = false;
-        ImGui.textDisabled(String.format(Locale.ROOT, "关键帧 · 第 %.3f 拍", 1 + start + relative));
-        for (String ch : channels) {
-            if(individual&&!selected.get("channel").getAsString().equals(ch))continue;
+        boolean changed=false;
+        for(String ch:channels){
+            if(!panel.show(ch))continue;
             ImGui.pushID(ch);
-            try {
-                JsonObject k = atBeat(d, relative, ch);
-                ImGui.setNextItemOpen(k != null, imgui.flag.ImGuiCond.Once);
-                if (!ImGui.collapsingHeader(EffectClipFrames.label(ch))) continue;
-                if (k == null) {
-                    if (ImGui.smallButton("在本帧设置此属性")) {
-                        changed |= insert(d, ch, start + relative, before);
-                    }
-                    continue;
+            try{
+                ImGui.separator();
+                var k=atBeat(d,relative,ch);
+                double prev=-1,next=Double.POSITIVE_INFINITY;
+                for(var elem:d.getAsJsonArray("frames")){
+                    var frame=elem.getAsJsonObject();
+                    if(!frame.get("channel").getAsString().equals(ch))continue;
+                    double t=EffectClips.number(frame,"at",0);
+                    if(t<relative-1e-7)prev=Math.max(prev,t);
+                    if(t>relative+1e-7)next=Math.min(next,t);
                 }
-                JsonElement value = edit(ch, k.get("value"));
-                if (value != null) {
-                    before.run();
-                    k.add("value", value);
-                    changed = true;
-                }
-                changed |= outgoing(d, k, before);
-                if (ImGui.smallButton("移除此属性")) {
+                if(heading(ch,k!=null,true,prev,next,d)){
+                    if(k==null)return insert(d,ch,start+relative,before);
                     before.run();
                     d.getAsJsonArray("frames").remove(k);
-                    var remaining = atBeat(d, relative, null);
-                    if (remaining == null) blur();
-                    else focus(d, remaining);
+                    var remaining=atBeat(d,relative,null);
+                    if(remaining==null)blur();else focus(d,remaining);
                     return true;
                 }
-            } finally {
-                ImGui.popID();
-            }
+                ImGui.beginDisabled(k==null);
+                JsonElement value;
+                try{
+                    value=edit(ch,k!=null?k.get("value"):EffectClipFrames.sample(d,ch,relative,ch.equals("time")?timeOrigin.applyAsLong(d):0));
+                }finally{ImGui.endDisabled();}
+                if(k==null)continue;
+                if(value!=null){before.run();k.add("value",value);changed=true;}
+                changed|=outgoing(d,k,before);
+            }finally{ImGui.popID();}
         }
         ImGui.spacing();
         if (ImGui.smallButton("删除此关键帧")) return removeFrame(d, before);
@@ -612,9 +631,11 @@ final class ClipInspector {
 
     private JsonElement edit(String k, JsonElement value) {
         if(EffectClipFrames.axis(k)>=0){
-            var field=new ImDouble(value.getAsDouble());
-            ImGui.setNextItemWidth(Math.max(48,ImGui.getContentRegionAvailX()-28));
-            if(!ImGui.inputDouble(k.substring(k.length()-1),field,0,0,"%.6g")||!Double.isFinite(field.get()))return null;
+            boolean angle=k.startsWith("rotation.");
+            var field=new ImDouble(angle?Math.toDegrees(value.getAsDouble()):value.getAsDouble());
+            ImGui.setNextItemWidth(-1);
+            if(!ImGui.inputDouble("##axis",field,0,0,"%.6g")||!Double.isFinite(field.get()))return null;
+            if(angle)return new JsonPrimitive(Math.toRadians(field.get()));
             return new JsonPrimitive(k.startsWith("scale.")?Math.max(0,field.get()):field.get());
         }
         if (k.equals("contents") || Set.of("text", "title", "subtitle").contains(k)) {
@@ -624,48 +645,51 @@ final class ClipInspector {
                 value.getAsJsonArray().forEach(x -> lines.add(x.getAsString()));
                 str = String.join("\n", lines);
             } else str = value.getAsString();
-            ImString input = new ImString(str, Math.max(4096, str.length() * 4 + 512));
-            if (ImGui.inputTextMultiline(
-                    "##内容",
-                    input,
-                    Math.max(1, ImGui.getContentRegionAvailX()),
-                    Math.max(48, ImGui.getTextLineHeight() * 3.5f))) {
-                if (!k.equals("contents")) return new JsonPrimitive(input.get());
-                JsonArray a = new JsonArray();
-                for (String line : input.get().split("\n", -1)) a.add(line);
-                return a;
-            }
-            return null;
+            ImString input = new ImString(str, Math.max(4096, str.length()*4+512));
+            boolean typed=ImGui.inputTextMultiline("##内容",input,Math.max(1,ImGui.getContentRegionAvailX()),Math.max(48,ImGui.getTextLineHeight()*3.5f));
+            String gradient=palette.text(str);
+            if(!palette.expanded())EffectPalette.preview(str);
+            if(!typed&&gradient==null)return null;
+            String result=typed?input.get():gradient;
+            if(!k.equals("contents"))return new JsonPrimitive(result);
+            JsonArray rows=new JsonArray();
+            for(String line:result.split("\n",-1))rows.add(line);
+            return rows;
         }
         if (value.isJsonArray()) {
             JsonArray a = value.getAsJsonArray().deepCopy();
-            boolean changed = false;
-            for (int j = 0; j < a.size(); j++) {
-                ImDouble n = new ImDouble(a.get(j).getAsDouble());
-                if (ImGui.inputDouble(
-                                (k.equals("color") ? "RGBA" : "XYZ").substring(j, j + 1),
-                                n,
-                                0,
-                                0,
-                                "%.4g")
-                        && Double.isFinite(n.get())) {
-                    a.set(
-                            j,
-                            k.equals("color")
-                                    ? new JsonPrimitive(
-                                            Math.max(0, Math.min(255, Math.round(n.get()))))
-                                    : new JsonPrimitive(k.equals("scale")?Math.max(0,n.get()):n.get()));
-                    changed = true;
+            if(k.equals("color"))return EffectPalette.color(a);
+            boolean changed=false,angle=k.equals("rotation");
+            float width=Math.max(1,(ImGui.getContentRegionAvailX()-16)/a.size());
+            for(int j=0;j<a.size();j++){
+                if(j>0)ImGui.sameLine();
+                ImGui.beginGroup();
+                ImGui.textDisabled("XYZ".substring(j,j+1));
+                ImDouble n=new ImDouble(angle?Math.toDegrees(a.get(j).getAsDouble()):a.get(j).getAsDouble());
+                ImGui.setNextItemWidth(width);
+                if(ImGui.inputDouble("##axis"+j,n,0,0,"%.6g")&&Double.isFinite(n.get())){
+                    a.set(j,new JsonPrimitive(angle?Math.toRadians(n.get()):k.equals("scale")?Math.max(0,n.get()):n.get()));
+                    changed=true;
                 }
+                ImGui.endGroup();
             }
-            return changed ? a : null;
+            return changed?a:null;
         }
         if (value.getAsJsonPrimitive().isBoolean()) {
             ImBoolean n = new ImBoolean(value.getAsBoolean());
-            return ImGui.checkbox("启用", n) ? new JsonPrimitive(n.get()) : null;
+            return InspectorPanel.toggle("boolean",n) ? new JsonPrimitive(n.get()) : null;
         }
         ImInt n = new ImInt(value.getAsInt());
-        if (!ImGui.inputInt("数值", n)) return null;
+        ImGui.setNextItemWidth(-1);
+        if(k.equals("targetOpacity")){
+            int[] v={n.get()};
+            if(!ImGui.sliderInt("##opacity",v,0,255,"%d / 255"))return null;
+            n.set(v[0]);
+        }else {
+            boolean changed=ImGui.inputInt("##number",n);
+            if(k.equals("track"))ImGui.textDisabled("-1 表示取消跟随");
+            if(!changed)return null;
+        }
         return new JsonPrimitive(
                 Math.max(
                         k.equals("track") ? -1 : 0,

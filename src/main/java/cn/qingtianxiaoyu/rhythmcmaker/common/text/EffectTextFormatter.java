@@ -21,29 +21,12 @@ public final class EffectTextFormatter {
     public Text text(String value, int fallbackColor) {
         if (value == null || value.isEmpty()) return Text.empty();
         MutableText result = Text.empty();
-        Style style = Style.EMPTY.withColor(fallbackColor);
-        StringBuilder segment = new StringBuilder();
-        for (int index = 0; index < value.length(); index++) {
-            char character = value.charAt(index);
-            if ((character != '&' && character != '\u00A7') || index + 1 >= value.length()) {
-                segment.append(character);
-                continue;
-            }
-            Formatting formatting = Formatting.byCode(Character.toLowerCase(value.charAt(index + 1)));
-            if (formatting == null) {
-                segment.append(character);
-                continue;
-            }
-            if (!segment.isEmpty()) {
-                result.append(Text.literal(segment.toString()).setStyle(style));
-                segment.setLength(0);
-            }
-            if (formatting == Formatting.RESET) style = Style.EMPTY.withColor(fallbackColor);
-            else if (formatting.isColor()) style = Style.EMPTY.withColor(formatting);
-            else style = style.withFormatting(formatting);
-            index++;
+        for (var segment : preview(value, fallbackColor)) {
+            Style style = Style.EMPTY.withColor(segment.color()).withBold(segment.bold())
+                    .withItalic(segment.italic()).withObfuscated(segment.obfuscated())
+                    .withStrikethrough(segment.strikethrough()).withUnderline(segment.underlined());
+            result.append(Text.literal(segment.text()).setStyle(style));
         }
-        if (!segment.isEmpty()) result.append(Text.literal(segment.toString()).setStyle(style));
         return result;
     }
 
@@ -65,10 +48,22 @@ public final class EffectTextFormatter {
     public List<PreviewSegment> preview(String value, int fallbackColor) {
         List<PreviewSegment> segments = new ArrayList<>();
         if (value == null || value.isEmpty()) return segments;
+        value = EffectGradient.expand(value);
         Style style = Style.EMPTY.withColor(fallbackColor);
         StringBuilder text = new StringBuilder();
         for (int index = 0; index < value.length(); index++) {
             char character = value.charAt(index);
+            if (character == '<' && value.startsWith("<#", index) && index + 9 <= value.length()
+                    && value.charAt(index+8)=='>' && value.substring(index+2,index+8).matches("[0-9a-fA-F]{6}")) {
+                if (!text.isEmpty()) {
+                    segments.add(new PreviewSegment(text.toString(), style.getColor()==null?fallbackColor:style.getColor().getRgb(),
+                            style.isBold(), style.isItalic(), style.isObfuscated(), style.isStrikethrough(), style.isUnderlined()));
+                    text.setLength(0);
+                }
+                style=style.withColor(Integer.parseInt(value.substring(index+2,index+8),16));
+                index+=8;
+                continue;
+            }
             if ((character != '&' && character != '\u00A7') || index + 1 >= value.length()) {
                 text.append(character);
                 continue;

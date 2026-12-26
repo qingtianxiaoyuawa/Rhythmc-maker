@@ -234,6 +234,7 @@ public final class EffectEditorImGuiView {
                                  boolean second, Runnable saveAndCloseAction) {
         this.second = second;
         this.clipboard = second ? EffectClipboard.STUDIO : EffectClipboard.CLASSIC;
+        parameterEditor.panel=clipInspector.panel;
         clipInspector.timeOrigin(this::incomingTime);
         clipInspector.seek=beat->seekExact(beat,timelineMaxBeat());
         this.saveAndCloseAction = saveAndCloseAction;
@@ -783,7 +784,12 @@ public final class EffectEditorImGuiView {
             ImGui.end();
             return;
         }
-        if (second) ImGui.textDisabled("起点  " + layoutModel.position(selectedIndex).label());
+        if(second){
+            if(clipInspector.focused(event)) {
+                if(ImGui.smallButton("返回事件"))select(selectedIndex);
+                else {ImGui.sameLine();ImGui.textColored(InspectorPanel.MINT,"关键帧");}
+            } else ImGui.textDisabled("起点  " + layoutModel.position(selectedIndex).label());
+        }
         else ImGui.text("位置：" + layoutModel.position(selectedIndex).label());
         ImGui.separator();
         ImGui.beginDisabled(readOnly);
@@ -2065,6 +2071,18 @@ public final class EffectEditorImGuiView {
                 draw.addLine(x + 2, y + h - 2, Math.min(end - 2, a), y + h - 6, accent, 1.5f);
                 draw.addLine(Math.max(x + 2, b), y + h - 6, end - 2, y + h - 2, accent, 1.5f);
             }
+            if(type.equals("TEXT_DISPLAY")&&d.has("motions")){
+                for(var e:d.getAsJsonArray("motions")){
+                    var f=e.getAsJsonObject();
+                    if(!f.get("enabled").getAsBoolean())continue;
+                    int lane=cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.TextMotion.Preset
+                            .valueOf(f.get("preset").getAsString()).group().ordinal();
+                    float a=timelineBeatToX(beat+EffectClips.number(f,"start",0),lo,hi,left,width);
+                    float z=timelineBeatToX(beat+EffectClips.number(f,"end",0),lo,hi,left,width);
+                    float y0=y+h-3-lane*2.5f;
+                    draw.addLine(a,y0,z,y0,InspectorPanel.tint(lane),2);
+                }
+            }
             if (w > 32) {
                 float reserve=7;
                 if(w>158){
@@ -2148,6 +2166,8 @@ public final class EffectEditorImGuiView {
                 v != null && v.isJsonPrimitive()
                         ? v.getAsString().lines().findFirst().orElse("")
                         : "";
+        if(Set.of("TEXT_DISPLAY","TITLE","HOLOGRAM","MESSAGE").contains(t))
+            summary=cn.qingtianxiaoyu.rhythmcmaker.common.text.EffectGradient.strip(summary);
         var labels=EffectParameterLabels.getInstance();
         if(t.equals("GLOW_COLOR")||t.equals("WEATHER"))summary=labels.choice(summary);
         if(t.equals("TIME"))summary=(d.has("startTime")?d.get("startTime").getAsString():"继承")+" → "+summary;

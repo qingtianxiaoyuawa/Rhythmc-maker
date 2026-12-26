@@ -656,3 +656,14 @@
 - gradlew.bat deploy --offline --build-cache --console=plain 通过，3 分 21 秒，48 项回归、check、verifyMakerDistribution 通过。正式包 CRC、18 个嵌套依赖、模板、WebGUI 页面及清理 Mixin 正常。与实测 QA.4 对比 516 个发布类仅 Personalization 的配置根路径不同，未打入探针、截图和退出跟踪入口。
 - 已备份 2.4.181 并维护十份 SHA-256 清单，正式部署 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.182.jar，SHA-256 DA66143C4170ED3958936289A95937AFA497C5AB684D19B9E5AF79F6FDBA4434。部署目录仅一份 Maker，隔离存档已移出。工坊源码及 WebGUI 资源用于无底板、无阴影、常规字重标注和紧凑提示，客户端 Mixin 配置仅增加 JCEF 关闭遍历快照，发布任务更新版本。系统文件对话框未逐项手点，导入导出使用隔离文件。
 - 实现提交 4f8037f 已推送 GitHub main，已使用 git ls-remote 验证远端完整提交号。
+
+## 2.4.183 · 特效编辑器 2.0 参数与文字动画
+- 基线 bd6706a，参数视图沿用 93e86ac。compileJava processResources 首次未通过，参数编辑器精确替换遇重复标签停止，尚未接入共用曲线视图。
+- compileJava processResources 再次通过。曲线小图和 34 种缓动标签共用原检查器实现，色盘使用本地 ImGui 1.86.1 API。
+- 隔离 runClient 第一轮（58 模组，1330×768）启动成功，测试谱创建 TextDisplay 并截取 6 张编辑器画面，待逐图复核。
+- textMotionRegression 首次通过。复核实机内容、外观、入场、强调、关键帧与变换六页，发现分轴标签重复、外观字段排序不同、动画说明挤占可用高度，继续调整。
+- 第二轮隔离 runClient 通过。进入 B 播放区视角，实机看到青紫渐变及带透明度的背景。通过测试窗口内的 ImGui 输入打开渐变和 RGBA 选色弹窗，检查 9 张截图。检测并修正动画说明、轴名和字段排序。官方示例 StudioFx、StudioOps、GradientSpec、EffectFactory、GpTextDisplay 确认参数与单位。
+- textMotionRegression effectClipsRegression 联跑通过，涵盖保存重载、2.0 旧功能、跨 BPM 秒数预设、角度换算与新动画。目录核对 73 个目录，无遗漏和过期路径。
+- 第三轮隔离 runClient 通过，窗口内点击添加色标、应用渐变、RGBA 改色、菱形打帧、动画禁用及恢复均写回，禁用期间手动帧保留。11 张截图。测试辅助入口只通过 build/ 下的临时 Gradle init 加载。
+- gradlew.bat deploy --offline --build-cache --console=plain 正式构建 2.4.183 成功，耗时 2m 56s。49 项 Regression 与 verifyMakerDistribution 通过。build.gradle 只新增 textMotionRegression 并接入 check，gradle.properties 由发布任务递增一次。
+- 发布包 23,090,202 字节，18 个内置依赖、CRC、版本、模板资源和临时探针排除检查通过。已备份 2.4.182 并维护最近 10 版 SHA-256 清单，部署 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.183.jar 并校验 SHA-256 0F88CA8E98152AC1BDDDA1C63C9A15640996F22E46C81787E584020828D81AA7。本轮未启动 PCL 整包，未逐一实机播放全部 30 种效果。

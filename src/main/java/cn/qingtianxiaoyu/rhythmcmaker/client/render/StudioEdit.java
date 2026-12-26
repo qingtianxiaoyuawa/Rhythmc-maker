@@ -53,6 +53,7 @@ final class StudioEdit {
         double shift=from-start(original), length=until-from, ratio=length/span(original);
         if(type(d).equals("TEXT_DISPLAY")){
             d.addProperty("initialState",true);
+            TextMotion.retime(d,t->scale?t*ratio:t-shift);
             double origin=scale?number(d,"trimOrigin",0)*ratio:number(d,"trimOrigin",0)-shift;
             if(origin< -1e-8)d.addProperty("trimOrigin",origin);else d.remove("trimOrigin");
         }

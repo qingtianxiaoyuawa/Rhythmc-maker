@@ -31,6 +31,17 @@ final class StudioPresets {
             if(d.has("frames"))for(var key:d.getAsJsonArray("frames"))
                 offsets.add(timing.beatToSeconds(start+number(key.getAsJsonObject(),"at",0))-zero);
             strip.add("keys",offsets);
+            if(d.has("motions")){
+                var times=new JsonArray();
+                for(var item:d.getAsJsonArray("motions")){
+                    var b=item.getAsJsonObject();
+                    double from=start+number(b,"start",0);
+                    times.add(timing.beatToSeconds(from)-zero);
+                    times.add(timing.beatToSeconds(start+number(b,"end",0))-zero);
+                    times.add(timing.beatToSeconds(from+number(b,"period",1))-zero);
+                }
+                strip.add("motionSeconds",times);
+            }
             // Off-screen handles define the visible curve. Other trimmed content is not part of a preset.
             if(d.has("trimKeys")){
                 var times=new JsonArray();
@@ -83,11 +94,18 @@ final class StudioPresets {
             if(!d.has("properties")||!d.get("properties").isJsonObject()||!d.has("beat")
                     ||!SPANS.contains(t)&&d.has("frames")||d.has("editGroup")&&!d.get("editGroup").isJsonPrimitive())
                 throw new IllegalArgumentException("片段结构无效");
-            if(!Set.of("eventType","beat","properties","span","frames","editGroup","clearEnd","startTime","initialState","trimBase","trimOrigin","trimKeys").containsAll(d.keySet()))
+            if(!Set.of("eventType","beat","properties","span","frames","editGroup","clearEnd","startTime","initialState","motions","degreeTransforms","trimBase","trimOrigin","trimKeys").containsAll(d.keySet()))
                 throw new IllegalArgumentException("预设含未知编辑元数据");
             if(!Double.isFinite(strip.get("seconds").getAsDouble())||!Double.isFinite(strip.get("until").getAsDouble())
                     ||strip.get("seconds").getAsDouble()<0||strip.get("lane").getAsInt()<0)
                 throw new IllegalArgumentException("预设时间或轨道无效");
+            if(d.has("motions")){
+                if(!t.equals("TEXT_DISPLAY")||!strip.has("motionSeconds")
+                        ||strip.getAsJsonArray("motionSeconds").size()!=3*d.getAsJsonArray("motions").size())
+                    throw new IllegalArgumentException("动画时间数量不匹配");
+                for(var time:strip.getAsJsonArray("motionSeconds"))if(!Double.isFinite(time.getAsDouble()))
+                    throw new IllegalArgumentException("动画时间无效");
+            }
             if(d.has("frames")){
                 if(d.getAsJsonArray("frames").size()!=strip.getAsJsonArray("keys").size())throw new IllegalArgumentException("预设帧时间数量不匹配");
                 if(!EffectClipFrames.canAuthorKeys(t)&&!d.getAsJsonArray("frames").isEmpty())throw new IllegalArgumentException("该类型不支持关键帧");
@@ -171,6 +189,16 @@ final class StudioPresets {
                     var k=frame.getAsJsonObject();
                     if("track".equals(k.get("channel").getAsString()))k.addProperty("value",mapped(tracks,k.get("value")));
                     if(seconds)k.addProperty("at",timing.secondsToBeat(zero+strip.getAsJsonArray("keys").get(i++).getAsDouble())-at);
+                }
+            }
+            if(seconds&&d.has("motions")){
+                var times=strip.getAsJsonArray("motionSeconds").iterator();
+                for(var item:d.getAsJsonArray("motions")){
+                    var block=item.getAsJsonObject();
+                    double from=timing.secondsToBeat(zero+times.next().getAsDouble());
+                    block.addProperty("start",from-at);
+                    block.addProperty("end",timing.secondsToBeat(zero+times.next().getAsDouble())-at);
+                    block.addProperty("period",Math.max(1d/64,timing.secondsToBeat(zero+times.next().getAsDouble())-from));
                 }
             }
             if(seconds&&d.has("trimOrigin"))d.addProperty("trimOrigin",timing.secondsToBeat(zero+strip.get("originSeconds").getAsDouble())-at);

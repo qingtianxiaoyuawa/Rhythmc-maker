@@ -60,6 +60,9 @@ public final class EffectParameterEditor {
     }
 
     private boolean changed;
+    InspectorPanel panel=new InspectorPanel();
+    private boolean studio;
+    private final EffectPalette palette=new EffectPalette();
     java.util.function.BiPredicate<JsonObject,String> animatedField=(event,field)->false;
     private List<JsonObject> availableEvents = List.of();
     private List<SceneOption> availableScenes = List.of();
@@ -74,6 +77,7 @@ public final class EffectParameterEditor {
         return render(event,events,chart,false);
     }
     public boolean render(JsonObject event, List<JsonObject> events, ChartManifest chart, boolean second) {
+        studio=second;
         changed = false;
         if (availableEventsSource != events) {
             availableEventsSource = events;
@@ -112,23 +116,16 @@ public final class EffectParameterEditor {
                                     section(type.eventType(), field.name()), k -> new ArrayList<>())
                             .add(field);
                 }
-                int groupIndex = 0;
+                panel.header(event,null,groups.keySet());
                 for (var group : groups.entrySet()) {
-                    ImGui.spacing();
-                    ImGui.setNextItemOpen(groupIndex++ == 0, imgui.flag.ImGuiCond.Once);
-                    if (!ImGui.collapsingHeader(group.getKey())) continue;
-                    ImGui.indent(8);
-                    for (var field : group.getValue()) {
-                        ImGui.spacing();
+                    if (!panel.show(group.getValue().getFirst().name()))continue;
+                    for(var field:group.getValue()){
                         ImGui.pushID(field.name());
                         try {
-                            if(!animatedField.test(event,field.name()))renderField(form, field, true);
-                        } finally {
-                            ImGui.popID();
-                        }
-                        ImGui.spacing();
+                            ImGui.separator();
+                            if(!animatedField.test(event,field.name()))renderField(form,field,true);
+                        } finally { ImGui.popID(); }
                     }
-                    ImGui.unindent(8);
                 }
             } else
                 for (var field : type.fields()) {
@@ -335,14 +332,7 @@ public final class EffectParameterEditor {
     private record DurationParts(int whole, int numerator, int denominator) {}
 
     private static String section(String type, String key) {
-        return switch (key) {
-            case "text", "title", "subtitle", "contents" -> "文字内容";
-            case "fadeIn", "fadeOut" -> "淡入与淡出";
-            case "location", "locations", "position", "scale", "rotation" -> "空间变换";
-            case "colors", "fadeColors", "flicker", "trail", "color" -> "外观";
-            case "noteTypes", "tracks", "effects" -> "作用范围";
-            default -> "事件属性";
-        };
+        return InspectorPanel.section(key);
     }
 
     private void renderField(EventForm form, EffectParameterField field, boolean compact) {
@@ -358,7 +348,9 @@ public final class EffectParameterEditor {
             renderDurationField(form, field, state, actual, currentChart);
             return;
         }
-        ImGui.textWrapped(field.label());
+        if(!compact||!cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectClipFrames.canAuthorKeys(codec.type(form.event))
+                ||!cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectClipFrames.valid(codec.type(form.event),field.name()))
+            ImGui.textWrapped(field.label());
         if (!field.help().isBlank()) {
             if (compact) {
                 if (ImGui.isItemHovered()) ImGui.setTooltip(field.help());
@@ -375,7 +367,7 @@ public final class EffectParameterEditor {
         }
         if (field.optional()) {
             ImBoolean enabled = new ImBoolean(actual != null);
-            if (ImGui.checkbox("启用此可选参数", enabled)) {
+            if (compact?InspectorPanel.toggle("optional",enabled):ImGui.checkbox("启用此可选参数", enabled)) {
                 if (enabled.get())
                     writeParameter(
                             form.event, field.name(), JsonParser.parseString(field.defaultJson()));
@@ -430,10 +422,13 @@ public final class EffectParameterEditor {
                     ImBoolean value = new ImBoolean(state.value.getAsBoolean());
                     String checkboxLabel =
                             field.name().equals("glowing") ? "发光##value" : "开启##value";
-                    if (ImGui.checkbox(checkboxLabel, value)) commitValue(form, state, new JsonPrimitive(value.get()));
+                    if (compact?InspectorPanel.toggle("value",value):ImGui.checkbox(checkboxLabel, value)) commitValue(form, state, new JsonPrimitive(value.get()));
                 }
                 case VECTOR, RGBA -> {
-                    if (isTextDisplayRotation(form, field)) renderAngleVector(form, state);
+                    if(compact&&field.control()==EffectParameterControl.RGBA){
+                        var result=EffectPalette.color(state.value.getAsJsonArray());
+                        if(result!=null)commitValue(form,state,result);
+                    }else if (isTextDisplayRotation(form, field)) renderAngleVector(form, state);
                     else renderVector(form, state, state.value.getAsJsonArray(), -1);
                 }
                 case VECTOR_LIST, RGB_LIST -> renderVectorList(form, state);
@@ -441,7 +436,14 @@ public final class EffectParameterEditor {
                 case NOTE_TYPES -> renderNoteTypes(form, state);
             }
         }
-        renderTextPreview(form, field, state, compact);
+        boolean previewInPalette=false;
+        if(compact&&isPreviewField(form,field)&&state.error.isEmpty()&&state.value!=null
+                &&(state.value.isJsonPrimitive()||isMessageContents(form,state))){
+            String result=palette.text(state.input.get());
+            previewInPalette=palette.expanded();
+            if(result!=null){state.input.set(result);commitInput(form,state);}
+        }
+        if(!previewInPalette)renderTextPreview(form, field, state, compact);
         if (isHologramId(form, field) || isTextDisplayId(form, field)) {
             if (ImGui.smallButton("随机生成 ID")) {
                 commitValue(form, state, new JsonPrimitive(isTextDisplayId(form, field)
@@ -974,13 +976,24 @@ public final class EffectParameterEditor {
     }
 
     private void renderVectorList(EventForm form, FieldState state) {
+        if(studio&&state.definition.control()==EffectParameterControl.RGB_LIST){
+            var rgb=palette.colors();
+            if(rgb!=null)commitValue(form,state,rgb);
+        }
         JsonArray values = state.value.getAsJsonArray();
         int removeIndex = -1;
         int resetIndex = -1;
         for (int index = 0; index < values.size(); index++) {
             ImGui.pushID(index);
             ImGui.text("第 " + (index + 1) + " 项");
-            renderVector(form, state, values.get(index).getAsJsonArray(), index);
+            if(studio&&state.definition.control()==EffectParameterControl.RGB_LIST){
+                var rgb=EffectPalette.color(values.get(index).getAsJsonArray());
+                if(rgb!=null){
+                    var updated=values.deepCopy();
+                    updated.set(index,rgb);
+                    commitValue(form,state,updated);
+                }
+            }else renderVector(form, state, values.get(index).getAsJsonArray(), index);
             if (ImGui.smallButton("删除此项")) removeIndex = index;
             if (isVectorListWithItemReset(state.definition) && ImGui.smallButton("恢复此项默认值"))
                 resetIndex = index;
@@ -1024,6 +1037,14 @@ public final class EffectParameterEditor {
                 JsonArray edited = state.value.getAsJsonArray().deepCopy();
                 edited.set(index, new JsonPrimitive(text.get()));
                 commitValue(form, state, edited);
+            }
+            if(studio&&isPreviewField(form,state.definition)){
+                var result=palette.text(text.get());
+                if(result!=null){
+                    JsonArray edited=state.value.getAsJsonArray().deepCopy();
+                    edited.set(index,new JsonPrimitive(result));
+                    commitValue(form,state,edited);
+                }
             }
             if (!isHologramContents(form, state) && ImGui.smallButton("删除此条")) removeIndex = index;
             ImGui.popID();
