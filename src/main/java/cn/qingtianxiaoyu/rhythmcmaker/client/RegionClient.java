@@ -30,13 +30,14 @@ public final class RegionClient {
     static boolean scene,live=true;
     static RegionPlacement placement;
     private static double wheel;
-    private static boolean writing(){return pending!=0 && !reading && confirming;}
+    static boolean writing(){return pending!=0 && !reading && confirming;}
     static boolean placing(){return placement!=null;}
     private static KeyBinding generate;
     private static Object world;
     private static boolean active;
     private static long serial, pending, sent, lastInfo, due;
     private static Op preview;
+    private static final Parts incoming=new Parts();
     private static Point displayed;
     private static boolean confirming, reading;
     private static String lastScope="";
@@ -111,15 +112,20 @@ public final class RegionClient {
             data.type=convertType;
             data.y=convertHeight;
         }
+        if(!scene && generation(op))try{data=RegionComposer.request(s,op);}
+        catch(IllegalArgumentException e){if(!confirming)pending=0;status=e.getMessage();result=new Feedback();return;}
         data.op=op;
         if(op!=Op.INFO)try{data.check();}catch(IllegalArgumentException e){status=e.getMessage();return;}
         pending=++serial;confirming=!test;reading=op==Op.INFO;sent=System.currentTimeMillis();
         if(!test)status="正在处理 · "+(scene && op==Op.FLIP?"前后镜像":op.label);
-        ClientPlayNetworking.send(new Command(pending,bounds==null?"":bounds.scope(),test,JSON.toJson(data)));
+        try{Parts.send(JSON.toJson(data),7900,part->ClientPlayNetworking.send(new Command(pending,bounds==null?"":bounds.scope(),test,part)));}
+        catch(IllegalArgumentException invalid){pending=0;status=invalid.getMessage();}
     }
     private static void receive(Reply packet){
         if(packet.serial()!=pending || !held())return;
-        Feedback f=JSON.fromJson(packet.json(),Feedback.class);
+        String json=incoming.read(packet.serial(),packet.json());
+        if(json==null)return;
+        Feedback f=JSON.fromJson(json,Feedback.class);
         if(f.progress){sent=System.currentTimeMillis();status=f.message;return;}
         pending=0;
         if(f.bounds!=null){
@@ -141,10 +147,18 @@ public final class RegionClient {
         if(!scene && s.op==Op.SELECT && f.message.startsWith("预览"))status="";
         if(!live && s.op==Op.SELECT)f.samples.clear();
         result=f;
-        if(f.applied && !scene && s.op==Op.GENERATE)RegionLibrary.recent(s.pattern);
+        if(!scene && f.applied && s.op==Op.CAPTURE && f.phrase!=null){
+            selectedNotes=f.selected;
+            if(RegionComposer.saving)RegionComposer.pendingSave=f.phrase;
+            else RegionComposer.select(f.phrase,true);
+        }
+        if(!scene && generation(s.op) && f.message.startsWith("预计"))selectedNotes=f.selected;
+        if(f.applied && !scene && s.op==Op.RANDOM && RegionComposer.seed.isBlank())RegionComposer.roll();
+        if(!scene && s.op==Op.SELECT && generation(RegionScreen.trackAction()) && preview==null)schedule(RegionScreen.trackAction());
     }
     static void toolChanged(){
         preview=null;
+        if(!confirming && !reading)pending=0;
         result=new Feedback();
         status="";
         if(placing())cancelPlacement();
@@ -160,15 +174,6 @@ public final class RegionClient {
             return;
         }
         if(op!=null)send(op,false);
-    }
-    static void load(Settings rule){
-        var copy=rule.copy();
-        copy.a=s.a;copy.b=s.b;copy.target=s.target;
-        // Legacy presets must not silently override the visible selection.
-        copy.start=copy.end=-1;
-        copy.mask=s.mask;copy.range=s.range;copy.expand=s.expand;
-        copy.curveMode=rule.op==Op.CURVE;
-        s=track=copy;
     }
     static void clear(){
         if(!confirming)pending=0;
@@ -218,7 +223,7 @@ public final class RegionClient {
         if(!active)return;
         if(displayed==null)displayed=target();
         s.target=displayed;
-        if(!placing())preview=null;
+        if(!placing() && !generation(RegionScreen.currentAction()))preview=null;
         mc.setScreen(RegionScreen.currentPanel());
     }
     public static boolean click(boolean right,boolean fresh){
@@ -321,7 +326,7 @@ public final class RegionClient {
         }
     }
     private static void renderSamples(WorldRenderContext ctx){
-        if(!active || !held() || result.samples.isEmpty())return;
+        if(!active || !held() || result.samples.isEmpty() || result.applied && generation(s.op))return;
         var camera=MinecraftClient.getInstance().gameRenderer.getCamera().getCameraPos();
         var matrices=ctx.matrices();matrices.push();
         try{
@@ -353,7 +358,7 @@ public final class RegionClient {
         String feedback=status.startsWith("已设置 ") || status.equals("已清除选区")?"":status;
         boolean outside=bounds!=null && !bounds.valid(displayed);
         var action=RegionScreen.trackAction();
-        String rule=scene?"":action!=Op.GENERATE && action!=Op.CURVE?action.label:"生成　"+(action==Op.CURVE?s.curve.label:s.pattern.label)+" · "+(action==Op.GENERATE && s.pattern.fixedRhythm()?s.pattern==Pattern.TRIPLETS?"每拍 3 次":"每拍 1 次":"1/"+s.division);
+        String rule=scene?"":RegionComposer.summary(action);
         if(placing()){
             rule=placement.tool().label;
             outside=result.out+result.clash>0;

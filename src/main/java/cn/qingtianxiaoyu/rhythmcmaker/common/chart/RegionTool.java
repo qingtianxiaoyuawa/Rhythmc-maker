@@ -14,8 +14,9 @@ public final class RegionTool {
         CANCEL("取消操作"), INFO("选区信息"), SELECT("多选"), COPY("复制"), DUPLICATE("复制粘贴"), PASTE("粘贴"), DELETE("删除"),
         MOVE("移动"), MIRROR("左右镜像"), FLIP("上下镜像"), SWAP("XY 互换"), REVERSE("时间反转"),
         SCALE("时间拉伸"), SNAP("拍点吸附"), TYPE("修改音符类型"), ATTR("音符属性"),
-        @Deprecated STACK("已停用"), CURVE("插值"), GENERATE("生成音符"), REGENERATE("重新生成"),
+        @Deprecated STACK("已停用"), CURVE("曲线插值"), GENERATE("生成音符"), REGENERATE("重新生成"),
         FILL("填充"), REPLACE("替换"), ROTATE("旋转"), SHAPE("几何生成"), UNDO("撤销"), REDO("恢复"),
+        CONFIG("音符配置生成"), RANDOM("随机生成"), CAPTURE("读取当前选区"),
         STORE("保存选区预设"), LOAD("载入并粘贴");
         public final String label;
         Op(String label) { this.label = label; }
@@ -64,6 +65,44 @@ public final class RegionTool {
             return p!=null && inside(p.x,p.y,p.z) && (divisions==0 || beat(p.z)<=limit);
         }
     }
+    public enum Noise { WHITE, PERLIN, BLUE }
+    public record Tone(double x,double y,double beat,int type,int group,cn.qingtianxiaoyu.rhythmcmaker.common.note.HoldRole role,
+                       double sx,double sy,double sz,double rx,double ry,double rz,boolean disabled,double delay) {}
+    public record Phrase(int version,String name,double duration,double interval,List<Tone> notes) {
+        public Phrase {
+            require(notes!=null && !notes.isEmpty() && notes.size()<=4096,"配置须包含 1–4096 个音符");
+            notes=List.copyOf(notes);
+        }
+        public Phrase named(String title){return new Phrase(version,title,duration,interval,notes);}
+    }
+    public static boolean generation(Op op){return op==Op.CONFIG || op==Op.RANDOM || op==Op.CURVE;}
+    // Payloads retain the existing protocol identifiers and string limits. One bounded stream per player.
+    public static final class Parts {
+        private static final int LIMIT=2_000_000;
+        private long serial;
+        private StringBuilder text;
+        public static void send(String json,int size,java.util.function.Consumer<String> output){
+            require(json.length()<=LIMIT,"配置过大");
+            if(json.length()<=size){output.accept(json);return;}
+            int from=0;
+            while(from<json.length()){
+                int to=Math.min(json.length(),from+size-1);
+                if(Character.isHighSurrogate(json.charAt(to-1)))to--;
+                output.accept((from==0?"[":to==json.length()?"]":"+")+json.substring(from,to));
+                from=to;
+            }
+        }
+        public String read(long id,String part){
+            require(!part.isEmpty(),"配置内容为空");
+            char flag=part.charAt(0);
+            if(flag=='{'){text=null;return part;}
+            if(flag=='['){serial=id;text=new StringBuilder();}
+            require((flag=='[' || flag=='+' || flag==']') && text!=null && id==serial && text.length()+part.length()-1<=LIMIT,"配置分段无效");
+            text.append(part,1,part.length());
+            if(flag!=']')return null;
+            var json=text.toString();text=null;return json;
+        }
+    }
     public static class Settings {
         public Op op=Op.GENERATE;
         public Pattern pattern=Pattern.LR;
@@ -76,12 +115,21 @@ public final class RegionTool {
         // Source compatibility for legacy Java callers only. Never accepted over the wire.
         @Deprecated public transient boolean selected,span;
         @Deprecated public transient double step;
+        public Phrase phrase;
+        public double interval=.25, maxHold=2;
+        public boolean replace, multi, variableHold;
+        public int chance=100, simultaneous=2, strength=65;
+        public long seed, excluded;
+        public Noise noise=Noise.WHITE;
         public int attributes;
         public double[] scales={1,1,1}, rotations={0,0,0};
         public String block="minecraft:white_concrete", from="minecraft:stone", name="我的预设", custom="100001010100";
         public int easingX,easingY;
         public Settings copy(){return JSON.fromJson(JSON.toJson(this),Settings.class);}
         public void check() {
+            require(interval>=1.0/4096 && interval<=100000 && maxHold>0 && maxHold<=100000,"请检查音符间隔和拍长");
+            require(noise!=null && chance>=0 && chance<=100 && strength>=0 && strength<=100
+                    && simultaneous>=1 && simultaneous<=54,"随机生成参数无效");
             require(op!=null && pattern!=null && curve!=null && range>=0 && range<=3 && type>=0 && type<=3
                 && division>0 && division<=192 && every>0 && every<=128
                 && form>=0 && form<=(op==Op.SHAPE?4:7) && thickness>=1 && thickness<=128 && angle>=1 && angle<=3,"参数无效");
@@ -101,7 +149,8 @@ public final class RegionTool {
     public static final class Feedback {
         public Bounds bounds;
         public String message="";
-        public int selected,changed,out,clash,nonAir;
+        public int selected,changed,out,clash,nonAir,replaced,skipped;
+        public Phrase phrase;
         public boolean applied,progress;
         public List<Sample> samples=new ArrayList<>();
         public void mark(double x,double y,double z,int kind) {

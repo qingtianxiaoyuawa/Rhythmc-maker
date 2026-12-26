@@ -585,3 +585,15 @@
 - JDK 25 gradlew.bat deploy --offline --build-cache --console=plain 成功（3 分 44 秒，46 项回归），bumpPatchVersion 仅递增一次至 2.4.176。build.gradle 仅登记新增的 regionPlacementRegression。源码、模型和 WebGUI 用于定位交互、校验与手持造型。
 - 2.4.176 新版 build/libs/rhythmc-maker-2.4.176.jar 校验类文件、资源、元数据、版本和 SHA-256 92450069CF240535C31C1B32D1C72D64F9B0CD0E3EB41B38B8662723162F52EB 通过。PCL Rhythmc 3.0/mods/rhythmc-maker-2.4.175.jar 正在占用。原版已备份（保留 10 份并更新清单）。部署 pending replace，主工程 tools/deployment/replace-2.4.176-20261227-001442.ps1，日志 .log 和标记 .json 同名。PID 26204 自 2026-12-27 00:14:50 +08:00 起等待 2 小时，首条等待记录和进程已核对。脚本使用 Substring 去掉 .ps1 后缀，避免双句点。
 - 功能提交 15989dd 已推送 origin/main，ls-remote 复核一致。复查部署标记 pending，未终止游戏。
+- 2.4.176 延迟部署 00:52:51 已生效，目标 SHA-256 92450069CF240535C31C1B32D1C72D64F9B0CD0E3EB41B38B8662723162F52EB、资源及版本均已复验，已删除完成标记。
+
+### 2.4.177 三种音符生成方式
+- 功能与 UI 基线 15989dd，工作树 000538e 初始干净。按用户要求先完成整批检查与实机，再集中修复复测。
+- 第一轮 JDK 25 `gradlew.bat compileJava --offline --build-cache --console=plain` 成功（17 秒），尚未验收功能。
+- 首轮 `gradlew.bat regionEditorRegression regionPatternRegression regionBatchRegression regionPlacementRegression regionGenerationRegression --continue --offline --build-cache --console=plain` 五组通过（39 秒）。
+- 首轮 `gradlew.bat -I build/toolbar177.gradle runClient --offline --build-cache --console=plain` 成功退出，隔离客户端 33 步中 7 条断言未通过。测试选区已有 3/4 个音符，整段撞位拒绝后，读取、撤销及清理数量不符合夹具假设。蓝噪声 48 个与预览一致，替换为 36 个 HOLD 端点、撤销恢复通过。发现百分比符号缺失、配置预览位置偏低、自动随机刷新后旧预览易误导，统一处理后复测。
+- 集中修改后复跑同一组五项区域回归（含新 RegionGenerationRegression），44 秒通过。
+- 集中复测 `gradlew.bat -I build/toolbar177.gradle runClient --offline --build-cache --console=plain`（1 分 54 秒）隔离客户端 TOOLBAR QA PASS，保存退出成功。先核实临时测试段原有 8 个音符、撤销后还原 8 个。验证 R/G、8 个曲线音符、捕获及保存、改名/删除、JSON 文件导入导出处理、拖动旋转及滚轮缩放、点击应用自动切自定义、过短拒绝、镜像只放一段、随机结果一致、替换和历史。854×480、1220×720、1500×1000 截图，百分号及预览已核对。未操作真实系统文件对话框，未在 PCL 全模组实例测试。
+- 补充覆盖 `gradlew.bat -I build/toolbar177x.gradle runClient -x compileJava -x processResources --offline --build-cache --console=plain` 复用已编译代码，1 分 40 秒 EXTRA QA PASS。17 条曲线和 16 张配置逐一请求真实服务器预览，核验 X/Y 尺寸、冲突计数、白噪声 DODGE、空网格、仅一个 XY、固定拍长 HOLD 与非法高度拒绝，世界保存完成。测试通过客户端内部探针设置参数，部分控件未逐一手动点击。复核 16 个交付文件、关键方法唯一、75 个目录无变化。
+- `gradlew.bat deploy --offline --build-cache --console=plain` 2.4.176 → 2.4.177，3 分 22 秒 BUILD SUCCESSFUL，47 个回归任务，57 项任务中执行 54 项、3 项已最新。`build.gradle` 仅新增生成器回归任务及 check 依赖。
+- 已核验 build/libs/rhythmc-maker-2.4.177.jar（29287947 字节，SHA-256 45EBF0C02992B631142B54CB1E166B6070B01093342EEE7F63C2D5FD13283F28）、元数据、生成器类与资源。PCL Rhythmc 3.0/mods 的 2.4.176 仍被占用，已备份并校验，保留 10 份及 SHA256SUMS.txt。部署 pending replace，tools/deployment/replace-2.4.177-20261227-011819.ps1、同名 .json 和 .log，PID 19252 自 2026-12-27 01:18:27 +08:00 最多等待两小时，已检查进程及日志。下次复验目标 JAR 与标记。

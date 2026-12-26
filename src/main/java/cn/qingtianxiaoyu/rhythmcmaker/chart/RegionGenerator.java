@@ -22,12 +22,14 @@ public final class RegionGenerator {
         s.check();
         boolean both=s.a!=null && s.b!=null;
         Point a=both?s.a:s.target, b=both?s.b:a;
+        if(s.op==Op.CONFIG)return NotePhrases.place(s,box,firstGroup);
+        if(s.op==Op.RANDOM)return RegionRandom.generate(s,box,firstGroup,new Feedback());
         var interval=interval(s,box);
         double start=interval.start(),end=interval.end();
         require(end>start,"结束拍点须晚于起始拍点");
         boolean curve=s.op==Op.CURVE || s.op==Op.REGENERATE && s.curveMode;
         Pattern p=s.pattern;
-        double subdivision=4.0/s.division;
+        double subdivision=curve?s.interval:4.0/s.division;
         double delta=subdivision;
         if(!curve) delta=switch(p) {
             case DOWN, UP -> 1;

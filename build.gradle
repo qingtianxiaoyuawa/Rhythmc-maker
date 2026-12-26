@@ -451,6 +451,14 @@ tasks.register("regionBatchRegression", JavaExec) {
 }
 tasks.named("check") { dependsOn tasks.named("regionBatchRegression") }
 
+tasks.register("regionGenerationRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.RegionGenerationRegression"
+}
+tasks.named("check") { dependsOn tasks.named("regionGenerationRegression") }
+
 tasks.register("regionPatternRegression", JavaExec) {
     group = "verification"
     dependsOn testClasses

@@ -4479,6 +4479,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
     private static final Map<UUID,SceneEditStorage.Scene> REGION_SCENES = new ConcurrentHashMap<>();
     private static final class RegionSession {
         final RegionNotes notes=new RegionNotes();
+        final RegionTool.Parts incoming=new RegionTool.Parts();
         final RegionBlocks blocks=new RegionBlocks();
         final Map<String,RegionNotes.Clip> presets=new java.util.LinkedHashMap<>();
         String scope="";
@@ -4515,7 +4516,8 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
     }
     private static void regionReply(ServerPlayerEntity player,RegionTool.Command request,RegionTool.Feedback feedback){
         if(ServerPlayNetworking.canSend(player,RegionTool.Reply.ID))
-            ServerPlayNetworking.send(player,new RegionTool.Reply(request.serial(),RegionTool.JSON.toJson(feedback)));
+            RegionTool.Parts.send(RegionTool.JSON.toJson(feedback),90000,
+                    part->ServerPlayNetworking.send(player,new RegionTool.Reply(request.serial(),part)));
     }
     private static void handleRegion(ServerPlayerEntity player,RegionTool.Command req){
         handleRegion(player,req,null);
@@ -4525,8 +4527,11 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         try {
             UUID id=player.getUuid();
             if(!(player.getEntityWorld() instanceof ServerWorld world) || !isEditorWorld(world))return;
-            var s=RegionTool.JSON.fromJson(req.json(),RegionTool.Settings.class);s.check();
-            RegionTool.require(s.op!=RegionTool.Op.STACK,"操作已移除");
+            var session=REGIONS.computeIfAbsent(id,k->new RegionSession());
+            String json=session.incoming.read(req.serial(),req.json());
+            if(json==null)return;
+            var s=RegionTool.JSON.fromJson(json,RegionTool.Settings.class);s.check();
+            RegionTool.require(s.op!=RegionTool.Op.STACK && s.op!=RegionTool.Op.GENERATE && s.op!=RegionTool.Op.REGENERATE,"操作已移除");
             if(!player.getMainHandStack().isOf(REGION_EDITOR_ITEM) && s.op!=RegionTool.Op.INFO){
                 f.message="请手持区域编辑器";regionReply(player,req,f);return;
             }
@@ -4551,7 +4556,6 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             }
             if(s.op==RegionTool.Op.INFO){regionReply(player,req,f);return;}
             RegionTool.require(req.scope().equals(scope),"编辑环境已变化，请重新选区");
-            var session=REGIONS.computeIfAbsent(id,k->new RegionSession());
             if(!session.scope.equals(scope)){
                 RegionTool.require(!session.blocks.busy(),"正在处理场景");
                 session.scope=scope;session.notes.reset();session.blocks.resetHistory();
@@ -4590,7 +4594,14 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                 || NOTE_SLIDER_DRAGS.containsKey(p.getUuid()) || PENDING_HOLD_GROUPS.containsKey(p.getUuid())),"请等待轨道更新或完成 HOLD 组");
             var state=cacheChart(server,chart);
             var plan=session.notes.plan(chart,f.bounds,s,f,state.revision,req.preview(),session.presets);
-            if(s.op==RegionTool.Op.SELECT || s.op==RegionTool.Op.COPY){
+            if(s.op==RegionTool.Op.CAPTURE){
+                f.message="已读取 "+f.selected+" 个音符";
+            }else if(RegionTool.generation(s.op)){
+                boolean blocked=req.preview() && f.out+f.clash>0 && (s.op!=RegionTool.Op.CURVE || !s.skip || s.replace);
+                f.message=(blocked?"无法应用":(req.preview()?"预计生成 ":"已生成 ")+f.changed+" 个音符")
+                        +(f.replaced>0?" · 替换 "+f.replaced:"")+(f.skipped>0?" · 跳过 "+f.skipped:"")
+                        +(f.out>0?" · 越界 "+f.out:"")+(f.clash>0?" · 撞位 "+f.clash:"");
+            }else if(s.op==RegionTool.Op.SELECT || s.op==RegionTool.Op.COPY){
                 f.message=(req.preview()?"预览":s.op==RegionTool.Op.COPY?"已复制":"已选中")+" "+f.selected+" 个音符";
             }else{
                 f.message=(req.preview()?"预览":s.op.label+"完成")+" · "+f.changed+" 个音符"
