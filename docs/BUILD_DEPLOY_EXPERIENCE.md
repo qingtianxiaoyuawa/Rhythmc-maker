@@ -609,3 +609,4 @@
 - `gradlew.bat -I build/toolbar178.gradle runClient --offline --build-cache --console=plain` 第二轮实机复测通过（1 分 21 秒，TOOLBAR QA PASS），已核实配置预览拖动、网格点击/清空/反选及两种分辨率的 16 张图卡。使用隔离 Fabric 客户端输入探针及帧提交截图，未启动 PCL 完整实例。
 - `gradlew.bat deploy --offline --build-cache --console=plain` 自动递增 2.4.177 → 2.4.178，2 分 32 秒 BUILD SUCCESSFUL，47 个回归任务通过，57 项任务中 54 项执行、3 项已最新。
 - PCL Rhythmc 3.0/mods 已完成替换，build/libs/rhythmc-maker-2.4.178.jar 与部署产物版本、资源和 SHA-256 一致（29291784 字节，A228E89B24834BDF4AFA74C919C5FDFD16F36F36701F70D3900E91599378651A）。backups/releases 已备份 2.4.177，保留 10 个版本并更新 SHA256SUMS.txt。
+- 本地提交 f9b8dae 已推送至 GitHub main。非强制 HTTP/1.1 push 成功，ls-remote 核实远端提交一致。
