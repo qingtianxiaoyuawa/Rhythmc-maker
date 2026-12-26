@@ -539,3 +539,4 @@
 - 调整齿轮菜单的列表样式，补上切物品立即按 R 的目标初始化。最终 gradlew.bat -I build/toolbar172.gradle runClient --offline --build-cache --console=plain 成功，1m 17s，隔离 Minecraft 1.21.11 再次 TOOLBAR QA PASS。确认输入框 R 不收起、退出输入后 R 收起及出现/退出动画中间帧。WebGUI 的 CefHost.close 在客户端关闭时再次报告相同异常，未改外部依赖。
 - gradlew.bat deploy --offline --build-cache --console=plain 自动递增 2.4.171 → 2.4.172，BUILD SUCCESSFUL，2m 21s，53 项任务中 50 项执行、3 项已是最新。
 - 43 项回归任务通过。PCL Rhythmc 3.0/mods/rhythmc-maker-2.4.172.jar 已核对文件名、嵌入版本、工具条与 HUD，SHA-256 10ACBF2B80CDF89F7E1A655581B0B694FBC30AE9A244195ED1D0674158ADE8DF。75 个受管理目录不变，备份保留 10 份。实机采用隔离客户端，未启动 PCL 全模组环境，未实际切换独占全屏。
+- 功能提交 9ea8ebe 已通过 git push origin HEAD:refs/heads/main 推送，git ls-remote 确认远端 main 为 9ea8ebed0fd9b81723d676fe51962bfe53f25a92。
