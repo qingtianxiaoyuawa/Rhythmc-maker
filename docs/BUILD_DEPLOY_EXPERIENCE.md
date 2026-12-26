@@ -572,3 +572,4 @@
 - 第三轮隔离 runClient（84 秒）通过，TOOLBAR QA PASS。G 正式写入单个测试音符的 X 缩放及 Y 旋转，确认修改数和选中数均为 1。音叉第一人称位置已校正，退出存档正常。交互分组参考 https://axiomdocs.moulberry.com/editor/intro.html 的 Tool Options、复制与翻转。
 - gradlew.bat deploy --offline --build-cache --console=plain（JDK 25）3m 48s 成功，45 项回归通过，bumpPatchVersion 将 2.4.174 递增到 2.4.175。build.gradle 仅登记新增回归，客户端 Mixin、语言和物品资源用于手持动画、应用键说明及模型。
 - 2.4.175 产物 build/libs/rhythmc-maker-2.4.175.jar，版本、类、模型资源与 SHA-256 03C5FEAB42574AF7BA83C560DBC5DE60B5C2DCB6AFCD354AFAC98A32ABD0C4D9 校验通过。PCL Rhythmc 3.0/mods/rhythmc-maker-2.4.174.jar 独占检测失败，旧包已备份并校验，留存 10 份及清单。部署 pending replace，主工程 tools/deployment/replace-2.4.175-20261226-231850.ps1，PID 4340 从 2026-12-26 23:19:27 +08:00 起限时两小时。PowerShell ChangeExtension 空后缀保留句点，按实际文件名 replace-2.4.175-20261226-231850..json 和 replace-2.4.175-20261226-231850..log 复查，已确认进程和首条等待日志。未终止游戏，后续核对标记和实例 JAR。
+- 本地提交 b2ce9d5 已推送 origin/main，ls-remote 核对一致。复查 PID 4340、标记和日志正常，23:19:57 仍待旧包解除占用。
