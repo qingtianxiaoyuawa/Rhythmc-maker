@@ -115,10 +115,27 @@ public final class StyleClient {
     static WebSidebarHud.Content hud(MinecraftClient mc) {
         var v=editing(mc);
         if(v==null)return null;
-        var cell=mc.crosshairTarget instanceof BlockHitResult h ? v.cells().get(h.getBlockPos()):null;
+        var cell=mc.crosshairTarget instanceof BlockHitResult hit && hit.getType()==HitResult.Type.BLOCK
+                ? v.cells().get(hit.getBlockPos()):null;
+        var hand=mc.player.getMainHandStack();
+        boolean menu=hand.isOf(RhythmcMaker.WORKSHOP_ITEM);
+        boolean usable=hand.getItem() instanceof net.minecraft.item.BlockItem block
+                && TrackStyle.allowed(block.getBlock().getDefaultState());
+        String focus="对准轨道或平台样板";
+        if(cell!=null){
+            var sample=v.draft().get(cell.key());
+            focus=cell.key().part().label+"  ·  "+sample.blocks().get(cell.index()).getBlock().getName().getString();
+        }
+        String material=menu?"白色羊毛  ·  工坊菜单":usable?hand.getName().getString():
+                hand.isEmpty()?"从创造物品栏选取装饰方块":"此物品不能作为装饰方块";
+        String action=menu?"右键打开菜单，切换尺寸或保存":usable?"右键替换  ·  左键还原  ·  中键取材":"中键取材  ·  左键还原";
+        var keys=new java.util.ArrayList<String>(3);
+        if(!menu)keys.add("第 9 格 · 工坊菜单");
+        if(v.undo())keys.add("Ctrl+Z 撤销");
+        if(v.redo())keys.add("Ctrl+Y 重做");
         return new WebSidebarHud.Content("外观工坊","","",0,new String[]{
-                v.draft().name()+"  ·  "+v.size(),cell==null?"手持白色羊毛打开菜单":cell.key().part().label,
-                v.dirty()?"有未保存的修改":"已保存"},true,"",null);
+                v.draft().name(),v.size().toString(),v.dirty()?"未保存":"已保存",focus,material,action,String.join(" ｜ ",keys)},
+                true,"",null);
     }
 
     public static void soundControls(double volume) {

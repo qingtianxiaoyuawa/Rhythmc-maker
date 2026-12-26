@@ -172,6 +172,36 @@ public final class Workshop {
         Size size=DEFAULT;
         Map<BlockPos,Cell> cells=Map.of();
         long saveAt;
+        final List<DisplayEntity.TextDisplayEntity> signs=new ArrayList<>();
+        void clearSigns() {
+            signs.forEach(DisplayEntity.TextDisplayEntity::discard);
+            signs.clear();
+        }
+        void showSigns() {
+            clearSigns();
+            int edge=-9+size.width()/2+1;
+            int top=66+size.height();
+            // In this four-subdivision sample, indices 8, 5, 2 are respectively a beat, A and B.
+            sign(Part.BEAT,edge,top,16,"§c","每拍的起点");
+            sign(Part.A,edge,top,19,"§e","奇数分拍");
+            sign(Part.B,edge,top,22,"§a","偶数分拍");
+            sign(Part.START,-9,top+4,27,"§b","进入谱面时站立");
+            sign(Part.PLAY,9,72,27,"§d","未设初始场景时使用");
+        }
+        void sign(Part part,int x,int y,int z,String color,String purpose) {
+            var pos=at(journal.direction,x,y,z);
+            var sign=new DisplayEntity.TextDisplayEntity(EntityType.TEXT_DISPLAY,hub){
+                @Override public boolean shouldSave(){return false;}
+            };
+            sign.setText(Text.literal(color+"§l"+part.label+"§r\n§f"+purpose));
+            sign.setLineWidth(230);
+            sign.setBackground(0xcf101c2a);
+            sign.setBillboardMode(DisplayEntity.BillboardMode.CENTER);
+            float scale=part.platform()?1.62f:part==Part.BEAT?1.22f:1.40f;
+            sign.setTransformation(new AffineTransformation(new Vector3f(),new Quaternionf(),new Vector3f(scale),new Quaternionf()));
+            sign.setPosition(pos.getX()+.5,pos.getY()+.75,pos.getZ()+.5);
+            if(hub.spawnEntity(sign))signs.add(sign);
+        }
         Session(Journal journal,TrackStyle style){this.journal=journal;this.style=style;}
         void update() {
             view=new View(journal.owner,style,size,cells,!style.equals(findOriginal()),!past.isEmpty(),!future.isEmpty());
@@ -181,7 +211,9 @@ public final class Workshop {
             var floor=platform(journal.direction);
             var newCells=layout(journal.direction,next);
             for(var p:cells.keySet())if(!newCells.containsKey(p))floor.putIfAbsent(p,Blocks.AIR.getDefaultState());
+            boolean refreshSigns=!next.equals(size) || signs.size()!=Part.values().length;
             cells=newCells;size=next;
+            if(refreshSigns)showSigns();
             cells.forEach((p,c)->floor.put(p,style.get(c.key).blocks().get(c.index)));
             draw(hub,floor);
             update();
@@ -301,6 +333,7 @@ public final class Workshop {
         else StyleArchive.atomic(draftPath(p),StyleArchive.encode(s.style));
         if(p.getEntityWorld()==hub) p.requestTeleport(0,65,0);
         restoreInventory(p,s.journal);
+        s.clearSigns();
         var owned=platform(s.journal.direction);
         s.cells.forEach((pos,cell)->owned.put(pos,s.style.get(cell.key).blocks().get(cell.index)));
         owned.forEach((pos,state)->{
@@ -319,6 +352,7 @@ public final class Workshop {
             var p=server.getPlayerManager().getPlayer(session.journal.owner);
             if(p!=null)leave(p);
         }
+        if(session!=null)session.clearSigns();
         clearPortal();
         hub=null;pending=null;view=null;session=null;recovering=null;
     }

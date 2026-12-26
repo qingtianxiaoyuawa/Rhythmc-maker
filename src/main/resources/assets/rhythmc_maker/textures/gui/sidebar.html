@@ -16,6 +16,22 @@
     color: #eef4fa; background: #171d26fa; border: 1px solid #53677c;
     border-radius: 9px; box-shadow: 0 2px 4px #0005;
   }
+  .workshop { padding: 11px 13px; font-size: 13px }
+  .workshop .header { font-weight: 700; color: #8edcff; font-size: 14px }
+  .workshop .save { color: #96e4bf; font-size: 12px; white-space: nowrap }
+  .workshop .dirty { color: #ffcc79 }
+  .workshop .profile, .workshop .line { display: flex; align-items: center; gap: 10px; margin-top: 6px }
+  .workshop strong { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  .workshop .size { background: #29384b; padding: 1px 7px; border-radius: 4px; white-space: nowrap }
+  .workshop .line span { color: #99aec6; white-space: nowrap }
+  .workshop .line strong { font-weight: 500 }
+  .workshop .help { border-top: 1px solid #354458; padding-top: 7px; margin-top: 8px; color: #d0e7fc }
+  .workshop .keys { margin-top: 4px; color: #adc2d7; font-size: 12px }
+  .workshop .keys:empty { display: none }
+  @media (max-width: 280px), (max-height: 175px) {
+    .workshop { font-size: 12px; padding: 6px 8px }
+    .workshop .profile, .workshop .line, .workshop .help { margin-top: 3px }
+  }
   .enter { animation: enter 160ms ease-out both }
   @keyframes enter { from { opacity: 0; transform: translateY(-3px) } }
   .header { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap }
@@ -141,6 +157,13 @@
     <div class="track"><div class="fill" id="songFill"></div></div>
   </footer>
 </section>
+<aside id="workshop" class="card workshop" hidden>
+  <div class="header">外观工坊<span id="workSave" class="save"></span></div>
+  <div class="profile"><strong id="workName"></strong><span class="size" id="workSize"></span></div>
+  <div class="line"><span>目标</span><strong id="workFocus"></strong></div>
+  <div class="line"><span>手持</span><strong id="workMaterial"></strong></div>
+  <div class="help" id="workAction"></div><div class="keys" id="workKeys"></div>
+</aside>
 <main id="card" class="card" hidden>
   <header class="header">
     <span id="status" class="status"></span>
@@ -233,6 +256,16 @@
   window.rhythmcHud = (state, identity, exiting = false) => {
     const card = $('card');
     updateRegion(state, exiting);
+    const workshop = identity === 'workshop' && !state.region;
+    $('workshop').hidden = !workshop;
+    if (workshop) {
+      card.hidden = true;
+      const nodes = ['workName','workSize','workSave','workFocus','workMaterial','workAction','workKeys'];
+      nodes.forEach((id,i) => { $(id).textContent = state.details[i] || ''; });
+      $('workSave').classList.toggle('dirty', state.details[2] === '未保存');
+      previousIdentity = identity;
+      return;
+    }
     if (state.region) return;
     card.classList.toggle('hub', state.hubContent);
     card.classList.toggle('paused', state.status === '暂停');

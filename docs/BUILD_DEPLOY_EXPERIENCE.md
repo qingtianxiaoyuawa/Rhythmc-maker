@@ -634,3 +634,12 @@
 - gradlew.bat deploy --offline --build-cache --console=plain 成功，3 分 2 秒，48 个回归、check、verifyMakerDistribution 全部通过。正式 JAR 的 CRC、18 个嵌套依赖、7 个经典模板资源与羊毛模型正常。512 个正式类中 511 个与 QA.3 字节一致，另一个类仅撤销测试配置路径重定向。正式包无测试入口，临时存档已移出实例。
 - 已部署并核对 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.180.jar，SHA-256 09699B8D146B8020D76559839891BD7654E089CE2D48359C4B0F2FF8E2DC160A，仅留这一份 Maker。构建脚本仅登记新增回归，gradle.properties 由发布任务递增，新增物品模型描述用于白色羊毛，源码与输入混入用于接入外观及音效。实机自动检查使用隔离配置和存档，未逐一手点原生文件选择器、主观听辨音色或强制终止进程模拟崩溃。
 - 实现提交 d714adc 已推送 GitHub main，使用 git -c http.version=HTTP/1.1 ls-remote 核对远端与本地一致。
+
+## 2.4.181 · 外观工坊标注与材质预览
+- 基线 cbf0a2a（2.4.180，工坊实现 d714adc），沿用独立工作树。通过本地 1.21.11 Yarn build.6 依赖确认 BakedQuad、Vector2f、AtlasManager 与 ImDrawList 接口。gradlew.bat compileJava processResources --offline --build-cache 通过，6 秒。
+- 开发客户端首轮进入外观库后触发 ImGui 窗口栈断言。检查 1.21.11 的 AtlasManager 注册逻辑，Sprite 携带纹理 ID，AtlasManager.getAtlasTexture 要求定义 ID。改为从 TextureManager 按纹理 ID 获取当前图集并隔离预览异常。
+- 隔离客户端第二轮 runClient 完成，STYLE QA PASS。纹理、WebGUI 目标与材质、五个标签、尺寸切换无重复和离开清理均通过。帧图发现预览尺寸控件偏出右边界、平台标注容易被屋顶遮住，继续调校并复测。
+- 第三轮 runClient 构建通过，帧图中尺寸控件及两座平台标注可见。9×5 标签计数断言未通过，检查发现临时探针查询高度只到 Y=74，而抬升后最高标注位于 Y=75.75。扩大测试查询框并改为逐尺寸核对数量。
+- 1330×768 开发客户端实机 runClient 成功，1 分 23 秒，STYLE QA PASS。79 条成功记录含 10 张帧图。15 种尺寸各有五个不随存档保存的标注，退出清空。对照 920×550 帧图复核实际材质和菜单、目标方块与保存状态。Node 检查脚本语法、工坊与大厅往返更新通过。退出时再次出现已有的 WebGUI CefClient.cleanupBrowser 并发修改异常，所有维度正常保存，客户端退出码 0。
+- gradlew.bat deploy --offline --build-cache --console=plain 成功，3 分 14 秒。48 项回归与 verifyMakerDistribution 通过。正式包 CRC、18 项内置依赖、7 份模板、材质绘制入口、侧栏页面及无 QA 入口检查通过。发布任务更新 gradle.properties，源码与资源改动仅涉及工坊标注、管理与拉伸布局、预览和工坊侧栏。
+- 已按工程规则备份 2.4.180 并维护最近十份备份，正式包已部署至 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.181.jar，SHA-256 EB238C6FB0E2C887CFDB41B88C675BE02033C514C56447D9F317C004D330D3AB。本轮使用 58 模组开发客户端和隔离存档实测，未重新启动完整 PCL 实例。
