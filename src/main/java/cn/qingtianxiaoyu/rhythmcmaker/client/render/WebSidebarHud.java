@@ -40,6 +40,7 @@ public final class WebSidebarHud {
     }
 
     public void register() {
+        ClientLifecycleEvents.CLIENT_STARTED.register(client -> HudReadiness.onClientStarted());
         WebBrowser.addListener(new WebBrowser.Listener() {
             @Override
             public void onLoadEnd(WebBrowser source, String url, int status) {
@@ -89,7 +90,7 @@ public final class WebSidebarHud {
             HudReadiness.card(context,margin,Math.min(screenWidth-2*margin,Math.max(156,width)),margin,
                     content.region()==null ? content.status()+"  "+content.currentTime()+" / "+content.totalTime()
                             : "区域编辑器 · "+content.region().distance()+" 格",
-                    content.region()==null ? readiness.phase() : content.region().target(),-1);
+                    readiness.phase(), readiness.progress());
             if(browser==null&&readiness.canOpen()){
                 try {browser=WebBrowser.create(pageUrl(),true);}
                 catch(RuntimeException unavailable){readiness.failed();}

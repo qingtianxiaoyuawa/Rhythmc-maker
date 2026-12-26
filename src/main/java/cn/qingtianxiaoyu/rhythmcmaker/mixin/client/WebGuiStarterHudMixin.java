@@ -15,13 +15,20 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 abstract class WebGuiStarterHudMixin {
     @Inject(method = "autoHudOnJoin()Z", at = @At("RETURN"), cancellable = true, remap = false)
     private static void rhythmcMaker$skipStarterHud(CallbackInfoReturnable<Boolean> result) {
-        if (!result.getReturnValueZ() || !"webgui://hud.html".equals(WebviewServerConfig.autoHudUrl())) return;
+        if (!result.getReturnValueZ()) return;
+        String url = WebviewServerConfig.autoHudUrl().split("[?#]", 2)[0];
+        if (!"webgui://hud.html".equals(url) && !"webgui:///hud.html".equals(url)) return;
         Path page = WebviewServerConfig.bundledPagesRoot().resolve("hud.html");
+        // The first join can precede extraction of the bundled example.
+        if (Files.notExists(page, LinkOption.NOFOLLOW_LINKS)) {
+            result.setReturnValue(false);
+            return;
+        }
         if (!Files.isRegularFile(page, LinkOption.NOFOLLOW_LINKS)) return;
         try {
             if (Files.size(page) > 4096) return;
             String html = Files.readString(page);
-            if (html.contains("<title>WebGUI HUD</title>") && html.contains("This overlay is <code>config/webgui/web/hud.html</code>")
+            if (html.isBlank() || html.contains("<title>WebGUI HUD</title>") && html.contains("This overlay is <code>config/webgui/web/hud.html</code>")
                     && html.contains("<kbd>F6</kbd> main menu") && html.contains("<kbd>F12</kbd> developer tools")) {
                 result.setReturnValue(false);
             }

@@ -610,3 +610,11 @@
 - `gradlew.bat deploy --offline --build-cache --console=plain` 自动递增 2.4.177 → 2.4.178，2 分 32 秒 BUILD SUCCESSFUL，47 个回归任务通过，57 项任务中 54 项执行、3 项已最新。
 - PCL Rhythmc 3.0/mods 已完成替换，build/libs/rhythmc-maker-2.4.178.jar 与部署产物版本、资源和 SHA-256 一致（29291784 字节，A228E89B24834BDF4AFA74C919C5FDFD16F36F36701F70D3900E91599378651A）。backups/releases 已备份 2.4.177，保留 10 个版本并更新 SHA256SUMS.txt。
 - 本地提交 f9b8dae 已推送至 GitHub main。非强制 HTTP/1.1 push 成功，ls-remote 核实远端提交一致。
+
+## 2.4.179 · HOLD、物品和首次加载，发布资源整理
+- 基线 66ae157（2.4.178 界面 f9b8dae），独立工作树。JDK 25，gradlew.bat compileJava processResources holdPlaybackRegression uiReadabilityRegression --offline --build-cache 通过。TinyFD 由 1.21.11 客户端提供，无额外 implementation 也能编译。
+- 首轮 runClient 使用全新游戏配置和测试世界副本，构建成功，平台标记、三套轨道和 HUD 通过。两条 HOLD 数量断言错误，间隔两格会自动补一个中间音符，待修正临时探针。发现 .wmc 仅为页面缓存，需另设 WMC_RUNTIME_DIR 检查首次下载。
+- 隔离 runClient 第二轮（WMC_RUNTIME_DIR 指向全新 build/toolbar179-native，全新配置及存档副本）成功。记录 DOWNLOADING → READY，starterHud=false，自动下载并解压 libcef.dll。测试计入中间段后 HOLD 两条路径及三种轨道模板通过，平台首次安装标记存在。用户指定最终物品为矿车和钻石斧，下一轮核验。
+- 最终 runClient 通过，原版矿车、钻石斧在快捷栏和第一人称均已截图核实。WebGUI 页面加载结束、纹理就绪、教学窗关闭、轨道模板和 HOLD 均通过。目录索引对照 73 个 src/docs/gradle 子目录，展开文档 Java 缩写后遗漏和失效路径均为 0。
+- gradlew.bat deploy --offline --build-cache --console=plain 按任务规则递增 2.4.178 → 2.4.179，3 分 26 秒通过，47 个回归任务和新增 verifyMakerDistribution 通过，58 项任务中 56 项执行。发布比较应等待 remapJar 完成。3 NBT 与 4 MCA 按新路径逐字节比对、18 个保留依赖逐字节比对、ZIP 完整性和外部前置声明通过。
+- build/libs/rhythmc-maker-2.4.179.jar 为 22965231 字节，SHA-256 F16795E9B52D8D9A9F06DADA64829A8BA69A9E7A9A3C11276C05FB8112715D8E。外部模组要求取自包内 Arcade 与 WebGUI 的 fabric.mod.json，本机 Fabric API 和 Fabric Language Kotlin 符合。PCL Rhythmc 3.0/mods 的 2.4.178 被占用，已校验旧包备份并保留最近 10 版，更新 SHA256SUMS.txt。pending replace，主工程 tools/deployment/replace-2.4.179-20261227-021112.ps1 和同名 .json/.log，PID 11136，从 02:11:27 起限时 2 小时。实机为隔离 Fabric 客户端，未在完整 PCL 重启验证。

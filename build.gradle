@@ -32,8 +32,7 @@ dependencies {
     include implementation("io.github.spair:imgui-java-binding:${project.imgui_version}")
     include implementation("io.github.spair:imgui-java-lwjgl3:${project.imgui_version}")
     include implementation("io.github.spair:imgui-java-natives-windows:${project.imgui_version}")
-    include implementation("org.lwjgl:lwjgl-tinyfd:3.3.3")
-    include implementation("org.lwjgl:lwjgl-tinyfd:3.3.3:natives-windows")
+    // Minecraft 1.21.11 supplies TinyFD and the platform-specific LWJGL natives.
     include implementation("com.tianscar.javasound:javasound-mp3:1.9.8")
     include implementation("com.googlecode.soundlibs:tritonus-share:0.3.7.4")
     include implementation("com.tianscar.javasound:javasound-flac:1.4.1")
@@ -71,10 +70,61 @@ java {
 }
 
 jar {
+    includeEmptyDirs = false
+    // Editor dimensions are generated at runtime. Keep the legacy map in the source archive only.
+    exclude 'data/rhythmc_maker/editor_map/**'
+    exclude 'assets/rhythmc_maker/font/editor.ttf'
     from("LICENSE") {
         rename { "${it}_${project.archives_base_name}" }
     }
 }
+
+// Check the remapped artifact itself, including differences from the development classpath.
+tasks.register("verifyMakerDistribution") {
+    group = "verification"
+    dependsOn tasks.named("remapJar")
+    doLast {
+        def archive = tasks.named("remapJar").get().archiveFile.get().asFile
+        def resources = file("src/main/resources")
+        def font = 'assets/minecraft/font/misans-bold.ttf'
+        def duplicate = 'assets/rhythmc_maker/font/editor.ttf'
+        if (java.nio.file.Files.mismatch(new File(resources, font).toPath(), new File(resources, duplicate).toPath()) != -1L)
+            throw new GradleException("Editor font differs from the shared font. Revisit the packaging exclusion.")
+        new java.util.zip.ZipFile(archive).withCloseable { zip ->
+            def names = zip.entries().collect { it.name }
+            def read = { String path ->
+                def entry = zip.getEntry(path)
+                if (!entry || !entry.size) throw new GradleException("Empty or missing entry: $path")
+                zip.getInputStream(entry).withCloseable { it.bytes }
+            }
+            def required = [font, 'assets/rhythmc_maker/items/region_editor.json', 'assets/rhythmc_maker/items/track_editor.json']
+            ['start', 'green', 'yellow'].each { required.add("rhythmc_maker/templates/track/${it}.nbt".toString()) }
+            ['-1.-1', '-1.0', '0.-1', '0.0'].each { required.add("rhythmc_maker/templates/platform/region/r.${it}.mca".toString()) }
+            required.each { path ->
+                if (!Arrays.equals(read(path), new File(resources, path).bytes))
+                    throw new GradleException("Resource mismatch: $path")
+            }
+            def metadata = new groovy.json.JsonSlurper().parse(read('fabric.mod.json'))
+            if (!metadata.depends['fabric-language-kotlin'] || !metadata.depends['fabric-api'])
+                throw new GradleException('Missing Fabric dependencies')
+            def nested = metadata.jars.collect { it.file }
+            if (nested.toSet() != names.findAll { it.startsWith('META-INF/jars/') && it.endsWith('.jar') }.toSet())
+                throw new GradleException('Nested JAR metadata mismatch')
+            ['arcade-dimensions', 'arcade-event-registry', 'arcade-events-server', 'arcade-extensions', 'arcade-utils',
+             'webgui', 'imgui-java-binding', 'imgui-java-lwjgl3', 'imgui-java-natives-windows', 'snakeyaml', 'zstd-jni',
+             'javasound-mp3', 'tritonus-share', 'javasound-flac', 'javasound-vorbis', 'javasound-aac', 'javasound-alac',
+             'javasound-resloader'].each { lib ->
+                if (nested.count { it == "META-INF/jars/${lib}.jar" || it.startsWith("META-INF/jars/${lib}-") } != 1)
+                    throw new GradleException("Missing or duplicate dependency: $lib")
+            }
+            if (names.any { it == duplicate || it.startsWith('META-INF/jars/lwjgl-tinyfd') ||
+                    it.startsWith('data/rhythmc_maker/editor_map/') || it.startsWith('data/rhythmc_maker/charter_map/') ||
+                    it.startsWith('data/rhythmc_maker/structures/') })
+                throw new GradleException('Unexpected duplicate runtime resources')
+        }
+    }
+}
+tasks.named("check") { dependsOn tasks.named("verifyMakerDistribution") }
 
 publishing {
     publications {

@@ -5,6 +5,12 @@
 - Main Java sources and tests: `cn.qingtianxiaoyu.rhythmcmaker`. The Fabric mod ID and resource namespace remain `rhythmc_maker`.
 - See [the directory and package index](docs/PROJECT_STRUCTURE.md) and [the upstream reference setup](examples/README.md).
 
+## 安装前置
+
+Minecraft 1.21.11，Fabric Loader 0.19.5 或更高，Java 21 或更高。请另行安装适配 1.21.11 的 **Fabric API**（至少 0.139.4）和 **Fabric Language Kotlin**（至少 1.13.7+kotlin.2.2.21）。当前实例使用 Fabric API 0.141.6 和 Fabric Language Kotlin 1.14.1+kotlin.2.4.20。
+
+发布包已包含 WebGUI 2.7.1、Arcade 的五个模块、ImGui（含 Windows 原生库）、音频解码库、SnakeYAML 和 Zstd。无需重复安装。文件选择使用游戏自带的 LWJGL TinyFD。新设备首次使用 WebGUI 需要联网下载浏览器运行库，下载完成后自动加载。默认教学浮窗会被跳过，用户自定义页面保留。
+
 ## UI and runtime dependencies
 
 All in-game menus and editor screens use the project's Dear ImGui integration; the WebGUI-powered HUD remains a separate web UI. The project does not require owo-lib. Chart workspace/import, scene editing, settings, About, and support QR screens are implemented in the native ImGui screen flow.

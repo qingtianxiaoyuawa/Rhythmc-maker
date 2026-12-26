@@ -9,7 +9,7 @@ import java.io.UncheckedIOException;
 
 public final class EditorFontAtlas {
     private static final EditorFontAtlas INSTANCE = new EditorFontAtlas();
-    private static final String FONT_RESOURCE = "/assets/rhythmc_maker/font/editor.ttf";
+    private static final String FONT_RESOURCE = "/assets/minecraft/font/misans-bold.ttf";
     private static final String REQUIRED_GLYPHS = "特效编辑器场景名称参数设置复制删除轨道背景颜色不透明度导入导出保存取消确认雨雪天气红绿蓝长按闪避线性变换（），。：；！？–●✓";
     private final short[] glyphRanges = {0x0020, (short) 0xD7FF, (short) 0xE000, (short) 0xFFFD, 0};
     private byte[] fontData;

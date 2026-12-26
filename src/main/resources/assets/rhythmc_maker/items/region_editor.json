@@ -1,13 +1,6 @@
 {
   "model": {
-    "type": "minecraft:select",
-    "property": "minecraft:display_context",
-    "cases": [
-      {
-        "when": "gui",
-        "model": { "type": "minecraft:model", "model": "rhythmc_maker:item/region_editor_gui" }
-      }
-    ],
-    "fallback": { "type": "minecraft:model", "model": "rhythmc_maker:item/region_editor" }
+    "type": "minecraft:model",
+    "model": "minecraft:item/diamond_axe"
   }
 }

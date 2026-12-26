@@ -257,11 +257,9 @@ public final class RhythmcMaker implements ModInitializer {
         "green", loadDecorationTemplate("green")
     );
     private static final String HUB_MAP_MARKER = ".rhythmc_maker_hub_map_v1_installed";
-    private static final String EDITOR_MAP_MARKER = ".rhythmc_maker_editor_map_v4_installed";
     private static final String CHARTER_WORLD_MARKER = ".rhythmc_maker_charter_world_v1";
 
     private static final String[] HUB_MAP_REGIONS = {"r.-1.-1.mca", "r.-1.0.mca", "r.0.-1.mca", "r.0.0.mca"};
-    private static final String[] EDITOR_MAP_REGIONS = {"r.-1.-1.mca", "r.-1.0.mca", "r.0.-1.mca", "r.0.0.mca"};
     private static final DateTimeFormatter LAST_EDITED_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final int PLAYBACK_PLATFORM_X = 200;
     private static final int PLAYBACK_PLATFORM_Y = 65;
@@ -1986,6 +1984,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         if (removedGroup >= 0) clearEditorHoldDisplays(world, chart.id, selected.trackId, removedGroup);
         for (ChartManifest.Note note : removed) removeStoredNote(world, chart, note);
         chart.notes.removeAll(removed);
+        forgetDeletedHoldHead(chart, removed);
         CachedChartState state = cacheChart(source.getServer(), chart);
         synchronized (state) { state.revision++; state.dirty = true; }
         queueChartSave(source.getServer(), state);
@@ -2020,6 +2019,10 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         double beat = PlaybackCoordinates.editorBeatAtBlockZ(chart, target.getZ());
         int trackId = activeNoteTrack(chart);
         PendingHoldGroup pending = PENDING_HOLD_GROUPS.get(player.getUuid());
+        if (pending != null && pending.chart().id.equals(chart.id) && !chart.notes.contains(pending.head())) {
+            PENDING_HOLD_GROUPS.remove(player.getUuid(), pending);
+            pending = null;
+        }
         if (pending != null) {
             if (!pending.chart().id.equals(chart.id) || pending.world() != world
                     || pending.selectedSlot() != player.getInventory().getSelectedSlot()) {
@@ -2726,6 +2729,13 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                 cancelPendingHoldGroup(entry.getKey());
             }
         }
+    }
+
+    // Deleting a head invalidates only that pair. Q and changing tools still cancel group mode.
+    private static void forgetDeletedHoldHead(ChartManifest chart, List<ChartManifest.Note> removed) {
+        if (removed.isEmpty() || PENDING_HOLD_GROUPS.isEmpty()) return;
+        PENDING_HOLD_GROUPS.entrySet().removeIf(entry ->
+                entry.getValue().chart() == chart && removed.contains(entry.getValue().head()));
     }
 
     private static void cancelPendingHoldGroup(UUID playerId) {
@@ -7495,6 +7505,7 @@ private static void showSceneBoundary(MinecraftServer server) {
                 .findFirst().orElse(null);
         boolean holdGroup = broken != null && broken.type == 2 && broken.holdGroup >= 0;
         List<ChartManifest.Note> removed = HoldGroupRules.removeGroup(chart, broken);
+        forgetDeletedHoldHead(chart, removed);
         for (ChartManifest.Note note : removed) {
             removeNoteDisplay(world, noteTag(chart.id, note.id));
             if (NoteEditRules.usesDisplayEntity(note)) continue;
@@ -7886,7 +7897,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             Files.createDirectories(regionDirectory);
             Files.createDirectories(stagingDirectory);
             for (String region : HUB_MAP_REGIONS) {
-                String resourcePath = "data/" + MOD_ID + "/charter_map/region/" + region;
+                String resourcePath = MOD_ID + "/templates/platform/region/" + region;
                 try (InputStream input = RhythmcMaker.class.getClassLoader().getResourceAsStream(resourcePath)) {
                     if (input == null) throw new IOException("Missing embedded hub map resource: " + resourcePath);
                     Files.copy(input, stagingDirectory.resolve(region), StandardCopyOption.REPLACE_EXISTING);
@@ -7900,32 +7911,6 @@ private static void showSceneBoundary(MinecraftServer server) {
             LOGGER.info("Installed Rhythmc maker hub map after server shutdown");
         } catch (IOException exception) {
             LOGGER.error("Failed to install Rhythmc maker hub map after server shutdown", exception);
-        }
-    }
-    private static void installEditorMap(Path worldRoot) {
-        Path editorRoot = worldRoot.resolve("dimensions").resolve(MOD_ID).resolve("charter");
-        Path marker = editorRoot.resolve(EDITOR_MAP_MARKER);
-        if (Files.exists(marker)) return;
-        Path regionDirectory = editorRoot.resolve("region");
-        Path stagingDirectory = editorRoot.resolve(".rhythmc_maker_editor_map_staging");
-        try {
-            Files.createDirectories(regionDirectory);
-            Files.createDirectories(stagingDirectory);
-            for (String region : EDITOR_MAP_REGIONS) {
-                String resourcePath = "data/" + MOD_ID + "/editor_map/region/" + region;
-                try (InputStream input = RhythmcMaker.class.getClassLoader().getResourceAsStream(resourcePath)) {
-                    if (input == null) throw new IOException("Missing embedded editor map resource: " + resourcePath);
-                    Files.copy(input, stagingDirectory.resolve(region), StandardCopyOption.REPLACE_EXISTING);
-                }
-            }
-            for (String region : EDITOR_MAP_REGIONS) {
-                Files.move(stagingDirectory.resolve(region), regionDirectory.resolve(region), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            }
-            Files.deleteIfExists(stagingDirectory);
-            Files.createFile(marker);
-            LOGGER.info("Installed Rhythmc maker editor map at {}", editorRoot);
-        } catch (IOException exception) {
-            LOGGER.error("Failed to install Rhythmc maker editor map", exception);
         }
     }
     private static void restoreEditorTrackFoundation(ServerWorld world, int x, int length, int laneCount) {
@@ -8464,7 +8449,7 @@ private static void showSceneBoundary(MinecraftServer server) {
     }
     private static Map<Integer, BlockState> loadDecorationTemplate(String name) {
         Map<Integer, BlockState> result = new java.util.HashMap<>();
-        String resource = "data/" + MOD_ID + "/structures/" + name + ".nbt";
+        String resource = MOD_ID + "/templates/track/" + name + ".nbt";
         try (InputStream input = RhythmcMaker.class.getClassLoader().getResourceAsStream(resource)) {
             if (input == null) throw new IOException("Missing decoration structure: " + resource);
             NbtCompound root = NbtIo.readCompressed(input, NbtSizeTracker.ofUnlimitedBytes());

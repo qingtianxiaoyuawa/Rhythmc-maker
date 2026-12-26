@@ -8,6 +8,21 @@ import space.webgui.wmc.api.WebRuntime;
 
 /** Browser-independent fallback. Never restart the process-wide CEF runtime. */
 final class HudReadiness {
+    private static volatile int downloadPercent = -1;
+
+    static void onClientStarted() {
+        var runtime = WebRuntime.get();
+        runtime.addListener(new space.webgui.wmc.api.RuntimeListener() {
+            @Override public void onDownload(long bytes, long total) {
+                downloadPercent = total > 0 ? (int)Math.clamp(100.0 * bytes / total, 0, 100) : -1;
+            }
+        });
+        if (runtime.state() == space.webgui.wmc.api.RuntimeState.IDLE) {
+            land.webgui.browser.BrowserBoot.start();
+            runtime.whenReady();
+        }
+    }
+
     private long since, retryAt;
     private int attempts;
     private boolean held;
@@ -23,24 +38,37 @@ final class HudReadiness {
         if(browser!=null&&loaded&&browser.isTextureReady()&&browser.getTextureIdentifier()!=null){
             since=retryAt=0;attempts=0;return true;
         }
-        if(since==0)since=now;
-        if(manual){attempts=0;retryAt=0;}
-        if(manual||now-since>12_000_000_000L&&attempts<3){
-            if(browser!=null)close.run();
-            since=now;
-            if(!manual){retryAt=now+(1L<<attempts)*1_000_000_000L;attempts++;}
-            return false;
+        if (manual) {
+            if (browser != null) close.run();
+            since = retryAt = 0;
+            attempts = 0;
+        } else if (browser != null) {
+            if (since == 0) since = now;
+            if (now - since > 12_000_000_000L) {
+                close.run();
+                failed();
+            }
         }
         return false;
     }
-    void failed(){since=0;retryAt=System.nanoTime()+2_000_000_000L;attempts=Math.min(4,attempts+1);}
-    boolean canOpen(){return WebBrowser.ready()&&attempts<=3&&System.nanoTime()>=retryAt;}
+    void failed() {
+        since = 0;
+        retryAt = System.nanoTime() + (1L << Math.min(5, attempts)) * 1_000_000_000L;
+        attempts = Math.min(6, attempts + 1);
+    }
+    boolean canOpen() {
+        return WebBrowser.ready() && System.nanoTime() >= retryAt;
+    }
+    double progress() {
+        return WebRuntime.get().state() == space.webgui.wmc.api.RuntimeState.DOWNLOADING
+                && downloadPercent >= 0 ? downloadPercent / 100.0 : -1;
+    }
     String phase(){
         return switch(WebRuntime.get().state()){
-            case DOWNLOADING -> "正在下载浏览器运行环境";
+            case DOWNLOADING -> "正在下载界面引擎" + (downloadPercent < 0 ? "" : " " + downloadPercent + "%");
             case STARTING -> "正在启动界面引擎";
             case FAILED,UNAVAILABLE -> "界面引擎不可用 · 请检查网络后重启游戏";
-            case READY -> attempts>=3?"页面加载超时 · Ctrl+F8 重试":"正在准备界面资源…";
+            case READY -> attempts>=3?"自动重试中 · Ctrl+F8 立即重试":"正在准备界面资源…";
             default -> "正在初始化界面…";
         };
     }

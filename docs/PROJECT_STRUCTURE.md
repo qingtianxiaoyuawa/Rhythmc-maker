@@ -87,18 +87,16 @@
 | `src/main/resources/rhythmc_maker.client.mixins.json` | 主工程客户端 Mixin 配置 |
 | `src/main/resources/rhythmc_maker.mixins.json` | 主工程通用 Mixin 配置 |
 | `assets/rhythmc_maker/` | 本模组图标、字体、物品定义、语言文本和 GUI 贴图 |
-| `assets/rhythmc_maker/font/` | 编辑器字体 |
-| `assets/rhythmc_maker/items/` | 模组物品定义 JSON |
-| `assets/rhythmc_maker/models/` | 物品模型根目录 |
-| `assets/rhythmc_maker/models/item/` | 区域编辑器模型 |
+| `assets/rhythmc_maker/font/` | 编辑器字体校验源，发布包与原版界面共用一份 MiSans |
+| `assets/rhythmc_maker/items/` | 模组物品定义 JSON，区域编辑器和轨道编辑器直接引用原版钻石斧和矿车 |
 | `assets/rhythmc_maker/lang/` | 翻译文本 |
-| `assets/rhythmc_maker/textures/item/` | 区域编辑器的原生像素物品栏图标 |
 | `assets/rhythmc_maker/textures/gui/` | GUI 和 HUD 贴图及动画元数据 |
 | `assets/minecraft/font/` | 有意覆盖/扩展原版字体；资源命名空间不能随 Java 包名改变 |
 | `data/minecraft/tags/worldgen/world_preset/` | 原版世界预设标签覆盖/扩展 |
 | `data/rhythmc_maker/dimension/`、`dimension_type/`、`worldgen/world_preset/` | 模组维度与世界预设定义 |
-| `data/rhythmc_maker/structures/` | 内置结构 NBT |
-| `data/rhythmc_maker/charter_map/region/`、`editor_map/region/` | 随模组内置的地图区域文件；运行代码按资源路径读取，移动前必须同步调用方 |
+| `rhythmc_maker/templates/track/` | 轨道起点与黄、绿列 NBT |
+| `rhythmc_maker/templates/platform/region/` | 新建制谱平台使用的四份 MCA，作为类路径资源直接读取 |
+| `data/rhythmc_maker/editor_map/region/` | 仅留作源文件，动态编辑维度不读取，发布包排除 |
 | `rhythmc_maker/native/windows-x86_64/` | 随包 Windows `ffprobe` 及许可/说明文件；平台限定，不是 Java 类 |
 
 正式资源只放在 `src/main/resources/`。项目根不再存放第二份待打包资源；资源路径、Mod ID、Minecraft 注册 ID、存档字段和网络协议不随 Java 包目录重构。
@@ -178,20 +176,19 @@
 | `src/main/resources/` | Fabric 主资源根；元数据和 Mixin JSON 在此 |
 | `src/main/resources/assets/minecraft/font/` | 有意覆盖/扩展原版字体 |
 | `src/main/resources/assets/rhythmc_maker/` | 模组资源命名空间 |
-| `src/main/resources/assets/rhythmc_maker/font/` | 编辑器字体 |
-| `src/main/resources/assets/rhythmc_maker/items/` | 模组物品定义 JSON |
-| `src/main/resources/assets/rhythmc_maker/models/` | 物品模型根目录 |
-| `src/main/resources/assets/rhythmc_maker/models/item/` | 区域编辑器模型 |
+| `src/main/resources/assets/rhythmc_maker/font/` | 编辑器字体校验源，发布包与原版界面共用一份 MiSans |
+| `src/main/resources/assets/rhythmc_maker/items/` | 模组物品定义 JSON，区域编辑器和轨道编辑器直接引用原版钻石斧和矿车 |
 | `src/main/resources/assets/rhythmc_maker/lang/` | 本地化文本 |
-| `src/main/resources/assets/rhythmc_maker/textures/item/` | 区域编辑器的原生像素物品栏图标 |
 | `src/main/resources/assets/rhythmc_maker/textures/gui/` | GUI/HUD 贴图和动画元数据 |
 | `src/main/resources/data/minecraft/tags/worldgen/world_preset/` | 原版世界预设标签扩展 |
 | `src/main/resources/data/rhythmc_maker/` | 模组数据包命名空间 |
-| `src/main/resources/data/rhythmc_maker/charter_map/region/` | 内置制谱地图区域数据 |
+| `src/main/resources/rhythmc_maker/templates/` | 随包模板根目录 |
+| `src/main/resources/rhythmc_maker/templates/platform/` | 制谱平台模板 |
+| `src/main/resources/rhythmc_maker/templates/platform/region/` | 制谱平台区域文件 |
+| `src/main/resources/rhythmc_maker/templates/track/` | 轨道结构 NBT |
 | `src/main/resources/data/rhythmc_maker/dimension/` | 模组维度定义 |
 | `src/main/resources/data/rhythmc_maker/dimension_type/` | 模组维度类型定义 |
 | `src/main/resources/data/rhythmc_maker/editor_map/region/` | 内置编辑地图区域数据 |
-| `src/main/resources/data/rhythmc_maker/structures/` | 内置结构 NBT |
 | `src/main/resources/data/rhythmc_maker/worldgen/world_preset/` | 模组世界预设定义 |
 | `src/main/resources/rhythmc_maker/native/windows-x86_64/` | Windows 原生 `ffprobe` 及其许可和说明 |
 
@@ -239,7 +236,6 @@
 | `src/main/resources/data/minecraft/` | 原版数据命名空间扩展 |
 | `src/main/resources/data/minecraft/tags/` | 原版注册表/数据标签根 |
 | `src/main/resources/data/minecraft/tags/worldgen/` | 世界生成相关原版标签 |
-| `src/main/resources/data/rhythmc_maker/charter_map/` | 制谱器内置地图资源根 |
 | `src/main/resources/data/rhythmc_maker/editor_map/` | 编辑器内置地图资源根 |
 | `src/main/resources/data/rhythmc_maker/worldgen/` | 模组世界生成定义根 |
 | `src/main/resources/rhythmc_maker/` | 通过 classpath 读取的模组私有资源根 |
