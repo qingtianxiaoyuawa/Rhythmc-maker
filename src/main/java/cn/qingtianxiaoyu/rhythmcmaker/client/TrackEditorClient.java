@@ -111,6 +111,8 @@ final class TrackEditorClient {
         }
         boolean layoutFinished = !packet.rebuilding() && (state == null || state.rebuilding() || state.divisions() != packet.divisions());
         state = packet;
+        if (!packet.rebuilding() && packet.progress()==100 && packet.message().startsWith("制谱器轨道调整完成")
+                && client.currentScreen instanceof TrackEditorScreen screen) screen.layoutCompleted(packet.message());
         if ((packet.rebuilding() || packet.busy()) && client.currentScreen instanceof TrackPreviewScreen) RhythmcMakerClient.stopEffectEditorPreview();
         var chart = ClientChartAccess.activeChart();
         if (layoutFinished && chart != null && packet.chart().equals(chart.id) && chart.divisionsPerBeat != packet.divisions()) {

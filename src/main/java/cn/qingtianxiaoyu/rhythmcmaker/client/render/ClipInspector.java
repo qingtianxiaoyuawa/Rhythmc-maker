@@ -644,7 +644,7 @@ final class ClipInspector {
             boolean angle=k.startsWith("rotation.");
             boolean scale=k.startsWith("scale.");
             var field=InspectorPanel.scalar("axis",angle?Math.toDegrees(value.getAsDouble()):value.getAsDouble(),
-                    angle?-180:scale?0:-10,angle?180:scale?5:10,false);
+                    angle?-180:scale?0:-10,angle?180:scale?5:10,angle);
             if(field==null)return null;
             return new JsonPrimitive(angle?Math.toRadians(field):scale?Math.max(0,field):field);
         }

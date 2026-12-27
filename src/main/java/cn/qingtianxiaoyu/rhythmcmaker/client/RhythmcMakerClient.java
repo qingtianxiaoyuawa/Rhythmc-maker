@@ -339,7 +339,8 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             if (operationNotice != null) {
                 ClientSceneAccess.status(operationNotice);
             }
-            if (ClientSceneAccess.operationBusy() && client.currentScreen != null && isRhythmcScreen(client.currentScreen)) client.setScreen(null);
+            if (ClientSceneAccess.operationBusy() && client.currentScreen != null && isRhythmcScreen(client.currentScreen)
+                    && !waitingForGrid(client)) client.setScreen(null);
             updateEditorSidebarSnapshot(client);
             while (settingsKey.wasPressed()) if (!ClientSceneAccess.operationBusy() && !TrackEditorClient.busy()
                     && !(client.currentScreen instanceof TrackWheelScreen) && !(client.currentScreen instanceof TrackPreviewScreen)) client.setScreen(new SettingsScreen());
@@ -1007,9 +1008,17 @@ public final class RhythmcMakerClient implements ClientModInitializer {
 
     static String confirmedEditorChartId() { return CHART_ENTRY_TRANSFER.confirmedChartId(); }
 
+    // The requesting timeline already locks input. Closing it here would discard its draft
+    // before the completion packet can update the toolbar.
+    private static boolean waitingForGrid(MinecraftClient client) {
+        return client.player != null && RhythmcMaker.isEditorTrackAdjustmentPending(client.player.getUuid())
+                && (client.currentScreen instanceof TrackEditorScreen && TrackEditorClient.busy()
+                || client.currentScreen instanceof EffectTrackScreen fx && fx.changingDivisions());
+    }
+
     static boolean canEditTracks(MinecraftClient client) {
         return client.player != null && TrackEditorClient.matches(client, null)
-                && !CHART_ENTRY_TRANSFER.isLoading() && !ClientSceneAccess.operationBusy() && !inSceneEditor(client)
+                && !CHART_ENTRY_TRANSFER.isLoading() && (!ClientSceneAccess.operationBusy() || waitingForGrid(client)) && !inSceneEditor(client)
                 && !playbackSessionActive && (!effectEditorPreviewPrepared || client.currentScreen instanceof TrackPreviewScreen);
     }
 

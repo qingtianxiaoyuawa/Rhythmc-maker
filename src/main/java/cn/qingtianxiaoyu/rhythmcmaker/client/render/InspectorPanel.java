@@ -54,7 +54,7 @@ final class InspectorPanel {
         for(int i=0;i<values.size();i++){
             double v=values.get(i).getAsDouble();
             ImGui.textDisabled("XYZ".substring(i,i+1)+(angle?" °":""));
-            var next=scalar("axis"+i,radians?Math.toDegrees(v):v,angle?-180:scale?0:-10,angle?180:scale?5:10,false);
+            var next=scalar("axis"+i,radians?Math.toDegrees(v):v,angle?-180:scale?0:-10,angle?180:scale?5:10,angle);
             if(next==null)continue;
             if(copy==null)copy=values.deepCopy();
             copy.set(i,new JsonPrimitive(radians?Math.toRadians(next):scale?Math.max(0,next):next));
@@ -150,7 +150,8 @@ final class InspectorPanel {
         double range=field.equals("amount")?Math.max(2,Math.abs(Preset.valueOf(b.get("preset").getAsString()).amount)*2):10;
         double min=field.equals("amount")?-range:low;
         double max=field.equals("amount")||field.equals("period")?range:high;
-        var value=scalar(field,b.get(field).getAsDouble(),min,Math.max(min+1e-8,max),false);
+        boolean degrees=field.equals("amount") && Preset.valueOf(b.get("preset").getAsString()).unit().equals("度");
+        var value=scalar(field,b.get(field).getAsDouble(),min,Math.max(min+1e-8,max),degrees);
         if(value==null)return false;
         before.run();b.addProperty(field,Math.clamp(value,low,high));return true;
     }

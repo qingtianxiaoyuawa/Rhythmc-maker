@@ -699,3 +699,12 @@
 - 2.4.186 正式 .\gradlew.bat deploy --offline --build-cache --console=plain 成功，52 项 Regression、verifyMakerDistribution、check、build 和 deploy 均通过，耗时 4 分 19 秒。build.gradle 仅新增回归注册，gradle.properties 按发布流程升版。
 - 已部署到 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.186.jar，唯一 Maker 包，与 build/libs 对应版本及 SHA-256 4C8421DC3F143BE072458719A199A79F5CB8ADE300D5A07900FA00434A147C44 一致。CRC、18 个嵌套依赖、模板、Mixin、无测试探针及 73 个第一方目录核对通过。备份保留 10 版。测试为开发客户端，未在 PCL 完整整合包复测，未量化动画帧率。首次启动原生退出原因未确定，同配置后续启动正常。
 - 实现提交 77d5cba，经 git -c http.version=HTTP/1.1 push origin HEAD:refs/heads/main 成功，ls-remote 核对 77d5cbaa1341c9df165505ada2c6c8878cc94a79。使用 codex/chart-export-menu 工作树，主工程已有改动均未提交。补充说明，首轮探针未先通过 addTrack 创建标题和隐藏音符的唯一轨道，修正后按实际先建轨再插入的流程验证。
+
+## 2.4.187 · 轨道分拍重建和滑条步进
+- 基线 f6c7a07（2.4.186），界面参考 c3f0462、6653871、931b85d、77d5cba。主目录 505 项已有变更隔离。Minecraft MCP 此会话不可用，用本地 1.21.11 Yarn JAR 与 javap 核对加载票、区块和写入标志。PCL 日志 7404 列、1004 音符重建用时 33463 / 28262ms。独立 QA 存档按同规模构造，原版代码 gradlew.bat -I build/grid187.gradle runClient 正常退出，计时 61691 / 66326ms，第三轮达到探针超时，旧逻辑分三段重复加载区块。
+- 初版客户端 runClient 启动成功。测试探针在进谱异步初始化结束前替换数据，导致 FETCH 尚未到达即发分拍请求，未收到请求回执，超时。添加等待已加载、状态就绪、发送成功的条件。
+- 独立测试 grid187c：速度上下限和三轴取整通过，已生成轨道 8→12 计 2459 ms，12→8 计 2621 ms。首轮把 48 Beat 存档直接扩成 617 Beat，未生成过的 7404 列含区块生成花费 22470ms。探针误将 TAP 当作红石块，实际为 TNT，需按真实 ID 复核。
+- 最终 gradlew.bat -I build/grid187d.gradle runClient 成功，58 模组独立存档 GRID QA PASS。构造 120 BPM、617 拍、1004 音符（含旋转和非整数位置），从请求发出至收到完成状态，初始化 8 分 8657ms，扩至 12 分 8109ms，缩至 8 分 2357ms，复扩至 12 分 2194ms。四轮检查完成提示、轨道长度、860/445/860/445 个方块形态音符（TAP 为 TNT）、装饰抽样、末端与旧屏障清理，通过。速度区间与三轴取整逻辑检查通过。注册短时加载票 editor_grid，预取上限 48 对区块，服务端同一遍处理旧音符、轨道差异与新位置，仍等待实体清理再通知。
+- 定向 gradlew.bat editorTrackBuildRegression trackHudFeedbackRegression noteEditingRegression effectClipsRegression studioPlaybackRegression editorTimelineControlsRegression --offline --build-cache 通过，47 秒。
+- 正式 gradlew.bat deploy --offline --build-cache --console=plain 成功，52 项 Regression、verifyMakerDistribution、check、build、deploy 通过，4 分 57 秒。按发布任务自动升版 2.4.187。
+- 发布包 build/libs/rhythmc-maker-2.4.187.jar 已安装至 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods，版本、唯一包及哈希 998BB6D9E17D99AC148D3E1EF1EACF6F4BB4299A61F140E6BFB469F680544345 一致，18 个嵌套依赖、CRC、模板、无测试探针及 73 个第一方目录核对通过，备份保留 10 版。以上耗时来自独立客户端，未在 PCL 原谱复测，不能外推至任意长度及机器。

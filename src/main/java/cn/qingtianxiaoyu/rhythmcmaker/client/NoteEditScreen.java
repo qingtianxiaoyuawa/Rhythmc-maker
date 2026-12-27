@@ -155,11 +155,11 @@ public final class NoteEditScreen extends Screen {
             ImGui.text(transformLabel(field));
             ImGui.setNextItemWidth(-1.0f);
             boolean changed = ImGui.sliderScalar("##transform-" + field.name(), ImGuiDataType.Double, value,
-                    field.minimum(), field.maximum(), field.ordinal() < 3 ? "%.1f" : "%.1f°", ImGuiSliderFlags.AlwaysClamp);
+                    field.minimum(), field.maximum(), field.ordinal() < 3 ? "%.1f" : "%.0f°", ImGuiSliderFlags.AlwaysClamp);
             sliderActive |= ImGui.isItemActive();
             if (changed) {
                 double snapped = Double.isFinite(value.get())
-                        ? NoteGeometry.stepped(value.get(), field.minimum(), field.maximum(), field.step()) : previous;
+                        ? NoteGeometry.stepped(value.get(), field.minimum(), field.maximum(), field.ordinal() < 3 ? field.step() : 1.0) : previous;
                 value.set(snapped);
                 if (Math.abs(snapped - previous) > 1.0e-9) queueEditCommand(client, "rhythmc_note_transform " + note.id + " "
                         + field.name().toLowerCase(Locale.ROOT) + " " + Double.toString(snapped));

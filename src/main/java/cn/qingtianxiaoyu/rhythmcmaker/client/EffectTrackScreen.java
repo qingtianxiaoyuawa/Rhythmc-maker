@@ -184,6 +184,8 @@ public final class EffectTrackScreen extends Screen {
         editor.presentPreview(client);
     }
 
+    boolean changingDivisions() { return layoutRequest != null; }
+
     private void requestDivisions(int divisions) {
         MinecraftClient client = MinecraftClient.getInstance();
         if (chart == null || client.player == null || client.getServer() == null || editor.isInputLocked()) return;
@@ -249,7 +251,7 @@ public final class EffectTrackScreen extends Screen {
             chart.trackLength = Math.max(8, Math.max(1, chart.beatCount) * chart.divisionsPerBeat);
             ClientChartAccess.applyLocalLayout(layout);
         }
-        editor.setInputLocked(false, successful ? "同步完成" : "同步失败，已恢复旧值");
+        editor.setInputLocked(false, successful ? "制谱器轨道调整完成 · 每 Beat "+requestedDivisions+" 分" : "同步失败，已恢复旧值");
         layoutRequest = null;
         layoutPoll = null;
         RhythmcMakerClient.prepareEffectEditorPreview();

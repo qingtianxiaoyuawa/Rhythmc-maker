@@ -93,6 +93,12 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
     private boolean tempoOpen;
     private long tempoEpoch;
     private int divisionsSeen;
+    private long layoutNoticeUntil;
+    private String layoutNotice = "";
+    void layoutCompleted(String notice) {
+        layoutNotice=notice;
+        layoutNoticeUntil=System.nanoTime()+4_000_000_000L;
+    }
     private boolean spaceDown, timelineFocused, pendingPlay;
     private static final String LIBRARY = "轨道列表##track-library";
     private static final String INSPECTOR = "轨道参数设置##track-inspector";
@@ -334,6 +340,8 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             String status = pendingPlay ? "等待预览区块…" : awaitingSave ? "正在保存…" : busy ? state != null && state.rebuilding() ? "正在重建制谱器轨道…"
                     : state != null && state.busy() && state.progress() >= 0 ? state.message() + "  " + state.progress() + "%" : "等待服务端…"
                     : (tempoOpen?!tempoPanel.dirty():drafts.isEmpty() && !dirty) ? "已保存" : "未保存";
+            if(!busy && !pendingPlay && !awaitingSave && System.nanoTime()<layoutNoticeUntil)
+                status=layoutNotice;
             float gap = ImGui.getStyle().getItemSpacingX();
             float buttons = (tempoOpen?textWidth(" BPM"):0) + 5 * textWidth("保存") + 10 * ImGui.getStyle().getFramePaddingX() + 4 * gap;
             float actionX = ImGui.getWindowContentRegionMaxX() - buttons;
@@ -716,8 +724,9 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         }
         // Clamp only the thumb display. Existing exact values must not be rewritten just by drawing the slider.
         sliderValue.set(Math.clamp(current, limits.min(), limits.max()));
-        String format = current < limits.min() || current > limits.max() || Math.abs(current * 10 - Math.rint(current * 10)) > 1e-8
-                ? String.format(Locale.ROOT, "%.8g（精确值）", current) : "%.1f";
+        String format = Math.abs(current - limits.snap(current)) > 1e-8
+                ? String.format(Locale.ROOT, "%.8g（精确值）", current)
+                : limits.stepsPerUnit()==1 ? "%.0f°" : "%.1f";
         boolean changed = ImGui.sliderScalar(id, ImGuiDataType.Double, sliderValue, limits.min(), limits.max(), format, ImGuiSliderFlags.NoInput);
         if (ImGui.isItemActivated()) sliderRecorded = false;
         if (ImGui.isItemHovered()) ImGui.setTooltip("拖动滑条  ·  Ctrl + 左键输入精确值（不受滑条区间限制）");
@@ -726,20 +735,24 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             return current;
         }
         if (!changed) return current;
-        sliderValue.set(Math.clamp(Math.rint(sliderValue.get() * 10) / 10, limits.min(), limits.max()));
+        sliderValue.set(limits.snap(sliderValue.get()));
         if (sliderValue.get() == current) return current;
         if (!sliderRecorded) { checkpoint(); sliderRecorded = true; }
         modified(); message = "";
         return sliderValue.get();
     }
 
-    private record SliderLimits(double min, double max) {
+    private record SliderLimits(double min, double max, int stepsPerUnit) {
+        SliderLimits(double min,double max){this(min,max,10);}
+        double snap(double value){
+            return Math.clamp(Math.rint(value*stepsPerUnit)/stepsPerUnit,min,max);
+        }
         static SliderLimits forChannel(TrackEventChannel channel) {
             return switch (channel) {
                 case X_TRANSFORM, Y_TRANSFORM, Z_TRANSFORM -> new SliderLimits(-10, 10);
-                case X_ROTATE, Y_ROTATE, Z_ROTATE -> new SliderLimits(-180, 180);
+                case X_ROTATE, Y_ROTATE, Z_ROTATE -> new SliderLimits(-180, 180, 1);
                 case X_SCALE, Y_SCALE, Z_SCALE -> new SliderLimits(.1, 3);
-                case SPEED -> new SliderLimits(.1, 5);
+                case SPEED -> new SliderLimits(-5, 5);
             };
         }
     }
