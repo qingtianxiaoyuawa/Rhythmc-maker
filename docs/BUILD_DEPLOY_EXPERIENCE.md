@@ -708,3 +708,4 @@
 - 定向 gradlew.bat editorTrackBuildRegression trackHudFeedbackRegression noteEditingRegression effectClipsRegression studioPlaybackRegression editorTimelineControlsRegression --offline --build-cache 通过，47 秒。
 - 正式 gradlew.bat deploy --offline --build-cache --console=plain 成功，52 项 Regression、verifyMakerDistribution、check、build、deploy 通过，4 分 57 秒。按发布任务自动升版 2.4.187。
 - 发布包 build/libs/rhythmc-maker-2.4.187.jar 已安装至 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods，版本、唯一包及哈希 998BB6D9E17D99AC148D3E1EF1EACF6F4BB4299A61F140E6BFB469F680544345 一致，18 个嵌套依赖、CRC、模板、无测试探针及 73 个第一方目录核对通过，备份保留 10 版。以上耗时来自独立客户端，未在 PCL 原谱复测，不能外推至任意长度及机器。
+- 实现提交 e9d4700，git -c http.version=HTTP/1.1 push origin HEAD:refs/heads/main 成功，ls-remote 校验 e9d4700a85cd1200921bfa0e12c9f95ed96a169d。
