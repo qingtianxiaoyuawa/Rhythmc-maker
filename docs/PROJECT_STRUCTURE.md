@@ -16,6 +16,11 @@
 |---|---|---|
 | `README.md` | 项目入口、启动方式和文档索引 | 不作为源码输入 |
 | `AGENTS.md` | Agent 常驻规则入口与专项规则路由 | 专项规则按任务触发读取 |
+| `.agents/`、`.agents/skills/` | 工程级 Agent 配置与技能目录 | 不进入模组 |
+| `.agents/skills/rhythmc-chart/` | [RhythMC 3.0 谱面生成技能](../.agents/skills/rhythmc-chart/SKILL.md) | 仅在用户明确要求生成 RhythMC 谱面时调用 |
+| `.agents/skills/rhythmc-chart/agents/` | 显式调用策略 | 关闭隐式启用 |
+| `.agents/skills/rhythmc-chart/references/` | 文件、音符、轨道、特效、场景与验证规则 | 按任务读取 |
+| `rhythmc-skill-workspace/` | 本机制谱技能制作工作区 | 按需创建，Git 不保留空目录，后代继承本机工作资料职责 |
 | `build.gradle` | Fabric Loom、依赖、归档和回归任务 | Gradle 权威配置 |
 | `settings.gradle` | Gradle 工程身份与插件仓库 | Gradle 权威配置 |
 | `gradle.properties` | Minecraft、映射、Loader、Java 目标和版本属性 | Gradle 权威配置 |

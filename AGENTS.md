@@ -52,6 +52,7 @@
 | 用途 | 工程内入口 | 约定 |
 |---|---|---|
 | Gradle 构建/发布 | 根目录 `gradlew.bat`、`build.gradle` | 运行前核对工程根目录与项目 JDK；发布任务以 Gradle 配置为准 |
+| RhythMC 3.0 谱面生成 | [`$rhythmc-chart`](.agents/skills/rhythmc-chart/SKILL.md) | 仅当用户明确要求生成 RhythMC 谱面时调用。仅讨论格式、分析音频、查错、维护技能或开发制谱器均不触发。技能制作工作区 `rhythmc-skill-workspace/` 按需新建 |
 | FFmpeg 最小化工具 | `tools/ffmpeg-minimal/` | `build.sh` 构建，`gen_samples.sh` 生成样本，`verify.py` 比对结果；先读同目录 README |
 | 任务状态 | `.ai_generated_util_file/task-state.md` | 复杂任务记录进度、事实、待验证项和阻塞处理；不记录秘密 |
 | 历史经验 | `joint_maker/` | 只读已有记录；按需读取最近相关记录，不追溯改写 |

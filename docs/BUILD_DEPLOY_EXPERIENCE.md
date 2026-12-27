@@ -739,3 +739,9 @@
 - 正式 gradlew.bat deploy --offline --build-cache --console=plain 成功，6 分 51 秒，55 项 Regression、check、build 和 deploy 通过，发布任务自动升到 2.4.190。build.gradle 仅为登记新增回归而改。
 - PCL 实例日志和原包为 2.4.189。已备份旧包并更新清单，保留 10 版。部署 build/libs/rhythmc-maker-2.4.190.jar 到 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods，唯一包及 SHA-256 2E5FD0EE03C58D8D81C2D7893E370B67DBE4F60AB20C6234620F1E43BE9C595B 与产物一致。CRC、18 个嵌套依赖、无测试探针及 73 个目录通过。实机使用隔离的 58 模组 Fabric 客户端，未重启 PCL 完整实例。
 - 实现 ab1c844，git -c http.version=HTTP/1.1 push origin HEAD:refs/heads/main 成功，ls-remote 确认 ab1c84403ea6c4c8cd1b13c25f8bbcbeb28451ad。
+
+## 2026-12-27 · RhythMC 3.0 制谱技能
+
+- 依据 2.4.190（ab1c844）实现整理文件、音符、轨道、入场动画、特效和场景规则。导出时长以 Rhythmc3EffectTiming 为准，不能直接照搬编辑器毫秒字段。仅明确生成 RhythMC 谱面时使用，关闭隐式调用。
+- quick_validate.py、JSON/YAML、18 类特效与 10 个轨道通道覆盖通过。JDK 25 临时探针按 Windows 启动器本地编码传递类路径，ChartStorage 和 Rhythmc3Exporter 对示例回读导出一致，18 类默认参数导出通过。未实机试玩。
+- 本机已同步发布源码并保留旧工作资料。定向 noteMotionRegression、noteDistanceRegression、makerProjectRegression 与 verifyMakerDistribution 通过。统一文本资源检出换行并等打包退出再校验后，主目录 remapJar 与已部署 2.4.190 的 SHA-256 一致。未再升版或重复部署。技能与文档在独立工作树提交，不带入本机迁移改动。
