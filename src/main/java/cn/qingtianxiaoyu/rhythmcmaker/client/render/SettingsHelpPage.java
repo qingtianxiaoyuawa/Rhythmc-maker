@@ -38,8 +38,8 @@ final class SettingsHelpPage {
             new Entry("Q","手持 Hold 或 Hold 组时切换工具。已有组头时先取消本次放置。"),
             new Entry("Ctrl + 1 / 2 / 3 / 4","可飞行时切换为 1、2、4、8 倍飞行速度。")),
         new Section("外观工坊",
-            new Entry("左键 / 潜行 + 左键","还原经典方块 / 清空当前外观方块。"),
-            new Entry("右键 / 中键","用手持方块替换或填充空位 / 取材。第 9 格的白色羊毛打开工坊菜单。"),
+            new Entry("左键 / 右键","挖掘 / 放置装饰方块。播放初始平台只读，自动同步制谱器起点平台。"),
+            new Entry("中键 / 第 9 格右键","选取方块 / 打开外观工坊菜单。"),
             new Entry("Ctrl + Z / Ctrl + Y","撤销 / 恢复一次外观修改。"))
     };
     void render(){

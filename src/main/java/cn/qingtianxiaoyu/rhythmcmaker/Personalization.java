@@ -86,9 +86,11 @@ public final class Personalization {
         if(style.builtin()) throw new IOException("经典外观只读");
         var other=byName(style.name());
         if(other!=null && !other.id().equals(style.id())) throw new IOException("外观名称已存在");
+        style=style.synchronizedPlatforms();
         StyleArchive.store(file(style.id()),style);
         var next=new ArrayList<>(library);
-        next.removeIf(s->s.id().equals(style.id()));
+        String savedId=style.id();
+        next.removeIf(s->s.id().equals(savedId));
         next.add(style);
         library=List.copyOf(next);
     }

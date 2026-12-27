@@ -21,7 +21,7 @@ final class StyleScreen extends Screen {
     private static final String FILTER="轨道外观|*.rmstyle";
     private final StylePreview preview=new StylePreview();
     private final ImString name=new ImString(160);
-    private final EnumSet<Part> parts=EnumSet.allOf(Part.class);
+    private final EnumSet<Part> parts=EnumSet.copyOf(EDITABLE);
     private final Set<Size> targets=new LinkedHashSet<>();
     private final ImBoolean protect=new ImBoolean(true);
     private String selected=Personalization.current().id(),message="";
@@ -74,7 +74,7 @@ final class StyleScreen extends Screen {
             boolean wide=page==Page.LIBRARY || page==Page.STRETCH || page==Page.IMPORT;
             float w=Math.max(1,Math.min(dw-24,page==Page.STRETCH?752:wide?692:535));
             float preferredHeight=switch(page){
-                case STRETCH -> 440;
+                case STRETCH -> 478;
                 case LIBRARY,IMPORT -> 414;
                 case EDIT -> 328;
                 case RESTORE -> 222;
@@ -106,8 +106,8 @@ final class StyleScreen extends Screen {
                 }finally{ImGui.endDisabled();}
                 if(busy)ImGui.textDisabled("正在处理…");
                 else if(!message.isBlank())ImGui.textColored(1,.77f,.4f,1,message);
-                else if(wide)ImGui.textDisabled(w<450?"拖动旋转  ·  双击复位":"拖动旋转视角    ·    双击复位    ·    Esc 关闭或返回");
-                else if(page==Page.EDIT)ImGui.textDisabled("右键填充    左键还原    潜行 + 左键清空    中键取材");
+                else if(wide)ImGui.textDisabled(w<440?"左键旋转  ·  滚轮缩放  ·  双击复位":"左键拖动旋转    ·    滚轮缩放    ·    双击复位    ·    Esc 返回");
+                else if(page==Page.EDIT)ImGui.textDisabled("左键挖掘    右键放置    中键取材    播放平台自动同步");
             }
             ImGui.end();
         } finally {ImGuiRuntime.endFrame();}
@@ -241,7 +241,7 @@ final class StyleScreen extends Screen {
     }
     private void importPage() {
         var conflict=Personalization.byName(imported.name());
-        ImGui.text(imported.name()+"    ·    15 种尺寸 / 75 份结构");
+        ImGui.text(imported.name()+"    ·    15 种尺寸 · 播放平台同步起点平台");
         chooseSize();
         preview.draw(imported,size,Math.max(100,ImGui.getContentRegionAvailY()-75));
         if(conflict!=null)ImGui.textWrapped("已有同名外观。覆盖将替换全部尺寸。");
@@ -274,7 +274,7 @@ final class StyleScreen extends Screen {
             send(p->Workshop.resize(p,next),()->size=next);
         }
         ImGui.separator();
-        for(Part part:Part.values()){
+        for(Part part:EDITABLE){
             ImGui.text(part.label);
             ImGui.sameLine(Math.min(235,ImGui.getWindowWidth()*.54f));
             var origin=v.draft().get(new Key(v.size(),part)).origin();
@@ -284,11 +284,11 @@ final class StyleScreen extends Screen {
         ImGui.separator();
         if(ImGui.button("自动拉伸")){
             targets.clear();targets.addAll(SIZES);targets.remove(v.size());
-            parts.addAll(EnumSet.allOf(Part.class));protect.set(true);plan=null;source=v;
+            parts.clear();parts.addAll(EDITABLE);protect.set(true);plan=null;source=v;
             size=targets.iterator().next();show(Page.STRETCH);
         }
         ImGui.sameLine();
-        if(ImGui.button("恢复经典")){parts.addAll(EnumSet.allOf(Part.class));show(Page.RESTORE);}
+        if(ImGui.button("恢复经典")){parts.clear();parts.addAll(EDITABLE);show(Page.RESTORE);}
         ImGui.sameLine();
         if(button("撤销",v.undo()))send(p->Workshop.history(p,false),()->{});
         ImGui.sameLine();
@@ -301,8 +301,8 @@ final class StyleScreen extends Screen {
         if(ImGui.button("保存并使用"))quit(p->Workshop.finish(p,true,true));
     }
     private void parts(){
-        for(Part part:Part.values()) {
-            if(part==Part.A || part==Part.B)ImGui.sameLine();
+        for(Part part:EDITABLE) {
+            if((part==Part.A || part==Part.B) && ImGui.getContentRegionAvailX()>=222)ImGui.sameLine();
             if(ImGui.checkbox(part.label,parts.contains(part))) {
                 if(!parts.remove(part))parts.add(part);
                 plan=null;
@@ -319,19 +319,53 @@ final class StyleScreen extends Screen {
     }
     private void stretch(){
         if(source==null)return;
+        float w=ImGui.getContentRegionAvailX(),h=ImGui.getContentRegionAvailY();
+        float gap=ImGui.getStyle().getItemSpacingX();
+        boolean wide=w>=565;
+        float controls=wide ? Math.clamp(w*.395f,258f,288f) : w;
+        float row=ImGui.getFrameHeightWithSpacing();
+        float panelH=wide ? h : Math.clamp(row*14,185f,400f);
+        if(ImGui.beginChild("##stretch-options",controls,Math.max(1,panelH),false)){
+            stretchOptions();
+        }
+        ImGui.endChild();
+        if(wide)ImGui.sameLine(0,gap);
+        else ImGui.separator();
+        float pw=Math.max(1,ImGui.getContentRegionAvailX());
+        float ph=wide ? h : Math.max(236,ImGui.getContentRegionAvailY());
+        if(ImGui.beginChild("##stretch-result",pw,Math.max(1,ph),false)){
+            if(plan!=null){
+                ImGui.setNextItemWidth(Math.min(110,pw*.36f));
+                if(ImGui.beginCombo("##target",size.toString())){
+                    for(var entry:targets)if(ImGui.selectable(entry.toString(),entry.equals(size)))size=entry;
+                    ImGui.endCombo();
+                }
+                if(pw>=300)ImGui.sameLine();
+                ImGui.textColored(.55f,.88f,.79f,1,"更新 "+plan.updated()+" 份  ·  跳过 "+plan.skipped()+" 份");
+            }else ImGui.textWrapped("当前样板  ·  预览后可切换目标尺寸");
+            ImGui.spacing();
+            preview.draw(plan==null?source.draft():plan.result(),plan==null?source.size():size,
+                    Math.max(1,ImGui.getContentRegionAvailY()));
+        }
+        ImGui.endChild();
+    }
+    private void stretchOptions(){
         float w=ImGui.getContentRegionAvailX();
-        boolean wide=w>=580;
-        ImGui.beginGroup();
         ImGui.textColored(.56f,.86f,1f,1,"来源  "+source.size()+"   ·   选择结构");
         ImGui.separator();
-        parts();ImGui.spacing();
-        ImGui.textColored(.56f,.86f,1f,1,"目标尺寸  "+targets.size()+"/14");ImGui.sameLine();
+        parts();
+        ImGui.textDisabled("播放平台自动同步起点平台");
+        ImGui.separator();
+        ImGui.spacing();
+        ImGui.textColored(.56f,.86f,1f,1,"目标尺寸  "+targets.size()+"/14");
+        if(w>=210)ImGui.sameLine();
         if(ImGui.smallButton("全选")){targets.addAll(SIZES);targets.remove(source.size());plan=null;}
         ImGui.sameLine();
         if(ImGui.smallButton("清空")){targets.clear();plan=null;}
+        int cols=w>=204?3:w>=136?2:1;
         for(int i=0;i<SIZES.size();i++){
             Size s=SIZES.get(i);
-            if(i%3!=0)ImGui.sameLine(90*(i%3));
+            if(i%cols!=0)ImGui.sameLine(w/cols*(i%cols));
             ImGui.beginDisabled(s.equals(source.size()));
             if(ImGui.checkbox(s.toString(),targets.contains(s))){
                 if(!targets.remove(s))targets.add(s);
@@ -341,7 +375,7 @@ final class StyleScreen extends Screen {
         }
         if(ImGui.checkbox("跳过已手动修改的结构",protect))plan=null;
         ImGui.spacing();
-        float half=Math.min(123,(w-10)*.5f);
+        float half=(w-ImGui.getStyle().getItemSpacingX())*.5f;
         if(action("预览拉伸",!parts.isEmpty()&&!targets.isEmpty(),half)){
             plan=source.draft().stretch(source.size(),targets,parts,protect.get());
             if(!targets.contains(size))size=targets.iterator().next();
@@ -351,23 +385,5 @@ final class StyleScreen extends Screen {
             var dims=Set.copyOf(targets);var selectedParts=Set.copyOf(parts);boolean safe=protect.get();
             send(p->Workshop.stretch(p,source,dims,selectedParts,safe),()->show(Page.EDIT));
         }
-        ImGui.endGroup();
-        if(wide)ImGui.sameLine(274);
-        else ImGui.separator();
-        ImGui.beginGroup();
-        if(plan!=null){
-            ImGui.setNextItemWidth(110);
-            if(ImGui.beginCombo("##target",size.toString())){
-                for(var entry:targets)if(ImGui.selectable(entry.toString(),entry.equals(size)))size=entry;
-                ImGui.endCombo();
-            }
-            if(ImGui.getContentRegionAvailX()>298)ImGui.sameLine();
-            ImGui.textColored(.55f,.88f,.79f,1,"更新 "+plan.updated()+" 份   ·   跳过 "+plan.skipped()+" 份");
-        }else{
-            ImGui.textDisabled("当前样板   ·   预览后可切换目标尺寸");
-        }
-        preview.draw(plan==null?source.draft():plan.result(),plan==null?source.size():size,
-                Math.max(180,Math.min(333,ImGui.getContentRegionAvailY()-3)));
-        ImGui.endGroup();
     }
 }

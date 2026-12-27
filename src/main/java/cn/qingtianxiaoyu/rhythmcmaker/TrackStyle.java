@@ -7,7 +7,7 @@ import net.minecraft.block.Blocks;
 import net.minecraft.registry.Registries;
 import net.minecraft.util.Identifier;
 
-/** A dimension and a part form a completely independent, immutable sample. */
+/** Immutable appearance samples for each track size, with a read-only playback mirror. */
 public record TrackStyle(String id, String name, Map<Key, Sample> samples) {
     public enum Part {
         BEAT("整拍"), A("分拍 A"), B("分拍 B"), START("制谱器起点平台"), PLAY("播放初始平台");
@@ -18,6 +18,21 @@ public record TrackStyle(String id, String name, Map<Key, Sample> samples) {
             return i % divisions == 0 ? BEAT : i % 2 == 1 ? A : B;
         }
     }
+    public static final Set<Part> EDITABLE=Collections.unmodifiableSet(EnumSet.complementOf(EnumSet.of(Part.PLAY)));
+
+    // Retain both archive entries, but only the starting platform is authored.
+    TrackStyle synchronizedPlatforms() {
+        Map<Key,Sample> next=null;
+        for(var size:SIZES){
+            var start=get(new Key(size,Part.START));
+            var play=new Key(size,Part.PLAY);
+            if(start.equals(get(play)))continue;
+            if(next==null)next=new HashMap<>(samples);
+            next.put(play,start);
+        }
+        return next==null ? this : new TrackStyle(id,name,next);
+    }
+
     public record Size(int width, int height) {
         public Size {
             if (width < 1 || width > 9 || width % 2 == 0 || height < 3 || height > 5)
@@ -30,7 +45,7 @@ public record TrackStyle(String id, String name, Map<Key, Sample> samples) {
     public static final Size DEFAULT = new Size(3,3);
     public record Key(Size size, Part part) {
         public int w() { return size.width+2; }
-        public int h() { return part == Part.PLAY ? 5 : size.height+2; }
+        public int h() { return size.height+2; }
         public int d() { return part.platform() ? 5 : 1; }
         public int count() { return w()*h()*d(); }
         public int index(int x,int y,int z) { return (y*d()+z)*w()+x; }
@@ -124,7 +139,9 @@ public record TrackStyle(String id, String name, Map<Key, Sample> samples) {
             next.put(k,new Sample(Origin.STRETCHED,cells));
             updated++;
         }
-        return new Stretch(new TrackStyle(id,name,next),updated,skipped);
+        var result=new TrackStyle(id,name,next);
+        if(parts.contains(Part.START) && !parts.contains(Part.PLAY))result=result.synchronizedPlatforms();
+        return new Stretch(result,updated,skipped);
     }
 
     // Whitelist only inert full cubes. In particular, the four note blocks must never be structural.
@@ -138,18 +155,25 @@ public record TrackStyle(String id, String name, Map<Key, Sample> samples) {
             "calcite tuff mud_bricks packed_mud terracotta bone_block bookshelf dried_kelp_block honeycomb_block").split(" "));
     public static boolean allowed(BlockState state) {
         Identifier id=Registries.BLOCK.getId(state.getBlock());
-        if (!id.getNamespace().equals("minecraft") || state!=state.getBlock().getDefaultState()) return false;
+        if (!id.getNamespace().equals("minecraft")) return false;
         String p=id.getPath();
         return SOLID.contains(p) || p.endsWith("_stained_glass") || p.endsWith("_concrete")
                 || p.endsWith("_terracotta") || p.endsWith("_planks") || p.endsWith("_wool")
                 || p.endsWith("_log") || p.endsWith("_wood");
     }
     public static BlockState material(String name) {
-        Identifier id=Identifier.tryParse(name);
+        int bracket=name.indexOf('[');
+        Identifier id=Identifier.tryParse(bracket<0?name:name.substring(0,bracket));
         if (id==null || !Registries.BLOCK.containsId(id)) throw new IllegalArgumentException("未知材质");
         var state=Registries.BLOCK.get(id).getDefaultState();
         if (state.getBlock()!=Blocks.AIR && !allowed(state)) throw new IllegalArgumentException("不支持的材质");
-        return state;
+        if(bracket<0)return state;
+        for(var variant:state.getBlock().getStateManager().getStates())
+            if(materialId(variant).equals(name))return variant;
+        throw new IllegalArgumentException("无效的方块方向");
     }
-    public static String materialId(BlockState state) { return Registries.BLOCK.getId(state.getBlock()).toString(); }
+    public static String materialId(BlockState state) {
+        return state==state.getBlock().getDefaultState() ? Registries.BLOCK.getId(state.getBlock()).toString()
+                : net.minecraft.command.argument.BlockArgumentParser.stringifyBlockState(state);
+    }
 }

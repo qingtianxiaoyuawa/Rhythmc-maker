@@ -1433,6 +1433,9 @@ public final class RhythmcMaker implements ModInitializer {
             saveChart(source.getServer(), chart);
             invalidateTrackSnapUndo(player.getUuid());
             if (editor != null) CHART_CACHE_BY_WORLD.put(editor.getRegistryKey(), chart);
+            if (openingSceneId(chart).isEmpty() && (targetLaneCount != previousLaneCount || targetHeight != previousLayout.trackHeight())) {
+                queueOpeningStage(source.getServer(),chart);
+            }
             if (editor != null) {
                 EditorTrackRebuildTask rebuildTask = new EditorTrackRebuildTask(editor.getRegistryKey(), 0, previousTrackLength, chart.trackLength, targetDivisions, targetLaneCount, previousLaneCount, player.getUuid(), previousBeat);
                 var occupied = cn.qingtianxiaoyu.rhythmcmaker.chart.editing.EditorNoteIndex.blockPositions(chart.notes, activeNoteTrack(chart));
@@ -3818,7 +3821,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                     PLAYBACK_PLATFORM_Z - manifest.anchor().z(), manifest.size().width(), manifest.size().height(), manifest.size().length());
         }
         return new StageVolume(PLAYBACK_PLATFORM_X - EditorTrackLayout.MAX_LANE_COUNT / 2 - 1,
-                PLAYBACK_PLATFORM_Y, PLAYBACK_PLATFORM_Z - 2, EditorTrackLayout.MAX_LANE_COUNT + 2, 5, 5);
+                PLAYBACK_PLATFORM_Y, PLAYBACK_PLATFORM_Z - 2, EditorTrackLayout.MAX_LANE_COUNT + 2, EditorTrackLayout.MAX_HEIGHT + 2, 5);
     }
     private static int resetSceneEditorCommand(net.minecraft.server.command.ServerCommandSource source, int index) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayerEntity player = source.getPlayerOrThrow();
@@ -7968,14 +7971,14 @@ private static void showSceneBoundary(MinecraftServer server) {
 
     // A recolored border remains a judge frame. Cyan decorations elsewhere never become one.
     private static SceneManifest.Colors defaultFrameColors(ChartManifest chart) {
-        var base=defaultStage(laneCount(chart));
+        var base=basePlatform(laneCount(chart),EditorTrackLayout.of(chart).trackHeight());
         return base.structure().captureFrameBlocks(base.colors());
     }
     private static TrackStyle.Key playbackKey(ChartManifest chart) {
-        return new TrackStyle.Key(new TrackStyle.Size(laneCount(chart),EditorTrackLayout.of(chart).trackHeight()),TrackStyle.Part.PLAY);
+        return new TrackStyle.Key(new TrackStyle.Size(laneCount(chart),EditorTrackLayout.of(chart).trackHeight()),TrackStyle.Part.START);
     }
     private static cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneStructure.Cropped playbackPlatform(ChartManifest chart) {
-        var base=defaultStage(laneCount(chart));
+        var base=basePlatform(laneCount(chart),EditorTrackLayout.of(chart).trackHeight());
         var style=Personalization.current();
         if (style.builtin()) return base;
         var key=playbackKey(chart);

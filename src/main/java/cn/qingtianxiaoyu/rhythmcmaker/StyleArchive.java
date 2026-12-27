@@ -70,7 +70,7 @@ public final class StyleArchive {
     public static TrackStyle read(Path path,String id) throws IOException {
         if (!Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS) || Files.size(path)>LIMIT)
             throw new IOException("外观文件无效或超过 2 MiB");
-        try(var in=Files.newInputStream(path)) { return decode(in.readNBytes(LIMIT+1),id); }
+        try(var in=Files.newInputStream(path)) { return decode(in.readNBytes(LIMIT+1),id).synchronizedPlatforms(); }
     }
     public static TrackStyle decode(byte[] bytes,String id) throws IOException {
         if(bytes.length>LIMIT) throw new IOException("外观包过大");
@@ -104,19 +104,23 @@ public final class StyleArchive {
             for(Key k:KEYS) {
                 var input=new DataInputStream(new ByteArrayInputStream(entries.get(k.path())));
                 var tag=NbtIo.readCompound(input,NbtSizeTracker.of(128*1024));
-                if(input.available()!=0 || tag.getInt("Width",0)!=k.w() || tag.getInt("Height",0)!=k.h()
+                // Older playback samples used a fixed 3-high interior. Validate their original
+                // mask before replacing them with the corresponding full-height START.
+                boolean legacy=k.part()==Part.PLAY && k.h()!=5 && tag.getInt("Height",0)==5;
+                var shape=legacy ? new Key(new Size(k.size().width(),3),Part.PLAY) : k;
+                if(input.available()!=0 || tag.getInt("Width",0)!=k.w() || tag.getInt("Height",0)!=shape.h()
                         || tag.getInt("Depth",0)!=k.d()) throw new IOException("结构尺寸错误");
-                var base=classic().get(k).blocks();
+                var base=classic().get(shape).blocks();
                 var cells=new ArrayList<>(base);
                 int fields=4;
-                for(int i=0;i<k.count();i++) if(!base.get(i).isAir()) {
+                for(int i=0;i<shape.count();i++) if(!base.get(i).isAir()) {
                     var state=material(tag.getString("b"+i,""));
                     cells.set(i,state);fields++;
                 }
                 if (tag.getKeys().size()!=fields) throw new IOException("结构超出允许边界");
                 var origin=Origin.valueOf(tag.getString("Origin",""));
                 if(origin==Origin.ORIGINAL && !cells.equals(base)) throw new IOException("经典结构与原版不符");
-                parts.put(k,new Sample(origin,cells));
+                parts.put(k,legacy ? parts.get(new Key(k.size(),Part.START)) : new Sample(origin,cells));
             }
             return new TrackStyle(id,m.name,parts).named(id,m.name);
         } catch (RuntimeException ex) { throw new IOException("外观名称、材质或结构数据无效",ex); }

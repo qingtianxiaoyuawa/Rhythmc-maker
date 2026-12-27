@@ -639,6 +639,17 @@ tasks.register("workshopHelpRegression", JavaExec) {
 }
 tasks.named("check") { dependsOn tasks.named("workshopHelpRegression") }
 
+tasks.register("workshopPlatformRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.WorkshopPlatformRegression"
+    workingDir layout.buildDirectory.dir("workshop-platform-regression").get().asFile
+    doFirst { workingDir.mkdirs() }
+    systemProperty "fabric.remapClasspathFile", file(".gradle/loom-cache/remapClasspath.txt").absolutePath
+}
+tasks.named("check") { dependsOn tasks.named("workshopPlatformRegression") }
+
 tasks.register("textMotionRegression", JavaExec) {
     group = "verification"
     dependsOn testClasses

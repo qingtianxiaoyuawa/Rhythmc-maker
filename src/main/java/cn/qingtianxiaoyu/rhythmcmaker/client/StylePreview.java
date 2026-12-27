@@ -19,7 +19,7 @@ final class StylePreview {
     private static final float HOME=2.46f;
     private record Cube(int x,int y,int z,List<BakedQuad> faces) {}
     private record Face(BakedQuad quad,float depth,int shade,float[] xy) {}
-    private float angle=HOME, tilt=.53f;
+    private float angle=HOME, tilt=.53f, zoom=1;
     private TrackStyle cached;
     private Size size;
     private final Map<BlockState,BlockStateModel> models=new IdentityHashMap<>();
@@ -31,14 +31,14 @@ final class StylePreview {
         cached=style;size=next;
         cubes.clear();models.clear();
         var renderer=MinecraftClient.getInstance().getBlockRenderManager();
-        for(int i=-2;i<9;i++) {
-            Part part=i==-2?Part.START:i==-1?Part.PLAY:Part.at(i,4);
+        for(int i=-1;i<9;i++) {
+            Part part=i==-1?Part.START:Part.at(i,4);
             Key k=new Key(size,part);
             var blocks=style.get(k).blocks();
             for(int j=0;j<blocks.size();j++) {
                 var state=blocks.get(j);
                 if(state.isAir())continue;
-                int x=j%k.w()-k.w()/2+(part==Part.PLAY?k.w()+2:0);
+                int x=j%k.w()-k.w()/2;
                 int y=j/(k.w()*k.d())+(part.platform()?1:0);
                 int z=part.platform()?j/k.w()%5+2:1-i;
                 var model=models.computeIfAbsent(state,renderer::getModel);
@@ -101,12 +101,17 @@ final class StylePreview {
         float w=Math.max(1,ImGui.getContentRegionAvailX());
         float left=ImGui.getCursorScreenPosX(), top=ImGui.getCursorScreenPosY();
         ImGui.invisibleButton("##orbit",w,height);
+        var io=ImGui.getIO();
+        if(ImGui.isItemHovered() && Float.isFinite(io.getMouseWheel()) && io.getMouseWheel()!=0){
+            zoom=Math.clamp(zoom*(float)Math.pow(1.14,io.getMouseWheel()),.4f,4f);
+            io.setMouseWheel(0);
+        }
         boolean moved=false;
         if(ImGui.isItemHovered() && ImGui.isMouseDoubleClicked(0)){
-            angle=HOME;tilt=.53f;moved=true;
+            angle=HOME;tilt=.53f;zoom=1;moved=true;
         } else if(ImGui.isItemActive() && ImGui.isMouseDragging(0)){
             angle+=ImGui.getMouseDragDeltaX()*.012f;
-            tilt=Math.clamp(tilt+ImGui.getMouseDragDeltaY()*.008f,.10f,1.42f);
+            tilt=Math.clamp(tilt+ImGui.getMouseDragDeltaY()*.008f,-1.52f,1.52f);
             ImGui.resetMouseDragDelta();moved=true;
         }
         if(cached!=style || !next.equals(size) ||
@@ -115,7 +120,7 @@ final class StylePreview {
         else if(moved)project();
         var draw=ImGui.getWindowDrawList();
         draw.addRectFilled(left,top,left+w,top+height,0xff251a10,6);
-        float unit=Math.min((w-24)/(maxX-minX),(height-24)/(maxY-minY));
+        float unit=zoom*Math.min((w-24)/(maxX-minX),(height-24)/(maxY-minY));
         if(unit<=0 || visible.isEmpty())return;
         float x=left+(w-(maxX+minX)*unit)*.5f,y=top+(height-(maxY+minY)*unit)*.5f;
         draw.pushClipRect(left,top,left+w,top+height,true);

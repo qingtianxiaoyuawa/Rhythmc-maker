@@ -677,3 +677,11 @@
 - gradlew.bat deploy --offline --build-cache --console=plain 正式构建 2.4.184 成功，耗时 3 分 4 秒。50 项回归及 verifyMakerDistribution 通过。build.gradle 仅新增 workshopHelpRegression 接入 check，gradle.properties 由发布任务自动递增。
 - 正式包 23,104,093 字节，18 内置依赖、无临时测试入口、CRC 与版本一致，已部署 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.184.jar，SHA-256 C8049975410FD57EF00E908C1FAF7B0120E0BB72287843EDF0B51AF15EED37D1。已维护最近 10 版备份。实机使用 58 模组隔离客户端，本轮未启动 PCL 整包，未逐键操作全部快捷键或目视逐一检查所有 30 个预设。
 - 实现提交 c3f0462，git -c http.version=HTTP/1.1 push origin HEAD:refs/heads/main 成功，ls-remote 核对 c3f0462548f354a994d38b5936439421fa982770。工作树 codex/chart-export-menu 已隔离主目录原有改动。
+
+## 2.4.185 · 外观工坊原版操作与平台联动
+- 基线 8a034fd，工坊和管理界面 c3f0462、4f8037f、dd64594。使用本地 Yarn 1.21.11 build 6 映射、存档区域与 GUI 代码核对，原点中心 X=0.5，原有默认播放结构与 PLAY 存档高度固定。gradlew.bat compileJava processResources --offline --build-cache --console=plain 通过，12 秒。
+- workshopPlatformRegression、personalizationRegression、workshopHelpRegression 通过，51 秒。逐格比对 15 种尺寸的经典播放结构、方向状态和存档。
+- 隔离客户端 runClient（58 模组）首次通过，1 分 22 秒。795×480 实际帧验证入口、工坊、拉伸与缩放，原生 attackBlock 与 interactBlock 验证挖空、横向原木、撤销重做及只读平台保护。实际播放结构逐格比对 15 种尺寸均通过。
+- 第二轮隔离 runClient 成功，1 分 6 秒。客户端确认 (-8.5,66,27.5) 朝向 180°，点击自动拉伸、预览、确认生效，左键拖动与滚轮缩放通过。同步更新设置操作说明、轨道调宽高时的默认舞台刷新和旧舞台清理高度。
+- gradlew.bat deploy --offline --build-cache --console=plain 成功，耗时 3 分 55 秒，51 项回归及 verifyMakerDistribution 通过。build.gradle 注册工坊平台回归，gradle.properties 由发布任务更新版本。正式包 23,104,798 字节，CRC、18 个内置依赖、模板和测试代码隔离通过。
+- 部署 pending replace。构建产物 build/libs/rhythmc-maker-2.4.185.jar，SHA-256 EFDE992E9BA1DF877835E5FAE782C4F4D53CF6FC825D6FBA3969E3DA8F1ABC38。目标 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods 下 2.4.184 被占用，已备份并维护最近 10 个版本及清单。主目录 tools/deployment/replace-2.4.185-20261227-090134.ps1、同名 .log 和 .json，进程 19852 已核对，最多 7200 秒，释放后校验替换。未通过 PCL 整包实测，未量化入口转动帧率，未逐一实测所有窗口比例与旧存档恢复。

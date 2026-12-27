@@ -37,10 +37,7 @@ public final class Workshop {
     private static ServerWorld hub;
     private static DisplayEntity.BlockDisplayEntity wool;
     private static DisplayEntity.TextDisplayEntity label;
-    public static final Vec3d ENTRANCE=new Vec3d(0,66.25,4.5);
-    private static final BlockState FLOOR=Blocks.WHITE_CONCRETE.getDefaultState();
-    private static final BlockState TRIM=Blocks.CYAN_CONCRETE.getDefaultState();
-    private static final BlockState LIGHT=Blocks.SEA_LANTERN.getDefaultState();
+    public static final Vec3d ENTRANCE=new Vec3d(.5,66.25,4.5);
 
     private static void portal(ServerWorld world,int tick) {
         if(world.getPlayers().isEmpty()) return;
@@ -56,10 +53,12 @@ public final class Workshop {
                 @Override public boolean shouldSave(){return false;}
             };
             caption(label,"轨道外观","右键以管理");
-            label.setPosition(0,66.83,4.5);
+            label.setPosition(ENTRANCE.add(0,.58,0));
             world.spawnEntity(label);
         }
-        float angle=tick*.033f;
+        float angle=(float)((tick*.033)%(Math.PI*2));
+        wool.setInterpolationDuration(2);
+        wool.setStartInterpolation(0);
         var rotation=new Quaternionf().rotateY(angle);
         var shift=new Vector3f(-.29f,-.29f,-.29f).rotate(rotation).add(0,(float)Math.sin(angle*2)*.07f,0);
         wool.setTransformation(new AffineTransformation(shift,rotation,new Vector3f(.58f),new Quaternionf()));
@@ -78,7 +77,7 @@ public final class Workshop {
     }
     public static boolean aiming(net.minecraft.entity.player.PlayerEntity player) {
         var eye=player.getEyePos();
-        return new Box(-.5,65.73,4,.5,67.38,5).raycast(eye,eye.add(player.getRotationVec(1f).multiply(5.5))).isPresent();
+        return new Box(ENTRANCE.add(-.5,-.52,-.5),ENTRANCE.add(.5,1.13,.5)).raycast(eye,eye.add(player.getRotationVec(1f).multiply(5.5))).isPresent();
     }
     public static boolean entranceVisible(){return wool!=null && view==null;}
 
@@ -89,7 +88,7 @@ public final class Workshop {
         return workRoot(p.getEntityWorld()).resolve(p.getUuid()+".draft");
     }
     private static Path marker(ServerWorld w){return workRoot(w).resolve("temporary.json");}
-    private record Journal(UUID owner,String style,int direction,int selected,JsonArray items) {}
+    private record Journal(UUID owner,String style,int direction,int selected,JsonArray items,boolean floating) {}
     private static volatile UUID recovering;
     public static boolean hasRecovery(UUID id){return id.equals(recovering);}
     private static Journal snapshot(ServerPlayerEntity p,String id,int dir) {
@@ -97,7 +96,7 @@ public final class Workshop {
         var items=new JsonArray();
         for(int i=0;i<p.getInventory().size();i++)
             items.add(ItemStack.OPTIONAL_CODEC.encodeStart(ops,p.getInventory().getStack(i)).getOrThrow());
-        return new Journal(p.getUuid(),id,dir,p.getInventory().getSelectedSlot(),items);
+        return new Journal(p.getUuid(),id,dir,p.getInventory().getSelectedSlot(),items,true);
     }
     private static void restoreInventory(ServerPlayerEntity p,Journal journal) {
         var inv=p.getInventory();
@@ -117,31 +116,24 @@ public final class Workshop {
             default -> throw new IllegalArgumentException("工坊方向错误");
         };
     }
-    // The north side contains the existing green platform. Never bridge across it.
     private static int locate(ServerWorld w) throws IOException {
         for(int dir:new int[]{1,2,-2}) {
             boolean clear=true;
-            for(int z=7;z<=32 && clear;z++){
-                int radius=z<10 ? 1:17;
-                for(int x=-radius;x<=radius && clear;x++) for(int y=63;y<=73;y++)
+            for(int z=13;z<=29 && clear;z++)
+                for(int x=-14;x<=14 && clear;x++) for(int y=64;y<=71;y++)
                     if(!w.getBlockState(at(dir,x,y,z)).isAir()){clear=false;break;}
-            }
             if(clear)return dir;
         }
         throw new IOException("大厅周围没有足够的空位，已保留原有建筑");
     }
-    private static Map<BlockPos,BlockState> platform(int dir) {
-        Map<BlockPos,BlockState> floor=new HashMap<>();
-        for(int z=7;z<=32;z++) {
-            int radius=z<10 ? 1:17;
-            for(int x=-radius;x<=radius;x++){
-                boolean edge=Math.abs(x)==radius || z==32 || z==10 && Math.abs(x)>1;
-                var material=edge ? (Math.floorMod(x+z,6)==0 ? LIGHT:TRIM) :
-                        Math.abs(x)==2 && z>10 ? Blocks.LIGHT_BLUE_STAINED_GLASS.getDefaultState():FLOOR;
-                floor.put(at(dir,x,64,z),material);
-            }
+    private static void standAtStart(ServerPlayerEntity player,int dir) {
+        var pos=at(dir,-9,66,27);
+        player.teleport(hub,pos.getX()+.5,pos.getY(),pos.getZ()+.5,Set.of(),
+                dir==1 ? 180 : dir==2 ? 90 : -90,0,false);
+        if(hub.getBlockState(pos.down()).isAir() && player.getAbilities().allowFlying){
+            player.getAbilities().flying=true;
+            player.sendAbilitiesUpdate();
         }
-        return floor;
     }
     private static Map<BlockPos,Cell> layout(int dir,Size size) {
         Map<BlockPos,Cell> cells=new HashMap<>();
@@ -162,9 +154,14 @@ public final class Workshop {
     private static void draw(ServerWorld w,Map<BlockPos,BlockState> blocks) {
         blocks.forEach((pos,block)->{if(w.getBlockState(pos)!=block)w.setBlockState(pos,block,Block.NOTIFY_LISTENERS);});
     }
-    private static void cleanup(ServerWorld w,int dir) {
-        var floor=platform(dir);
-        Set<BlockPos> positions=new HashSet<>(floor.keySet());
+    private static void cleanup(ServerWorld w,Journal saved) {
+        int dir=saved.direction;
+        Set<BlockPos> positions=new HashSet<>();
+        // Only a pre-floating workshop journal owns the old bridge and floor.
+        if(!saved.floating)for(int z=7;z<=32;z++){
+            int radius=z<10?1:17;
+            for(int x=-radius;x<=radius;x++)positions.add(at(dir,x,64,z));
+        }
         for(var size:SIZES)positions.addAll(layout(dir,size).keySet());
         for(var pos:positions) {
             BlockState b=w.getBlockState(pos);
@@ -192,7 +189,7 @@ public final class Workshop {
             sign(Part.A,edge,top,19,"奇数分拍");
             sign(Part.B,edge,top,22,"偶数分拍");
             sign(Part.START,-9,top+4,27,"进入谱面时站立");
-            sign(Part.PLAY,9,72,27,"未设初始场景时使用");
+            sign(Part.PLAY,9,top+4,27,"同步起点平台 · 只读");
         }
         void sign(Part part,int x,int y,int z,String purpose) {
             var pos=at(journal.direction,x,y,z);
@@ -213,7 +210,7 @@ public final class Workshop {
         }
         TrackStyle findOriginal(){return Personalization.find(style.id());}
         void render(Size next) {
-            var floor=platform(journal.direction);
+            Map<BlockPos,BlockState> floor=new HashMap<>();
             var newCells=layout(journal.direction,next);
             for(var p:cells.keySet())if(!newCells.containsKey(p))floor.putIfAbsent(p,Blocks.AIR.getDefaultState());
             boolean refreshSigns=!next.equals(size) || signs.size()!=Part.values().length;
@@ -223,7 +220,25 @@ public final class Workshop {
             draw(hub,floor);
             update();
         }
+        // Let vanilla decide whether the interaction succeeds, then read the actual state,
+        // including the placement axis. Only one target can be pending between callbacks.
+        BlockPos pendingEdit;
+        void watch(BlockPos pos){
+            flushEdit();
+            pendingEdit=pos.toImmutable();
+        }
+        void flushEdit(){
+            var pos=pendingEdit;
+            if(pos==null)return;
+            pendingEdit=null;
+            var cell=cells.get(pos);
+            if(cell==null || cell.key.part()==Part.PLAY)return;
+            var state=hub.getBlockState(pos);
+            if(!state.isAir()&&!allowed(state)){render(size);return;}
+            change(style.change(cell.key,cell.index,state),true);
+        }
         void change(TrackStyle next,boolean history) {
+            next=next.synchronizedPlatforms();
             if(next.equals(style))return;
             if(history) {
                 past.addLast(style);
@@ -254,9 +269,7 @@ public final class Workshop {
             p.getInventory().setStack(8,new ItemStack(RhythmcMaker.WORKSHOP_ITEM));
             p.getInventory().setSelectedSlot(8);
             p.currentScreenHandler.sendContentUpdates();
-            var pos=at(dir,0,65,14);
-            p.requestTeleport(pos.getX()+.5,65,pos.getZ()+.5);
-            p.setYaw(dir==1 ? 0:dir==2 ? -90:90);
+            standAtStart(p,dir);
             recovering=null;
             clearPortal();
         } catch(RuntimeException e) {
@@ -278,13 +291,13 @@ public final class Workshop {
     private static Session owner(ServerPlayerEntity p) {
         Personalization.requireHub(p);
         if(!editing(p))throw new IllegalStateException("未在工坊中");
+        session.flushEdit();
         return session;
     }
     public static void resize(ServerPlayerEntity p,Size size) {
         var s=owner(p);
-        var pos=at(s.journal.direction,0,65,14);
-        p.requestTeleport(pos.getX()+.5,65,pos.getZ()+.5);
         s.render(size);
+        standAtStart(p,s.journal.direction);
     }
     public static void history(ServerPlayerEntity p,boolean redo) {
         var s=owner(p);
@@ -295,38 +308,20 @@ public final class Workshop {
     }
     public static void restore(ServerPlayerEntity p,Set<Part> parts) {
         var s=owner(p);
+        if(!EDITABLE.containsAll(parts))throw new IllegalArgumentException("播放平台只读");
         var keys=new HashSet<Key>();
         for(var part:parts)keys.add(new Key(s.size,part));
         s.change(s.style.restore(keys),true);
     }
     public static void stretch(ServerPlayerEntity p,View expected,Set<Size> targets,Set<Part> parts,boolean protect) {
         var s=owner(p);
+        if(!EDITABLE.containsAll(parts))throw new IllegalArgumentException("播放平台只读");
         if(expected!=view)throw new IllegalStateException("样板已变化，请重新预览");
         s.change(s.style.stretch(s.size,targets,parts,protect).result(),true);
     }
-    public static void pick(ServerPlayerEntity p,BlockPos pos,int slot) {
-        var s=owner(p);
-        var cell=s.cells.get(pos);
-        if(cell==null || slot<0 || slot>=8 || p.getEyePos().squaredDistanceTo(Vec3d.ofCenter(pos))>42)return;
-        var state=s.style.get(cell.key).blocks().get(cell.index);
-        if(state.isAir())return;
-        p.getInventory().setStack(slot,new ItemStack(state.getBlock()));
-        p.getInventory().setSelectedSlot(slot);
-        p.currentScreenHandler.sendContentUpdates();
-    }
-    public static void paint(ServerPlayerEntity p,BlockPos pos,boolean reset) {
-        paint(p,pos,reset,false);
-    }
-    public static void paint(ServerPlayerEntity p,BlockPos pos,boolean reset,boolean clear) {
-        var s=owner(p);
-        Cell cell=s.cells.get(pos);
-        if(cell==null || p.getEyePos().squaredDistanceTo(Vec3d.ofCenter(pos))>42)return;
-        BlockState state;
-        if(clear)state=Blocks.AIR.getDefaultState();
-        else if(reset)state=classic().get(cell.key).blocks().get(cell.index);
-        else if(p.getMainHandStack().getItem() instanceof BlockItem item)state=item.getBlock().getDefaultState();
-        else throw new IllegalArgumentException("请手持装饰方块");
-        s.change(s.style.change(cell.key,cell.index,state),true);
+    private static boolean canEdit(View v,net.minecraft.entity.player.PlayerEntity player,BlockPos pos) {
+        var cell=v.cells.get(pos);
+        return v.owner.equals(player.getUuid()) && cell!=null && EDITABLE.contains(cell.key.part());
     }
     public static void finish(ServerPlayerEntity p,boolean save,boolean apply) throws IOException {
         var s=owner(p);
@@ -339,12 +334,13 @@ public final class Workshop {
     private static void close(ServerPlayerEntity p,boolean discard) throws IOException {
         var s=session;
         if(s==null)return;
+        s.flushEdit();
         if(discard || s.style.equals(s.findOriginal())) Files.deleteIfExists(draftPath(p));
         else StyleArchive.atomic(draftPath(p),StyleArchive.encode(s.style));
         if(p.getEntityWorld()==hub) p.requestTeleport(0,65,0);
         restoreInventory(p,s.journal);
         s.clearSigns();
-        var owned=platform(s.journal.direction);
+        Map<BlockPos,BlockState> owned=new HashMap<>();
         s.cells.forEach((pos,cell)->owned.put(pos,s.style.get(cell.key).blocks().get(cell.index)));
         owned.forEach((pos,state)->{
             if(hub.getBlockState(pos)==state)hub.setBlockState(pos,Blocks.AIR.getDefaultState(),Block.NOTIFY_LISTENERS);
@@ -374,7 +370,7 @@ public final class Workshop {
                 if(Files.isRegularFile(marker(hub))) {
                     var saved=JSON.fromJson(Files.readString(marker(hub)),Journal.class);
                     if(saved!=null && (saved.direction==1 || Math.abs(saved.direction)==2)) {
-                        pending=saved;cleanup(hub,saved.direction);
+                        pending=saved;cleanup(hub,saved);
                     }
                 }
             }
@@ -397,6 +393,7 @@ public final class Workshop {
             var p=server.getPlayerManager().getPlayer(session.journal.owner);
             if(p==null)return;
             if(p.getEntityWorld()!=hub){leave(p);return;}
+            session.flushEdit();
             var inv=p.getInventory();
             boolean changed=false;
             for(int i=0;i<inv.size();i++)if(i!=8 && inv.getStack(i).isOf(RhythmcMaker.WORKSHOP_ITEM)) {
@@ -420,9 +417,31 @@ public final class Workshop {
             if(session!=null && world==hub && entity instanceof net.minecraft.entity.ItemEntity item
                     && item.getStack().isOf(RhythmcMaker.WORKSHOP_ITEM)) item.discard();
         });
-        UseBlockCallback.EVENT.register((p,w,h,hit)->p instanceof ServerPlayerEntity sp && editing(sp)?ActionResult.FAIL:ActionResult.PASS);
-        UseItemCallback.EVENT.register((p,w,h)->p instanceof ServerPlayerEntity sp && editing(sp)?ActionResult.FAIL:ActionResult.PASS);
-        AttackBlockCallback.EVENT.register((p,w,h,pos,side)->p instanceof ServerPlayerEntity sp && editing(sp)?ActionResult.FAIL:ActionResult.PASS);
-        PlayerBlockBreakEvents.BEFORE.register((w,p,pos,b,e)->!(p instanceof ServerPlayerEntity sp && editing(sp)));
+        UseBlockCallback.EVENT.register((p,w,h,hit)->{
+            var v=view;
+            if(v==null || w.getRegistryKey()!=net.minecraft.world.World.OVERWORLD)return ActionResult.PASS;
+            var stack=p.getStackInHand(h);
+            if(stack.isEmpty() && v.cells.containsKey(hit.getBlockPos()))return ActionResult.PASS;
+            if(!(stack.getItem() instanceof BlockItem item) || !allowed(item.getBlock().getDefaultState()))
+                return ActionResult.FAIL;
+            var ctx=new ItemPlacementContext(p,h,stack,hit);
+            var pos=ctx.getBlockPos();
+            if(!canEdit(v,p,pos) || !w.getBlockState(pos).isAir())return ActionResult.FAIL;
+            if(!w.isClient() && w==hub)session.watch(pos);
+            return ActionResult.PASS;
+        });
+        UseItemCallback.EVENT.register((p,w,h)->view!=null && !p.getStackInHand(h).isEmpty() && w.getRegistryKey()==net.minecraft.world.World.OVERWORLD
+                ? ActionResult.FAIL:ActionResult.PASS);
+        AttackBlockCallback.EVENT.register((p,w,h,pos,side)->{
+            var v=view;
+            return v==null || w.getRegistryKey()!=net.minecraft.world.World.OVERWORLD || canEdit(v,p,pos)
+                    ? ActionResult.PASS:ActionResult.FAIL;
+        });
+        PlayerBlockBreakEvents.BEFORE.register((w,p,pos,b,e)->{
+            if(session==null || w!=hub)return true;
+            if(!canEdit(view,p,pos))return false;
+            session.watch(pos);
+            return true;
+        });
     }
 }
