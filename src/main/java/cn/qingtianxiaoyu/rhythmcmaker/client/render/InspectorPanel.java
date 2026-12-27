@@ -5,6 +5,8 @@ import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.TextMotion.*;
 import com.google.gson.*;
 import imgui.ImGui;
 import imgui.flag.ImGuiCol;
+import imgui.flag.ImGuiDataType;
+import imgui.flag.ImGuiSliderFlags;
 import imgui.type.*;
 import java.util.*;
 
@@ -30,22 +32,39 @@ final class InspectorPanel {
         }
         return choice;
     }
+    static double snap(double value,boolean whole){
+        return whole?Math.rint(value):Math.rint(value*10)/10;
+    }
+
+    // Preserve exact typed/keyframed values. Only dragging quantizes the stored number.
+    static String precision(double value,boolean whole){
+        if(Math.abs(value-snap(value,whole))<=1e-6)return whole?"%.0f":"%.1f";
+        // Old slider values came from floats (e.g. 2.8800001). Keep their hundredths
+        // visible without displaying binary noise or changing the chart on load.
+        if(Math.abs(value-Math.rint(value*100)/100)<=1e-6)return "%.2f";
+        return "%.8g";
+    }
+
     // The slider has a convenient working interval. Typing retains the full numeric range.
     static Double scalar(String id,double value,double low,double high,boolean whole){
         ImGui.pushID(id);
         try {
             float w=ImGui.getContentRegionAvailX(),gap=ImGui.getStyle().getItemSpacingX();
             float input=Math.min(w,Math.max(64,w*.32f));
-            float[] drag={(float)Math.clamp(value,low,high)};
+            var drag=new ImDouble(Math.clamp(value,low,high));
+            String format=precision(value,whole);
+            String label=value<low||value>high?String.format(Locale.ROOT,format,value):format;
             ImGui.setNextItemWidth(Math.max(1,w>125?w-input-gap:w));
-            boolean dragged=ImGui.sliderFloat("##slide",drag,(float)low,(float)high,whole?"%.0f":"%.2f");
+            ImGui.beginDisabled(low==high);
+            boolean dragged=ImGui.sliderScalar("##slide",ImGuiDataType.Double,drag,low,high,label,ImGuiSliderFlags.NoInput);
+            ImGui.endDisabled();
             if(w>125)ImGui.sameLine();
-            var text=new ImDouble(value);
+            double current=dragged?Math.clamp(snap(drag.get(),whole),low,high):value;
+            var text=new ImDouble(current);
             ImGui.setNextItemWidth(Math.max(1,input));
-            boolean typed=ImGui.inputDouble("##entry",text,0,0,"%.8g");
+            boolean typed=ImGui.inputDouble("##entry",text,0,0,precision(current,whole));
             if(typed&&Double.isFinite(text.get()))return text.get();
-            if(!dragged)return null;
-            return whole?Math.rint(drag[0]):drag[0];
+            return dragged?current:null;
         }finally{ImGui.popID();}
     }
     static JsonArray vector(String name,JsonArray values,boolean radians){
@@ -151,27 +170,29 @@ final class InspectorPanel {
         double min=field.equals("amount")?-range:low;
         double max=field.equals("amount")||field.equals("period")?range:high;
         boolean degrees=field.equals("amount") && Preset.valueOf(b.get("preset").getAsString()).unit().equals("度");
-        var value=scalar(field,b.get(field).getAsDouble(),min,Math.max(min+1e-8,max),degrees);
+        boolean timing=field.equals("start")||field.equals("end");
+        if(timing){
+            max=Math.floor(high);
+            min=Math.ceil(low);
+            if(min>max)min=max=high; // Shorter than a beat. Keep the input editable.
+        }
+        var value=scalar(field,b.get(field).getAsDouble(),min,max,degrees||timing);
         if(value==null)return false;
         before.run();b.addProperty(field,Math.clamp(value,low,high));return true;
     }
     static void setDuration(JsonObject d,JsonObject b,double beats){
         double span=EffectClips.span(d);
-        if(beats>span){
-            for(var item:d.getAsJsonArray("motions")){
-                var other=item.getAsJsonObject();
-                if(Preset.valueOf(other.get("preset").getAsString()).group()==Group.EXIT){
-                    other.addProperty("start",other.get("start").getAsDouble()+beats-span);
-                    other.addProperty("end",other.get("end").getAsDouble()+beats-span);
-                }
-            }
-            d.addProperty("span",beats);
-            span=beats;
-        }
-        boolean exit=Preset.valueOf(b.get("preset").getAsString()).group()==Group.EXIT;
-        b.addProperty("start",exit?span-beats:0);
-        b.addProperty("end",exit?span:beats);
+        if(beats>span)d.addProperty("span",beats);
+        b.addProperty("start",0);
+        b.addProperty("end",beats);
+        TextMotion.alignEdges(d);
     }
+
+    private static String beatLabel(JsonObject motion,String field){
+        return java.math.BigDecimal.valueOf(EffectClips.number(motion,field,0))
+                .setScale(5,java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
+    }
+
     boolean animations(JsonObject d,double playhead,Runnable before){
         var list=d.has("motions")?d.getAsJsonArray("motions"):new JsonArray();
         double span=EffectClips.span(d);
@@ -186,8 +207,7 @@ final class InspectorPanel {
             var b=list.get(indices.get(i)).getAsJsonObject();
             var kind=Preset.valueOf(b.get("preset").getAsString());
             String label=(b.get("enabled").getAsBoolean()?"开启":"关闭")+"  "+kind.label;
-            if(kind.group()==Group.LOOP)label+=String.format(Locale.ROOT,"   %.2f – %.2f 拍",
-                    EffectClips.number(b,"start",0),EffectClips.number(b,"end",0));
+            if(kind.group()==Group.LOOP)label+="   "+beatLabel(b,"start")+" – "+beatLabel(b,"end")+" 拍";
             ImGui.pushStyleColor(ImGuiCol.Text,b.get("enabled").getAsBoolean()?tint(group):DIM);
             if(ImGui.selectable(label+"##item"+i,index==i))index=i;
             hint.hover(kind,b,d);

@@ -1351,7 +1351,7 @@ public final class EffectEditorImGuiView {
         double until=resizeEdge>0?Math.min(hi,Math.max(start+1d/grid,cursor)):end;
         if(until-from<1e-8)return;
         try{
-            var d=StudioEdit.resize(chart,original,from,until,scale,eventType(original).equals("TIME")?incomingTime(original):0);
+            var d=StudioEdit.resizeEvent(chart,original,from,until,scale,eventType(original).equals("TIME")?incomingTime(original):0);
             workingEffects.set(i,d);layoutModel.previewMove(i,eventType(d),from,row,grid);
             beatField.set(from);modified();cachedTimelineRows=null;
         }catch(RuntimeException invalid){showDeletionNotice(invalid.getMessage());}

@@ -661,6 +661,17 @@ tasks.register("textMotionRegression", JavaExec) {
 }
 tasks.named("check") { dependsOn tasks.named("textMotionRegression") }
 
+tasks.register("textEdgesRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.render.TextEdgesRegression"
+    workingDir layout.buildDirectory.dir("text-edges-regression").get().asFile
+    doFirst { workingDir.mkdirs() }
+    systemProperty "fabric.remapClasspathFile", file(".gradle/loom-cache/remapClasspath.txt").absolutePath
+}
+tasks.named("check") { dependsOn tasks.named("textEdgesRegression") }
+
 tasks.register("studioPlaybackRegression", JavaExec) {
     group = "verification"
     dependsOn testClasses

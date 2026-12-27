@@ -52,6 +52,13 @@ final class StudioEdit {
         long first=Math.round(ms*in/(double)(in+out));
         p.addProperty("fadeIn",first);p.addProperty("fadeOut",ms-first);
     }
+    // Dragging an event edge reattaches its animations. Splitting still samples
+    // the original time window so it does not introduce a second entrance or exit.
+    static JsonObject resizeEvent(ChartManifest chart,JsonObject original,double from,double until,boolean scale,long clock){
+        var result=resize(chart,original,from,until,scale,clock);
+        TextMotion.alignEdges(result);
+        return result;
+    }
     static JsonObject resize(ChartManifest chart,JsonObject original,double from,double until,boolean scale,long clock){
         if(from<0||until-from<1e-7)throw new IllegalArgumentException("片段长度无效");
         var d=original.deepCopy();

@@ -168,6 +168,19 @@ public final class TextMotion {
                 b.kind.affects("targetOpacity")?b.opacity(at):1);
     }
 
+    public static void alignEdges(JsonObject d){
+        if(!d.has("motions"))return;
+        double length=EffectClips.span(d);
+        for(var item:d.getAsJsonArray("motions")){
+            var motion=item.getAsJsonObject();
+            var group=Preset.valueOf(motion.get("preset").getAsString()).group();
+            if(group==Group.LOOP)continue;
+            double duration=Math.min(length,motion.get("end").getAsDouble()-motion.get("start").getAsDouble());
+            motion.addProperty("start",group==Group.EXIT?length-duration:0);
+            motion.addProperty("end",group==Group.EXIT?length:duration);
+        }
+    }
+
     public static void retime(JsonObject d,DoubleUnaryOperator map){
         if(!d.has("motions"))return;
         for(var item:d.getAsJsonArray("motions")){

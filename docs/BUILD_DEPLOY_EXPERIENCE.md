@@ -709,3 +709,11 @@
 - 正式 gradlew.bat deploy --offline --build-cache --console=plain 成功，52 项 Regression、verifyMakerDistribution、check、build、deploy 通过，4 分 57 秒。按发布任务自动升版 2.4.187。
 - 发布包 build/libs/rhythmc-maker-2.4.187.jar 已安装至 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods，版本、唯一包及哈希 998BB6D9E17D99AC148D3E1EF1EACF6F4BB4299A61F140E6BFB469F680544345 一致，18 个嵌套依赖、CRC、模板、无测试探针及 73 个第一方目录核对通过，备份保留 10 版。以上耗时来自独立客户端，未在 PCL 原谱复测，不能外推至任意长度及机器。
 - 实现提交 e9d4700，git -c http.version=HTTP/1.1 push origin HEAD:refs/heads/main 成功，ls-remote 校验 e9d4700a85cd1200921bfa0e12c9f95ed96a169d。
+
+## 2.4.188 · 文本动画贴边、滑条及首帧背景
+- 从干净的 c9607a1（2.4.187）开始，界面依据 e9d4700、77d5cba 与用户截图，主目录 505 项已有修改隔离。本地 Yarn 1.21.11 javap 检查 TextDisplayEntity，默认背景 0x40000000，插值读取前一个背景。
+- gradlew.bat textEdgesRegression textMotionRegression studioPlaybackRegression textDisplayPlaybackRegression effectClipsRegression --offline --build-cache 成功，1 分 23 秒。新增 textEdgesRegression，验证双端裁剪、缩放、短事件、禁用动画、编译播放和十分位取整。
+- gradlew.bat -I build/fx188.gradle runClient 成功，1 分 46 秒，独立 58 模组客户端 FX QA PASS。检查实际帧缓冲的变换、强调、出场与舞台截图。中途定位、继续播放、同一实体换色及还原透明、从头播放，透明渲染数据 167 次，非零背景 0 次，有色 35 次。
+- gradlew.bat -I build/fx188b.gradle runClient 成功，1 分 20 秒。FX QA PASS，1330×1061 实际帧缓冲缩放 X 两侧均为 2.88，缩放 Y 均为 2.9，检查打开后原始 2.8800001 未被覆盖。强调显示 0 至 6 拍，复用实体及从头播放通过，透明采样 182 次、异常 0 次，指定有色背景 35 次。
+- 正式 gradlew.bat deploy --offline --build-cache --console=plain 成功，6 分 18 秒，53 项 Regression、check、build、deploy 通过。build.gradle 仅为新增回归任务变更，按发布任务自动从 2.4.187 升至 2.4.188。
+- 日志与目标均为 2.4.187，完成发布备份和清单轮换至 10 版。build/libs/rhythmc-maker-2.4.188.jar 已部署 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods，唯一版本及 SHA-256 F30934429942545D5F8B387FA473E20BBE999A6F05A2477571287DA483D8DF6C 一致。CRC、18 个内置依赖、模板、无测试探针和 73 个目录通过。实机为独立 Fabric 客户端，未在 PCL 完整实例复测。

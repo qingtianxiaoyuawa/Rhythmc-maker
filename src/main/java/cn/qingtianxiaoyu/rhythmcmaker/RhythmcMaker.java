@@ -6021,8 +6021,12 @@ private static void showSceneBoundary(MinecraftServer server) {
         display.setPosition(PLAYBACK_PLATFORM_X + .5, PLAYBACK_PLATFORM_Y - 4, PLAYBACK_PLATFORM_Z + .5);
     }
     private static final class PlaybackTextDisplayEntity extends DisplayEntity.TextDisplayEntity {
+        private int resetTick;
+
         private PlaybackTextDisplayEntity(ServerWorld world) {
             super(EntityType.TEXT_DISPLAY, world);
+            // Vanilla starts with translucent black. Send transparent data in the spawn snapshot.
+            setBackground(0);
         }
 
         @Override
@@ -6172,8 +6176,8 @@ private static void showSceneBoundary(MinecraftServer server) {
         private final Map<String, DisplayEntity.BlockDisplayEntity> displays = new java.util.HashMap<>();
         private final Map<String, List<HoldFillPlanner.Sample>> holdPaths = new java.util.HashMap<>();
         private final Map<String, java.util.List<DisplayEntity.BlockDisplayEntity>> holdDisplays = new java.util.HashMap<>();
-        private final Map<String, DisplayEntity.TextDisplayEntity> textDisplays = new java.util.HashMap<>();
-        private final java.util.ArrayDeque<DisplayEntity.TextDisplayEntity> textDisplayPool;
+        private final Map<String, PlaybackTextDisplayEntity> textDisplays = new java.util.HashMap<>();
+        private final java.util.ArrayDeque<PlaybackTextDisplayEntity> textDisplayPool;
         private final Map<String, double[]> textDisplayAnchors = new java.util.HashMap<>();
         private final Map<String, double[]> textDisplayLastPoses = new java.util.HashMap<>();
         private final Map<Integer, TrackPlayback.PoseBuffer> textDisplayPoseBuffers = new java.util.HashMap<>();
@@ -7190,7 +7194,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             for (var iterator = textDisplays.entrySet().iterator(); iterator.hasNext();) {
                 var entry = iterator.next();
                 String id = entry.getKey();
-                DisplayEntity.TextDisplayEntity display = entry.getValue();
+                PlaybackTextDisplayEntity display = entry.getValue();
                 Double expires = textDisplayExpiresAtSeconds.get(id);
                 if (expires != null && songTime >= expires) {
                     iterator.remove();
@@ -7239,7 +7243,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             String type = effectType(effect);
             try {
                 if (type.equals("TEXT_DISPLAY_REMOVE") || type.equals("REMOVE_HOLOGRAM")) {
-                    DisplayEntity.TextDisplayEntity display = textDisplays.remove(id);
+                    PlaybackTextDisplayEntity display = textDisplays.remove(id);
                     if (display != null) releaseTextDisplay(display);
                     textDisplayAnchors.remove(id);
                     textDisplayLastPoses.remove(id);
@@ -7275,7 +7279,7 @@ private static void showSceneBoundary(MinecraftServer server) {
                 double[] position = relativeTextDisplayPosition(effect, positionKey);
                 textDisplayAnchors.put(id, position.clone());
                 if (expiresAt <= targetTime) {
-                    DisplayEntity.TextDisplayEntity display = textDisplays.remove(id);
+                    PlaybackTextDisplayEntity display = textDisplays.remove(id);
                     if (display != null) releaseTextDisplay(display);
                     textDisplayAnchors.remove(id);
                     textDisplayLastPoses.remove(id);
@@ -7285,7 +7289,7 @@ private static void showSceneBoundary(MinecraftServer server) {
                     return;
                 }
                 if (value.isBlank()) {
-                    DisplayEntity.TextDisplayEntity display = textDisplays.remove(id);
+                    PlaybackTextDisplayEntity display = textDisplays.remove(id);
                     if (display != null) releaseTextDisplay(display);
                     textDisplayLastPoses.remove(id);
                     textDisplayTracks.remove(id);
@@ -7295,14 +7299,15 @@ private static void showSceneBoundary(MinecraftServer server) {
                 }
                 double[] rotation = effectVector(effect, "rotation", new double[]{0.0, 0.0, 0.0});
                 double[] scale = effectVector(effect, "scale", new double[]{1.0, 1.0, 1.0});
-                DisplayEntity.TextDisplayEntity display = textDisplays.get(id);
+                PlaybackTextDisplayEntity display = textDisplays.get(id);
                 if (display == null || display.isRemoved()) display = acquireTextDisplay(id, position);
                 ensureEffectPreviewDisplayRange(display);
                 display.setText(coloredText(value, textDisplayColor(effect)));
                 display.setLineWidth(Math.max(1, Math.min(4096, effectInt(effect, "lineWidth", 200))));
                 display.setTextOpacity(textDisplayOpacity(effect, "opacity", 255));
-                display.setInvisible(false);
+                display.resetTick = world.getServer().getTicks();
                 display.setBackground(textDisplayBackground(effect));
+                display.setInvisible(display.getTextOpacity() == 0);
                 display.setBillboardMode(DisplayEntity.BillboardMode.FIXED);
                 setTextDisplayTransform(judgeCenter, display, position, rotation, scale);
                 textDisplayLastPoses.put(id, new double[]{position[0], position[1], position[2], rotation[0], rotation[1], rotation[2], scale[0], scale[1], scale[2]});
@@ -7310,10 +7315,10 @@ private static void showSceneBoundary(MinecraftServer server) {
                 display.setGlowing(effectBoolean(effect, "glowing", false));
                 if (Double.isFinite(expiresAt)) textDisplayExpiresAtSeconds.put(id, expiresAt);
                 else textDisplayExpiresAtSeconds.remove(id);
-                display.setInterpolationDuration(bootstrap ? 0 : 1);
+                smoothText(display,bootstrap ? 0 : 1);
             } catch (RuntimeException exception) {
                 LOGGER.error("Failed to apply RhythMC text or hologram effect: type={}, id={}, beat={}", type, id, effectDouble(effect, "beat", -1.0), exception);
-                DisplayEntity.TextDisplayEntity display = textDisplays.remove(id);
+                PlaybackTextDisplayEntity display = textDisplays.remove(id);
                 if (display != null) releaseTextDisplay(display);
                 textDisplayAnchors.remove(id);
                 textDisplayLastPoses.remove(id);
@@ -7322,8 +7327,8 @@ private static void showSceneBoundary(MinecraftServer server) {
                 textDisplaySyncUntilSeconds.remove(id);
             }
         }
-        private DisplayEntity.TextDisplayEntity acquireTextDisplay(String id, double[] initialPosition) {
-            DisplayEntity.TextDisplayEntity display = textDisplayPool.pollFirst();
+        private PlaybackTextDisplayEntity acquireTextDisplay(String id, double[] initialPosition) {
+            PlaybackTextDisplayEntity display = textDisplayPool.pollFirst();
             if (display == null || display.isRemoved()) {
                 diagnostics.recordPoolMiss();
                 display = createTextDisplay(initialPosition);
@@ -7335,14 +7340,15 @@ private static void showSceneBoundary(MinecraftServer server) {
                 setTextDisplayTransform(judgeCenter, display, initialPosition, new double[]{0.0, 0.0, 0.0}, new double[]{1.0, 1.0, 1.0});
             }
             display.setBackground(0);
+            display.resetTick = world.getServer().getTicks();
             display.setGlowing(false);
             display.setDisplayFlags((byte)0);
             display.setTeleportDuration(0);
             textDisplays.put(id, display);
             return display;
         }
-        private DisplayEntity.TextDisplayEntity createTextDisplay(double[] initialPosition) {
-            DisplayEntity.TextDisplayEntity display = new PlaybackTextDisplayEntity(world);
+        private PlaybackTextDisplayEntity createTextDisplay(double[] initialPosition) {
+            PlaybackTextDisplayEntity display = new PlaybackTextDisplayEntity(world);
             display.addCommandTag("rhythmc_effect:" + ownerId + ":" + chart.id);
             setTextDisplayTransform(judgeCenter, display, initialPosition, new double[]{0.0, 0.0, 0.0}, new double[]{1.0, 1.0, 1.0});
             display.setText(Text.empty());
@@ -7354,11 +7360,12 @@ private static void showSceneBoundary(MinecraftServer server) {
             diagnostics.recordGeneratedEntity();
             return display;
         }
-        private void releaseTextDisplay(DisplayEntity.TextDisplayEntity display) {
+        private void releaseTextDisplay(PlaybackTextDisplayEntity display) {
             display.setInvisible(true);
             display.setText(Text.empty());
             display.setTextOpacity((byte) 0);
             display.setInterpolationDuration(0);
+            display.setBackground(0);
             textDisplayPool.addLast(display);
             diagnostics.recordRecycledEntity();
         }
@@ -7367,7 +7374,10 @@ private static void showSceneBoundary(MinecraftServer server) {
             return pose != null && pose.matches(right);
         }
 
-        private static void smoothText(DisplayEntity.TextDisplayEntity display,int ticks){
+        private void smoothText(PlaybackTextDisplayEntity display,int ticks){
+            // Spawn, background, opacity and follow can all run in the same server tick.
+            // Never interpolate that first snapshot from the previous pooled caption.
+            if(display.resetTick == world.getServer().getTicks())ticks=0;
             display.setTeleportDuration(Math.clamp(ticks,0,59));
             display.setInterpolationDuration(ticks);
             display.setStartInterpolation(0);
@@ -7379,7 +7389,7 @@ private static void showSceneBoundary(MinecraftServer server) {
                     new Vector3f((float) pose.scaleX(), (float) pose.scaleY(), (float) pose.scaleZ()), new Quaternionf()));
         }
         private void applyTextDisplayTransformation(String id, JsonObject effect, boolean bootstrap, double effectTime, double targetTime) {
-            DisplayEntity.TextDisplayEntity display = textDisplays.get(id);
+            PlaybackTextDisplayEntity display = textDisplays.get(id);
             boolean created = display == null || display.isRemoved();
             if (created) display = acquireTextDisplay(id, textDisplayAnchors.getOrDefault(id, new double[]{0.0, 1.5, 0.0}));
             String transformation = effectString(effect, "type", "").toUpperCase(java.util.Locale.ROOT);
@@ -7395,7 +7405,7 @@ private static void showSceneBoundary(MinecraftServer server) {
                         double[] anchor = textDisplayAnchors.get(id);
                         if (anchor != null) setTextDisplayPose(judgeCenter, display, anchor, new double[]{0.0, 0.0, 0.0}, new double[]{1.0, 1.0, 1.0});
                     }
-                    display.setInterpolationDuration(bootstrap ? 0 : 1);
+                    smoothText(display,bootstrap ? 0 : 1);
                 }
                 case "SHADOW" -> setTextDisplayShadow(display, effectBoolean(effect, "shadowed", true));
                 case "OPACITY" -> {
