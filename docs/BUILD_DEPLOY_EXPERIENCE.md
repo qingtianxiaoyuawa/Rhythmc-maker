@@ -738,3 +738,4 @@
 - 定向 gradlew.bat noteMotionRegression noteDistanceRegression playbackApproachRegression playbackFlowRegression stageEntranceRegression holdPlaybackRegression --offline --build-cache 通过，1 分 46 秒。新增 noteMotionRegression 按原版位置包及插值参数的顺序验证首次移动中间帧和两刻后终点。
 - 正式 gradlew.bat deploy --offline --build-cache --console=plain 成功，6 分 51 秒，55 项 Regression、check、build 和 deploy 通过，发布任务自动升到 2.4.190。build.gradle 仅为登记新增回归而改。
 - PCL 实例日志和原包为 2.4.189。已备份旧包并更新清单，保留 10 版。部署 build/libs/rhythmc-maker-2.4.190.jar 到 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods，唯一包及 SHA-256 2E5FD0EE03C58D8D81C2D7893E370B67DBE4F60AB20C6234620F1E43BE9C595B 与产物一致。CRC、18 个嵌套依赖、无测试探针及 73 个目录通过。实机使用隔离的 58 模组 Fabric 客户端，未重启 PCL 完整实例。
+- 实现 ab1c844，git -c http.version=HTTP/1.1 push origin HEAD:refs/heads/main 成功，ls-remote 确认 ab1c84403ea6c4c8cd1b13c25f8bbcbeb28451ad。
