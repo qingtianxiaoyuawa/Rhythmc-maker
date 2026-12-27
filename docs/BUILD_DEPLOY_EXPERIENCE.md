@@ -717,3 +717,4 @@
 - gradlew.bat -I build/fx188b.gradle runClient 成功，1 分 20 秒。FX QA PASS，1330×1061 实际帧缓冲缩放 X 两侧均为 2.88，缩放 Y 均为 2.9，检查打开后原始 2.8800001 未被覆盖。强调显示 0 至 6 拍，复用实体及从头播放通过，透明采样 182 次、异常 0 次，指定有色背景 35 次。
 - 正式 gradlew.bat deploy --offline --build-cache --console=plain 成功，6 分 18 秒，53 项 Regression、check、build、deploy 通过。build.gradle 仅为新增回归任务变更，按发布任务自动从 2.4.187 升至 2.4.188。
 - 日志与目标均为 2.4.187，完成发布备份和清单轮换至 10 版。build/libs/rhythmc-maker-2.4.188.jar 已部署 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods，唯一版本及 SHA-256 F30934429942545D5F8B387FA473E20BBE999A6F05A2477571287DA483D8DF6C 一致。CRC、18 个内置依赖、模板、无测试探针和 73 个目录通过。实机为独立 Fabric 客户端，未在 PCL 完整实例复测。
+- 实现 f36d7bb，git -c http.version=HTTP/1.1 push origin HEAD:refs/heads/main 成功，ls-remote 核对 f36d7bb8913cf55eecdb4d1ca8824b8f7a62622a。
