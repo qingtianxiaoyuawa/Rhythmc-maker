@@ -490,6 +490,17 @@ tasks.register("noteDistanceRegression", JavaExec) {
 }
 tasks.named("check") { dependsOn tasks.named("noteDistanceRegression") }
 
+tasks.register("noteMotionRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.NoteMotionRegression"
+    workingDir layout.buildDirectory.dir("note-motion-regression").get().asFile
+    doFirst { workingDir.mkdirs() }
+    systemProperty "fabric.remapClasspathFile", file(".gradle/loom-cache/remapClasspath.txt").absolutePath
+}
+tasks.named("check") { dependsOn tasks.named("noteMotionRegression") }
+
 tasks.register("regionEditorRegression", JavaExec) {
     group = "verification"
     dependsOn testClasses

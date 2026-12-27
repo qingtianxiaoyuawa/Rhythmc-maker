@@ -7552,6 +7552,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             if (editorReturnPreview == null && runtime.isRunning())
                 distance = score.entryTravel(note, lastVisibilityBeat, currentPlaybackBeat, distance);
             applyNotePose(display, note, seconds, distance, true);
+            if (editorReturnPreview == null) StageNoteFrame.armMovement(display, noteHorizon());
             display.addCommandTag("rhythmc_preview");
             ensureEffectPreviewDisplayRange(display);
             if (fresh) {

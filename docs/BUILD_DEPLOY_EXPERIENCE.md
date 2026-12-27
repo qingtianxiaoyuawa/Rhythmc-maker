@@ -728,3 +728,13 @@
 - 正式 gradlew.bat deploy --offline --build-cache --console=plain 成功，6 分 5 秒。54 项 Regression 及 check、build、deploy 通过，发布任务自动升版 2.4.189。build.gradle 用于登记新增音符距离回归。
 - 原实例日志与包版本 2.4.188。轮换 backups/releases 及校验清单，保留 10 版。部署 build/libs/rhythmc-maker-2.4.189.jar 到 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods，唯一包、版本、SHA-256 4E2A48D49AC6A077C41A4B12AAF91A497CC0C82CA72A64CC31218CF35AD2E5CC 一致，CRC、18 嵌套依赖、无 QA、73 个目录通过。实机为独立客户端，未重启 PCL。
 - 实现 78f9187，git -c http.version=HTTP/1.1 push origin HEAD:refs/heads/main 成功，ls-remote 确认 78f918786a3e8c0bda279b36bd389f69c92f33ff。
+
+## 2.4.190 · 音符实际渲染轨迹
+- 从 1693202（2.4.189）开始。此前首次实体坐标检查无法覆盖后续帧，新增独立客户端渲染层连续采样。主目录 505 项已有改动隔离。
+- gradlew.bat -I build/motion190.gradle runClient 首次测试代码编译失败，临时探针换行符重复转义，改为按字符码追加。
+- 基线 gradlew.bat -I build/motion190.gradle runClient 通过，2 分 6 秒。独立客户端同时记录 DisplayEntityRenderer.updateRenderState 返回的渲染深度、实体位置及传送插值时长。
+- gradlew.bat -I build/motion190b.gradle runClient 成功，1 分 33 秒，正式播放首帧写入后提前设置下一次位移的两刻插值。
+- 使用本地 Yarn 1.21.11 javap 核对 EntityTrackerEntry.tick 在通常的移动包之后同步追踪字段，以及 PositionInterpolator 在时长为 0 时直接传送。渲染探针按实体及连续可见段统计，检测入场前 300ms 且深度超过设定值 45% 的相邻帧，同一实体年龄中原始坐标突变超过 0.05 格且渲染位移超出耗时对应位移一个游戏刻以上。原版 216 段中 212 段发生，5× 见 11ms 内 25→8.152。修改后 25 格 1× / 5×、10 格和 50 格四组 58/41/47/70 段，跳变与缺帧段均为 0。214 条起始深度误差小于 0.01 格，其余 24.969 和 49.965 格。
+- 定向 gradlew.bat noteMotionRegression noteDistanceRegression playbackApproachRegression playbackFlowRegression stageEntranceRegression holdPlaybackRegression --offline --build-cache 通过，1 分 46 秒。新增 noteMotionRegression 按原版位置包及插值参数的顺序验证首次移动中间帧和两刻后终点。
+- 正式 gradlew.bat deploy --offline --build-cache --console=plain 成功，6 分 51 秒，55 项 Regression、check、build 和 deploy 通过，发布任务自动升到 2.4.190。build.gradle 仅为登记新增回归而改。
+- PCL 实例日志和原包为 2.4.189。已备份旧包并更新清单，保留 10 版。部署 build/libs/rhythmc-maker-2.4.190.jar 到 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods，唯一包及 SHA-256 2E5FD0EE03C58D8D81C2D7893E370B67DBE4F60AB20C6234620F1E43BE9C595B 与产物一致。CRC、18 个嵌套依赖、无测试探针及 73 个目录通过。实机使用隔离的 58 模组 Fabric 客户端，未重启 PCL 完整实例。

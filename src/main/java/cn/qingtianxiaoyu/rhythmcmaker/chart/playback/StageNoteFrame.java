@@ -15,6 +15,17 @@ public final class StageNoteFrame {
     }
     // Two ticks cover a single late position update. Runtime targets the same horizon on the audio clock.
     public static final int MOVEMENT_TICKS = 2;
+
+    /**
+     * Vanilla delivers movement before tracked metadata. A new display spawns at its
+     * initial position, and a recycled one was parked with zero teleport duration.
+     * Publish the duration for the NEXT packet with the initial pose, not a tick later.
+     * Transform interpolation stays off until the first actual transformation.
+     */
+    public static void armMovement(DisplayEntity.BlockDisplayEntity display, int movementTicks) {
+        display.setTeleportDuration(movementTicks);
+    }
+
     public static NotePlaybackPose apply(DisplayEntity.BlockDisplayEntity display, PlaybackScore score, ChartManifest.Note note,
                                          double beat, double travel, SceneManifest.Point center, NotePlaybackPose previous,
                                          TrackPlayback.Pose track, int movementTicks) {
