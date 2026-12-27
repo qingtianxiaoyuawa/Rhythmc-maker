@@ -791,6 +791,7 @@ public final class EffectEditorImGuiView {
             return;
         }
         if(second){
+            clipInspector.panel.bind(chart);
             if(clipInspector.focused(event)) {
                 if(ImGui.smallButton("返回事件"))select(selectedIndex);
                 else {ImGui.sameLine();ImGui.textColored(InspectorPanel.MINT,"关键帧");}
@@ -833,7 +834,7 @@ public final class EffectEditorImGuiView {
                         ImGui.textWrapped("旧谱中的药水等级变化仅保留播放，不可编辑为关键帧。");
                 } else {
                     if (eventType(event).equals("HIDE_NOTES"))
-                        ImGui.textWrapped("唯一隐藏轨道：新设置替换上一条范围；类型与轨道均为空时显示全部音符。");
+                        ImGui.textWrapped("从此拍起替换隐藏范围。两项都选“不限定”可恢复显示。");
                     parameterChanged = parameterEditor.render(event, workingEffects, chart, true);
                 }
             } finally {
@@ -3075,10 +3076,9 @@ public final class EffectEditorImGuiView {
         if (second) {
             EffectClips.initialize(event, chart, workingEffects);
             if (event.has("span")) event.addProperty("span",length);
-            if ("TITLE".equals(definition.eventType())) {
-                long fade = Math.min(500,EffectClips.millis(chart,contextBeat,length)/4);
-                properties.addProperty("fadeIn",fade); properties.addProperty("fadeOut",fade);
-            }
+            if ("TITLE".equals(definition.eventType())) StudioEdit.fitFade(chart,event);
+            if ("HIDE_NOTES".equals(definition.eventType()))
+                properties.add("noteTypes",com.google.gson.JsonParser.parseString("[\"TAP\",\"LOOK\",\"HOLD\",\"DODGE\"]"));
         }
         EffectClips.detachCopy(event);
         workingEffects.add(event);

@@ -338,6 +338,20 @@ public final class EffectParameterEditor {
     private void renderField(EventForm form, EffectParameterField field, boolean compact) {
         JsonElement actual = codec.read(form.event, field.name());
         FieldState state = state(form, field);
+        if(compact&&codec.type(form.event).equals("TITLE")&&Set.of("fadeIn","fadeOut").contains(field.name())){
+            var d=form.event;
+            var name=field.name();
+            var units=panel.duration(name,name.equals("fadeIn")?"淡入时长":"淡出时长",
+                    cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectClips.fadeBeats(currentChart,d,name));
+            if(ImGui.smallButton("恢复默认"))units=1d/panel.divisions();
+            if(units!=null){
+                beforeMutation.run();
+                cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectClips.setFade(currentChart,d,name,units);
+                state.load(codec.read(d,name),codec);
+                changed=true;
+            }
+            return;
+        }
         if (isTextDisplayGlowingField(form, field) && actual == null) {
             writeParameter(form.event, field.name(), new JsonPrimitive(false));
             state.load(codec.read(form.event, field.name()), codec);
@@ -400,7 +414,14 @@ public final class EffectParameterEditor {
                 commitJson(form, state, state.repair.get());
             }
         } else {
-            switch (field.control()) {
+            if(compact && Set.of("amplifier","time").contains(field.name())){
+                boolean time=field.name().equals("time");
+                var amount=InspectorPanel.scalar("amount",state.value.getAsDouble(),0,time?23999:10,true);
+                if(amount!=null)commitValue(form,state,new JsonPrimitive(Math.max(0,amount.longValue())));
+            }else if(compact && field.control()==EffectParameterControl.VECTOR){
+                var updated=InspectorPanel.vector(field.name(),state.value.getAsJsonArray(),false);
+                if(updated!=null)commitValue(form,state,updated);
+            }else switch (field.control()) {
                 case TEXT, LONG, DECIMAL, INTEGER_LIST -> {
                     if (ImGui.inputText("##value", state.input, ImGuiInputTextFlags.CallbackResize))
                         commitInput(form, state);
@@ -665,8 +686,14 @@ public final class EffectParameterEditor {
     private void renderNoteTypesMenu(EventForm form, FieldState state) {
         JsonElement value = state.value;
         boolean unrestricted = value == null || !value.isJsonArray() || value.getAsJsonArray().isEmpty();
-        String preview = unrestricted ? "不限定类型" : selectedNoteTypesPreview(value.getAsJsonArray());
+        String preview = unrestricted ? "不限定类型" : studio && value.getAsJsonArray().size()==state.definition.choices().size()
+                ? "全部音符类型" : selectedNoteTypesPreview(value.getAsJsonArray());
         if (ImGui.beginCombo("##note-types", preview)) {
+            if(studio && ImGui.selectable("全部音符类型",!unrestricted && value.getAsJsonArray().size()==state.definition.choices().size())){
+                var all=new JsonArray();
+                state.definition.choices().forEach(all::add);
+                commitValue(form,state,all);
+            }
             if (ImGui.selectable("不限定类型##note-types-unrestricted", unrestricted))
                 commitValue(form, state, new JsonArray());
             ImGui.separator();
@@ -761,6 +788,7 @@ public final class EffectParameterEditor {
         return codec.type(form.event).equals("CLEAR_EFFECT") && field.name().equals("effects");
     }
 
+    private static final int[] POTION_ORDER={1,2,8,15,33,25,28,3,4,5,6,7,9,10,11,12,13,14,16,17,18,19,20,21,22,23,24,26,27,29,30,31,32};
     private boolean potionIcon(int id){
         if(!studio||id<1||id>33)return false;
         var client=net.minecraft.client.MinecraftClient.getInstance();
@@ -784,7 +812,7 @@ public final class EffectParameterEditor {
         int selected = state.value.getAsInt();
         if(studio){potionIcon(selected);ImGui.setNextItemWidth(-1);}
         if (ImGui.beginCombo("##value", labels.potionName(selected))) {
-            for (int id = 1; id <= 33; id++) {
+            for (int id : POTION_ORDER) {
                 boolean icon=potionIcon(id);
                 if (ImGui.selectable(labels.potionName(id) + "##potion-" + id, id == selected)||icon) {
                     if(icon)ImGui.closeCurrentPopup();
@@ -828,7 +856,7 @@ public final class EffectParameterEditor {
                 allEffects = true;
             }
             ImGui.separator();
-            for (int id = 1; id <= 33; id++) {
+            for (int id : POTION_ORDER) {
                 boolean icon=potionIcon(id);
                 boolean selected = containsPotion(state.value, id);
                 ImBoolean enabled = new ImBoolean(icon?!selected:selected);

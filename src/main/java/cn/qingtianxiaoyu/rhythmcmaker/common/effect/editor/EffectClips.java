@@ -67,6 +67,7 @@ public final class EffectClips {
         d.addProperty("span", 2);
         if(t.equals("TEXT_DISPLAY")){
             d.addProperty("initialState",true);
+            p.add("color",JsonParser.parseString("[0,0,0,0]"));
             // Old layouts verify their original generated event bytes before they can be reopened.
             d.addProperty("degreeTransforms",true);
         }
@@ -77,9 +78,43 @@ public final class EffectClips {
             p.add("id", EffectParameterCodec.getInstance().createDefaults(t, used).get("id"));
         }
         if (t.equals("TITLE")) {
-            long n = Math.min(500, millis(chart, number(d, "beat", 0), 2) / 4);
-            p.addProperty("fadeIn", n);
-            p.addProperty("fadeOut", n);
+            double unit=1d/Math.max(1,chart.divisionsPerBeat);
+            p.addProperty("fadeOut",0);
+            setFade(chart,d,"fadeIn",unit);
+            setFade(chart,d,"fadeOut",unit);
+        }
+    }
+
+    // Keep authored units on the draft only. Official titles still use integer milliseconds.
+    public static double fadeBeats(ChartManifest chart,JsonObject d,String field){
+        if(d.has(field+"Grid"))return number(d,field+"Grid",0);
+        double at=number(d,"beat",0),end=at+span(d);
+        var timing=ChartTiming.prepare(chart);
+        double seconds=number(d.getAsJsonObject("properties"),field,0)*.001;
+        return field.equals("fadeIn")?timing.secondsToBeat(timing.beatToSeconds(at)+seconds)-at
+                :end-timing.secondsToBeat(timing.beatToSeconds(end)-seconds);
+    }
+    public static void setFade(ChartManifest chart,JsonObject d,String field,double duration){
+        if(!Double.isFinite(duration)||duration<=0)return;
+        double other=fadeBeats(chart,d,field.equals("fadeIn")?"fadeOut":"fadeIn");
+        d.addProperty(field+"Grid",duration);
+        if(duration+other>span(d))d.addProperty("span",duration+other);
+        resolveFades(chart,d,d.getAsJsonObject("properties"));
+    }
+    public static void resolveFades(ChartManifest chart,JsonObject d,JsonObject p){
+        double start=number(d,"beat",0),len=span(d);
+        if(d.has("fadeInGrid"))p.addProperty("fadeIn",millis(chart,start,number(d,"fadeInGrid",0)));
+        if(d.has("fadeOutGrid")){
+            double out=number(d,"fadeOutGrid",0);
+            p.addProperty("fadeOut",millis(chart,start+len-out,out));
+        }
+        if(d.has("fadeInGrid")||d.has("fadeOutGrid")){
+            long ms=millis(chart,start,len);
+            long sum=(long)number(p,"fadeIn",0)+(long)number(p,"fadeOut",0);
+            if(sum>ms){
+                long first=Math.round(ms*(number(p,"fadeIn",0)/sum));
+                p.addProperty("fadeIn",first);p.addProperty("fadeOut",ms-first);
+            }
         }
     }
 
@@ -502,6 +537,7 @@ public final class EffectClips {
         if (length <= 0) throw new IllegalArgumentException("长条必须有正长度");
         long ms = millis(chart, start, length);
         if (t.equals("TITLE")) {
+            resolveFades(chart,d,p);
             long stay = ms - (long) number(p, "fadeIn", 0) - (long) number(p, "fadeOut", 0);
             if (stay < 0) throw new IllegalArgumentException("标题长度小于淡入和淡出之和");
             p.addProperty("stay", stay);

@@ -674,6 +674,13 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     public static double editorPreviewFrameBeat() { return isEditorStageView() ? effectEditorCurrentBeat() : editorPreviewFrameBeat; }
 
     public static boolean isEditorStageView() { return EditorStageCamera.active(); }
+    public static double editorStageSeconds() {
+        if (stageAudioRunning()) return currentPlaybackSongTime();
+        var chart = ClientChartAccess.resolveActiveChart();
+        return chart == null ? playbackStartSeconds :
+                PlaybackCoordinates.songTimeAtBeat(chart, playbackTimingProfile, effectEditorPlayheadBeat);
+    }
+
     static boolean stageAudioRunning() { return isEffectEditorPlaybackRequested() && audioTiming.started(); }
 
     public static float editorCameraFov(float fallback) {

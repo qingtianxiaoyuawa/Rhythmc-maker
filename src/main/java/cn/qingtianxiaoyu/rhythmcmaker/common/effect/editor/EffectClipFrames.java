@@ -118,7 +118,7 @@ public final class EffectClipFrames {
             case "color" -> "背景颜色 RGBA";
             case "glowing" -> "发光";
             case "shadowed" -> "阴影";
-            case "track" -> "跟随轨道（-1 取消）";
+            case "track" -> "跟随轨道";
             case "amplifier" -> "药水等级（0 为一级）";
             default -> "世界时间";
         };

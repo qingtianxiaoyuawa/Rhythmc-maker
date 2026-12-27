@@ -19,10 +19,38 @@ abstract class InGameHudMixin {
     @org.spongepowered.asm.mixin.Shadow
     private void renderTitleAndSubtitle(DrawContext context, RenderTickCounter tickCounter) { throw new AssertionError(); }
 
-    @Inject(method = "tick()V", at = @At("HEAD"))
-    private void rhythmcMaker$holdPreviewTitle(CallbackInfo ci) {
-        if (RhythmcMakerClient.isEditorStageView() && !RhythmcMakerClient.isEffectEditorPlaybackRequested()
-                && titleRemainTicks > 0 && titleRemainTicks < Integer.MAX_VALUE) ++titleRemainTicks; // vanilla decrements it once
+    @org.spongepowered.asm.mixin.Shadow private net.minecraft.text.Text title, subtitle;
+    @org.spongepowered.asm.mixin.Shadow private int titleFadeInTicks, titleStayTicks, titleFadeOutTicks;
+
+    @org.spongepowered.asm.mixin.Unique
+    private void rhythmcMaker$renderStageTitle(DrawContext context) {
+        var player = MinecraftClient.getInstance().player;
+        if (player == null) return;
+        var sample = cn.qingtianxiaoyu.rhythmcmaker.RhythmcMaker.stageTitle(player.getUuid());
+        if (sample == null) return;
+        double elapsed = 1000 * (RhythmcMakerClient.editorStageSeconds() - sample.start());
+        double total = (double) sample.fadeIn() + sample.stay() + sample.fadeOut();
+        if (elapsed < 0 || elapsed >= total) return;
+        var main = title;
+        var sub = subtitle;
+        int in = titleFadeInTicks, hold = titleStayTicks, out = titleFadeOutTicks, left = titleRemainTicks;
+        try {
+            // Vanilla calculates opacity as a ratio. Sample in milliseconds with no world tick delta.
+            title = sample.title();
+            subtitle = sample.subtitle();
+            titleFadeInTicks = sample.fadeIn();
+            titleStayTicks = sample.stay();
+            titleFadeOutTicks = sample.fadeOut();
+            titleRemainTicks = (int) Math.ceil(total - elapsed);
+            renderTitleAndSubtitle(context, RenderTickCounter.ZERO);
+        } finally {
+            title = main;
+            subtitle = sub;
+            titleFadeInTicks = in;
+            titleStayTicks = hold;
+            titleFadeOutTicks = out;
+            titleRemainTicks = left;
+        }
     }
 
     @Inject(method = "render", at = @At("HEAD"), cancellable = true)
@@ -32,7 +60,7 @@ abstract class InGameHudMixin {
             if (RhythmcMakerClient.isEditorStageView()) {
                 renderMiscOverlays(context, tickCounter);
                 renderStatusEffectOverlay(context, tickCounter);
-                renderTitleAndSubtitle(context, tickCounter);
+                rhythmcMaker$renderStageTitle(context);
                 renderChat(context, tickCounter); // MESSAGE effects use vanilla chat, not a Maker toast.
                 // The central viewport crops the framebuffer symmetrically; use the vanilla sprite and blend pipeline.
                 if (cn.qingtianxiaoyu.rhythmcmaker.client.StageFlight.captured())

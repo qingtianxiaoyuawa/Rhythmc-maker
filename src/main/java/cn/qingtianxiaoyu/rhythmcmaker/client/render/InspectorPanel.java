@@ -11,6 +11,66 @@ import java.util.*;
 final class InspectorPanel {
     static final int MINT=0xffcbe969, DIM=0xff968d87;
     private String tab="";
+    private cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest chart;
+    private final SortedSet<Integer> tracks=new TreeSet<>();
+    void bind(cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest next){
+        if(chart==next)return;
+        chart=next;
+        tracks.clear();tracks.add(0);
+        if(chart!=null && chart.tracks!=null)for(var t:chart.tracks)if(t!=null)tracks.add(t.id);
+    }
+    int divisions(){return chart==null?4:Math.max(1,chart.divisionsPerBeat);}
+    JsonElement follow(int selected){
+        JsonElement choice=null;
+        ImGui.setNextItemWidth(Math.max(1,ImGui.getContentRegionAvailX()));
+        if(ImGui.beginCombo("##follow",selected<0?"不跟随":(tracks.contains(selected)?"轨道 ":"轨道已移除 ")+selected)){
+            if(ImGui.selectable("不跟随",selected<0))choice=new JsonPrimitive(-1);
+            for(int id:tracks)if(ImGui.selectable("轨道 "+id,selected==id))choice=new JsonPrimitive(id);
+            ImGui.endCombo();
+        }
+        return choice;
+    }
+    // The slider has a convenient working interval. Typing retains the full numeric range.
+    static Double scalar(String id,double value,double low,double high,boolean whole){
+        ImGui.pushID(id);
+        try {
+            float w=ImGui.getContentRegionAvailX(),gap=ImGui.getStyle().getItemSpacingX();
+            float input=Math.min(w,Math.max(64,w*.32f));
+            float[] drag={(float)Math.clamp(value,low,high)};
+            ImGui.setNextItemWidth(Math.max(1,w>125?w-input-gap:w));
+            boolean dragged=ImGui.sliderFloat("##slide",drag,(float)low,(float)high,whole?"%.0f":"%.2f");
+            if(w>125)ImGui.sameLine();
+            var text=new ImDouble(value);
+            ImGui.setNextItemWidth(Math.max(1,input));
+            boolean typed=ImGui.inputDouble("##entry",text,0,0,"%.8g");
+            if(typed&&Double.isFinite(text.get()))return text.get();
+            if(!dragged)return null;
+            return whole?Math.rint(drag[0]):drag[0];
+        }finally{ImGui.popID();}
+    }
+    static JsonArray vector(String name,JsonArray values,boolean radians){
+        boolean angle=name.equals("rotation"),scale=name.equals("scale");
+        JsonArray copy=null;
+        for(int i=0;i<values.size();i++){
+            double v=values.get(i).getAsDouble();
+            ImGui.textDisabled("XYZ".substring(i,i+1)+(angle?" °":""));
+            var next=scalar("axis"+i,radians?Math.toDegrees(v):v,angle?-180:scale?0:-10,angle?180:scale?5:10,false);
+            if(next==null)continue;
+            if(copy==null)copy=values.deepCopy();
+            copy.set(i,new JsonPrimitive(radians?Math.toRadians(next):scale?Math.max(0,next):next));
+        }
+        return copy;
+    }
+    Double duration(String id,String label,double beats){
+        int n=divisions();
+        ImGui.textDisabled(label);
+        ImGui.sameLine();
+        ImGui.textColored(MINT,java.math.BigDecimal.valueOf(beats*n).setScale(5,java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()+" / "+n+" beat");
+        double units=beats*n;
+        var result=scalar(id,units,1,10d*n,true);
+        if(result==null||result<=0)return null;
+        return result/n;
+    }
     private JsonObject owner,focused;
     private int group,index;
     private final MotionHint hint=new MotionHint();
@@ -86,13 +146,30 @@ final class InspectorPanel {
         if(ImGui.isItemHovered())ImGui.setTooltip("入场 / 强调 / 出场   白线为播放头，时间从片段起点算起");
     }
     private static boolean number(JsonObject b,String field,String label,double low,double high,Runnable before){
-        var value=new ImDouble(b.get(field).getAsDouble());
-        float w=ImGui.getContentRegionAvailX();
         ImGui.textDisabled(label);
-        if(w>175)ImGui.sameLine(114);
-        ImGui.setNextItemWidth(-1);
-        if(!ImGui.inputDouble("##"+field,value,0,0,"%.5g")||!Double.isFinite(value.get()))return false;
-        before.run();b.addProperty(field,Math.clamp(value.get(),low,high));return true;
+        double range=field.equals("amount")?Math.max(2,Math.abs(Preset.valueOf(b.get("preset").getAsString()).amount)*2):10;
+        double min=field.equals("amount")?-range:low;
+        double max=field.equals("amount")||field.equals("period")?range:high;
+        var value=scalar(field,b.get(field).getAsDouble(),min,Math.max(min+1e-8,max),false);
+        if(value==null)return false;
+        before.run();b.addProperty(field,Math.clamp(value,low,high));return true;
+    }
+    static void setDuration(JsonObject d,JsonObject b,double beats){
+        double span=EffectClips.span(d);
+        if(beats>span){
+            for(var item:d.getAsJsonArray("motions")){
+                var other=item.getAsJsonObject();
+                if(Preset.valueOf(other.get("preset").getAsString()).group()==Group.EXIT){
+                    other.addProperty("start",other.get("start").getAsDouble()+beats-span);
+                    other.addProperty("end",other.get("end").getAsDouble()+beats-span);
+                }
+            }
+            d.addProperty("span",beats);
+            span=beats;
+        }
+        boolean exit=Preset.valueOf(b.get("preset").getAsString()).group()==Group.EXIT;
+        b.addProperty("start",exit?span-beats:0);
+        b.addProperty("end",exit?span:beats);
     }
     boolean animations(JsonObject d,double playhead,Runnable before){
         var list=d.has("motions")?d.getAsJsonArray("motions"):new JsonArray();
@@ -107,8 +184,9 @@ final class InspectorPanel {
         for(int i=0;i<indices.size();i++){
             var b=list.get(indices.get(i)).getAsJsonObject();
             var kind=Preset.valueOf(b.get("preset").getAsString());
-            String label=String.format(Locale.ROOT,"%s  %s   %.2f – %.2f 拍",b.get("enabled").getAsBoolean()?"开启":"关闭",
-                    kind.label,EffectClips.number(b,"start",0),EffectClips.number(b,"end",0));
+            String label=(b.get("enabled").getAsBoolean()?"开启":"关闭")+"  "+kind.label;
+            if(kind.group()==Group.LOOP)label+=String.format(Locale.ROOT,"   %.2f – %.2f 拍",
+                    EffectClips.number(b,"start",0),EffectClips.number(b,"end",0));
             ImGui.pushStyleColor(ImGuiCol.Text,b.get("enabled").getAsBoolean()?tint(group):DIM);
             if(ImGui.selectable(label+"##item"+i,index==i))index=i;
             hint.hover(kind,b,d);
@@ -120,9 +198,11 @@ final class InspectorPanel {
             try{
                 for(var kind:Preset.values())if(kind.group().ordinal()==group){
                     boolean add=ImGui.selectable(kind.label);
-                    if(ImGui.isItemHovered())hint.hover(kind,kind.create(span),d);
+                    if(ImGui.isItemHovered())hint.hover(kind,kind.create(kind.group()==Group.LOOP?span:Math.min(span,1d/divisions())),d);
                     if(add){
-                        before.run();list.add(kind.create(span));d.add("motions",list);index=indices.size();return true;
+                        before.run();var added=kind.create(span);list.add(added);d.add("motions",list);
+                        if(kind.group()!=Group.LOOP)setDuration(d,added,Math.min(span,1d/divisions()));
+                        index=indices.size();return true;
                     }
                 }
             }finally{ImGui.endCombo();ImGui.endDisabled();}
@@ -145,8 +225,13 @@ final class InspectorPanel {
             ImGui.beginDisabled(!enabled.get());
             try{
                 double eps=Math.min(span/2,1e-4);
-                changed|=number(b,"start","起点偏移 (拍)",0,Math.max(0,Math.min(span,b.get("end").getAsDouble())-eps),before);
-                changed|=number(b,"end","结束位置 (拍)",Math.min(span,b.get("start").getAsDouble()+eps),span,before);
+                if(kind.group()==Group.LOOP){
+                    changed|=number(b,"start","开始（拍）",0,Math.max(0,Math.min(span,b.get("end").getAsDouble())-eps),before);
+                    changed|=number(b,"end","结束（拍）",Math.min(span,b.get("start").getAsDouble()+eps),span,before);
+                }else{
+                    var value=duration("length","持续时长",b.get("end").getAsDouble()-b.get("start").getAsDouble());
+                    if(value!=null){before.run();setDuration(d,b,value);changed=true;}
+                }
                 if(kind.amount!=0)changed|=number(b,"amount","幅度 ("+kind.unit()+")",-36000,36000,before);
                 if(kind.group()==Group.LOOP)changed|=number(b,"period","周期 (拍)",1d/64,1e6,before);
                 if(kind.easeable()){

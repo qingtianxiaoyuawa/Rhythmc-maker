@@ -7,6 +7,7 @@ import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.*;
 import com.google.gson.*;
 import java.util.*;
 import static cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectClips.*;
+import static cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.TextMotion.Preset.*;
 
 /** Portable presets contain only the selected strips and relative offsets; never a chart or resource paths. */
 final class StudioPresets {
@@ -94,8 +95,12 @@ final class StudioPresets {
             if(!d.has("properties")||!d.get("properties").isJsonObject()||!d.has("beat")
                     ||!SPANS.contains(t)&&d.has("frames")||d.has("editGroup")&&!d.get("editGroup").isJsonPrimitive())
                 throw new IllegalArgumentException("片段结构无效");
-            if(!Set.of("eventType","beat","properties","span","frames","editGroup","clearEnd","startTime","initialState","motions","degreeTransforms","trimBase","trimOrigin","trimKeys").containsAll(d.keySet()))
+            if(!Set.of("eventType","beat","properties","span","frames","editGroup","clearEnd","startTime","initialState","motions","fadeInGrid","fadeOutGrid","degreeTransforms","trimBase","trimOrigin","trimKeys").containsAll(d.keySet()))
                 throw new IllegalArgumentException("预设含未知编辑元数据");
+            for(String grid:List.of("fadeInGrid","fadeOutGrid"))
+                if(d.has(grid)&&(!t.equals("TITLE")||!d.get(grid).isJsonPrimitive()||!d.getAsJsonPrimitive(grid).isNumber()
+                        ||!Double.isFinite(number(d,grid,-1))||number(d,grid,-1)<0||number(d,grid,-1)>span(d)+1e-8))
+                    throw new IllegalArgumentException("标题淡化时长无效");
             if(!Double.isFinite(strip.get("seconds").getAsDouble())||!Double.isFinite(strip.get("until").getAsDouble())
                     ||strip.get("seconds").getAsDouble()<0||strip.get("lane").getAsInt()<0)
                 throw new IllegalArgumentException("预设时间或轨道无效");
@@ -234,58 +239,94 @@ final class StudioPresets {
         };
     }
 
+    private record Caption(String name,String text,TextMotion.Preset in,TextMotion.Preset accent,TextMotion.Preset out){}
+    private static void key(JsonObject d,String channel,double beat,double value){
+        var k=new JsonObject();
+        k.addProperty("at",beat);k.addProperty("channel",channel);
+        k.addProperty("curve","studio:2");k.addProperty("value",value);
+        d.getAsJsonArray("frames").add(k);
+    }
+    private static JsonObject builtin(ChartManifest chart,String name,JsonObject d){
+        var model=new EffectTrackLayoutModel(null,true);
+        model.restoreEvent(type(d),0,Math.max(1,chart.divisionsPerBeat),null);
+        return capture(name,chart,List.of(d),model,Set.of(0));
+    }
     static List<JsonObject> builtins(ChartManifest chart){
         var list=new ArrayList<JsonObject>();
-        for(String name:List.of("文字淡入","文字淡出","上浮","下落","文字飞入","缩放入场","弹性放大","旋转入场",
-                "标准提示","短暂提示","日出","日落","昼夜切换","标准开场","章节标题","结束字幕")){
+        for(var caption:List.of(
+                new Caption("微光浮现","&b晨光",RISE_IN,BREATHE,FADE_OUT),
+                new Caption("星尘落幕","&f星尘",DROP_IN,BOB,SINK_OUT),
+                new Caption("逐字回响","&b听见回声",TYPEWRITER,PULSE,STRETCH_OUT),
+                new Caption("左右穿梭","&e穿梭",SLIDE_IN,SWAY,SLIDE_OUT_RIGHT),
+                new Caption("反向滑步","&a逆流",SLIDE_IN_RIGHT,BOB,SLIDE_OUT),
+                new Caption("节拍弹跳","&e节拍",BOUNCE_IN,PULSE,SHRINK_OUT),
+                new Caption("纵深呼吸","&b深海",ZOOM_IN,BREATHE,ZOOM_OUT),
+                new Caption("翻页告别","&f终章",SWIVEL_IN,SWAY,SWIVEL_OUT),
+                new Caption("旋转升空","&d升空",SPIN_IN,BOB,RISE_OUT),
+                new Caption("霓虹脉冲","&d霓虹",STRETCH_IN,FLASH,SPIN_OUT))){
+            var d=event("TEXT_DISPLAY",0,EffectParameterCodec.getInstance().createDefaults("TEXT_DISPLAY"));
+            initialize(d,chart,List.of());
+            d.addProperty("span",4);
+            var p=d.getAsJsonObject("properties");
+            p.addProperty("text",caption.text);
+            var motions=new JsonArray();
+            double edge=caption.in==TYPEWRITER?1.5:.75;
+            for(var kind:List.of(caption.in,caption.accent,caption.out)){
+                var block=kind.create(4);
+                block.addProperty("start",kind==caption.in?0:kind==caption.out?3.25:edge);
+                block.addProperty("end",kind==caption.in?edge:kind==caption.out?4:3.25);
+                motions.add(block);
+            }
+            d.add("motions",motions);
+            if(caption.in==RISE_IN){
+                p.addProperty("targetOpacity",0);
+                key(d,"targetOpacity",.75,255);
+            }
+            if(caption.accent==BOB||caption.in==ZOOM_IN){
+                double z=EffectClipFrames.initial(p,"position.Z").getAsDouble();
+                key(d,"position.Z",2,z-.6);
+                key(d,"position.Z",3.25,z);
+            }
+            var item=builtin(chart,caption.name,d);
+            item.addProperty("category",caption.in==SPIN_IN||caption.in==SWIVEL_IN||caption.in==ZOOM_IN?"空间变换":"文字动画");
+            list.add(item);
+        }
+        for(String name:List.of("节拍倒数","双行指引","破晓","暮色","午夜","开场序曲","章节转场","谢幕")){
             String t=switch(name){
-                case "标准提示","短暂提示"->"HOLOGRAM";
-                case "日出","日落","昼夜切换"->"TIME";
-                case "标准开场","章节标题","结束字幕"->"TITLE";
-                default->"TEXT_DISPLAY";
+                case "节拍倒数","双行指引"->"HOLOGRAM";
+                case "破晓","暮色","午夜"->"TIME";
+                default->"TITLE";
             };
             var d=event(t,0,EffectParameterCodec.getInstance().createDefaults(t));
             initialize(d,chart,List.of());
             var p=d.getAsJsonObject("properties");
-            if(t.equals("TITLE")){
-                p.addProperty("title",name.equals("标准开场")?"欢迎":name.equals("章节标题")?"第一章":"感谢观看");
-                p.addProperty("subtitle",name.equals("章节标题")?"序幕":"");
-                d.addProperty("span",name.equals("结束字幕")?8:4);
-            }
-            if(t.equals("HOLOGRAM")){
-                p.add("contents",JsonParser.parseString("[\"提示\"]"));
-                d.addProperty("span",name.equals("短暂提示")?1:4);
-            }
-            if(t.equals("TIME")){
-                d.addProperty("startTime",name.equals("日出")?22000:name.equals("日落")?11000:6000);
-                p.addProperty("time",name.equals("日出")?1000:name.equals("日落")?14000:18000);
-                d.addProperty("span",4);
-            }
-            if(t.equals("TEXT_DISPLAY")){
-                p.addProperty("text","文字");
-                String ch=switch(name){
-                    case "文字飞入"->"position.X";case "上浮","下落"->"position.Y";
-                    case "缩放入场","弹性放大"->"scale";case "旋转入场"->"rotation.Z";default->"targetOpacity";
-                };
-                JsonElement target=EffectClipFrames.initial(p,ch);
-                switch(ch){
-                    case "position.X","position.Y"->EffectClipFrames.assign(p,ch,new JsonPrimitive(target.getAsDouble()+(name.equals("下落")?3:-3)));
-                    case "rotation.Z"->target=new JsonPrimitive(Math.PI*2);
-                    case "scale"->p.add(ch,JsonParser.parseString("[0.1,0.1,0.1]"));
-                    default->{
-                        boolean fadeIn=name.equals("文字淡入");
-                        p.addProperty(ch,fadeIn?0:255);target=new JsonPrimitive(fadeIn?255:0);
-                    }
+            d.addProperty("span",name.equals("谢幕")||name.equals("破晓")?8:4);
+            switch(t){
+                case "TITLE"->{
+                    p.addProperty("title",name.equals("开场序曲")?"&b序曲":name.equals("章节转场")?"第一章":"感谢观看");
+                    p.addProperty("subtitle",name.equals("开场序曲")?"准备开始":name.equals("章节转场")?"破晓":"&7下次再见");
+                    setFade(chart,d,"fadeIn",name.equals("谢幕")?2:.5);
+                    setFade(chart,d,"fadeOut",name.equals("谢幕")?2:1);
                 }
-                var k=new JsonObject();k.addProperty("at",1.5);k.addProperty("channel",ch);
-                k.addProperty("curve",name.equals("弹性放大")?"studio:26":"studio:2");k.add("value",target);
-                d.getAsJsonArray("frames").add(k);
+                case "HOLOGRAM"->{
+                    var lines=new JsonArray();
+                    if(name.equals("节拍倒数")){
+                        lines.add("&b3");
+                        for(String label:List.of("&b2","&e1","&a开始")){
+                            var k=new JsonObject();var value=new JsonArray();value.add(label);
+                            k.addProperty("at",1+d.getAsJsonArray("frames").size());
+                            k.addProperty("channel","contents");k.add("value",value);
+                            k.addProperty("curve","step");d.getAsJsonArray("frames").add(k);
+                        }
+                    }else{lines.add("&b准备");lines.add("&f跟随节拍");}
+                    p.add("contents",lines);
+                }
+                case "TIME"->{
+                    d.addProperty("startTime",name.equals("破晓")?22000:name.equals("暮色")?11000:14000);
+                    p.addProperty("time",name.equals("破晓")?1000:name.equals("暮色")?14000:18000);
+                }
             }
-            var model=new EffectTrackLayoutModel(null,true);
-            model.restoreEvent(t,0,4,null);
-            var preset=capture(name,chart,List.of(d),model,Set.of(0));
-            if(Set.of("缩放入场","弹性放大","旋转入场").contains(name))preset.addProperty("category","文字变换");
-            list.add(preset);
+            list.add(builtin(chart,name,d));
         }
         return list;
     }

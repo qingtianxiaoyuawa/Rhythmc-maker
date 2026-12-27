@@ -495,21 +495,26 @@ final class ClipInspector {
             ImGui.spacing();
             if(!panel.show("text"))return false;
             ImGui.textDisabled("文本行宽");
-            ImGui.setNextItemWidth(-1);
-            ImInt width = new ImInt((int) EffectClips.number(p, "lineWidth", 200));
-            if (ImGui.inputInt("##lineWidth", width)) {
+            var width=InspectorPanel.scalar("lineWidth",EffectClips.number(p,"lineWidth",200),1,1024,true);
+            if (width!=null) {
                 before.run();
-                p.addProperty("lineWidth", Math.clamp(width.get(), 1, 4096));
+                p.addProperty("lineWidth", Math.clamp(width.intValue(), 1, 4096));
                 return true;
             }
             return false;
         }
         if (!type.equals("TIME") && !type.equals("EFFECT")) return false;
         ImGui.spacing();
-        if (!ImGui.collapsingHeader(type.equals("TIME") ? "时间过渡" : "药水结束方式")) return false;
+        if (!ImGui.treeNode(type.equals("TIME") ? "时间过渡" : "药水结束方式")) return false;
+        try { return behaviourFields(d,before,type,p); }
+        finally { ImGui.treePop(); }
+    }
+
+    private boolean behaviourFields(JsonObject d,Runnable before,String type,JsonObject p) {
         if (type.equals("EFFECT")) {
             ImInt mode = new ImInt(d.has("clearEnd") && d.get("clearEnd").getAsBoolean() ? 1 : 0);
-            if (ImGui.combo("结束方式", mode, new String[] {"自然结束", "清除该药水效果"})) {
+            ImGui.setNextItemWidth(-1);
+            if (ImGui.combo("##结束方式", mode, new String[] {"自然结束", "清除该药水效果"})) {
                 before.run();
                 d.addProperty("clearEnd", mode.get() == 1);
                 return true;
@@ -524,17 +529,20 @@ final class ClipInspector {
                                                     .equals("COUNTERCLOCKWISE")
                                     ? 1
                                     : 0);
-            if (ImGui.combo("方向", dir, new String[] {"顺时针", "逆时针"})) {
+            ImGui.textDisabled("方向");
+            ImGui.setNextItemWidth(-1);
+            if (ImGui.combo("##方向", dir, new String[] {"顺时针", "逆时针"})) {
                 before.run();
                 p.addProperty("direction", dir.get() == 0 ? "CLOCKWISE" : "COUNTERCLOCKWISE");
                 return true;
             }
             var legacyStart = atBeat(d, 0, "time");
             if (legacyStart != null) {
-                ImInt time = new ImInt(legacyStart.get("value").getAsInt());
-                if (ImGui.inputInt("起始时刻", time)) {
+                ImGui.textDisabled("起始时刻");
+                var time=InspectorPanel.scalar("startTime",legacyStart.get("value").getAsInt(),0,23999,true);
+                if (time!=null) {
                     before.run();
-                    legacyStart.addProperty("value", Math.clamp(time.get(), 0, 23999));
+                    legacyStart.addProperty("value",Math.clamp(time.intValue(),0,23999));
                     return true;
                 }
                 return false;
@@ -547,10 +555,11 @@ final class ClipInspector {
                 return true;
             }
             if (fixed.get()) {
-                ImInt n = new ImInt(d.get("startTime").getAsInt());
-                if (ImGui.inputInt("起始时刻", n)) {
+                ImGui.textDisabled("起始时刻");
+                var time=InspectorPanel.scalar("startTime",d.get("startTime").getAsInt(),0,23999,true);
+                if (time!=null) {
                     before.run();
-                    d.addProperty("startTime", Math.clamp(n.get(), 0, 23999));
+                    d.addProperty("startTime",Math.clamp(time.intValue(),0,23999));
                     return true;
                 }
             }
@@ -630,13 +639,14 @@ final class ClipInspector {
     }
 
     private JsonElement edit(String k, JsonElement value) {
+        if(k.equals("track"))return panel.follow(value.getAsInt());
         if(EffectClipFrames.axis(k)>=0){
             boolean angle=k.startsWith("rotation.");
-            var field=new ImDouble(angle?Math.toDegrees(value.getAsDouble()):value.getAsDouble());
-            ImGui.setNextItemWidth(-1);
-            if(!ImGui.inputDouble("##axis",field,0,0,"%.6g")||!Double.isFinite(field.get()))return null;
-            if(angle)return new JsonPrimitive(Math.toRadians(field.get()));
-            return new JsonPrimitive(k.startsWith("scale.")?Math.max(0,field.get()):field.get());
+            boolean scale=k.startsWith("scale.");
+            var field=InspectorPanel.scalar("axis",angle?Math.toDegrees(value.getAsDouble()):value.getAsDouble(),
+                    angle?-180:scale?0:-10,angle?180:scale?5:10,false);
+            if(field==null)return null;
+            return new JsonPrimitive(angle?Math.toRadians(field):scale?Math.max(0,field):field);
         }
         if (k.equals("contents") || Set.of("text", "title", "subtitle").contains(k)) {
             String str;
@@ -659,21 +669,7 @@ final class ClipInspector {
         if (value.isJsonArray()) {
             JsonArray a = value.getAsJsonArray().deepCopy();
             if(k.equals("color"))return EffectPalette.color(a);
-            boolean changed=false,angle=k.equals("rotation");
-            float width=Math.max(1,(ImGui.getContentRegionAvailX()-16)/a.size());
-            for(int j=0;j<a.size();j++){
-                if(j>0)ImGui.sameLine();
-                ImGui.beginGroup();
-                ImGui.textDisabled("XYZ".substring(j,j+1));
-                ImDouble n=new ImDouble(angle?Math.toDegrees(a.get(j).getAsDouble()):a.get(j).getAsDouble());
-                ImGui.setNextItemWidth(width);
-                if(ImGui.inputDouble("##axis"+j,n,0,0,"%.6g")&&Double.isFinite(n.get())){
-                    a.set(j,new JsonPrimitive(angle?Math.toRadians(n.get()):k.equals("scale")?Math.max(0,n.get()):n.get()));
-                    changed=true;
-                }
-                ImGui.endGroup();
-            }
-            return changed?a:null;
+            return InspectorPanel.vector(k,a,k.equals("rotation"));
         }
         if (value.getAsJsonPrimitive().isBoolean()) {
             ImBoolean n = new ImBoolean(value.getAsBoolean());
@@ -686,9 +682,9 @@ final class ClipInspector {
             if(!ImGui.sliderInt("##opacity",v,0,255,"%d / 255"))return null;
             n.set(v[0]);
         }else {
-            boolean changed=ImGui.inputInt("##number",n);
-            if(k.equals("track"))ImGui.textDisabled("-1 表示取消跟随");
-            if(!changed)return null;
+            var amount=InspectorPanel.scalar("number",n.get(),0,k.equals("time")?23999:10,true);
+            if(amount==null)return null;
+            n.set(amount.intValue());
         }
         return new JsonPrimitive(
                 Math.max(

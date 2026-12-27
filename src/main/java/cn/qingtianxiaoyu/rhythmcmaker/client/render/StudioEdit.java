@@ -39,6 +39,14 @@ final class StudioEdit {
     static void fitFade(ChartManifest chart, JsonObject d) {
         if(!"TITLE".equals(type(d)))return;
         var p=d.getAsJsonObject("properties");
+        if(d.has("fadeInGrid")||d.has("fadeOutGrid")){
+            double a=fadeBeats(chart,d,"fadeIn"),b=fadeBeats(chart,d,"fadeOut");
+            if(a+b>span(d)){
+                d.addProperty("fadeInGrid",span(d)*a/(a+b));
+                d.addProperty("fadeOutGrid",span(d)*b/(a+b));
+            }
+            resolveFades(chart,d,p);
+        }
         long in=(long)number(p,"fadeIn",0),out=(long)number(p,"fadeOut",0),ms=millis(chart,start(d),span(d));
         if(in+out<=ms)return;
         long first=Math.round(ms*in/(double)(in+out));
@@ -144,6 +152,7 @@ final class StudioEdit {
         var right=copy(resize(chart,original,at,end(original),false,clock),chart,used);
         detachCopy(right);
         if(t.equals("TITLE")){
+            left.remove("fadeOutGrid");right.remove("fadeInGrid");
             left.getAsJsonObject("properties").addProperty("fadeIn",number(p,"fadeIn",0));
             left.getAsJsonObject("properties").addProperty("fadeOut",0);
             right.getAsJsonObject("properties").addProperty("fadeIn",0);

@@ -216,7 +216,7 @@ final class StudioLibrary {
         if(items.isEmpty())return;
         ImGui.pushID(section);
         ImGui.setNextItemOpen(true,imgui.flag.ImGuiCond.Once);
-        if(ImGui.collapsingHeader(section)){
+        if(ImGui.treeNode(section)){
             int index=0;
             for(var p:items){
                 ImGui.pushID(index++);
@@ -224,6 +224,7 @@ final class StudioLibrary {
                 tile(title,p,local!=null&&local.get(title)==p,chart,data,layout,selection);
                 ImGui.popID();
             }
+            ImGui.treePop();
         }
         ImGui.popID();
     }
@@ -246,8 +247,6 @@ final class StudioLibrary {
             }
             if(ImGui.beginPopup("预设操作")){
                 try{
-                    if(ImGui.menuItem("按拍插入"))placement(preset,false);
-                    if(ImGui.menuItem("按原秒数插入"))placement(preset,true);
                     if(ImGui.menuItem("导出 JSON"))StudioPresetFiles.export(preset.deepCopy(),notify);
                     if(local!=null&&ImGui.menuItem("按名称栏另存为")){
                         var copy=preset.deepCopy();copy.addProperty("name",name.get());categorize(copy,categoryName.get());save(copy,null,chart);

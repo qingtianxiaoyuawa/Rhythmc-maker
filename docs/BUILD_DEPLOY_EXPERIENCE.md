@@ -686,3 +686,15 @@
 - gradlew.bat deploy --offline --build-cache --console=plain 成功，耗时 3 分 55 秒，51 项回归及 verifyMakerDistribution 通过。build.gradle 注册工坊平台回归，gradle.properties 由发布任务更新版本。正式包 23,104,798 字节，CRC、18 个内置依赖、模板和测试代码隔离通过。
 - 部署 pending replace。构建产物 build/libs/rhythmc-maker-2.4.185.jar，SHA-256 EFDE992E9BA1DF877835E5FAE782C4F4D53CF6FC825D6FBA3969E3DA8F1ABC38。目标 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods 下 2.4.184 被占用，已备份并维护最近 10 个版本及清单。主目录 tools/deployment/replace-2.4.185-20261227-090134.ps1、同名 .log 和 .json，进程 19852 已核对，最多 7200 秒，释放后校验替换。未通过 PCL 整包实测，未量化入口转动帧率，未逐一实测所有窗口比例与旧存档恢复。
 - 实现提交 ac8c088，git -c http.version=HTTP/1.1 push origin HEAD:refs/heads/main 成功，ls-remote 核对 ac8c0888ac8b9071ae9ed191b43c76a6c7141de4。开发和发布在 codex/chart-export-menu 工作树，主目录已有改动未提交。
+
+## 2.4.186 · 特效编辑器 2.0 参数与播放预览
+- 以 ec5386f 和 c3f0462、74c6f8b、1893864 的已发布界面为基线。上轮替换进程 19852 初查仍在运行。标题、动画时长、跟随、滑条与折叠首轮 compileJava processResources --offline --build-cache 通过，12 秒。
+- 首次合并回归停在 compileJava，缺少三项集合导入且预设校验局部变量重名，未部署。
+- 修正后 gradlew.bat effectClipsRegression textMotionRegression editorStageViewRegression textDisplayPlaybackRegression playbackDisplayInterpolationRegression effectEditorPresentationRegression editorTimelineControlsRegression --offline --build-cache 通过（50 秒）。
+- 隔离 runClient 首轮进入初始化后以 NTSTATUS 0xC0000005 退出，尚未开始游戏内检查。
+- 复启隔离 58 模组客户端成功。-120 下暂停实体复用、锁定药水及跳转结束正常，探针有 6 项失败，截图确认插入沿用了前一事件所在的行，未生成目标标题、隐藏音符，排查插入路径并复测。前次 2.4.185 已释放，核对实例哈希版本后清理完成标记。
+- 建好两条专用行后 runClient 正常退出。隐藏 → 删除 → 新增 → 删除四次均核对实体及过滤器正确，标题已送达，药水列表探针点击了第二行却只检查速度，需改为按实际选中 ID 验证。
+- 新增 studioPlaybackRegression，独立运行通过（26 秒），核验跨 BPM 换算、手输超滑条、保存、透明背景、入出场锚定、隐藏草稿更换/清空与隔离、药水顺序、组合动画。
+- 最后一次 -I build/fx186.gradle runClient 通过，FX QA PASS。1/12 标题、七种优先药水、跟随与动画截图正常。offsetMillis=-120，冻结样本 0.255s 期间标题计时稳定，速度过自然时长仍有效，跳到末尾移除。检测隐藏、删除、重新新增、再删除及暂停实体身份、负时间 -0.12、恢复推进、真实音频启动与暂停（0.840 秒）。
+- 2.4.186 正式 .\gradlew.bat deploy --offline --build-cache --console=plain 成功，52 项 Regression、verifyMakerDistribution、check、build 和 deploy 均通过，耗时 4 分 19 秒。build.gradle 仅新增回归注册，gradle.properties 按发布流程升版。
+- 已部署到 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.186.jar，唯一 Maker 包，与 build/libs 对应版本及 SHA-256 4C8421DC3F143BE072458719A199A79F5CB8ADE300D5A07900FA00434A147C44 一致。CRC、18 个嵌套依赖、模板、Mixin、无测试探针及 73 个第一方目录核对通过。备份保留 10 版。测试为开发客户端，未在 PCL 完整整合包复测，未量化动画帧率。首次启动原生退出原因未确定，同配置后续启动正常。

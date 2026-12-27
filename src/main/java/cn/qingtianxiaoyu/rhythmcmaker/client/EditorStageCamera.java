@@ -44,10 +44,12 @@ final class EditorStageCamera {
         if (finished) nextUpdate = 0;
         if (pending || revision == sentRevision || locked) return;
         long now = System.nanoTime();
-        if (continuous && now < nextUpdate) return;
+        if (now < nextUpdate && (continuous || lastDraft==null)) return;
         nextUpdate = now + interval;
-        sentRevision = revision;
-        request(true,true);
+        if (!request(true,true)) {
+            lastDraft=null;
+            nextUpdate=now+500_000_000L;
+        }
     }
     static void release(int key) { if (key == GLFW.GLFW_KEY_B) held = false; }
 
@@ -76,8 +78,7 @@ final class EditorStageCamera {
             long revision = track ? ((TrackEditorScreen)screen).stageRevision() : ((EffectTrackScreen)screen).stageRevision();
             if (onlyIfChanged && revision == sentRevision && pending) return true;
             String draft = !stage ? "" : track ? ((TrackEditorScreen) screen).stageDraft() : ((EffectTrackScreen) screen).stageDraft();
-            sentRevision = revision;
-            if (onlyIfChanged && draft.equals(lastDraft)) return true;
+            if (onlyIfChanged && draft.equals(lastDraft)) { sentRevision = revision; return true; }
             if (draft.length() > TrackEditorPackets.MAX_DOCUMENT) throw new IllegalArgumentException("草稿过大，请先保存再预览");
             if (!RhythmcMakerClient.isEffectEditorPreviewPrepared()) RhythmcMakerClient.prepareEffectEditorPreview();
             if (!RhythmcMakerClient.isEffectEditorPreviewPrepared()) return false;
@@ -87,6 +88,7 @@ final class EditorStageCamera {
                     track && TrackEditorClient.state != null ? TrackEditorClient.state.revision() : -1,
                     RhythmcMakerClient.effectEditorCurrentBeat(), RhythmcMakerClient.stageAudioRunning(),
                     RhythmcMakerClient.getPlaybackPitchPercent() / 100.0, draft));
+            sentRevision = revision;
             wanted = stage; lastDraft = stage ? draft : null;
             pending = true; sentAt = System.nanoTime();
             return true;
@@ -107,7 +109,11 @@ final class EditorStageCamera {
             RhythmcMakerClient.prepareEffectEditorPreview();
         }
         if (!active) StageFlight.close();
-        if (!active || !reply.error().isEmpty()) lastDraft = null;
+        if (!active || !reply.error().isEmpty()) {
+            lastDraft = null;
+            sentRevision = -1;
+            nextUpdate = System.nanoTime()+500_000_000L;
+        }
         if (refreshing && reply.error().isEmpty()) return;
         message(!reply.error().isEmpty() ? reply.error() : active ? "播放区域视角 · 再按 B 返回编辑视角" : "已返回编辑视角");
     }

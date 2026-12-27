@@ -139,6 +139,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Map;
+import java.util.NavigableMap;
+import java.util.TreeMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -5116,7 +5119,7 @@ private static void showSceneBoundary(MinecraftServer server) {
     }
     private static int pauseEffectPreview(ServerPlayerEntity player) {
         var stage = editorStageSession(player);
-        if (stage != null) { stage.runtime.pause(System.nanoTime()); return 1; }
+        if (stage != null) { stage.lastStageSample=stage.runtime.pause(System.nanoTime()); return 1; }
         ScrollJudgementSession session = SCROLL_JUDGEMENT_SESSIONS.get(player.getUuid());
         if (session == null || !session.effectPreview || session.world != player.getEntityWorld()) return 0;
         session.pause(System.nanoTime());
@@ -5322,13 +5325,16 @@ private static void showSceneBoundary(MinecraftServer server) {
             boolean frozenPreview = session.editorReturnPreview != null && !session.runtime.isRunning();
             var runtimeStep = frozenPreview ? null : session.runtime.advance(
                     nowNanos, PLAYBACK_MAX_EFFECTS_PER_TICK, PLAYBACK_MAX_NOTE_EVENTS_PER_TICK);
-            double songTime = frozenPreview ? session.runtime.currentSeconds(nowNanos) : runtimeStep.sourceSeconds();
+            double songTime = frozenPreview ? session.lastStageSample : runtimeStep.sourceSeconds();
             double displaySongTime = frozenPreview ? songTime : runtimeStep.displaySeconds();
             boolean updateDisplayPositions = session.shouldUpdateDisplayPositions(server.getTicks());
             session.playedTapSoundThisTick = false;
             session.playedLookSoundThisTick = false;
             session.currentPlaybackBeat = session.score.beatAt(songTime);
-            if (session.editorReturnPreview != null) session.lastStageSample = songTime;
+            if (session.editorReturnPreview != null) {
+                session.lastStageSample = songTime;
+                session.expireStagePotions(player,songTime);
+            }
             session.emitWeatherParticles(player);
             if (session.formal && !frozenPreview) {
                 PlaybackFrameScheduler.Frame frame = runtimeStep.frame();
@@ -5342,6 +5348,7 @@ private static void showSceneBoundary(MinecraftServer server) {
                     }
                 }
             }
+            if(session.editorReturnPreview!=null)session.syncStageMask(songTime);
             session.updateTimeEffect(player, session.currentPlaybackBeat);
             if (session.formal) {
                 try {
@@ -5357,8 +5364,8 @@ private static void showSceneBoundary(MinecraftServer server) {
                 session.updateTextDisplays(songTime, displaySongTime, updateDisplayPositions);
             }
             if (session.formal) {
-                // Keep judgment on songTime. Only visible motion looks two client ticks ahead.
-                displaySongTime = session.runtime.displaySeconds(nowNanos, StageNoteFrame.MOVEMENT_TICKS);
+                // Match the target pose to the interpolation horizon. A frozen preview has no lead.
+                displaySongTime = frozenPreview ? songTime : session.runtime.displaySeconds(nowNanos, session.noteHorizon());
                 session.frameBeat = session.score.beatAt(displaySongTime);
                 session.frameTracks.clear();
                 session.sourceTrackPositions.clear(); session.visualTrackPositions.clear();
@@ -5678,7 +5685,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             int alpha = color.getAsJsonArray().size() > 3 ? Math.max(0, Math.min(255, color.getAsJsonArray().get(3).getAsInt())) : 255;
             return alpha << 24 | red << 16 | green << 8 | blue;
         }
-        return 0x40000000;
+        return 0;
     }
     private static Text coloredText(String value, int fallbackColor) {
         return EffectTextFormatter.getInstance().text(value, fallbackColor);
@@ -5816,6 +5823,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         session.cancelHoldPlayback();
         cancelPlaybackSceneImports(session);
         try {
+            if(session.editorReturnPreview!=null)stageTitle=null;
             session.clearEditorFireworks();
             session.resetClientTime(player);
             session.resetWorldTime(player);
@@ -6027,16 +6035,43 @@ private static void showSceneBoundary(MinecraftServer server) {
         }
     }
 
+    /** Immutable integrated-client HUD sample. Fade time uses the playhead, never the GUI tick counter. */
+    public record StageTitle(UUID owner,Text title,Text subtitle,double start,int fadeIn,int stay,int fadeOut){}
+    private static volatile StageTitle stageTitle;
+    public static StageTitle stageTitle(UUID player){
+        var value=stageTitle;
+        return value!=null && value.owner().equals(player)?value:null;
+    }
     private static final class PlaybackSession {
         private ScrollJudgementSession editorReturnPreview;
         private int editorViewSerial;
         private double editorStartEdge = Double.NaN;
         private double lastStageSample;
+        private final NavigableMap<Double,JsonObject> stageMasks=new TreeMap<>();
+        private JsonObject activeMask;
+        private final Map<String,Double> potionEnds=new HashMap<>();
+        private void expireStagePotions(ServerPlayerEntity player,double seconds){
+            if(potionEnds.isEmpty())return;
+            for(String id:List.copyOf(potionEnds.keySet()))
+                if(potionEnds.get(id)<=seconds)clearPotionEffectValue(player,id);
+        }
+        private int noteHorizon(){
+            return editorReturnPreview==null?StageNoteFrame.MOVEMENT_TICKS:runtime.isPaused()?0:1;
+        }
+        private void syncStageMask(double seconds){
+            var entry=stageMasks.floorEntry(seconds+1e-8);
+            var mask=entry==null?null:entry.getValue();
+            if(mask==activeMask)return;
+            clearHiddenNoteFilter();
+            if(mask!=null)updateHiddenNotes(mask);
+            activeMask=mask;
+            applyVisualState();
+        }
 
         private boolean resumeEditorStage(ServerPlayerEntity player, double seconds, double rate) {
             if (!runtime.isPaused()) return false;
             double target = Math.clamp(seconds, 0, endSeconds);
-            if (Math.abs(runtime.currentSeconds(System.nanoTime()) - target) >= .15) {
+            if (Math.abs(lastStageSample - target) >= .15 || target<lastStageSample-1e-6) {
                 rebuildAtSongTime(player, target);
                 editorStartEdge = target;
             }
@@ -6057,10 +6092,9 @@ private static void showSceneBoundary(MinecraftServer server) {
         }
 
         private void seekEditorStage(ServerPlayerEntity player, double beat) {
-            double seconds = Math.clamp(score.secondsAt(beat), 0, endSeconds);
+            double seconds = Math.min(score.secondsAt(beat), endSeconds);
             runtime.seekPaused(seconds);
             editorStartEdge = seconds;
-            player.networkHandler.sendPacket(new net.minecraft.network.packet.s2c.play.ClearTitleS2CPacket(true));
             rebuildAtSongTime(player, seconds);
         }
         private final UUID ownerId;
@@ -6152,13 +6186,20 @@ private static void showSceneBoundary(MinecraftServer server) {
             long rebuildStarted = System.nanoTime();
             clearEditorFireworks();
             cancelPlaybackSceneImports(this);
-            for (var display : displays.values()) recycle(display);
-            displays.clear();
-            clearHoldDisplays();
-            String ownerDisplayTag = "rhythmc_preview:" + ownerId;
-            for (DisplayEntity.BlockDisplayEntity display : world.getEntitiesByType(EntityType.BLOCK_DISPLAY,
-                    entity -> entity.getCommandTags().contains(ownerDisplayTag))) {
-                display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED);
+            // A pause/seek inside the editor keeps matching note entities alive. The next
+            // visibility pass removes only notes outside the sampled range or the new filter.
+            if(editorReturnPreview==null){
+                for (var display : displays.values()) recycle(display);
+                displays.clear();
+                clearHoldDisplays();
+                String ownerDisplayTag = "rhythmc_preview:" + ownerId;
+                for (DisplayEntity.BlockDisplayEntity display : world.getEntitiesByType(EntityType.BLOCK_DISPLAY,
+                        entity -> entity.getCommandTags().contains(ownerDisplayTag))) {
+                    display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED);
+                }
+            }else{
+                lastDisplayUpdateTick=Long.MIN_VALUE;
+                frameTracks.clear();sourceTrackPositions.clear();visualTrackPositions.clear();
             }
             hitNotes.clear();
             for (ChartManifest.Note note : notes) {
@@ -6197,6 +6238,7 @@ private static void showSceneBoundary(MinecraftServer server) {
                 try { queueArenaScene(openingSceneId(chart)); }
                 catch (IOException exception) { throw new IllegalStateException("无法恢复初始场景 " + chart.initialArena, exception); }
             }
+            JsonObject sampledTitle=null;
             for (int index = 0; index < effects.size(); index++) {
                 JsonObject effect = effects.get(index);
                 double effectTime = effectTimes.get(index);
@@ -6208,7 +6250,10 @@ private static void showSceneBoundary(MinecraftServer server) {
                     case FOLD_ONLY, SKIP_HISTORY -> {
                         // Potion/text state was rebuilt above; one-shot effects are never backfilled.
                     }
-                    case APPLY_REMAINING -> applyTitleAt(player, effect, targetSeconds);
+                    case APPLY_REMAINING -> {
+                        if(editorReturnPreview==null)applyTitleAt(player,effect,targetSeconds);
+                        else sampledTitle=effect;
+                    }
                     case LATEST_STATE -> {
                         if (latestStateIndexes.contains(index)) {
                             if (type.equals("JUDGE_FRAME_COLOR")) judgeFrameColor = requestedJudgeFrameColor(effect);
@@ -6217,6 +6262,11 @@ private static void showSceneBoundary(MinecraftServer server) {
                     }
                     case NORMAL -> playTrackEffectSafely(this, player, effect, targetSeconds, index);
                 }
+            }
+            // Publish once. Never expose a blank frame or a previous title during a seek.
+            if(editorReturnPreview!=null){
+                if(sampledTitle==null)stageTitle=null;
+                else applyTitleAt(player,sampledTitle,targetSeconds);
             }
             applyCurrentJudgeFrameColor();
             restoreWorldWeatherAtBeat(score.beatAt(targetSeconds));
@@ -6230,7 +6280,15 @@ private static void showSceneBoundary(MinecraftServer server) {
             int fadeIn = Math.max(0, effectInt(effect, "fadeIn", 500));
             int stay = Math.max(0, effectInt(effect, "stay", 2000));
             int fadeOut = Math.max(0, effectInt(effect, "fadeOut", 500));
-            double total = fadeIn + stay + fadeOut;
+            double total = (double)fadeIn + stay + fadeOut;
+            if(editorReturnPreview!=null){
+                String main=effectString(effect,"title",effectString(effect,"text",""));
+                String sub=effectString(effect,"subtitle","");
+                var fmt=EffectTextFormatter.getInstance();
+                stageTitle=elapsedMillis>=total?null:new StageTitle(ownerId,fmt.text(main,0xFFFFFF),
+                        fmt.text(sub,0xFFFFFF),effectSeconds(effect),fadeIn,stay,fadeOut);
+                return;
+            }
             if (elapsedMillis >= total) return;
             int elapsed = (int) elapsedMillis;
             int remainingFadeIn = elapsed < fadeIn ? fadeIn - elapsed : 0;
@@ -6247,6 +6305,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         }
         private void indexEffects(List<JsonObject> source) {
             effects.clear(); effects.addAll(source);
+            stageMasks.clear();
             timeOrigins.clear();
             this.effects.sort(java.util.Comparator.comparingDouble(this::effectSeconds));
             this.timeEffects = this.effects.stream().filter(effect -> effectType(effect).equals("TIME")).toList();
@@ -6265,6 +6324,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             for (JsonObject effect : this.effects) {
                 this.effectTimes.add(effectSeconds(effect));
                 this.effectTypes.add(effectType(effect));
+                if(effectType(effect).equals("HIDE_NOTES"))stageMasks.put(effectSeconds(effect),effect);
             }
         }
 
@@ -6308,7 +6368,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             }
             // Reindex at the last rendered sample. Using wall time here would swallow
             // messages, fireworks and state changes due between consecutive server ticks.
-            double seconds = runtime.isRunning() ? lastStageSample : runtime.currentSeconds(System.nanoTime());
+            double seconds = lastStageSample;
             currentPlaybackBeat = score.beatAt(seconds);
             var before = stateAt(seconds);
             indexEffects(draft.effects);
@@ -6324,8 +6384,8 @@ private static void showSceneBoundary(MinecraftServer server) {
                 JsonObject last = group.isEmpty() ? null : group.getLast();
                 switch (key) {
                     case "TITLE" -> {
-                        player.networkHandler.sendPacket(new net.minecraft.network.packet.s2c.play.ClearTitleS2CPacket(true));
                         if (last != null) applyTitleAt(player,last,seconds);
+                        else stageTitle=null;
                     }
                     case "TEXT" -> {
                         textDisplays.values().forEach(this::releaseTextDisplay);
@@ -6615,6 +6675,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             com.google.gson.JsonElement hidden = effect.has("hidden") ? effect.get("hidden") : properties.get("hidden");
             com.google.gson.JsonElement noteTypes = effect.has("noteTypes") ? effect.get("noteTypes") : properties.get("noteTypes");
             com.google.gson.JsonElement tracks = effect.has("tracks") ? effect.get("tracks") : properties.get("tracks");
+            if(editorReturnPreview!=null)activeMask=effect;
             hiddenNoteTypes.clear();
             hiddenNoteTracks.clear();
             java.util.Set<Integer> selectedTypes = new java.util.HashSet<>();
@@ -6629,6 +6690,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             hiddenNoteTracks.addAll(selectedTracks);
         }
         private void clearHiddenNoteFilter() {
+            activeMask=null;
             hiddenNoteTypes.clear();
             hiddenNoteTracks.clear();
         }
@@ -6799,6 +6861,16 @@ private static void showSceneBoundary(MinecraftServer server) {
                     return;
                 }
                 int amplifier = Math.max(0, Math.min(255, effectInt(effect, "amplifier", effectInt(effect, "level", 0))));
+                if(editorReturnPreview!=null){
+                    // Vanilla wall-clock expiry continues even when the timeline is stopped.
+                    // Give the preview a non-ticking instance and own its end on the song clock.
+                    if(activeChartPotionEffects.contains(id.toString()))player.removeStatusEffect(entry);
+                    double length=effectValue(effect,"durationTicks")!=null
+                            ? effectDouble(effect,"durationTicks",100)*.05
+                            : effectDouble(effect,"durationMillis",effectDouble(effect,"duration",5000))*.001;
+                    potionEnds.put(id.toString(),effectSeconds(effect)+length);
+                    duration=net.minecraft.entity.effect.StatusEffectInstance.INFINITE;
+                }
                 boolean applied = player.addStatusEffect(new net.minecraft.entity.effect.StatusEffectInstance(entry, duration, amplifier,
                         effectBoolean(effect, "ambient", false), false, true));
                 if (applied) activeChartPotionEffects.add(id.toString());
@@ -6851,15 +6923,18 @@ private static void showSceneBoundary(MinecraftServer server) {
             }
         }
         private void clearAllPotionEffects(ServerPlayerEntity player) {
+            if(editorReturnPreview!=null){resetChartPotionEffects(player);return;}
             for (net.minecraft.entity.effect.StatusEffectInstance activeEffect : new java.util.ArrayList<>(player.getStatusEffects())) {
                 player.removeStatusEffect(activeEffect.getEffectType());
             }
+            potionEnds.clear();
             activeChartPotionEffects.clear();
             originalStatusEffectsById.clear();
         }
         private void clearPotionEffectValue(ServerPlayerEntity player, String type) {
             try {
                 net.minecraft.util.Identifier id = potionIdentifier(type);
+                potionEnds.remove(id.toString());
                 if (!activeChartPotionEffects.remove(id.toString())) return;
                 var entry = net.minecraft.registry.Registries.STATUS_EFFECT.getEntry(id).orElse(null);
                 if (entry == null) LOGGER.warn("Unknown RhythMC potion effect to clear '{}': {}", type, type);
@@ -6878,6 +6953,7 @@ private static void showSceneBoundary(MinecraftServer server) {
                 if (entry != null && player.hasStatusEffect(entry)) player.removeStatusEffect(entry);
                 restoreOriginalPotionEffect(player, id);
             }
+            potionEnds.clear();
             activeChartPotionEffects.clear();
         }
         private void restoreOriginalPotionEffect(ServerPlayerEntity player, net.minecraft.util.Identifier id) {
@@ -7087,7 +7163,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             var track = firstFrame ? score.track(note.trackId).poseAt(beat)
                     : frameTracks.computeIfAbsent(note.trackId, id -> score.track(id).poseAt(beat));
             entity.lastPose = StageNoteFrame.apply(display, score, note, beat, travel, judgeCenter,
-                    firstFrame ? null : entity.lastPose, track, StageNoteFrame.MOVEMENT_TICKS);
+                    firstFrame ? null : entity.lastPose, track, noteHorizon());
         }
         private void clearTextDisplays() {
             for (DisplayEntity.TextDisplayEntity display : textDisplays.values()) display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED);
@@ -7139,6 +7215,7 @@ private static void showSceneBoundary(MinecraftServer server) {
                         textDisplayLastPoses.put(id, previousPose);
                     }
                     if (!sameTextDisplayPose(previousPose, pose)) {
+                        smoothText(display,editorReturnPreview!=null && runtime.isPaused()?0:1);
                         setBufferedTextDisplayPose(display, pose);
                         previousPose[0] = pose.x(); previousPose[1] = pose.y(); previousPose[2] = pose.z();
                         previousPose[3] = pose.rotationX(); previousPose[4] = pose.rotationY(); previousPose[5] = pose.rotationZ();
@@ -7249,6 +7326,10 @@ private static void showSceneBoundary(MinecraftServer server) {
                 display.setText(Text.empty());
                 setTextDisplayTransform(judgeCenter, display, initialPosition, new double[]{0.0, 0.0, 0.0}, new double[]{1.0, 1.0, 1.0});
             }
+            display.setBackground(0);
+            display.setGlowing(false);
+            display.setDisplayFlags((byte)0);
+            display.setTeleportDuration(0);
             textDisplays.put(id, display);
             return display;
         }
@@ -7278,6 +7359,11 @@ private static void showSceneBoundary(MinecraftServer server) {
             return pose != null && pose.matches(right);
         }
 
+        private static void smoothText(DisplayEntity.TextDisplayEntity display,int ticks){
+            display.setTeleportDuration(Math.clamp(ticks,0,59));
+            display.setInterpolationDuration(ticks);
+            display.setStartInterpolation(0);
+        }
         private void setBufferedTextDisplayPose(DisplayEntity.TextDisplayEntity display, TrackPlayback.PoseBuffer pose) {
             display.setPosition(judgeCenter.x() + pose.x(), judgeCenter.y() + pose.y(), judgeCenter.z() + pose.z());
             display.setTransformation(new AffineTransformation(new Vector3f(),
@@ -7289,7 +7375,6 @@ private static void showSceneBoundary(MinecraftServer server) {
             boolean created = display == null || display.isRemoved();
             if (created) display = acquireTextDisplay(id, textDisplayAnchors.getOrDefault(id, new double[]{0.0, 1.5, 0.0}));
             String transformation = effectString(effect, "type", "").toUpperCase(java.util.Locale.ROOT);
-            display.setInterpolationDuration(bootstrap ? 0 : 1);
             switch (transformation) {
                 case "TEXT" -> {
                     String value = effectString(effect, "text", effectString(effect, "content", ""));
@@ -7307,10 +7392,11 @@ private static void showSceneBoundary(MinecraftServer server) {
                 case "SHADOW" -> setTextDisplayShadow(display, effectBoolean(effect, "shadowed", true));
                 case "OPACITY" -> {
                     byte opacity = textDisplayOpacity(effect, "targetOpacity", 255);
+                    smoothText(display,bootstrap?0:1);
                     display.setTextOpacity(opacity);
                     display.setInvisible(opacity == 0);
                 }
-                case "BACKGROUND_COLOR" -> display.setBackground(textDisplayBackground(effect));
+                case "BACKGROUND_COLOR" -> { smoothText(display,bootstrap?0:1);display.setBackground(textDisplayBackground(effect)); }
                 case "GLOWING" -> display.setGlowing(effectBoolean(effect, "glowing", true));
                 case "LINEAR_TRANSFORMATION" -> {
                     double[] position = effectVector(effect, "position", new double[]{0.0, 1.5, 0.0});
@@ -7320,7 +7406,7 @@ private static void showSceneBoundary(MinecraftServer server) {
                     textDisplayLastPoses.put(id, new double[]{position[0], position[1], position[2], rotation[0], rotation[1], rotation[2], scale[0], scale[1], scale[2]});
                     double end = textEffectEnd(effect, effectTime);
                     int ticks = Double.isFinite(end) ? millisecondsToPotionTicks((end - targetTime) * 1000.0 / rate) : 0;
-                    display.setInterpolationDuration(bootstrap ? 0 : ticks);
+                    smoothText(display,bootstrap ? 0 : Math.max(1,ticks));
                     textDisplayAnchors.put(id, position.clone());
                 }
                 default -> LOGGER.warn("Unknown RhythMC text display transformation '{}'", transformation);
@@ -7351,7 +7437,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             SCENE_IMPORT_TASKS.removeIf(pending -> sessionId.equals(pending.playbackSessionId) && pending.writeCursor == 0 && pending.clearCursor == 0);
             activeSceneId = sceneId;
             sceneChanged = true;
-            clearHiddenNotesForArenaSwitch();
+            if(editorReturnPreview==null)clearHiddenNotesForArenaSwitch();
             queueStageTask(task);
         }
         private void launchFireworks(JsonObject effect) {
