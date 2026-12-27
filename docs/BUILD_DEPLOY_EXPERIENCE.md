@@ -727,3 +727,4 @@
 - 定向 gradlew.bat noteDistanceRegression playbackApproachRegression playbackFlowRegression stageEntranceRegression holdPlaybackRegression --offline --build-cache 通过，1 分 6 秒。新增回归覆盖整数上下限、四类音符、首次跨界、本地 Z、定位、实体复用间隔及清理。
 - 正式 gradlew.bat deploy --offline --build-cache --console=plain 成功，6 分 5 秒。54 项 Regression 及 check、build、deploy 通过，发布任务自动升版 2.4.189。build.gradle 用于登记新增音符距离回归。
 - 原实例日志与包版本 2.4.188。轮换 backups/releases 及校验清单，保留 10 版。部署 build/libs/rhythmc-maker-2.4.189.jar 到 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods，唯一包、版本、SHA-256 4E2A48D49AC6A077C41A4B12AAF91A497CC0C82CA72A64CC31218CF35AD2E5CC 一致，CRC、18 嵌套依赖、无 QA、73 个目录通过。实机为独立客户端，未重启 PCL。
+- 实现 78f9187，git -c http.version=HTTP/1.1 push origin HEAD:refs/heads/main 成功，ls-remote 确认 78f918786a3e8c0bda279b36bd389f69c92f33ff。
