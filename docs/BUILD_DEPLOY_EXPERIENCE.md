@@ -685,3 +685,4 @@
 - 第二轮隔离 runClient 成功，1 分 6 秒。客户端确认 (-8.5,66,27.5) 朝向 180°，点击自动拉伸、预览、确认生效，左键拖动与滚轮缩放通过。同步更新设置操作说明、轨道调宽高时的默认舞台刷新和旧舞台清理高度。
 - gradlew.bat deploy --offline --build-cache --console=plain 成功，耗时 3 分 55 秒，51 项回归及 verifyMakerDistribution 通过。build.gradle 注册工坊平台回归，gradle.properties 由发布任务更新版本。正式包 23,104,798 字节，CRC、18 个内置依赖、模板和测试代码隔离通过。
 - 部署 pending replace。构建产物 build/libs/rhythmc-maker-2.4.185.jar，SHA-256 EFDE992E9BA1DF877835E5FAE782C4F4D53CF6FC825D6FBA3969E3DA8F1ABC38。目标 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods 下 2.4.184 被占用，已备份并维护最近 10 个版本及清单。主目录 tools/deployment/replace-2.4.185-20261227-090134.ps1、同名 .log 和 .json，进程 19852 已核对，最多 7200 秒，释放后校验替换。未通过 PCL 整包实测，未量化入口转动帧率，未逐一实测所有窗口比例与旧存档恢复。
+- 实现提交 ac8c088，git -c http.version=HTTP/1.1 push origin HEAD:refs/heads/main 成功，ls-remote 核对 ac8c0888ac8b9071ae9ed191b43c76a6c7141de4。开发和发布在 codex/chart-export-menu 工作树，主目录已有改动未提交。
