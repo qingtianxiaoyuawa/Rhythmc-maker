@@ -83,6 +83,10 @@ public final class EffectEditorImGuiView {
     public long stageRevision() { return stageRevision; }
     public EffectPreviewViewport viewport() { return viewport; }
     private final ClipInspector clipInspector = new ClipInspector();
+    private final TimelineHelp help=new TimelineHelp();
+    public boolean helpKey(net.minecraft.client.input.KeyInput input){
+        return help.key(input,inputLocked||closeRequested||stagePopupOpen);
+    }
     private final StudioLibrary studioLibrary=new StudioLibrary();
     public boolean cancelStudioTool(){
         if(!second)return false;
@@ -287,7 +291,7 @@ public final class EffectEditorImGuiView {
         ImGuiRuntime.pushEditorStyle();
         drawToolbar(width);
         drawDockspace(width, height);
-        handleCameraDrag();
+        if(!help.active())handleCameraDrag();
         if (chart == null) {
             drawEmptyState(width, height);
             ImGui.endDisabled();
@@ -305,7 +309,7 @@ public final class EffectEditorImGuiView {
         drawTimeline(0.0f, top + contentHeight, width, timelineHeight);
         drawCloseConfirmation();
         drawDeletionNotice(width);
-        handleCameraWheelOutsideTimeline();
+        if(!help.active())handleCameraWheelOutsideTimeline();
         ImGui.endDisabled();
         ImGuiRuntime.popEditorStyle();
         if (inputLocked) {
@@ -431,7 +435,7 @@ public final class EffectEditorImGuiView {
     }
 
     public boolean blocksStageShortcut() {
-        return closeRequested || stagePopupOpen;
+        return help.active() || closeRequested || stagePopupOpen;
     }
 
     public void setStageMessage(String message) { status = message; }
@@ -602,7 +606,7 @@ public final class EffectEditorImGuiView {
 
         boolean canUndo = !undoHistory.isEmpty();
         boolean canRedo = !redoHistory.isEmpty();
-        float controlsWidth = toolbarButtonWidth("撤销") + toolbarButtonWidth("恢复")
+        float controlsWidth = toolbarButtonWidth("帮助") + itemSpacingX + toolbarButtonWidth("撤销") + toolbarButtonWidth("恢复")
                 + toolbarButtonWidth("保存") + toolbarButtonWidth("关闭") + itemSpacingX * 3.0f;
         float controlsStart = Math.max(windowPaddingX, toolbarWidth - windowPaddingX - controlsWidth);
         float informationStart = windowPaddingX + toolbarTextWidth(makerTitle) + itemSpacingX
@@ -621,6 +625,8 @@ public final class EffectEditorImGuiView {
         ImGui.text(information);
 
         ImGui.setCursorPos(controlsStart, toolbarButtonY);
+        help.button(second?TimelineHelp.Mode.STUDIO:TimelineHelp.Mode.CLASSIC);
+        ImGui.sameLine();
         ImGui.beginDisabled(!canUndo);
         if (ImGui.button("撤销##effect-undo")) undo();
         ImGui.endDisabled();
@@ -1744,7 +1750,7 @@ public final class EffectEditorImGuiView {
         float mouseX = ImGui.getMousePosX();
         float mouseY = ImGui.getMousePosY();
         float right = left + width;
-        boolean hovered = ImGui.isMouseHoveringRect(left, top, right, top + height, true);
+        boolean hovered = !help.active() && ImGui.isMouseHoveringRect(left, top, right, top + height, true);
         float contentLeft = timelineLeft;
         if (second && mouseX < timelineLeft && mouseX >= timelineLeft - TimelineDot.HIT) {
             var edge = findTimelineHit(mouseX, mouseY, hits);

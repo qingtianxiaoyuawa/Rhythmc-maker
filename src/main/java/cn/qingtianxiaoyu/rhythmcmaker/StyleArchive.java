@@ -38,7 +38,7 @@ public final class StyleArchive {
                 tag.putInt("Width",k.w());tag.putInt("Height",k.h());tag.putInt("Depth",k.d());
                 for(int i=0;i<k.count();i++) {
                     var block=sample.blocks().get(i);
-                    if (!block.isAir()) tag.putString("b"+i,materialId(block));
+                    if (!classic().get(k).blocks().get(i).isAir()) tag.putString("b"+i,materialId(block));
                 }
                 NbtIo.writeCompound(tag,new DataOutputStream(data));
                 entry(zip,k.path(),data.toByteArray());
@@ -111,7 +111,6 @@ public final class StyleArchive {
                 int fields=4;
                 for(int i=0;i<k.count();i++) if(!base.get(i).isAir()) {
                     var state=material(tag.getString("b"+i,""));
-                    if(state.isAir()) throw new IOException("结构不能挖空");
                     cells.set(i,state);fields++;
                 }
                 if (tag.getKeys().size()!=fields) throw new IOException("结构超出允许边界");

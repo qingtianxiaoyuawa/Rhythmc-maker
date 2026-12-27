@@ -75,7 +75,7 @@ public record TrackStyle(String id, String name, Map<Key, Sample> samples) {
         if (builtin()) throw new IllegalStateException("请先复制经典外观");
         var old=get(key);
         var base=classic().get(key);
-        if (base.blocks.get(index).isAir() || !allowed(state)) throw new IllegalArgumentException("请使用安全的完整装饰方块");
+        if (base.blocks.get(index).isAir() || !state.isOf(Blocks.AIR) && !allowed(state)) throw new IllegalArgumentException("请使用安全的完整装饰方块");
         if (old.blocks.get(index)==state) return this;
         var cells=new ArrayList<>(old.blocks);
         cells.set(index,state);
@@ -117,8 +117,9 @@ public record TrackStyle(String id, String name, Map<Key, Sample> samples) {
                 if (cells.get(i).isAir()) continue;
                 int ax=horizontal(x,k.w(),source.w());
                 int ay=vertical(y,k.h(),source.h(),k.part.platform());
-                BlockState candidate=src.get(source.index(ax,ay,z));
-                if (!candidate.isAir()) cells.set(i,candidate);
+                int mapped=source.index(ax,ay,z);
+                // Keep the template mask distinct from deliberately erased decoration.
+                if (!classic().get(source).blocks.get(mapped).isAir()) cells.set(i,src.get(mapped));
             }
             next.put(k,new Sample(Origin.STRETCHED,cells));
             updated++;

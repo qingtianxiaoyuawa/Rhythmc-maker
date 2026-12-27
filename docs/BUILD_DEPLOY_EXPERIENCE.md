@@ -668,3 +668,11 @@
 - gradlew.bat deploy --offline --build-cache --console=plain 正式构建 2.4.183 成功，耗时 2m 56s。49 项 Regression 与 verifyMakerDistribution 通过。build.gradle 只新增 textMotionRegression 并接入 check，gradle.properties 由发布任务递增一次。
 - 发布包 23,090,202 字节，18 个内置依赖、CRC、版本、模板资源和临时探针排除检查通过。已备份 2.4.182 并维护最近 10 版 SHA-256 清单，部署 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.183.jar 并校验 SHA-256 0F88CA8E98152AC1BDDDA1C63C9A15640996F22E46C81787E584020828D81AA7。本轮未启动 PCL 整包，未逐一实机播放全部 30 种效果。
 - 实现提交 74c6f8b，git -c http.version=HTTP/1.1 push origin HEAD:refs/heads/main 成功，ls-remote 已确认 74c6f8b80c5d5f1c4a0f1ac78346ee3bede536d1。保持主工作目录已有改动不动，开发和发布使用 codex/chart-export-menu 独立工作树。
+
+## 2.4.184 · 工坊空气、时间轴帮助和特效预览
+- 1fce136 起步，设置帮助 9588e9e、工坊 4f8037f、轨道 1893864、特效 74c6f8b 为相应已发布基线。compileJava processResources 通过，使用本机 1.21.11 GUI 图集和 ImGui 字形 UV。
+- 第一轮隔离 runClient（58 模组）通过，工坊白字、清空/撤销/重做/填回/重置/保存、四种时间轴与色表、三组动画和候选列表悬停均有截图。药水测试点到输入框下方，第二轮改为依据实机位置展开复查。
+- workshopHelpRegression、settingsHelpRegression、personalizationRegression、effectEditorPresentationRegression 均通过。75 份含空气结构存档、整条清空后 15 尺寸拉伸、结构安全、33 个药水映射及 30 种只读悬停动画覆盖。
+- 第二轮隔离 runClient 成功，18 张截图。用客户端准星对准已挖空的样板回填，确认未修改后方实心墙。通过工具条和 F1 打开时间轴帮助，Esc 返回，特效色表切页与药水条目选择成功。所有 33 个药水精灵均从 GUI 图集解析成功，悬停不新增动画或帧。
+- gradlew.bat deploy --offline --build-cache --console=plain 正式构建 2.4.184 成功，耗时 3 分 4 秒。50 项回归及 verifyMakerDistribution 通过。build.gradle 仅新增 workshopHelpRegression 接入 check，gradle.properties 由发布任务自动递增。
+- 正式包 23,104,093 字节，18 内置依赖、无临时测试入口、CRC 与版本一致，已部署 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.184.jar，SHA-256 C8049975410FD57EF00E908C1FAF7B0120E0BB72287843EDF0B51AF15EED37D1。已维护最近 10 版备份。实机使用 58 模组隔离客户端，本轮未启动 PCL 整包，未逐键操作全部快捷键或目视逐一检查所有 30 个预设。

@@ -4,6 +4,7 @@ import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.TrackPoints.Point;
 import cn.qingtianxiaoyu.rhythmcmaker.common.note.EditorBeat;
 import cn.qingtianxiaoyu.rhythmcmaker.client.render.TimelineDot;
+import cn.qingtianxiaoyu.rhythmcmaker.client.render.TimelineHelp;
 import java.util.List;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.TrackPlayback;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTrackRules;
@@ -37,6 +38,7 @@ import net.minecraft.client.input.KeyInput;
 import net.minecraft.text.Text;
 
 final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
+    private final TimelineHelp help=new TimelineHelp();
     private static final TrackEventChannel[] ROWS = {
             TrackEventChannel.X_TRANSFORM, TrackEventChannel.Y_TRANSFORM, TrackEventChannel.Z_TRANSFORM,
             TrackEventChannel.X_ROTATE, TrackEventChannel.Y_ROTATE, TrackEventChannel.Z_ROTATE,
@@ -291,7 +293,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         try {
             renderToolbar(width);
             renderDock(width, height);
-            boolean locked = TrackEditorClient.busy() || stale || draft == null || closeRequested;
+            boolean locked = help.active() || TrackEditorClient.busy() || stale || draft == null || closeRequested;
             ImGui.beginDisabled(locked);
             if (ImGui.begin(LIBRARY)) renderList();
             ImGui.end();
@@ -333,7 +335,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
                     : state != null && state.busy() && state.progress() >= 0 ? state.message() + "  " + state.progress() + "%" : "等待服务端…"
                     : (tempoOpen?!tempoPanel.dirty():drafts.isEmpty() && !dirty) ? "已保存" : "未保存";
             float gap = ImGui.getStyle().getItemSpacingX();
-            float buttons = (tempoOpen?textWidth(" BPM"):0) + 4 * textWidth("保存") + 8 * ImGui.getStyle().getFramePaddingX() + 3 * gap;
+            float buttons = (tempoOpen?textWidth(" BPM"):0) + 5 * textWidth("保存") + 10 * ImGui.getStyle().getFramePaddingX() + 4 * gap;
             float actionX = ImGui.getWindowContentRegionMaxX() - buttons;
             float titleEnd = ImGui.getItemRectMaxX() - ImGui.getWindowPosX();
             String info =
@@ -352,6 +354,8 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             float infoX = actionX - gap - textWidth(info);
             if (infoX >= titleEnd + gap) { ImGui.sameLine(infoX); ImGui.textUnformatted(info); }
             ImGui.sameLine(Math.max(titleEnd + gap, actionX));
+            help.button(tempoOpen?TimelineHelp.Mode.TEMPO:TimelineHelp.Mode.TRACK);
+            ImGui.sameLine();
             if(tempoOpen){
                 tempoPanel.toolbar(()->saveTempo(false),()->returnToTrack(0),busy||savingTempo||closeRequested);
                 ImGui.end();return;
@@ -398,7 +402,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
                 var center = access.centralNode(dock);
                 viewport.setBounds(center.getPosX(), center.getPosY(), center.getSizeX(), center.getSizeY());
                 if (!ImGui.isMouseDown(2) || EditorStageCamera.requested() || TrackEditorClient.busy() || closeRequested) cameraDrag = false;
-                if (!EditorStageCamera.requested() && !TrackEditorClient.busy() && !closeRequested && viewport.contains(ImGui.getMousePosX(), ImGui.getMousePosY())
+                if (!help.active() && !EditorStageCamera.requested() && !TrackEditorClient.busy() && !closeRequested && viewport.contains(ImGui.getMousePosX(), ImGui.getMousePosY())
                         && !ImGui.getIO().getWantCaptureMouse()) {
                     if (ImGui.isMouseClicked(2)) cameraDrag = true;
                     cameraHeight = Math.clamp(cameraHeight - ImGui.getIO().getMouseWheel(), 72, 98);
@@ -1271,6 +1275,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
     }
 
     @Override public boolean keyPressed(KeyInput input) {
+        if(help.key(input,popupOpen||closeRequested||converting!=null||pendingConvert!=null||StageFlight.captured()))return true;
         if (EditorStageCamera.control(input)) return true;
         if (converting != null || pendingConvert != null) {
             if (input.isEscape()) converting = pendingConvert = null;

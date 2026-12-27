@@ -11,6 +11,8 @@ import net.minecraft.text.Text;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
 import net.minecraft.world.World;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
 import static org.lwjgl.glfw.GLFW.*;
 
 public final class StyleClient {
@@ -85,6 +87,28 @@ public final class StyleClient {
         }
         return true;
     }
+    // An erased sample has no collision shape. Intersect its editable cell, never a block behind a wall.
+    private static BlockPos target(MinecraftClient mc,Workshop.View v,boolean includeAir){
+        var hit=mc.crosshairTarget;
+        BlockPos pos=hit instanceof BlockHitResult b&&b.getType()==HitResult.Type.BLOCK?b.getBlockPos():null;
+        BlockPos best=pos!=null&&v.cells().containsKey(pos)?pos:null;
+        if(!includeAir)return best;
+        var eye=mc.player.getEyePos();
+        double reach=mc.player.getBlockInteractionRange();
+        double limit=hit==null||hit.getType()==HitResult.Type.MISS?reach*reach:eye.squaredDistanceTo(hit.getPos());
+        var end=eye.add(mc.player.getRotationVec(1).multiply(reach));
+        for(var entry:v.cells().entrySet()){
+            var cell=entry.getValue();
+            if(!v.draft().get(cell.key()).blocks().get(cell.index()).isAir())continue;
+            var at=entry.getKey();
+            if(eye.squaredDistanceTo(at.toCenterPos())>42)continue;
+            var point=new Box(at).raycast(eye,end);
+            if(point.isPresent()&&eye.squaredDistanceTo(point.get())<limit){
+                best=at;limit=eye.squaredDistanceTo(point.get());
+            }
+        }
+        return best;
+    }
     public static boolean click(boolean right,boolean fresh) {
         var mc=MinecraftClient.getInstance();
         if(!inHub(mc) || mc.currentScreen!=null)return false;
@@ -97,9 +121,10 @@ public final class StyleClient {
         }
         if(right && p.getMainHandStack().isOf(RhythmcMaker.WORKSHOP_ITEM)){
             if(fresh)mc.setScreen(new StyleScreen(StyleScreen.Page.EDIT));
-        } else if(fresh && mc.crosshairTarget instanceof BlockHitResult hit && hit.getType()==HitResult.Type.BLOCK) {
-            var pos=hit.getBlockPos();
-            if(v.cells().containsKey(pos))apply(sp->Workshop.paint(sp,pos,!right));
+        } else if(fresh) {
+            boolean clear=!right&&p.isSneaking();
+            var pos=target(mc,v,!clear);
+            if(pos!=null)apply(sp->Workshop.paint(sp,pos,!right,clear));
         }
         return true;
     }
@@ -115,8 +140,8 @@ public final class StyleClient {
     static WebSidebarHud.Content hud(MinecraftClient mc) {
         var v=editing(mc);
         if(v==null)return null;
-        var cell=mc.crosshairTarget instanceof BlockHitResult hit && hit.getType()==HitResult.Type.BLOCK
-                ? v.cells().get(hit.getBlockPos()):null;
+        var target=target(mc,v,!mc.player.isSneaking());
+        var cell=target==null?null:v.cells().get(target);
         var hand=mc.player.getMainHandStack();
         boolean menu=hand.isOf(RhythmcMaker.WORKSHOP_ITEM);
         boolean usable=hand.getItem() instanceof net.minecraft.item.BlockItem block
@@ -128,7 +153,7 @@ public final class StyleClient {
         }
         String material=menu?"白色羊毛  ·  工坊菜单":usable?hand.getName().getString():
                 hand.isEmpty()?"从创造物品栏选取装饰方块":"此物品不能作为装饰方块";
-        String action=menu?"右键打开菜单，切换尺寸或保存":usable?"右键替换  ·  左键还原  ·  中键取材":"中键取材  ·  左键还原";
+        String action=menu?"右键打开菜单，切换尺寸或保存":usable?"右键填充  ·  左键还原  ·  潜行左键清空":"中键取材  ·  左键还原  ·  潜行左键清空";
         String menuKey=menu?"":"第 9 格 · 菜单";
         return new WebSidebarHud.Content("外观工坊","","",0,new String[]{
                 v.draft().name(),v.size().toString(),v.dirty()?"未保存":"已保存",focus,material,action,

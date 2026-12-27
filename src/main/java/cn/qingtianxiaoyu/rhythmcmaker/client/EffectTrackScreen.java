@@ -100,6 +100,7 @@ public final class EffectTrackScreen extends Screen {
 
     @Override
     public boolean keyPressed(KeyInput input) {
+        if(!StageFlight.captured()&&editor.helpKey(input))return true;
         if (EditorStageCamera.control(input)) return true;
         if (input.isEscape()) {
             if(editor.cancelStudioTool())return true;

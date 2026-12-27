@@ -761,11 +761,33 @@ public final class EffectParameterEditor {
         return codec.type(form.event).equals("CLEAR_EFFECT") && field.name().equals("effects");
     }
 
+    private boolean potionIcon(int id){
+        if(!studio||id<1||id>33)return false;
+        var client=net.minecraft.client.MinecraftClient.getInstance();
+        if(client==null||client.getAtlasManager()==null)return false;
+        String name=cn.qingtianxiaoyu.rhythmcmaker.common.effect.parameter.PotionIds.path(String.valueOf(id));
+        var atlas=client.getAtlasManager().getAtlasTexture(net.minecraft.util.Atlases.GUI);
+        if(atlas==null)return false;
+        var sprite=atlas.getSprite(net.minecraft.util.Identifier.ofVanilla("mob_effect/"+name));
+        if(sprite==atlas.getMissingSprite()||!(atlas.getGlTexture() instanceof net.minecraft.client.texture.GlTexture texture))return false;
+        float side=Math.min(24,ImGui.getTextLineHeight()+3),x=ImGui.getCursorScreenPosX(),y=ImGui.getCursorScreenPosY();
+        ImGui.getWindowDrawList().addImage(texture.getGlId(),x,y,x+side,y+side,
+                sprite.getMinU(),sprite.getMinV(),sprite.getMaxU(),sprite.getMaxV());
+        ImGui.dummy(side,side);
+        boolean clicked=ImGui.isItemClicked();
+        if(ImGui.isItemHovered())ImGui.setTooltip(labels.potionName(id)+"  ·  ID "+id);
+        ImGui.sameLine();
+        return clicked;
+    }
+
     private void renderPotion(EventForm form, FieldState state) {
         int selected = state.value.getAsInt();
+        if(studio){potionIcon(selected);ImGui.setNextItemWidth(-1);}
         if (ImGui.beginCombo("##value", labels.potionName(selected))) {
             for (int id = 1; id <= 33; id++) {
-                if (ImGui.selectable(labels.potionName(id) + "##potion-" + id, id == selected)) {
+                boolean icon=potionIcon(id);
+                if (ImGui.selectable(labels.potionName(id) + "##potion-" + id, id == selected)||icon) {
+                    if(icon)ImGui.closeCurrentPopup();
                     commitValue(form, state, new JsonPrimitive(id));
                 }
             }
@@ -807,9 +829,10 @@ public final class EffectParameterEditor {
             }
             ImGui.separator();
             for (int id = 1; id <= 33; id++) {
+                boolean icon=potionIcon(id);
                 boolean selected = containsPotion(state.value, id);
-                ImBoolean enabled = new ImBoolean(selected);
-                if (ImGui.checkbox(labels.potionName(id) + "##clear-" + id, enabled)) {
+                ImBoolean enabled = new ImBoolean(icon?!selected:selected);
+                if (ImGui.checkbox(labels.potionName(id) + "##clear-" + id, enabled)||icon) {
                     JsonArray values = state.value == null ? new JsonArray() : state.value.getAsJsonArray().deepCopy();
                     if (enabled.get()) values.add(id);
                     else {

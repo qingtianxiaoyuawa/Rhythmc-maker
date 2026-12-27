@@ -107,7 +107,7 @@ final class StyleScreen extends Screen {
                 if(busy)ImGui.textDisabled("正在处理…");
                 else if(!message.isBlank())ImGui.textColored(1,.77f,.4f,1,message);
                 else if(wide)ImGui.textDisabled(w<450?"拖动旋转  ·  双击复位":"拖动旋转视角    ·    双击复位    ·    Esc 关闭或返回");
-                else if(page==Page.EDIT)ImGui.textDisabled("关闭后编辑方块    ·    右键替换    左键还原    中键取材");
+                else if(page==Page.EDIT)ImGui.textDisabled("右键填充    左键还原    潜行 + 左键清空    中键取材");
             }
             ImGui.end();
         } finally {ImGuiRuntime.endFrame();}

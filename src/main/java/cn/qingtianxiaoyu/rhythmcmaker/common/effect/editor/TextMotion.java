@@ -145,6 +145,29 @@ public final class TextMotion {
             };
         }
     }
+    /** A read-only local sample for the picker, independent of the chart clock. */
+    public record Preview(String text,double x,double y,double sx,double sy,double yaw,double roll,double alpha){}
+    public static Preview preview(JsonObject settings,double phase,String text){
+        var b=new Block(settings);
+        boolean loop=b.kind.group()==Group.LOOP;
+        double t=loop?phase:Math.clamp((phase-.10)/.68,-.1,1.1);
+        double at=b.from+t*(loop?b.period:b.to-b.from);
+        double[] pose={0,0,0,0,1,1};
+        for(String ch:List.of("position","rotation","scale")){
+            if(!b.kind.affects(ch))continue;
+            var v=new JsonArray();
+            for(int i=0;i<3;i++)v.add(ch.equals("scale")?1d:0d);
+            b.apply(ch,at,v);
+            int index=ch.equals("position")?0:ch.equals("rotation")?2:4;
+            int axis=ch.equals("rotation")?1:0;
+            pose[index]=v.get(axis).getAsDouble();
+            pose[index+1]=v.get(axis+1).getAsDouble();
+        }
+        if(b.kind==Preset.TYPEWRITER)text=EffectGradient.prefix(text,b.factor(at));
+        return new Preview(text,pose[0],pose[1],pose[4],pose[5],pose[2],pose[3],
+                b.kind.affects("targetOpacity")?b.opacity(at):1);
+    }
+
     public static void retime(JsonObject d,DoubleUnaryOperator map){
         if(!d.has("motions"))return;
         for(var item:d.getAsJsonArray("motions")){

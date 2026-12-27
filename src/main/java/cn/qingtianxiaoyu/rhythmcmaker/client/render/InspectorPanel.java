@@ -13,6 +13,7 @@ final class InspectorPanel {
     private String tab="";
     private JsonObject owner,focused;
     private int group,index;
+    private final MotionHint hint=new MotionHint();
     private static final String[] GROUPS={"入场","强调","出场"};
     static int tint(int i){return new int[]{MINT,0xff7cceff,0xffe9a7cf}[i];}
     static String section(String ch){
@@ -110,14 +111,19 @@ final class InspectorPanel {
                     kind.label,EffectClips.number(b,"start",0),EffectClips.number(b,"end",0));
             ImGui.pushStyleColor(ImGuiCol.Text,b.get("enabled").getAsBoolean()?tint(group):DIM);
             if(ImGui.selectable(label+"##item"+i,index==i))index=i;
+            hint.hover(kind,b,d);
             ImGui.popStyleColor();
         }
         ImGui.beginDisabled(list.size()>=32);
         ImGui.setNextItemWidth(-1);
         if(ImGui.beginCombo("##add","添加"+GROUPS[group]+"动画")){
             try{
-                for(var kind:Preset.values())if(kind.group().ordinal()==group&&ImGui.selectable(kind.label)){
-                    before.run();list.add(kind.create(span));d.add("motions",list);index=indices.size();return true;
+                for(var kind:Preset.values())if(kind.group().ordinal()==group){
+                    boolean add=ImGui.selectable(kind.label);
+                    if(ImGui.isItemHovered())hint.hover(kind,kind.create(span),d);
+                    if(add){
+                        before.run();list.add(kind.create(span));d.add("motions",list);index=indices.size();return true;
+                    }
                 }
             }finally{ImGui.endCombo();ImGui.endDisabled();}
         }else ImGui.endDisabled();
