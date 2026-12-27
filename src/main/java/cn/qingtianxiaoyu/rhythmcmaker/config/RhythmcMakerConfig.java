@@ -1,5 +1,6 @@
 package cn.qingtianxiaoyu.rhythmcmaker.config;
 
+import cn.qingtianxiaoyu.rhythmcmaker.chart.PlaybackScore;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
@@ -22,6 +23,7 @@ public final class RhythmcMakerConfig {
     public double sidebarRefreshIntervalSeconds = 0.05;
     public int defaultDivisionsPerBeat = 12;
     public double playerSpeed = 1.0;
+    public int noteAppearDistance = PlaybackScore.DEFAULT_APPEAR_DISTANCE;
     public double musicVolumeMultiplier = 1.0;
     public double noteJudgementVolumeMultiplier = 1.0;
     public String playbackMode = "formal";
@@ -42,6 +44,12 @@ public final class RhythmcMakerConfig {
                     settings.addProperty("playbackPitchPercent", settings.get("playbackSpeed").getAsDouble() * 100.0);
                 }
                 settings.remove("playbackSpeed");
+                // A malformed distance must not cause Gson to discard all other preferences.
+                if (settings.has("noteAppearDistance")) {
+                    var value = settings.get("noteAppearDistance");
+                    if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()
+                            || value.getAsDouble() != (int)value.getAsDouble()) settings.remove("noteAppearDistance");
+                }
                 RhythmcMakerConfig loaded = GSON.fromJson(settings, RhythmcMakerConfig.class);
                 if (loaded != null) config = loaded;
             }
@@ -78,6 +86,7 @@ public final class RhythmcMakerConfig {
         autosaveIntervalSeconds = Math.max(0.05, Math.min(86400.0, autosaveIntervalSeconds));
         sidebarRefreshIntervalSeconds = Math.max(0.05, Math.min(3600.0, sidebarRefreshIntervalSeconds));
         defaultDivisionsPerBeat = Math.max(1, Math.min(32, defaultDivisionsPerBeat));
+        noteAppearDistance = PlaybackScore.clampDistance(noteAppearDistance);
         playerSpeed = Double.isFinite(playerSpeed) ? Math.max(0.1, Math.min(5.0, playerSpeed)) : 1.0;
         musicVolumeMultiplier = Double.isFinite(musicVolumeMultiplier) ? Math.max(0.1, Math.min(2.0, musicVolumeMultiplier)) : 1.0;
         noteJudgementVolumeMultiplier = Double.isFinite(noteJudgementVolumeMultiplier) ? Math.max(0.1, Math.min(5.0, noteJudgementVolumeMultiplier)) : 1.0;

@@ -362,6 +362,23 @@ public final class ClientChartAccess {
 
     public static cn.qingtianxiaoyu.rhythmcmaker.config.RhythmcMakerConfig config() { return cn.qingtianxiaoyu.rhythmcmaker.RhythmcMaker.currentConfig(); }
 
+    public static CompletableFuture<Void> saveNoteDistance(int blocks) {
+        MinecraftServer server;
+        try { server = server(); } catch (IOException error) { return CompletableFuture.failedFuture(error); }
+        return runOnServerAsync(server, () -> {
+            var current = config();
+            int previous = current.noteAppearDistance;
+            current.noteAppearDistance = cn.qingtianxiaoyu.rhythmcmaker.chart.PlaybackScore.clampDistance(blocks);
+            try {
+                RhythmcMaker.updateConfig(server, current);
+            } catch (IOException | RuntimeException error) {
+                current.noteAppearDistance = previous;
+                throw error;
+            }
+            return null;
+        });
+    }
+
     public static void saveConfig(cn.qingtianxiaoyu.rhythmcmaker.config.RhythmcMakerConfig config) throws IOException { cn.qingtianxiaoyu.rhythmcmaker.RhythmcMaker.updateConfig(server(), config); }
 
     static CompletableFuture<Void> updateAsync(ChartManifest chart) {

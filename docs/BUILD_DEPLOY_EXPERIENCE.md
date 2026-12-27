@@ -718,3 +718,12 @@
 - 正式 gradlew.bat deploy --offline --build-cache --console=plain 成功，6 分 18 秒，53 项 Regression、check、build、deploy 通过。build.gradle 仅为新增回归任务变更，按发布任务自动从 2.4.187 升至 2.4.188。
 - 日志与目标均为 2.4.187，完成发布备份和清单轮换至 10 版。build/libs/rhythmc-maker-2.4.188.jar 已部署 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods，唯一版本及 SHA-256 F30934429942545D5F8B387FA473E20BBE999A6F05A2477571287DA483D8DF6C 一致。CRC、18 个内置依赖、模板、无测试探针和 73 个目录通过。实机为独立 Fabric 客户端，未在 PCL 完整实例复测。
 - 实现 f36d7bb，git -c http.version=HTTP/1.1 push origin HEAD:refs/heads/main 成功，ls-remote 核对 f36d7bb8913cf55eecdb4d1ca8824b8f7a62622a。
+
+## 2.4.189 · 正式播放音符出现距离
+- 基线 b39127d（2.4.188），制谱器设置参考 d714adc 与流速实现 a807833。主目录 505 项已有修改隔离。
+- 基线 gradlew.bat -I build/dist189.gradle runClient 成功 (1 分 40 秒)。独立正式播放 120 BPM、114 个音符，25 格，1× 时复用实体客户端从深度 -0.84 跳到 11.65，最低 11.403 格；新实体在 24～25 格。5× 最低 20.004 格。复用同刻的旧插值和离散采样跨过边界是两个独立问题。
+- 初版 gradlew.bat -I build/dist189b.gradle runClient 构建成功，1 分 36 秒，探针有一组未通过。10 格 48 个、50 格 71 个、25 格 5× 42 个均准确；25 格 1× 最低 18.43 格，出现在同步截图附近。下一轮将截图和测量分离，同时记录服务端首次位置与客户端渲染帧间隔。
+- gradlew.bat -I build/dist189c.gradle runClient 通过，1 分 28 秒。隔离 58 模组正式播放，客户端 25 格 1× 59 次、25 格 5× 41 次、10 格 1× 49 次、50 格 1× 71 次首帧采样，全部命中。服务端同步记录 60/43/50/72 次，偏差 0。设置页实际加减及设置持久化通过。此次在播放采样期间不执行同步截图，不能保证卡顿丢帧时所有帧都被渲染。
+- 定向 gradlew.bat noteDistanceRegression playbackApproachRegression playbackFlowRegression stageEntranceRegression holdPlaybackRegression --offline --build-cache 通过，1 分 6 秒。新增回归覆盖整数上下限、四类音符、首次跨界、本地 Z、定位、实体复用间隔及清理。
+- 正式 gradlew.bat deploy --offline --build-cache --console=plain 成功，6 分 5 秒。54 项 Regression 及 check、build、deploy 通过，发布任务自动升版 2.4.189。build.gradle 用于登记新增音符距离回归。
+- 原实例日志与包版本 2.4.188。轮换 backups/releases 及校验清单，保留 10 版。部署 build/libs/rhythmc-maker-2.4.189.jar 到 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods，唯一包、版本、SHA-256 4E2A48D49AC6A077C41A4B12AAF91A497CC0C82CA72A64CC31218CF35AD2E5CC 一致，CRC、18 嵌套依赖、无 QA、73 个目录通过。实机为独立客户端，未重启 PCL。

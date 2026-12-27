@@ -1,5 +1,6 @@
 package cn.qingtianxiaoyu.rhythmcmaker.client.render;
 
+import cn.qingtianxiaoyu.rhythmcmaker.chart.PlaybackScore;
 import cn.qingtianxiaoyu.rhythmcmaker.client.ClientChartAccess;
 import cn.qingtianxiaoyu.rhythmcmaker.config.RhythmcMakerConfig;
 import imgui.ImGui;
@@ -35,6 +36,7 @@ public final class SettingsImGuiView {
     private final ImDouble refresh = new ImDouble();
     private final ImDouble speed = new ImDouble();
     private final ImInt beatScore = new ImInt();
+    private final ImInt appearDistance = new ImInt();
     private final ImDouble musicVolume = new ImDouble();
     private final ImDouble noteVolume = new ImDouble();
     private final ImString lobbyContent;
@@ -107,7 +109,11 @@ public final class SettingsImGuiView {
         renderDouble("谱面信息刷新间隔 (s)", refresh, MIN_REFRESH, MAX_REFRESH, 0.05, "%.2f");
         renderDouble("制谱器流速倍率", speed, MIN_SPEED, MAX_SPEED, 0.1, "%.2f");
         ImGui.textWrapped("1.00 按谱面原速显示。倍率只影响音符移动，不改变音乐和判定时间。");
-        renderInteger("默认每 beat 分数", beatScore, MIN_BEAT_SCORE, MAX_BEAT_SCORE, 1);
+        renderInteger("音符出现距离（格）", appearDistance, PlaybackScore.MIN_APPEAR_DISTANCE,
+                PlaybackScore.MAX_APPEAR_DISTANCE, this::saveDistance);
+        ImGui.textDisabled("10～50 格，默认 25 格。下次播放生效。");
+        renderInteger("默认每 beat 分数", beatScore, MIN_BEAT_SCORE, MAX_BEAT_SCORE,
+                value -> { config.defaultDivisionsPerBeat = value; save(); });
     }
 
     private void renderSoundPage() {
@@ -161,7 +167,7 @@ public final class SettingsImGuiView {
         if (changed) applyDouble(label, field.get());
     }
 
-    private void renderInteger(String label, ImInt field, int minimum, int maximum, int step) {
+    private void renderInteger(String label, ImInt field, int minimum, int maximum, java.util.function.IntConsumer apply) {
         ImGui.text(label);
         ImGui.setNextItemWidth(Math.max(1.0f, Math.min(190.0f, ImGui.getContentRegionAvailX() - 76.0f)));
         boolean changed = ImGui.inputInt("##" + label, field, 0, 0);
@@ -172,18 +178,23 @@ public final class SettingsImGuiView {
         }
         ImGui.sameLine();
         if (ImGui.button("-##minus-" + label)) {
-            field.set(Math.max(minimum, field.get() - step));
+            field.set(Math.max(minimum, field.get() - 1));
             changed = true;
         }
         ImGui.sameLine();
         if (ImGui.button("+##plus-" + label)) {
-            field.set(Math.min(maximum, field.get() + step));
+            field.set(Math.min(maximum, field.get() + 1));
             changed = true;
         }
-        if (changed) {
-            config.defaultDivisionsPerBeat = field.get();
-            save();
-        }
+        if (changed) apply.accept(field.get());
+    }
+
+    private void saveDistance(int value) {
+        var client = MinecraftClient.getInstance();
+        ClientChartAccess.saveNoteDistance(value).whenCompleteAsync((ignored, error) -> {
+            if (error != null && appearDistance.get() == value) appearDistance.set(config.noteAppearDistance);
+            ClientChartAccess.status(error == null ? "设置已保存" : "设置保存失败");
+        }, client);
     }
 
     private void applyDouble(String label, double value) {
@@ -199,6 +210,7 @@ public final class SettingsImGuiView {
         autosave.set(config.autosaveIntervalSeconds);
         refresh.set(config.sidebarRefreshIntervalSeconds);
         speed.set(config.playerSpeed);
+        appearDistance.set(config.noteAppearDistance);
         beatScore.set(config.defaultDivisionsPerBeat);
         musicVolume.set(config.musicVolumeMultiplier);
         noteVolume.set(config.noteJudgementVolumeMultiplier);

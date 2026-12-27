@@ -1175,7 +1175,7 @@ public final class RhythmcMaker implements ModInitializer {
         if (entry.chunks.isEmpty()) {
             Set<ChunkPos> chunks = new java.util.LinkedHashSet<>();
             addEntryChunkArea(chunks, new ChunkPos(EDITOR_SPAWN), 1);
-            addEntryChunkArea(chunks, new ChunkPos(Math.floorDiv(PLAYBACK_PLATFORM_X, 16), Math.floorDiv(PLAYBACK_PLATFORM_Z, 16)), PLAYBACK_CHUNK_LOAD_RADIUS);
+            chunks.addAll(playbackChunks(editor));
             int z = (int) Math.floor(PlaybackCoordinates.editorWorldZAtBeat(entry.chart, beat - 1.0));
             addEntryChunkArea(chunks, new ChunkPos(0, Math.floorDiv(z, 16)), 1);
             for (ChunkPos pos : chunks) {
@@ -5220,14 +5220,25 @@ private static void showSceneBoundary(MinecraftServer server) {
                 ? 128.0f : EFFECT_PREVIEW_DISPLAY_VIEW_RANGE;
         if (display.getViewRange() != viewRange) display.setViewRange(viewRange);
     }
+    // Extended distances need up to two more rows in front of the stage.
+    private static final Map<Integer, List<ChunkPos>> PLAYBACK_CHUNK_AREAS = new java.util.HashMap<>();
+    private static List<ChunkPos> playbackChunks(ServerWorld world) {
+        int distance = PlaybackScore.clampDistance(config.noteAppearDistance);
+        for (var session : PLAYBACK_SESSIONS.values())
+            if (session.world == world) distance = Math.max(distance, session.score.appearDistance());
+        int zMin = Math.min(Math.floorDiv(PLAYBACK_PLATFORM_Z, 16) - PLAYBACK_CHUNK_LOAD_RADIUS,
+                Math.floorDiv((int)Math.floor(TEXT_DISPLAY_CENTER_Z - distance), 16));
+        return PLAYBACK_CHUNK_AREAS.computeIfAbsent(zMin, first -> {
+            int x = Math.floorDiv(PLAYBACK_PLATFORM_X, 16);
+            int z = Math.floorDiv(PLAYBACK_PLATFORM_Z, 16);
+            var area = new java.util.ArrayList<ChunkPos>();
+            for (int cx = x - PLAYBACK_CHUNK_LOAD_RADIUS; cx <= x + PLAYBACK_CHUNK_LOAD_RADIUS; cx++)
+                for (int cz = first; cz <= z + PLAYBACK_CHUNK_LOAD_RADIUS; cz++) area.add(new ChunkPos(cx, cz));
+            return List.copyOf(area);
+        });
+    }
     private static void ensurePlaybackChunksLoaded(ServerWorld world) {
-        int centerChunkX = Math.floorDiv(PLAYBACK_PLATFORM_X, 16);
-        int centerChunkZ = Math.floorDiv(PLAYBACK_PLATFORM_Z, 16);
-        for (int chunkX = centerChunkX - PLAYBACK_CHUNK_LOAD_RADIUS; chunkX <= centerChunkX + PLAYBACK_CHUNK_LOAD_RADIUS; chunkX++) {
-            for (int chunkZ = centerChunkZ - PLAYBACK_CHUNK_LOAD_RADIUS; chunkZ <= centerChunkZ + PLAYBACK_CHUNK_LOAD_RADIUS; chunkZ++) {
-                ensurePlaybackChunkLoaded(world, new ChunkPos(chunkX, chunkZ));
-            }
-        }
+        for (var pos : playbackChunks(world)) ensurePlaybackChunkLoaded(world, pos);
     }
     private static void maintainPlaybackChunkTickets(MinecraftServer server) {
         Set<UUID> chartDimensionPlayers = new java.util.HashSet<>();
@@ -5247,38 +5258,19 @@ private static void showSceneBoundary(MinecraftServer server) {
         }
     }
     private static void acquirePlaybackChunkTickets(UUID playerId, ServerWorld world) {
-        Set<PlaybackChunkTicketKey> expected = playbackAreaTicketKeys(world);
-        Set<PlaybackChunkTicketKey> current = PLAYBACK_CHUNK_TICKETS_BY_PLAYER.get(playerId);
-        if (expected.equals(current)) return;
+        var area = playbackChunks(world);
+        var current = PLAYBACK_CHUNK_TICKETS_BY_PLAYER.get(playerId);
+        if (current != null && current.size() == area.size()
+                && current.iterator().next().worldKey().equals(world.getRegistryKey())) return;
         releasePlaybackChunkTickets(world.getServer(), playerId);
         Set<PlaybackChunkTicketKey> tickets = new java.util.HashSet<>();
-        int centerChunkX = Math.floorDiv(PLAYBACK_PLATFORM_X, 16);
-        int centerChunkZ = Math.floorDiv(PLAYBACK_PLATFORM_Z, 16);
-        addPlaybackChunkTicketArea(world, centerChunkX, centerChunkZ, PLAYBACK_CHUNK_LOAD_RADIUS, tickets);
+        for (var pos : area) {
+            var key = new PlaybackChunkTicketKey(world.getRegistryKey(), pos.toLong());
+            tickets.add(key);
+            int references = PLAYBACK_CHUNK_TICKET_REFERENCES.merge(key, 1, Integer::sum);
+            if (references == 1) world.getChunkManager().addTicket(ChunkTicketType.PLAYER_LOADING, pos, 0);
+        }
         PLAYBACK_CHUNK_TICKETS_BY_PLAYER.put(playerId, tickets);
-    }
-    private static Set<PlaybackChunkTicketKey> playbackAreaTicketKeys(ServerWorld world) {
-        Set<PlaybackChunkTicketKey> keys = new java.util.HashSet<>();
-        int centerChunkX = Math.floorDiv(PLAYBACK_PLATFORM_X, 16);
-        int centerChunkZ = Math.floorDiv(PLAYBACK_PLATFORM_Z, 16);
-        for (int chunkX = centerChunkX - PLAYBACK_CHUNK_LOAD_RADIUS; chunkX <= centerChunkX + PLAYBACK_CHUNK_LOAD_RADIUS; chunkX++) {
-            for (int chunkZ = centerChunkZ - PLAYBACK_CHUNK_LOAD_RADIUS; chunkZ <= centerChunkZ + PLAYBACK_CHUNK_LOAD_RADIUS; chunkZ++) {
-                keys.add(new PlaybackChunkTicketKey(world.getRegistryKey(), new ChunkPos(chunkX, chunkZ).toLong()));
-            }
-        }
-        return keys;
-    }
-    private static void addPlaybackChunkTicketArea(ServerWorld world, int centerChunkX, int centerChunkZ, int radius,
-                                                  Set<PlaybackChunkTicketKey> tickets) {
-        for (int chunkX = centerChunkX - radius; chunkX <= centerChunkX + radius; chunkX++) {
-            for (int chunkZ = centerChunkZ - radius; chunkZ <= centerChunkZ + radius; chunkZ++) {
-                ChunkPos chunkPos = new ChunkPos(chunkX, chunkZ);
-                PlaybackChunkTicketKey key = new PlaybackChunkTicketKey(world.getRegistryKey(), chunkPos.toLong());
-                if (!tickets.add(key)) continue;
-                int references = PLAYBACK_CHUNK_TICKET_REFERENCES.merge(key, 1, Integer::sum);
-                if (references == 1) world.getChunkManager().addTicket(ChunkTicketType.PLAYER_LOADING, chunkPos, 0);
-            }
-        }
     }
     private static void releasePlaybackChunkTickets(MinecraftServer server, UUID playerId) {
         Set<PlaybackChunkTicketKey> tickets = PLAYBACK_CHUNK_TICKETS_BY_PLAYER.remove(playerId);
@@ -5395,6 +5387,7 @@ private static void showSceneBoundary(MinecraftServer server) {
                     }
                 }
                 session.restoreVisibleNotes(songTime, lastBeat);
+                session.lastVisibilityBeat = session.currentPlaybackBeat;
             }
             if (songTime >= session.endSeconds) {
                 if (session.editorReturnPreview == null) stopPlayback(server, player, session.formal);
@@ -5950,7 +5943,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         private ScrollJudgementSession(ServerWorld world, ChartManifest chart, ServerPlayerEntity owner, boolean effectPreview, boolean trackPreview) {
             this.world = world;
             this.chart = chart;
-            this.score = new PlaybackScore(chart, config.playerSpeed);
+            this.score = new PlaybackScore(chart, config.playerSpeed, config.noteAppearDistance);
             this.notes = cn.qingtianxiaoyu.rhythmcmaker.chart.playback.ScrollJudgementNotes.schedule(chart,
                     effectPreview && !trackPreview, holdBoundaries);
             this.noteTimes = new java.util.ArrayList<>(notes.size());
@@ -6189,11 +6182,13 @@ private static void showSceneBoundary(MinecraftServer server) {
         private final java.util.Set<String> hitNotes = new java.util.HashSet<>();
         private double currentPlaybackBeat;
         private long lastDisplayUpdateTick = Long.MIN_VALUE;
+        private double lastVisibilityBeat = Double.NaN;
 
         private boolean playedTapSoundThisTick;
         private boolean playedLookSoundThisTick;
         private void rebuildAtSongTime(ServerPlayerEntity player, double corrected) {
             lastStageSample = corrected;
+            lastVisibilityBeat = Double.NaN;
             currentPlaybackBeat = score.beatAt(corrected);
             long rebuildStarted = System.nanoTime();
             clearEditorFireworks();
@@ -6357,7 +6352,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             if (editorReturnPreview == null) throw new IllegalStateException("非编辑器播放");
             lastDisplayUpdateTick = Long.MIN_VALUE;
             if (track) {
-                var updated = new PlaybackScore(draft, score.speedMultiplier());
+                var updated = new PlaybackScore(draft, score.speedMultiplier(), score.appearDistance());
                 boolean distanceChanged = chart.tracks.size() != draft.tracks.size();
                 for (var next : draft.tracks) {
                     var previous = ChartTrackRules.find(chart, next.id);
@@ -6466,7 +6461,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             this.judgeCenter = playbackJudgeCenter(openingStage);
             this.originalWorldTimeOfDay = world.getTimeOfDay();
             captureOriginalWorldWeather();
-            this.score = new PlaybackScore(chart, config.playerSpeed);
+            this.score = new PlaybackScore(chart, config.playerSpeed, config.noteAppearDistance);
             var reserve = STAGE_RESERVES.get(ownerId);
             borrowedReserve = reserve != null && reserve.world == world && chart.id.equals(reserve.chartId);
             // Entry estimates size pools only; timing and notes still come from the current chart.
@@ -6667,7 +6662,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         }
         private boolean visible(ChartManifest.Note note, double seconds, double travel) {
             return editorReturnPreview == null ? score.playbackVisible(note, seconds, travel)
-                    : score.stageVisible(note, seconds, travel, PlaybackScore.APPEAR_DISTANCE);
+                    : score.stageVisible(note, seconds, travel, score.appearDistance());
         }
         private boolean spawnNote(ChartManifest.Note note, double songTime, double distance) {
             if (displays.containsKey(note.id) || displays.size() >= PLAYBACK_MAX_ACTIVE_DISPLAYS) return false;
@@ -7542,7 +7537,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             return true;
         }
         private DisplayEntity.BlockDisplayEntity acquire(ChartManifest.Note note, double seconds, double distance) {
-            DisplayEntity.BlockDisplayEntity display = notePool.take();
+            DisplayEntity.BlockDisplayEntity display = notePool.take(world.getServer().getTicks());
             boolean fresh = display == null || display.isRemoved();
             if (fresh) {
                 diagnostics.recordPoolMiss();
@@ -7554,6 +7549,8 @@ private static void showSceneBoundary(MinecraftServer server) {
             display.setBlockState(blockStateForType(note.type));
             display.setTeleportDuration(0);
             display.setInterpolationDuration(0);
+            if (editorReturnPreview == null && runtime.isRunning())
+                distance = score.entryTravel(note, lastVisibilityBeat, currentPlaybackBeat, distance);
             applyNotePose(display, note, seconds, distance, true);
             display.addCommandTag("rhythmc_preview");
             ensureEffectPreviewDisplayRange(display);
@@ -7571,7 +7568,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             display.removeCommandTag("rhythmc_preview:" + ownerId);
             display.removeCommandTag("rhythmc_preview");
             parkStageNote(display);
-            notePool.release(display);
+            notePool.release(display, world.getServer().getTicks());
             diagnostics.recordRecycledEntity();
         }
     }
