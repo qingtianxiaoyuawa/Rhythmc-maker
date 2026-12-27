@@ -698,3 +698,4 @@
 - 最后一次 -I build/fx186.gradle runClient 通过，FX QA PASS。1/12 标题、七种优先药水、跟随与动画截图正常。offsetMillis=-120，冻结样本 0.255s 期间标题计时稳定，速度过自然时长仍有效，跳到末尾移除。检测隐藏、删除、重新新增、再删除及暂停实体身份、负时间 -0.12、恢复推进、真实音频启动与暂停（0.840 秒）。
 - 2.4.186 正式 .\gradlew.bat deploy --offline --build-cache --console=plain 成功，52 项 Regression、verifyMakerDistribution、check、build 和 deploy 均通过，耗时 4 分 19 秒。build.gradle 仅新增回归注册，gradle.properties 按发布流程升版。
 - 已部署到 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.186.jar，唯一 Maker 包，与 build/libs 对应版本及 SHA-256 4C8421DC3F143BE072458719A199A79F5CB8ADE300D5A07900FA00434A147C44 一致。CRC、18 个嵌套依赖、模板、Mixin、无测试探针及 73 个第一方目录核对通过。备份保留 10 版。测试为开发客户端，未在 PCL 完整整合包复测，未量化动画帧率。首次启动原生退出原因未确定，同配置后续启动正常。
+- 实现提交 77d5cba，经 git -c http.version=HTTP/1.1 push origin HEAD:refs/heads/main 成功，ls-remote 核对 77d5cbaa1341c9df165505ada2c6c8878cc94a79。使用 codex/chart-export-menu 工作树，主工程已有改动均未提交。补充说明，首轮探针未先通过 addTrack 创建标题和隐藏音符的唯一轨道，修正后按实际先建轨再插入的流程验证。
