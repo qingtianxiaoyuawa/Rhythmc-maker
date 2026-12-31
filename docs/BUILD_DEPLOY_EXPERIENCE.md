@@ -849,3 +849,4 @@
 - 2.4.197 截图发现 ImGui 将百分号与 ACE 视作格式符，改用 textUnformatted。修正同拍 LOOK 优先、回正与转速限制、精确定位、临时物品保护、暂停尾段与评级条。gradlew.bat playTestRegression -I .local-workspace/tmp/play197/probe.gradle runClient --continue --offline --build-cache --console=plain 1m21s 通过，TOOLBAR QA PASS。复核 100.000% ACE、带时间的两条历史、四项判定明细、定位高亮和指定 Beat 1.5× 基础平台练习不计最佳。未实测 PCL 完整模组环境、长谱高密度极限和各音色听感。
 - 2.4.197 发布构建 gradlew.bat deploy --continue --offline --build-cache --console=plain 成功，4m17s，62 个 Regression 任务通过，2.4.196 → 2.4.197。build.gradle 将本轮测试纳入 check，主源码及现有客户端 Mixin 接入测试模式、输入隔离和播放生命周期，未更改注册标识。
 - 2.4.197 已部署到 PCL 的 Rhythmc 3.0 实例 mods/rhythmc-maker-2.4.197.jar。文件名、元数据、构建与部署 SHA-256 AA4390BCA68A3D26E301292EF24D46E57657BAB5760CB2D12E4B9E34D8348835 一致，18 个嵌套依赖、CRC、测试类隔离、受管理目录差异 0。旧 JAR 已备份，清单保留 10 份。
+- 2.4.197 功能提交 0f65ca8 已推送并核对 origin/main，GitHub Team Compile 53034758361 成功。实机取证截图保留在 .local-workspace/tmp/play197/evidence，已清理隔离测试世界。保留本轮开始前七项工作区改动，未纳入本轮提交。
