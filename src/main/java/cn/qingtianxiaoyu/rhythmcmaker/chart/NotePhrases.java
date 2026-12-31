@@ -54,13 +54,16 @@ public final class NotePhrases {
     }
     static List<Note> place(Settings s,Bounds box,int firstGroup){
         var p=validate(s.phrase);
-        double first=start(s,box),ratio=s.interval/p.interval(),duration=p.duration()*ratio;
-        require(first+duration<=end(s,box)+1e-8,String.format(Locale.ROOT,"需 %.3f Beat，选区仅 %.3f Beat，无法整段放置",duration,end(s,box)-first));
+        boolean point=s.b==null;
+        if(point)require(box.valid(s.a),"请在轨道内点击设置起点");
+        double first=point?box.beat(s.a.z()):start(s,box),ratio=s.interval/p.interval(),duration=p.duration()*ratio;
+        if(!point && !s.skip)
+            require(first+duration<=end(s,box)+1e-8,String.format(Locale.ROOT,"需 %.3f Beat，选区仅 %.3f Beat，无法整段放置",duration,end(s,box)-first));
         var groups=new HashMap<Integer,Integer>();
         var out=new ArrayList<Note>();
         for(var t:p.notes()){
             Note n=new Note();n.id=UUID.randomUUID().toString();n.x=s.alternate?-t.x():t.x();n.y=66+t.y();
-            n.beat=min(end(s,box),first+max(0,t.beat())*ratio);n.type=t.type();
+            n.beat=first+max(0,t.beat())*ratio;n.type=t.type();
             if(t.group()>=0)n.holdGroup=groups.computeIfAbsent(t.group(),k->firstGroup+groups.size());
             n.holdRole=t.role();n.scaleX=t.sx();n.scaleY=t.sy();n.scaleZ=t.sz();
             n.rotationX=t.rx();n.rotationY=t.ry();n.rotationZ=t.rz();

@@ -11,7 +11,8 @@ final class RegionComposer {
     static final String[] NOISE={"白噪声","柏林噪声","蓝噪声"};
     static final Settings curve=new Settings(),config=new Settings(),random=new Settings();
     static int mode;
-    static boolean replace,custom,saving;
+    static boolean replace,skip,custom,saving;
+    static Point anchor;
     static Phrase pendingSave,loaded;
     static String seed="";
     static {
@@ -33,7 +34,8 @@ final class RegionComposer {
     }
     static Settings bind(Settings value,Settings area){
         value.a=area.a;value.b=area.b;value.target=area.target;value.range=area.range;
-        value.expand=area.expand;value.mask=area.mask;value.replace=replace;
+        value.expand=area.expand;value.mask=area.mask;value.replace=replace;value.skip=skip;
+        if(value==config){value.a=anchor;value.b=null;value.target=anchor;value.mask=15;}
         return value;
     }
     static Settings request(Settings area,Op op){
@@ -43,6 +45,7 @@ final class RegionComposer {
             catch(NumberFormatException invalid){throw new IllegalArgumentException("随机数须为整数，留空自动生成");}
         }
         require(op!=Op.CONFIG || data.phrase!=null,"请读取当前选区或应用预设");
+        if(op==Op.CONFIG)require(anchor!=null,"请点击轨道设置起点");
         data.op=op;
         return data;
     }

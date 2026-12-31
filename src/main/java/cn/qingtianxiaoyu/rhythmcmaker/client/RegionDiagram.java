@@ -4,6 +4,7 @@ import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest.Note;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.RegionGenerator;
 import cn.qingtianxiaoyu.rhythmcmaker.common.note.HoldRole;
 import imgui.ImGui;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.RegionRandom;
 import java.util.List;
 import static cn.qingtianxiaoyu.rhythmcmaker.common.chart.RegionTool.*;
 
@@ -16,6 +17,51 @@ final class RegionDiagram {
     private Bounds previous;
     private Op mode;
     private String error="";
+    private RegionRandom.NoiseMap noise;
+    private record Inputs(Bounds bounds,Point a,Point b,int range,int type,double interval,long excluded,
+                          long seed,Noise mode,int strength,int chance,int amount,int min,int max,
+                          double hold,double maxHold,boolean variable){}
+    private Inputs prior;
+    private String invalid;
+
+    void noise(Settings s,Bounds bounds){
+        var next=new Inputs(bounds,s.a,s.b,s.range,s.type,s.interval,s.excluded,s.seed,s.noise,s.strength,
+                s.chance,s.simultaneous,s.minCount,s.maxCount,s.hold,s.maxHold,s.variableHold);
+        if(!next.equals(prior)){
+            prior=next;
+            try{noise=RegionRandom.preview(s,bounds);}
+            catch(IllegalArgumentException ex){noise=null;invalid=ex.getMessage();}
+        }
+        if(noise==null){ImGui.textWrapped(invalid);return;}
+        int cols=noise.flags().length,rows=noise.rows().size();
+        float x=ImGui.getCursorScreenPosX(),y=ImGui.getCursorScreenPosY();
+        float w=Math.max(1,ImGui.getContentRegionAvailX()),h=Math.clamp(rows*8,54,108);
+        ImGui.invisibleButton("##noise",w,h);
+        if(!ImGui.isItemVisible())return;
+        var d=ImGui.getWindowDrawList();
+        float dx=w/cols,dy=h/rows;
+        for(int i=0;i<cols;i++)for(int j=0;j<rows;j++){
+            float a=x+i*dx,b=y+j*dy,v=noise.scores()[i][j];
+            int color=switch(noise.flags()[i][j]){
+                case 2 -> 0xffcfdf64;
+                case 1 -> 0xff628dd6;
+                default -> ImGui.getColorU32(.07f+v*.1f,.11f+v*.22f,.17f+v*.28f,1f);
+            };
+            d.addRectFilled(a,b,a+dx-Math.min(1,dx*.1f),b+dy-Math.min(1,dy*.1f),color);
+        }
+        if(ImGui.isItemHovered()){
+            int i=Math.clamp((int)((ImGui.getMousePosX()-x)/dx),0,cols-1);
+            int j=Math.clamp((int)((ImGui.getMousePosY()-y)/dy),0,rows-1);
+            var cell=noise.rows().get(j);
+            ImGui.setTooltip(RegionComposer.beats(noise.start()+i*s.interval)+" Beat   X "+cell.x()+"   Y "+
+                    (cell.y()==65?"HOLD":cell.y()-66)+"\n"+switch(noise.flags()[i][j]){
+                        case 2 -> "命中，待检查撞位";case 1 -> "概率未命中";default -> "未选中";});
+        }
+        ImGui.textColored(TEXT,"拍点 →");ImGui.sameLine();
+        ImGui.textColored(0xffcfdf64,"命中");ImGui.sameLine();
+        ImGui.textColored(0xff628dd6,"未命中");ImGui.sameLine();
+        ImGui.textDisabled(cols==48?"前 48 列 · 每行一个 XY":"每行一个 XY");
+    }
 
     void show(Settings settings,Bounds box,Op op,boolean changed){
         if(box==null || box.divisions()==0)return;

@@ -53,6 +53,10 @@ public final class RegionNotes {
     }
     private static boolean matches(Note n,Settings s,Bounds box){
         if((s.mask & 1<<n.type)==0)return false;
+        if(s.op==Op.CONFIG && s.b==null && box.valid(s.a) && s.phrase!=null){
+            double start=box.beat(s.a.z());
+            return n.beat>=start-1e-8 && n.beat<=start+s.phrase.duration()*s.interval/s.phrase.interval()+1e-8;
+        }
         if(s.a==null || s.b==null)return false;
         double from=min(box.beat(s.a.z()),box.beat(s.b.z()));
         double to=max(box.beat(s.a.z()),box.beat(s.b.z()));
@@ -111,6 +115,8 @@ public final class RegionNotes {
             if(s.op!=Op.DUPLICATE)for(var n:g)before.put(n.id,n);
         }
         f.selected=chosen.size();
+        if(s.op==Op.SELECT || s.op==Op.ATTR)
+            f.disabled=(int)chosen.stream().filter(n->n.animationDisabled).count();
         if(s.op==Op.CAPTURE){f.phrase=NotePhrases.capture(chosen,s,box);return null;}
         if(replacing)f.replaced=chosen.size();
         if(generate)f.selected=countSelected(chart,box,s);
@@ -132,6 +138,7 @@ public final class RegionNotes {
         if(!generate && !paste || s.op==Op.REGENERATE)require(!chosen.isEmpty(),"没有匹配音符，请检查选区与 HOLD 组");
         if(s.op==Op.ATTR && s.attributes==0){
             require(preview,"请选择要修改的属性");
+            for(var n:chosen)f.mark(n.x,n.y,n.z,n.animationDisabled?6:5);
             return new Plan(before,before);
         }
         for(var n:before.values())require(valid(box,n),"原音符超出当前边界");
@@ -230,21 +237,22 @@ public final class RegionNotes {
             boolean clash=list.stream().anyMatch(n->!keys.add(new Cell(n)) || occupied.contains(new Cell(n)));
             if(generate && holds.overlaps(list,false))clash=true;
             if(outside || clash){
-                if(s.op==Op.RANDOM && !replacing && !outside){f.skipped++;continue;}
+                if(generate && s.skip)f.skipped+=list.size();
                 if(outside)f.out+=list.size();else f.clash+=list.size();
                 for(var n:list)f.mark(n.x,n.y,n.z,-1);
                 continue;
             }
             if(generate)holds.overlaps(list,true);
             occupied.addAll(keys);work.notes.addAll(list);
-            for(var n:list)f.mark(n.x,n.y,n.z,n.type);
+            for(var n:list)f.mark(n.x,n.y,n.z,s.op==Op.ATTR?(before.get(n.id).animationDisabled?6:5):n.type);
         }
         f.changed=work.notes.size();
-        if((f.out+f.clash)>0 && (s.op==Op.CONFIG || replacing || !s.skip || !before.isEmpty())) {
+        if((f.out+f.clash)>0 && (!s.skip || !generate && !before.isEmpty())) {
             if(preview)return null;
             throw new IllegalArgumentException("越界 "+f.out+" · 撞位 "+f.clash+"，未执行修改");
         }
-        require(f.changed>0,"无可放置音符");
+        if(f.changed==0 && preview)return null;
+        require(f.changed>0,"没有可放置的音符，原音符已保留");
         HoldGroupModel.getInstance().reconcile(work);
         require(work.notes.size()<=16384,"HOLD 组过长，请缩小范围");
         var after=new LinkedHashMap<String,Note>();

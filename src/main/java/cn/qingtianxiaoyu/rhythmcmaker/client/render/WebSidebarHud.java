@@ -30,7 +30,7 @@ public final class WebSidebarHud {
     private boolean sentExit;
 
     public record Region(boolean scene, boolean stamp, boolean outside, int distance, String target,
-                         String a, String b, int selected, String key, String rule, String feedback, String sneak) {}
+                         String a, String b, int selected, String key, String rule, String feedback, String sneak, boolean singlePoint) {}
 
     public record Content(String status, String currentTime, String totalTime,
                           double progress, String[] details, boolean hubContent, String editingTrack, Region region) {

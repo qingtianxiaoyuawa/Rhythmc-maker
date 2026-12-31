@@ -2,6 +2,13 @@ package cn.qingtianxiaoyu.rhythmcmaker.client;
 
 import imgui.ImGui;
 import imgui.ImDrawList;
+import net.minecraft.block.Blocks;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.render.model.BakedQuad;
+import net.minecraft.client.render.model.BlockStateModel;
+import net.minecraft.client.texture.GlTexture;
+import net.minecraft.client.util.math.Vector2f;
+import net.minecraft.util.math.Direction;
 import java.util.*;
 import static java.lang.Math.*;
 import static cn.qingtianxiaoyu.rhythmcmaker.common.chart.RegionTool.*;
@@ -22,24 +29,61 @@ final class PhraseView {
                 cy-(float)(scale*(y*cos(pitch)+depth*sin(pitch))),depth*cos(pitch)-y*sin(pitch));
     }
     private static void line(ImDrawList d,P a,P b,int color,float weight){d.addLine(a.x,a.y,b.x,b.y,color,weight);}
-    private static final int[][] FACES={{0,1,3,2},{4,6,7,5},{0,4,5,1},{2,3,7,6},{0,2,6,4},{1,5,7,3}};
-    private void cube(ImDrawList d,Dot item){
+    private record Mesh(BlockStateModel model,List<BakedQuad> faces){}
+    private static final Mesh[] models=new Mesh[4];
+    private static Mesh mesh(int type){
+        var state=switch(type){
+            case 1 -> Blocks.OBSERVER;
+            case 2 -> Blocks.DIAMOND_BLOCK;
+            case 3 -> Blocks.REDSTONE_BLOCK;
+            default -> Blocks.TNT;
+        };
+        var model=MinecraftClient.getInstance().getBlockRenderManager().getModel(state.getDefaultState());
+        if(models[type]==null || models[type].model()!=model){
+            var faces=new ArrayList<BakedQuad>();
+            for(var part:model.getParts(net.minecraft.util.math.random.Random.create(0))){
+                for(var dir:Direction.values())faces.addAll(part.getQuads(dir));
+                faces.addAll(part.getQuads(null));
+            }
+            models[type]=new Mesh(model,faces);
+        }
+        return models[type];
+    }
+    private static float u(BakedQuad q,int i){return Vector2f.getX(q.getTexcoords(i));}
+    private static float v(BakedQuad q,int i){return Vector2f.getY(q.getTexcoords(i));}
+    private void model(ImDrawList d,Dot item){
         Tone t=item.note;
         double a=toRadians(t.rx()),b=toRadians(t.ry()),c=toRadians(t.rz());
-        P[] points=new P[8];
-        for(int i=0;i<8;i++){
-            double x=(i%2==0?-.23:.23)*t.sx(),y=((i&2)==0?-.23:.23)*t.sy(),z=(i<4?-.23:.23)*t.sz();
-            double v=y*cos(a)-z*sin(a),w=z*cos(a)+y*sin(a),u=x*cos(b)+w*sin(b);
-            points[i]=point(item.x+u*cos(c)-v*sin(c),item.y+u*sin(c)+v*cos(c),item.z+w*cos(b)-x*sin(b));
+        double sa=sin(a),ca=cos(a),sb=sin(b),cb=cos(b),sc=sin(c),cc=cos(c);
+        var textures=MinecraftClient.getInstance().getTextureManager();
+        var pts=new P[4];
+        for(var quad:mesh(t.type()).faces){
+            for(int i=0;i<4;i++){
+                var vertex=quad.getPosition(i);
+                double x=(vertex.x()-.5)*.8*t.sx(),y=(vertex.y()-.5)*.8*t.sy(),z=(vertex.z()-.5)*.8*t.sz();
+                double v=y*ca-z*sa,w=z*ca+y*sa,u=x*cb+w*sb;
+                pts[i]=point(item.x+u*cc-v*sc,item.y+u*sc+v*cc,item.z-w*cb+x*sb);
+            }
+            P p=pts[0],q=pts[1],r=pts[2],s=pts[3];
+            if((q.x-p.x)*(r.y-p.y)-(q.y-p.y)*(r.x-p.x)>=0)continue;
+            var atlas=textures.getTexture(quad.sprite().getAtlasId());
+            if(atlas==null || !(atlas.getGlTexture() instanceof GlTexture texture))continue;
+            int shade=switch(quad.face().getAxis()){case X->0xffbfbfbf;case Y->0xffffffff;case Z->0xffe3e3e3;};
+            d.addImageQuad(texture.getGlId(),p.x,p.y,q.x,q.y,r.x,r.y,s.x,s.y,
+                    u(quad,0),v(quad,0),u(quad,1),v(quad,1),u(quad,2),v(quad,2),u(quad,3),v(quad,3),shade);
         }
-        for(int i=0;i<6;i++){
-            int[] face=FACES[i];
-            P p=points[face[0]],q=points[face[1]],r=points[face[2]],s=points[face[3]];
-            if((q.x-p.x)*(r.y-p.y)-(q.y-p.y)*(r.x-p.x)<=0)continue;
-            d.addQuadFilled(p.x,p.y,q.x,q.y,r.x,r.y,s.x,s.y,item.color);
-            int shade=i<2?0x28000000:i<4?0x38ffffff:0x60000000;
-            d.addQuadFilled(p.x,p.y,q.x,q.y,r.x,r.y,s.x,s.y,shade);
+        if(item.color==0xff3838ff)d.addCircle(item.point.x,item.point.y,(float)scale*.58f,item.color,18,2);
+    }
+    private float leftEdge,rightEdge,topEdge,bottomEdge;
+    private boolean visible;
+    void routeWheel(){
+        var io=ImGui.getIO();
+        float x=io.getMousePosX(),y=io.getMousePosY(),wheel=io.getMouseWheel();
+        if(visible && x>=leftEdge && x<rightEdge && y>=topEdge && y<bottomEdge && Float.isFinite(wheel) && wheel!=0){
+            zoom=clamp(zoom*pow(1.12,wheel),.5,4);
+            io.setMouseWheel(0);
         }
+        visible=false;
     }
     void show(Phrase phrase,float height,boolean mirror,double ratio){
         show(phrase,height,mirror,ratio,false);
@@ -53,11 +97,13 @@ final class PhraseView {
             yaw+=io.getMouseDeltaX()*.013;pitch=clamp(pitch+io.getMouseDeltaY()*.012,-1.45,1.45);
         }
         if(hover){
-            zoom=clamp(zoom*pow(1.12,io.getMouseWheel()),.5,4);
             if(ImGui.isMouseDoubleClicked(0)){yaw=.78;pitch=.5;zoom=1;}
         }
         var d=ImGui.getWindowDrawList();
         d.pushClipRect(left,top,left+width,top+height,true);
+        leftEdge=d.getClipRectMinX();topEdge=d.getClipRectMinY();
+        rightEdge=d.getClipRectMaxX();bottomEdge=d.getClipRectMaxY();
+        visible=!ImGui.isPopupOpen("",imgui.flag.ImGuiPopupFlags.AnyPopup);
         d.addRectFilled(left,top,left+width,top+height,0xff21160f,6);
 
         var bounds=RegionClient.bounds;
@@ -71,9 +117,12 @@ final class PhraseView {
         for(int i=(int)-rx;i<=rx;i++)line(d,point(i,-1-half,-3),point(i,-1-half,3),GRID,1);
         var origin=point(-rx,-1-half,-3);
         int j=0;
-        for(P tip:List.of(point(rx,-1-half,-3),point(-rx,high-half,-3),point(-rx,-1-half,3))){
+        for(P tip:List.of(point(rx,-1-half,-3),point(-rx,high-half,-3),point(-rx,-1-half,3.9))){
             int color=COLORS[j];line(d,origin,tip,color,1.5f);
-            d.addText(tip.x+3,tip.y-8,color,new String[]{"X","Y","Z 拍点"}[j++]);
+            String label=new String[]{"X","Y","Z 拍点"}[j++];
+            var extent=new imgui.ImVec2();ImGui.calcTextSize(extent,label);
+            float labelX=tip.x+(tip.x<cx?-extent.x-5:6);
+            d.addText(labelX,tip.y-8,color,label);
         }
         var dots=new ArrayList<Dot>();var holds=new HashMap<Integer,P>();
         for(var t:phrase.notes()){
@@ -90,8 +139,8 @@ final class PhraseView {
         Dot focus=null;
         for(var dot:dots){
             var pos=dot.point;
-            if(dots.size()<600)cube(d,dot);
-            else d.addCircleFilled(pos.x,pos.y,2.5f,dot.color);
+            if(pos.x>=left-3*scale && pos.x<=left+width+3*scale && pos.y>=top-3*scale && pos.y<=top+height+3*scale)
+                model(d,dot);
             if(hover && hypot(ImGui.getMousePosX()-pos.x,ImGui.getMousePosY()-pos.y)<max(5,scale*.32))focus=dot;
         }
         String caption=phrase.notes().size()+" 个音符";
@@ -116,9 +165,10 @@ final class PhraseView {
             var t=focus.note;
             ImGui.setTooltip(TYPES[t.type()]+"   "+beats(t.beat()*ratio)+" Beat\nX "+beats(focus.x)+"   Y "+(t.type()==2?"HOLD":beats(t.y()))
                     +"\n缩放 "+beats(t.sx())+" / "+beats(t.sy())+" / "+beats(t.sz())
-                    +"\n旋转 "+beats(t.rx())+" / "+beats(t.ry())+" / "+beats(t.rz())+(t.disabled()?"\n禁用入场":"\n入场延迟 "+beats(t.delay())+" Beat"));
+                    +"\n旋转 "+beats(t.rx())+" / "+beats(t.ry())+" / "+beats(t.rz())+(t.disabled()?"\n出入场已禁用":"\n跟随轨道 · 入场延迟 "+beats(t.delay())+" Beat"));
         }
     }
+    private static final PhraseView thumbnail=new PhraseView();
     static boolean card(Phrase phrase,boolean selected,float width,boolean fits){
         float x=ImGui.getCursorScreenPosX(),y=ImGui.getCursorScreenPosY();
         var d=ImGui.getWindowDrawList();
@@ -136,7 +186,8 @@ final class PhraseView {
                 Float head=holds.put(t.group(),u);
                 if(head!=null)d.addLine(head,v+(u-head)*.05f,u,v,color,2);
             }
-            d.addRectFilled(u-3,v-3,u+3,v+3,color,1);
+            thumbnail.cx=u;thumbnail.cy=v;thumbnail.scale=9;
+            thumbnail.model(d,new Dot(t,new P(u,v,0),0,0,0,color));
         }
         var label=new imgui.ImVec2();ImGui.calcTextSize(label,phrase.name());
         d.addText(x+max(3,(width-label.x)*.5f),y+43,fits?0xfff8ede2:0xffa89a88,phrase.name());

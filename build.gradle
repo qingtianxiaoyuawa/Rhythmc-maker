@@ -531,6 +531,14 @@ tasks.register("regionGenerationRegression", JavaExec) {
 }
 tasks.named("check") { dependsOn tasks.named("regionGenerationRegression") }
 
+tasks.register("regionPlacementRulesRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.RegionPlacementRulesRegression"
+}
+tasks.named("check") { dependsOn tasks.named("regionPlacementRulesRegression") }
+
 tasks.register("regionPatternRegression", JavaExec) {
     group = "verification"
     dependsOn testClasses

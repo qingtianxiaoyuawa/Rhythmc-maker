@@ -40,6 +40,14 @@ public final class RegionClient {
     private static final Parts incoming=new Parts();
     private static Point displayed;
     private static boolean confirming, reading;
+    private static long deletePreview;
+    static boolean singlePoint(){return !scene && RegionScreen.trackAction()==Op.CONFIG;}
+    static void setAnchor(Point point){
+        toolChanged();
+        RegionComposer.anchor=point;
+        status="已设置配置起点";
+        schedule(Op.CONFIG);
+    }
     private static String lastScope="";
     static void register(KeyBinding.Category category){
         generate=KeyBindingHelper.registerKeyBinding(new KeyBinding("key.rhythmc_maker.region_generate",InputUtil.Type.KEYSYM,GLFW_KEY_G,category));
@@ -65,11 +73,12 @@ public final class RegionClient {
         boolean g=false;while(generate.wasPressed())g=true;
         if(!held()){
             if(active){RegionScreen.releasePanel();active=false;pending=0;displayed=null;preview=null;placement=null;wheel=0;bounds=null;result=new Feedback();}
-            if(mc.world!=world){world=mc.world;track.a=track.b=building.a=building.b=null;selectedNotes=0;}
+            if(mc.world!=world){RegionComposer.anchor=null;world=mc.world;track.a=track.b=building.a=building.b=null;selectedNotes=0;}
             return;
         }
         boolean mode=mc.player.getInventory().getStack(RhythmcMaker.SCENE_SETTINGS_SLOT).isOf(RhythmcMaker.SCENE_SETTINGS_ITEM);
         if(!active || mode!=scene || world!=mc.world){
+            if(mode!=scene || world!=mc.world)RegionComposer.anchor=null;
             if(world!=mc.world || mode!=scene){track.a=track.b=building.a=building.b=null;selectedNotes=0;}
             RegionScreen.releasePanel();
             world=mc.world;active=true;scene=mode;s=scene?building:track;bounds=null;pending=lastInfo=0;displayed=null;
@@ -89,10 +98,23 @@ public final class RegionClient {
     }
     static void schedule(Op op){
         if(placing() && op!=placement.tool())return;
-        if(!placing() && !live && (op!=Op.SELECT || scene))return;
+        if(!placing() && !live && (scene || op!=Op.SELECT && op!=Op.ATTR))return;
+        if(!scene && op==Op.CONFIG && RegionComposer.anchor==null)return;
         preview=op;due=System.currentTimeMillis()+180;
     }
     static void send(Op op,boolean test){
+        if(!scene && op==Op.DELETE && !test){
+            if(singlePoint()){status="请切换到批量编辑，确认选区后删除";return;}
+            if(s.a==null || s.b==null){status="请先框选要删除的音符";return;}
+            preview=null;
+            long prior=serial;
+            send(Op.DELETE,true);
+            if(pending>prior)deletePreview=pending;
+            return;
+        }
+        transmit(op,test,-1);
+    }
+    static void transmit(Op op,boolean test,long deleteRevision){
         if(!held() || !ClientPlayNetworking.canSend(Command.ID)){status="服务端未启用区域编辑器";return;}
         if(op!=Op.INFO && bounds==null){status="请等待读取编辑范围";return;}
         if(op!=Op.CANCEL && pending!=0 && !reading && confirming){status="正在处理上一次操作";return;}
@@ -107,6 +129,9 @@ public final class RegionClient {
             if(!test)preview=null;
         }
         var data=op==Op.INFO?new Settings():placing() && op==placement.tool()?placement.request(s,bounds):s;
+        if(!scene && op==Op.DELETE && !test){
+            data=s.copy();data.deleteRevision=deleteRevision;
+        }
         if(!scene && op==Op.TYPE){
             data=s.copy();
             data.type=convertType;
@@ -130,11 +155,12 @@ public final class RegionClient {
         pending=0;
         if(f.bounds!=null){
             if((f.bounds.divisions()==0)!=scene){bounds=null;return;}
-            if(!lastScope.isEmpty() && !lastScope.equals(f.bounds.scope()) || bounds!=null && !bounds.equals(f.bounds))clear();
+            if(!lastScope.isEmpty() && !lastScope.equals(f.bounds.scope()) || bounds!=null && !bounds.equals(f.bounds)){clear();s.a=s.b=null;selectedNotes=0;}
             boolean recheck=bounds==null && !scene && s.a!=null && s.b!=null;
             lastScope=f.bounds.scope();
             bounds=f.bounds;
-            if(recheck)schedule(Op.SELECT);
+            if(recheck && !singlePoint())schedule(RegionScreen.trackAction()==Op.ATTR?Op.ATTR:Op.SELECT);
+            if(reading && singlePoint() && RegionComposer.anchor!=null && status.startsWith("正在读取"))schedule(Op.CONFIG);
         }
         if(f.message.isEmpty()){if(status.startsWith("正在读取"))status="";return;}
         if(f.applied && (s.op==Op.DELETE || s.op==Op.MOVE || s.op==Op.DUPLICATE))f.samples.clear();
@@ -145,15 +171,26 @@ public final class RegionClient {
             selectedNotes=f.selected;
         status=f.message;
         if(!scene && s.op==Op.SELECT && f.message.startsWith("预览"))status="";
-        if(!live && s.op==Op.SELECT)f.samples.clear();
+        if(!live && (s.op==Op.SELECT || s.op==Op.ATTR))f.samples.clear();
+        if(deletePreview==packet.serial() && s.op==Op.DELETE && f.changed>0 && f.deleteRevision>=0){
+            preview=null;
+            var mc=MinecraftClient.getInstance();
+            if(mc.currentScreen==null)openMenu(mc);
+            if(mc.currentScreen instanceof RegionScreen panel)panel.confirmDelete(f);
+        }
         result=f;
         if(!scene && f.applied && s.op==Op.CAPTURE && f.phrase!=null){
             selectedNotes=f.selected;
             if(RegionComposer.saving)RegionComposer.pendingSave=f.phrase;
             else RegionComposer.select(f.phrase,true);
+            f.samples.clear();schedule(Op.CONFIG);
         }
-        if(!scene && generation(s.op) && f.message.startsWith("预计"))selectedNotes=f.selected;
-        if(f.applied && !scene && s.op==Op.RANDOM && RegionComposer.seed.isBlank())RegionComposer.roll();
+        if(!scene && (s.op==Op.ATTR || generation(s.op)) && f.message.startsWith("预"))selectedNotes=f.selected;
+        if(f.applied && !scene && s.op==Op.RANDOM && RegionComposer.seed.isBlank()){
+            RegionComposer.roll();
+            schedule(Op.RANDOM);
+        }
+        if(!scene && f.applied && s.op==Op.ATTR)schedule(Op.ATTR);
         if(!scene && s.op==Op.SELECT && generation(RegionScreen.trackAction()) && preview==null)schedule(RegionScreen.trackAction());
     }
     static void toolChanged(){
@@ -177,7 +214,9 @@ public final class RegionClient {
     }
     static void clear(){
         if(!confirming)pending=0;
-        s.a=s.b=null;s.start=s.end=-1;placement=null;wheel=0;preview=null;result=new Feedback();selectedNotes=0;status="已清除选区";
+        RegionComposer.anchor=null;
+        if(!singlePoint()){s.a=s.b=null;selectedNotes=0;}
+        s.start=s.end=-1;placement=null;wheel=0;preview=null;result=new Feedback();status=singlePoint()?"已清除起点":"已清除选区";
     }
     static void cancelPlacement(){
         if(!confirming)pending=0;
@@ -240,10 +279,14 @@ public final class RegionClient {
             return true;
         }
         Point p=displayed!=null?displayed:target();
+        if(singlePoint()){setAnchor(p);return true;}
         if(right)s.b=p;else s.a=p;
         s.start=s.end=-1;
         result=new Feedback();selectedNotes=0;status=right?"已设置 B 点":"已设置 A 点";
-        if(s.a!=null&&s.b!=null)schedule(Op.SELECT);
+        if(s.a!=null && s.b!=null){
+            Op action=RegionScreen.currentAction();
+            schedule(!scene && (action==Op.CURVE || action==Op.ATTR)?action:Op.SELECT);
+        }
         return true;
     }
     public static boolean scroll(double dy){
@@ -307,7 +350,13 @@ public final class RegionClient {
         if(displayed==null)return;
         try(var ignored=mc.worldRenderer.startDrawingGizmos()){
             Point p=s.a!=null?s.a:displayed,q=s.b!=null?s.b:displayed;
-            if(s.a!=null||s.b!=null){
+            if(singlePoint()){
+                Point anchor=RegionComposer.anchor;
+                RegionOutline.marker(anchor,bounds!=null && !bounds.valid(anchor)?RegionOutline.INVALID:RegionOutline.A,false);
+                if(!displayed.equals(anchor))RegionOutline.marker(displayed,bounds!=null && !bounds.valid(displayed)?RegionOutline.INVALID:RegionOutline.TARGET,true);
+                return;
+            }
+            if((scene || RegionScreen.trackAction()!=Op.CURVE) && (s.a!=null||s.b!=null)){
                 double x=Math.min(p.x(),q.x()),y=Math.min(p.y(),q.y()),z=Math.min(p.z(),q.z());
                 double X=Math.max(p.x(),q.x())+1,Y=Math.max(p.y(),q.y())+1,Z=Math.max(p.z(),q.z())+1;
                 if(!scene && bounds!=null){
@@ -333,6 +382,13 @@ public final class RegionClient {
             matrices.translate(-camera.x,-camera.y,-camera.z);
             var buf=ctx.consumers().getBuffer(RenderLayers.linesTranslucent());
             for(var n:result.samples){
+                if(n.kind()==4 && !scene && generation(RegionScreen.trackAction()))continue;
+                if(n.kind()==5 || n.kind()==6){
+                    // Low markers leave the model and the selection wireframe readable.
+                    outline(ctx,buf,n.x()+.17,n.y()+.04,n.z()+.17,n.x()+.83,n.y()+.08,n.z()+.83,
+                            n.kind()==5?0xee82dff2:0xeefbc68b,1.7f);
+                    continue;
+                }
                 int color=n.kind()<0?RegionOutline.INVALID:n.kind()==4?RegionOutline.A:s.op==Op.CURVE?0xDD5AFFEE:0xDDFFAE42;
                 outline(ctx,buf,n.x()+.1,n.y()+.1,n.z()+.1,n.x()+.9,n.y()+.9,n.z()+.9,color,1.6f);
             }
@@ -364,7 +420,8 @@ public final class RegionClient {
             outside=result.out+result.clash>0;
         }
         return new WebSidebarHud.Region(scene,placing(),outside,distance,placing()?placement.offset(bounds.divisions()):describe(displayed),
-                s.a==null?"":describe(s.a),s.b==null?"":describe(s.b),selectedNotes,placing()?RegionPlacement.axisName(facing(),scene):generateKey(),rule,feedback,
-                MinecraftClient.getInstance().options.sneakKey.getBoundKeyLocalizedText().getString());
+                singlePoint()?(RegionComposer.anchor==null?"":describe(RegionComposer.anchor)):s.a==null?"":describe(s.a),
+                singlePoint() || s.b==null?"":describe(s.b),selectedNotes,placing()?RegionPlacement.axisName(facing(),scene):generateKey(),rule,feedback,
+                MinecraftClient.getInstance().options.sneakKey.getBoundKeyLocalizedText().getString(),singlePoint());
     }
 }

@@ -4639,11 +4639,15 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                 world.getPlayers().stream().noneMatch(p->trackEditBlockedByPlayback(p,true) || isEditorOperationBusy(p.getUuid())
                 || NOTE_SLIDER_DRAGS.containsKey(p.getUuid()) || PENDING_HOLD_GROUPS.containsKey(p.getUuid())),"请等待轨道更新或完成 HOLD 组");
             var state=cacheChart(server,chart);
+            if(s.op==RegionTool.Op.DELETE){
+                if(!req.preview())RegionTool.require(s.deleteRevision==state.revision,"谱面已变化，请重新确认删除");
+                f.deleteRevision=state.revision;
+            }
             var plan=session.notes.plan(chart,f.bounds,s,f,state.revision,req.preview(),session.presets);
             if(s.op==RegionTool.Op.CAPTURE){
                 f.message="已读取 "+f.selected+" 个音符";
             }else if(RegionTool.generation(s.op)){
-                boolean blocked=req.preview() && f.out+f.clash>0 && (s.op!=RegionTool.Op.CURVE || !s.skip || s.replace);
+                boolean blocked=req.preview() && (f.changed==0 || f.out+f.clash>0 && !s.skip);
                 f.message=(blocked?"无法应用":(req.preview()?"预计生成 ":"已生成 ")+f.changed+" 个音符")
                         +(f.replaced>0?" · 替换 "+f.replaced:"")+(f.skipped>0?" · 跳过 "+f.skipped:"")
                         +(f.out>0?" · 越界 "+f.out:"")+(f.clash>0?" · 撞位 "+f.clash:"");

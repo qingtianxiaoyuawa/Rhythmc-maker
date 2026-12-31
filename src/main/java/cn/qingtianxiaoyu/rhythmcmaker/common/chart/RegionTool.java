@@ -117,8 +117,11 @@ public final class RegionTool {
         @Deprecated public transient double step;
         public Phrase phrase;
         public double interval=.25, maxHold=2;
-        public boolean replace, multi, variableHold;
-        public int chance=100, simultaneous=2, strength=65;
+        public boolean replace, variableHold;
+        @Deprecated public transient boolean multi; // Old in-process generators used a shared chord gate.
+        public int minCount=1,maxCount=3;
+        public long deleteRevision=-1;
+        public int chance=100, simultaneous=1, strength=65;
         public long seed, excluded;
         public Noise noise=Noise.WHITE;
         public int attributes;
@@ -129,7 +132,8 @@ public final class RegionTool {
         public void check() {
             require(interval>=1.0/4096 && interval<=100000 && maxHold>0 && maxHold<=100000,"请检查音符间隔和拍长");
             require(noise!=null && chance>=0 && chance<=100 && strength>=0 && strength<=100
-                    && simultaneous>=1 && simultaneous<=54,"随机生成参数无效");
+                    && (simultaneous==-1 || simultaneous>=1 && simultaneous<=54)
+                    && minCount>=1 && minCount<=maxCount && maxCount<=54,"随机生成参数无效");
             require(op!=null && pattern!=null && curve!=null && range>=0 && range<=3 && type>=0 && type<=3
                 && division>0 && division<=192 && every>0 && every<=128
                 && form>=0 && form<=(op==Op.SHAPE?4:7) && thickness>=1 && thickness<=128 && angle>=1 && angle<=3,"参数无效");
@@ -150,6 +154,8 @@ public final class RegionTool {
         public Bounds bounds;
         public String message="";
         public int selected,changed,out,clash,nonAir,replaced,skipped;
+        public int disabled;
+        public long deleteRevision=-1;
         public Phrase phrase;
         public boolean applied,progress;
         public List<Sample> samples=new ArrayList<>();

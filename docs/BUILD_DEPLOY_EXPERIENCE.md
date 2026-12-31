@@ -771,3 +771,12 @@
 - 92f09fb 已推送 main。仅在托管运行器的 JDK bin 中安装 [Mesa 26.3.3 MSVC](https://github.com/pal1000/mesa-dist-win/releases/tag/26.3.3) 的 x64 opengl32.dll 和 libgallium_wgl.dll，先核对固定的发布包 SHA-256，构建时使用 llvmpipe。保留所有测试。仅 main 推送中列明的纯文档变更跳过编译，PR 和手动运行保留。
 - 本机通过 SnakeYAML 和 PowerShell Parser 校验。用 7-Zip 解压，临时 Java 25 环境运行现有测试类，时间轴控件、标记点与音符图集像素回归通过。Windows tar 无法解码此包的 LZMA。临时环境已清理，未修改本机 JDK 或 PCL 实例。
 - GitHub [Team Compile 52952600377](https://github.com/qingtianxiaoyuawa/Rhythmc-maker/actions/runs/52952600377) 运行 gradlew.bat build -x bumpPatchVersion --no-daemon 成功，用时 4 分 55 秒，66 个任务全部执行。日志确认 editorTimelineControlsRegression、verifyMakerDistribution、check、build 通过。仅 CI 环境与文档变更，无模组源码改动，本机未重新打包、升版或部署。
+
+## 2026-12-31 · 区域编辑器单点配置与随机生成
+
+- 起始 main 为 cd84057，工作区干净。以 f9b8dae（2.4.178，已有双分辨率实测）为生成面板基线。独立保存配置起拍与来源 A/B，轨道配置读取当前方块模型与图集。曲线和配置隐藏大框，生成统一支持跳过越界或撞位，删除需预览并校验谱面修订号。
+- JDK 25 离线增量 compileJava 通过。新增 regionPlacementRulesRegression 接入 check，执行 regionEditorRegression、regionGenerationRegression、regionPatternRegression、regionBatchRegression、regionPlacementRegression 和新任务，六项通过。测试涵盖混合属性、替换、完整 HOLD、随机范围、逐位置概率和预览一致性。
+- 隔离 runClient 首轮旧输入探针在第 4 步超时。为临时测试 Mixin 指定 beginFrame 的双参数描述符并在 GLFW 更新后注入，避免重载匹配错位。复测 TOOLBAR QA PASS，检查 854×480 和 1220×720 的帧提交截图，配置模型、HUD、取消大框和缩放有效。随后调整噪声图首屏和坐标轴标注，编译发现当前绑定不支持静态单参数 calcTextSize，改为 ImVec2 输出参数。
+- 调整噪声排序与折叠分组后，再次用隔离 runClient 检查两种分辨率。图内滚轮只缩放，图外滚轮滚动参数。Delete 预览后取消、再次确认删除 1 个音符及撤销恢复通过，最终 TOOLBAR QA PASS。核对目录时发现新回归文件一度生成到主源集，已移到 src/test/java，并在发布校验中检查 JAR 排除该类。
+- gradlew.bat deploy --offline --build-cache --console=plain --continue 自动递增 2.4.191 → 2.4.192，BUILD SUCCESSFUL，3 分 50 秒，59 项回归与 verifyMakerDistribution 通过。发布 JAR 内含 18 项依赖，通过 ZIP、元数据、WebGUI、测试类排除与版本一致性检查，SHA-256 为 B6E8F989187A0B048A36A06B48463693019418F41B9A35A11021F779547D8B21。
+- 实例加载的 2.4.191 被占用，已保留 10 个回滚包并更新 SHA-256 清单。pending replace，目标 Rhythmc 3.0 实例 mods，源 build/libs/rhythmc-maker-2.4.192.jar。本机 .local-workspace/deployment/replace-2.4.192-20261231-193925.ps1，2 小时上限。PowerShell 的 ChangeExtension(path, $null) 产生了多一个点的基名，首次按单点文件名检查未命中。已通过实际的同名前缀 ..json、..log 和进程复核等待状态。

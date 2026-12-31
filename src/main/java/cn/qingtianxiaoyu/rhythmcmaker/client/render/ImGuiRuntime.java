@@ -210,13 +210,18 @@ public final class ImGuiRuntime {
         }
     }
 
-    public static synchronized boolean beginFrame(MinecraftClient client) {
+    public static boolean beginFrame(MinecraftClient client) {
+        return beginFrame(client,null);
+    }
+
+    public static synchronized boolean beginFrame(MinecraftClient client,Runnable beforeInput) {
         initialize(client);
         if (frameOpen) return false;
         // GLFW supplies logical window size and the actual per-axis framebuffer ratios.
         if(!client.isWindowFocused()||org.lwjgl.glfw.GLFW.glfwGetKey(client.getWindow().getHandle(),org.lwjgl.glfw.GLFW.GLFW_KEY_B)==0)
             cn.qingtianxiaoyu.rhythmcmaker.client.StageFlight.resetToggle();
         PLATFORM.newFrame();
+        if(beforeInput!=null)beforeInput.run();
         cn.qingtianxiaoyu.rhythmcmaker.client.StageFlight.routeWheel();
         ImGui.newFrame();
         frameOpen = true;
