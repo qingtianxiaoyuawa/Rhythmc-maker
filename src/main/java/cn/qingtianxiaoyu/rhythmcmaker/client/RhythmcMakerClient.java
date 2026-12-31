@@ -1144,10 +1144,10 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             String label="BPM "+java.math.BigDecimal.valueOf(p.bpm).stripTrailingZeros().toPlainString();
             matrices.push();
             try{
-                matrices.translate(x-eye.x,66.25-eye.y,z);
+                matrices.translate(x-eye.x,68.0-eye.y,z);
                 matrices.multiply(camera.getRotation());
                 matrices.scale(.086f,-.086f,.086f);
-                mc.textRenderer.draw(label,-mc.textRenderer.getWidth(label),-4,0xffffffff,true,
+                mc.textRenderer.draw(label,-mc.textRenderer.getWidth(label)*.5f,-mc.textRenderer.fontHeight*.5f,0xffffffff,true,
                         matrices.peek().getPositionMatrix(),context.consumers(),
                         net.minecraft.client.font.TextRenderer.TextLayerType.NORMAL,0,0xf000f0);
             }finally{matrices.pop();}

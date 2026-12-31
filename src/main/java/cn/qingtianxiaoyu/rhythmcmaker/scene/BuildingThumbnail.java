@@ -51,7 +51,7 @@ public final class BuildingThumbnail {
             if(!block.equals("minecraft:air") && !block.equals("minecraft:cave_air") && !block.equals("minecraft:void_air"))
                 thumbnail.small.put(1+(cells[i+2]*h+cells[i+1])*w+cells[i],cells[i+3]);
         }
-        return thumbnail.image(id,id.substring(0,12),data.palette());
+        return thumbnail.image(id,cn.qingtianxiaoyu.rhythmcmaker.common.chart.RegionTool.buildingLabel(id),data.palette());
     }
     private Building image(String id,String name,List<String> materials){
         var entries=small;

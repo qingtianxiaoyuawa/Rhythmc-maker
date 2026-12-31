@@ -36,6 +36,32 @@ record SceneThumbView(double[] eye, double[] center,
                 centerY - halfHeight, centerY + halfHeight, 0.1, distance * 3);
     }
 
+    // Project occupied voxel centres, then expand by the half-extents of one cube.
+    // Empty selection margins and gaps between wings should not dictate the camera scale.
+    static SceneThumbView gallery(int width,int height,int depth,int[] positions,int pixelsX,int pixelsY){
+        SceneThumbView base=of(width,height,depth);
+        if(positions.length==0)return base;
+        double[][] axes=basis(base.eye,base.center);
+        double[] lo={Double.POSITIVE_INFINITY,Double.POSITIVE_INFINITY};
+        double[] hi={Double.NEGATIVE_INFINITY,Double.NEGATIVE_INFINITY};
+        for(int k:positions){
+            double x=k%width+.5-base.center[0],y=k/width%height+.5-base.center[1],z=k/width/height+.5-base.center[2];
+            for(int i=0;i<2;i++){
+                double v=dot(axes[i],x,y,z);
+                lo[i]=Math.min(lo[i],v);hi[i]=Math.max(hi[i],v);
+            }
+        }
+        double cx=(lo[0]+hi[0])*.5,cy=(lo[1]+hi[1])*.5;
+        double scale=0;
+        for(int i=0;i<2;i++){
+            double span=hi[i]-lo[i];
+            for(double v:axes[i])span+=Math.abs(v);
+            scale=Math.max(scale,span/(i==0?pixelsX:pixelsY));
+        }
+        double halfW=scale*pixelsX*.5*MARGIN,halfH=scale*pixelsY*.5*MARGIN;
+        return new SceneThumbView(base.eye,base.center,cx-halfW,cx+halfW,cy-halfH,cy+halfH,base.near,base.far);
+    }
+
     private static double[][] basis(double[] eye, double[] center) {
         double[] forward = normalize(center[0] - eye[0], center[1] - eye[1], center[2] - eye[2]);
         double[] right = normalize(cross(forward, new double[]{0, 1, 0}));

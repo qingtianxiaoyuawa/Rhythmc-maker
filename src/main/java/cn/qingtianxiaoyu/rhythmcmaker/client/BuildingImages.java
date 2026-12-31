@@ -11,6 +11,7 @@ final class BuildingImages {
     private static final Map<String,Building> waiting=new LinkedHashMap<>();
     private static final Set<String> failed=new HashSet<>();
     private static CompletableFuture<BuildingThumbnail.Geometry> decoding;
+    private static final Map<String,CompletableFuture<BuildingThumbnail.Geometry>> ready=new LinkedHashMap<>();
     private static SceneThumbRenderer.GalleryRender render;
     private static String current;
     private static Building source;
@@ -20,6 +21,8 @@ final class BuildingImages {
     private static String key(Building b){
         return "building:"+generation+":"+b.id()+":"+b.width()+"x"+b.height()+"x"+b.depth()+":"+b.mesh().hashCode();
     }
+    static void beginGrid(){waiting.clear();}
+    static boolean failed(Building b){return !b.mesh().isEmpty() && failed.contains(key(b));}
     static float aspect(Building b){return ScenePreviewTextures.aspect(key(b));}
     static int texture(Building b){
         if(b.mesh().isEmpty())return 0;
@@ -29,24 +32,30 @@ final class BuildingImages {
         return texture;
     }
     static void tick(MinecraftClient mc,boolean active){
-        if(!active && current==null && waiting.isEmpty())return;
+        if(!active && current==null && waiting.isEmpty() && ready.isEmpty())return;
         Object model=mc.getBlockRenderManager().getModel(net.minecraft.block.Blocks.STONE.getDefaultState());
         if(!active || atlas!=model){
             if(render!=null)render.dispose();
-            render=null;decoding=null;current=null;source=null;waiting.clear();
+            render=null;decoding=null;current=null;source=null;waiting.clear();ready.clear();
             if(atlas!=model){atlas=model;generation++;failed.clear();}
             return;
         }
         try{
+            ready.keySet().retainAll(waiting.keySet());
+            int scheduled=0;
+            for(var entry:waiting.entrySet()){
+                if(++scheduled>2)break;
+                Building b=entry.getValue();
+                ready.computeIfAbsent(entry.getKey(),key->CompletableFuture.supplyAsync(()->{
+                    try{return BuildingThumbnail.decode(b);}
+                    catch(java.io.IOException ex){throw new java.io.UncheckedIOException(ex);}
+                }));
+            }
             if(current==null){
                 if(waiting.isEmpty())return;
                 current=waiting.keySet().iterator().next();
                 source=waiting.remove(current);
-                Building b=source;
-                decoding=CompletableFuture.supplyAsync(()->{
-                    try{return BuildingThumbnail.decode(b);}
-                    catch(java.io.IOException ex){throw new java.io.UncheckedIOException(ex);}
-                });
+                decoding=ready.remove(current);
             }
             if(!decoding.isDone())return;
             if(render==null)render=new SceneThumbRenderer.GalleryRender(source,decoding.join());

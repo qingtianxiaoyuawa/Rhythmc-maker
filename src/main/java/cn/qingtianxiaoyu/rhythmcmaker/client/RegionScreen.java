@@ -47,6 +47,9 @@ final class RegionScreen extends Screen {
     private int settingsPage=-1;
     private boolean focusSettings;
     private Op op;
+    private float desiredHeight,maxPanelHeight,measuredWidth,bodyLimit;
+    private int measuredPage=-1;
+    void refreshPresets(){buildings.open(true);}
     private final BuildingGallery buildings=new BuildingGallery();
     private final RegionDiagram diagram=new RegionDiagram();
     RegionScreen(){
@@ -163,42 +166,22 @@ final class RegionScreen extends Screen {
             rememberPage();
             float margin=RegionToolbar.margin(w);
             float width=Math.min(w-2*margin,Math.clamp(Math.round(w*.28f),362,466));
-            float top=Math.max(margin+RegionToolbar.HEIGHT+10,Math.round(h*.16f));
-            float height=Math.min(h-top-margin,Math.clamp(Math.round(h*.70f),480,790));
+            float top=margin+RegionToolbar.HEIGHT+10;
             if(interactive && inSettings()){
                 drawSettings(w,h,margin);
                 return;
             }
-            if(!scene && page==2){
-                top=margin+RegionToolbar.HEIGHT+12;
-                float rows=switch(RegionComposer.mode){
-                    case 1 -> custom?11:9;
-                    case 2 -> random.type==2?21:17;
-                    default -> 10;
-                };
-                height=Math.min(h-top-margin,Math.min(802,Math.max(400,180+rows*(ImGui.getFontSize()+16))));
-                if(RegionComposer.mode==1 && custom && config.phrase==null && pendingSave==null)
-                    height=Math.min(height,206+6*ImGui.getFontSize());
-            }
-            if(scene){
-                top=margin+RegionToolbar.HEIGHT+10;
-                width=Math.min(w-2*margin,Math.clamp(w*.32f,370,486));
-                int rows=switch(page){case 1 -> precise?9:6;case 2,3,4 -> 5;default -> 18;};
-                height=Math.min(h-top-margin,138+rows*(ImGui.getFontSize()+18));
-                if(singlePoint()){
-                    int cards=gallery==null?6:gallery.entries().size();
-                    int lines=Math.ceilDiv(cards,width>=470?3:2);
-                    height=Math.min(h-top-margin,352+Math.max(1,lines)*126);
-                }
-            }
+            if(scene)width=Math.min(w-2*margin,Math.clamp(w*.32f,370,486));
             boolean editable=interactive;
             ImGui.setNextWindowPos(margin,top,ImGuiCond.Always);
-            if(!scene && page==1){
-                Op active=trackAction();
-                int rows=switch(active){case ATTR -> (s.attributes&128)!=0?9:8;case MOVE -> placing()?2:precise?6:2;case DUPLICATE -> placing()?2:3;case TYPE -> 3;default -> 1;};
-                if(s.a==null || s.b==null)rows++;
-                height=Math.min(h-top-margin,304+rows*ImGui.getFrameHeightWithSpacing());
+            // Measure the body in its own scroll coordinates. Reserve the header and actions outside it.
+            maxPanelHeight=Math.max(46,h-top-margin);
+            int key=page+mode*100+(!scene && page==2?RegionComposer.mode*10:0);
+            if(key!=measuredPage || width!=measuredWidth){
+                measuredPage=key;measuredWidth=width;
+                desiredHeight=scene && singlePoint()?maxPanelHeight:!scene && page==2?660:390;
             }
+            float height=Math.min(maxPanelHeight,Math.max(210,desiredHeight));
             ImGui.setNextWindowSize(width,detailsOpen?height:46,ImGuiCond.Always);
             ImGui.setNextWindowBgAlpha(.96f);
             ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding,10,8);
@@ -312,8 +295,9 @@ final class RegionScreen extends Screen {
     private static final int WARNING=0xff91adff;
     private int accent(){return scene?PURPLE:CYAN;}
     private void draw(){
-        ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing,8,6);
-        ImGui.pushStyleVar(ImGuiStyleVar.FramePadding,8,5);
+        boolean compact=scene && singlePoint() && maxPanelHeight<460;
+        ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing,8,compact?4:6);
+        ImGui.pushStyleVar(ImGuiStyleVar.FramePadding,8,compact?3:5);
         ImGui.pushStyleColor(ImGuiCol.ChildBg,20,30,43,250);
         try{layout();}finally{ImGui.popStyleColor();ImGui.popStyleVar(2);}
     }
@@ -329,6 +313,8 @@ final class RegionScreen extends Screen {
         boolean wrapOptions=width<ImGui.getFontSize()*18+3*ImGui.getFrameHeight()+40;
         if(composing)footer+=ImGui.getFrameHeightWithSpacing()*(wrapOptions?2:1);
         float body=Math.max(48,space-footer);
+        bodyLimit=body+maxPanelHeight-ImGui.getWindowHeight();
+        float fixed=ImGui.getWindowHeight()-body;
         float main=Math.max(1,width);
         if(ImGui.beginChild("##region-body-"+mode+"-"+page+(composing?"-"+RegionComposer.mode:""),main,body,true)){
             ImGui.pushID(page+100*mode);
@@ -354,11 +340,13 @@ final class RegionScreen extends Screen {
                         live=toggle("实时预览",live);
                     }
                     if(op==Op.SHAPE || op==Op.FILL || op==Op.REPLACE || op==Op.LOAD || op==Op.STRUCTURE){
-                        if(ImGui.getContentRegionAvailX()>=330)ImGui.sameLine(140);
+                        if(ImGui.getContentRegionAvailX()>=Math.max(300,180+7*ImGui.getFontSize()))ImGui.sameLine(140);
                         s.skip=toggle(scene?"跳过越界方块":"跳过越界或撞位的音符",s.skip);
                     }
                     if(changed && op!=Op.DELETE && op!=Op.STORE && op!=Op.DUPLICATE && (op!=Op.MOVE || preciseMove()))schedule(op);
                 }
+                float measured=(float)Math.ceil(fixed+ImGui.getCursorPosY()+12);
+                if(Math.abs(measured-desiredHeight)>1)desiredHeight=measured;
             }finally{ImGui.popID();}
         }
         ImGui.endChild();
@@ -770,7 +758,7 @@ final class RegionScreen extends Screen {
             ImGui.textWrapped(p.name().replace("%","%%"));
         }
         double ratio=config.interval/p.interval();
-        float available=ImGui.getContentRegionAvailY();
+        float available=bodyLimit-ImGui.getCursorPosY()-8;
         float graph=Math.clamp(available-2*ImGui.getFrameHeightWithSpacing()-8,124,custom?205:235);
         view.show(p,graph,config.alternate,ratio);
         if(ImGui.isItemHovered() && !ImGui.isMouseDown(0))ImGui.setMouseCursor(ImGuiMouseCursor.Hand);
@@ -926,7 +914,7 @@ final class RegionScreen extends Screen {
     }
     private void useBuilding(){
         toolChanged();settingsPage=-1;detailsOpen=true;page=pages[1]=tools[1]=6;
-        status="已选择 "+s.name+" · 左键设置 A 点";
+        status="已选择 "+buildingLabel(s.name)+" · 左键设置 A 点";
         schedule(Op.LOAD);
     }
     private void buildingBrowser(){
@@ -936,13 +924,14 @@ final class RegionScreen extends Screen {
             titleInput();
             s.air=toggle("用预设中的空气清空原方块",s.air);
         }else ImGui.textWrapped("当前  "+buildings.selection());
-        if(buildings.draw(saved)){
+        if(buildings.draw(saved,bodyLimit)){
             if(saved)name.set(s.name);
             changed=true;
         }
     }
     private void titleInput(){
-        if(!name.get().equals(s.name))name.set(s.name);
+        String label=buildingLabel(s.name);
+        if(!name.get().equals(label))name.set(label);
         if(ImGui.inputText(field("预设名称"),name))s.name=name.get();
     }
     private void presets(){
@@ -955,7 +944,7 @@ final class RegionScreen extends Screen {
             ImGui.sameLine();
             if(ImGui.button("按名称生成"))useBuilding();
             ImGui.separator();
-            if(buildings.draw(true)){name.set(s.name);useBuilding();}
+            if(buildings.draw(true,0)){name.set(s.name);useBuilding();}
             return;
         }
         ImGui.setNextItemWidth(Math.max(96,ImGui.getContentRegionAvailX()-116));

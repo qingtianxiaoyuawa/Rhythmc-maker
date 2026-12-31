@@ -42,11 +42,18 @@ public final class RegionClient {
     private static boolean confirming, reading;
     private static long deletePreview;
     static Point buildingPoint;
-    static Gallery gallery;
-    private static boolean needGallery;
-    static void browse(String group,int page,String filter){
-        s.group=group;s.galleryPage=page;s.filter=filter;
-        gallery=null;needGallery=true;
+    private static long catalogSerial;
+    private static java.util.function.Consumer<Gallery> catalogResult;
+    static void browse(String group,int page,String filter,java.util.function.Consumer<Gallery> result){
+        if(pending!=0 || preview!=null || bounds==null || !(MinecraftClient.getInstance().currentScreen instanceof RegionScreen))return;
+        var request=new Settings();
+        request.op=Op.CATALOG;request.group=group;request.galleryPage=page;request.filter=filter;
+        request.check();
+        if(!ClientPlayNetworking.canSend(Command.ID))return;
+        catalogResult=result;
+        catalogSerial=pending=++serial;
+        confirming=reading=false;sent=System.currentTimeMillis();
+        Parts.send(JSON.toJson(request),7900,part->ClientPlayNetworking.send(new Command(catalogSerial,bounds.scope(),true,part)));
     }
     static boolean singlePoint(){
         var action=RegionScreen.currentAction();
@@ -56,7 +63,6 @@ public final class RegionClient {
     static void setAnchor(Point point){
         toolChanged();
         if(scene){
-            if(gallery==null)needGallery=true;
             buildingPoint=point;
             status="已设置 A 点";
             schedule(RegionScreen.currentAction());
@@ -100,7 +106,7 @@ public final class RegionClient {
             if(mode!=scene || world!=mc.world)RegionComposer.anchor=null;
             if(world!=mc.world || mode!=scene){track.a=track.b=building.a=building.b=null;selectedNotes=0;}
             RegionScreen.releasePanel();
-            buildingPoint=null;gallery=null;needGallery=false;
+            buildingPoint=null;catalogResult=null;
             world=mc.world;active=true;scene=mode;s=scene?building:track;bounds=null;pending=lastInfo=0;displayed=null;
             status="正在读取编辑范围…";placement=null;wheel=0;preview=null;
         }
@@ -113,9 +119,6 @@ public final class RegionClient {
         if(mc.currentScreen==null){
             s.target=displayed!=null?displayed:target();
             if(g && acceptsApplyKey())applyCurrent();
-        }
-        if(scene && needGallery && pending==0 && bounds!=null && mc.currentScreen instanceof RegionScreen){
-            needGallery=false;send(Op.CATALOG,true);
         }
         if(preview!=null && pending==0 && now>=due && bounds!=null){var op=preview;preview=null;send(op,true);}
     }
@@ -179,7 +182,7 @@ public final class RegionClient {
         String json=incoming.read(packet.serial(),packet.json());
         if(json==null)return;
         Feedback f=JSON.fromJson(json,Feedback.class);
-        if(f.progress){sent=System.currentTimeMillis();status=f.message;return;}
+        if(f.progress){sent=System.currentTimeMillis();if(packet.serial()!=catalogSerial)status=f.message;return;}
         pending=0;
         if(f.bounds!=null){
             if((f.bounds.divisions()==0)!=scene){bounds=null;return;}
@@ -190,14 +193,15 @@ public final class RegionClient {
             if(recheck && !singlePoint())schedule(RegionScreen.trackAction()==Op.ATTR?Op.ATTR:Op.SELECT);
             if(!scene && reading && singlePoint() && RegionComposer.anchor!=null && status.startsWith("正在读取"))schedule(Op.CONFIG);
         }
-        if(f.gallery!=null){
-            if(!needGallery)gallery=f.gallery;
-            if(status.startsWith("正在生成缩略图"))status="";
+        if(packet.serial()==catalogSerial){
+            if(catalogResult!=null)catalogResult.accept(f.gallery);
+            catalogResult=null;
+            if(f.gallery==null)status=f.message;
             return;
         }
         if(scene && f.applied){
             f.samples.clear();
-            if(s.op==Op.STORE)browse("presets",0,"");
+            if(s.op==Op.STORE)RegionScreen.currentPanel().refreshPresets();
         }
         if(f.message.isEmpty()){if(status.startsWith("正在读取"))status="";return;}
         if(f.applied && (s.op==Op.DELETE || s.op==Op.MOVE || s.op==Op.DUPLICATE))f.samples.clear();
@@ -233,6 +237,7 @@ public final class RegionClient {
     static void toolChanged(){
         preview=null;
         if(!confirming && !reading)pending=0;
+        catalogResult=null;
         result=new Feedback();
         status="";
         if(placing())cancelPlacement();

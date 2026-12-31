@@ -163,8 +163,9 @@ final class SceneThumbRenderer {
         GalleryRender(Building b,BuildingThumbnail.Geometry geometry){
             world=new StructureView(b,geometry);
             positions=geometry.positions();
-            view=SceneThumbView.of(b.width(),b.height(),b.depth());
-            target=new SimpleFramebuffer("Maker building thumbnail",800,450,true);
+            int w=ScenePreviewTextures.CARD_WIDTH,h=ScenePreviewTextures.CARD_HEIGHT;
+            view=SceneThumbView.gallery(b.width(),b.height(),b.depth(),positions,w,h);
+            target=new SimpleFramebuffer("Maker building thumbnail",w,h,true);
             RenderSystem.getDevice().createCommandEncoder().clearColorAndDepthTextures(
                     target.getColorAttachment(),0xff1a2532,target.getDepthAttachment(),1);
         }

@@ -104,6 +104,13 @@ public final class RegionTool {
         }
     }
     public record Building(String id,String title,int width,int height,int depth,String mesh) {}
+    public static int galleryBatch(String group){return group.isEmpty()?1:2;}
+    private static final java.util.regex.Pattern OLD_BUILDING=java.util.regex.Pattern.compile(
+            "旧建筑 [a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}");
+    public static String buildingLabel(String name){
+        return name.length()==40 && OLD_BUILDING.matcher(name).matches()
+                ?"建筑 "+name.substring(4,10).toUpperCase(java.util.Locale.ROOT):name;
+    }
     public record Gallery(String group,int page,int count,List<Building> entries) {}
     public static class Settings {
         public String structure="village_plains", group="", filter="";

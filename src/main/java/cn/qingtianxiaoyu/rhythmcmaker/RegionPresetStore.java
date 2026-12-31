@@ -56,7 +56,8 @@ final class RegionPresetStore {
                         if(!"card".equals(in.nextName())){
                             String filename=file.getFileName().toString();
                             String key=LEGACY+UUID.fromString(filename.substring(7,filename.length()-5));
-                            if(!file.equals(readingPath(player,key,true)) || !key.contains(query.strip()))continue;
+                            if(!file.equals(readingPath(player,key,true)) || !(key+" "+buildingLabel(key))
+                                    .toLowerCase(java.util.Locale.ROOT).contains(query.strip().toLowerCase(java.util.Locale.ROOT)))continue;
                             try(var reader=Files.newBufferedReader(file)){
                                 RegionBlocks.Structure data=JSON.fromJson(reader,RegionBlocks.Structure.class);
                                 if(data.card()==null)list.add(cn.qingtianxiaoyu.rhythmcmaker.scene.BuildingThumbnail.legacy(key,data));

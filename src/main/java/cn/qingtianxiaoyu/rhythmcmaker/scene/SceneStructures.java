@@ -30,7 +30,9 @@ public final class SceneStructures {
     private final StructureTemplateManager templates;
     private final ChunkGenerator terrain;
     private final NoiseConfig noise;
-    private final List<String> roots,parts;
+    private final List<String> roots;
+    private List<String> parts,listing;
+    private String listedGroup,listedSearch;
     private final Map<String,Building> thumbnails=new HashMap<>();
     private Model last;
     public SceneStructures(ServerWorld world){
@@ -47,8 +49,11 @@ public final class SceneStructures {
         for(String id:NAMES.keySet())if(structures.containsId(Identifier.ofVanilla(id)))roots.add(id);
         structures.getIds().stream().filter(i->i.getNamespace().equals("minecraft")).map(Identifier::getPath)
                 .filter(id->!roots.contains(id)).sorted().forEach(roots::add);
-        parts=templates.streamTemplates().filter(i->i.getNamespace().equals("minecraft")).map(Identifier::getPath)
+    }
+    private List<String> parts(){
+        if(parts==null)parts=templates.streamTemplates().filter(i->i.getNamespace().equals("minecraft")).map(Identifier::getPath)
                 .filter(p->p.contains("/") && !p.contains("/animals/") && !p.contains("/villagers/") && !p.contains("/entities/")).distinct().sorted().toList();
+        return parts;
     }
     private static String prefix(String id){
         if(id.startsWith("village_"))return "village/"+id.substring(8)+"/";
@@ -65,28 +70,35 @@ public final class SceneStructures {
     private static String title(String id){
         if(NAMES.containsKey(id))return NAMES.get(id);
         String key=id.substring(id.lastIndexOf('/')+1);
-        String[] labels={"weaponsmith 铁匠铺","animal_pen 牲畜围栏","accessory 装饰","tool_smith 工具匠铺","toolsmith 工具匠铺","armorer 盔甲匠铺","temple 神庙","library 图书馆",
+        String[] labels={"cartographer 制图室","shepherd 牧羊屋","tannery 皮匠铺","fletcher 制箭铺","mason 石匠铺","lamp 路灯",
+                "straight 直路","crossroad 路口","turn 转角","terminator 路尾","decor 装饰","weaponsmith 铁匠铺","animal_pen 牲畜围栏","accessory 装饰","tool_smith 工具匠铺","toolsmith 工具匠铺","armorer 盔甲匠铺","temple 神庙","library 图书馆",
                 "small_house 小屋","medium_house 民居","big_house 大屋","farm 农田","butcher 屠夫铺","fisher 渔屋","stable 马厩",
                 "meeting_point 集会点","fountain 喷泉","center 中心","barracks 营房","wall 围墙","tower 塔楼","entrance 入口","bridge 桥梁"};
         for(String pair:labels){
             String[] a=pair.split(" ");
-            if(key.contains(a[0]))return (id.contains("/zombie/")?"荒废":"")+a[1]+" "+key.substring(key.indexOf(a[0])+a[0].length()).replace('_',' ').trim();
+            if(key.contains(a[0])){
+                String suffix=key.substring(key.indexOf(a[0])+a[0].length()).replace('_',' ').trim();
+                return (id.contains("/zombie/")?"荒废":"")+a[1]+(suffix.isEmpty()?"":" "+suffix);
+            }
         }
         return key.replaceFirst("^(plains|taiga|desert|snowy|savanna)_","").replace('_',' ');
     }
     List<String> options(String group,String search){
+        if(group.equals(listedGroup) && search.equals(listedSearch))return listing;
         var ids=new ArrayList<String>();
         if(group.isEmpty())ids.addAll(roots);
         else{
             require(roots.contains(group),"结构不存在");
             ids.add(group);
-            parts.stream().filter(p->p.startsWith(prefix(group)) || group.startsWith("village_") && p.startsWith("village/common/"))
+            parts().stream().filter(p->p.startsWith(prefix(group)) || group.startsWith("village_") && p.startsWith("village/common/"))
                     .sorted(Comparator.comparingInt(p->p.contains("weaponsmith")&&!p.contains("/zombie/")?0:p.contains("/houses/")?1:2))
                     .forEach(ids::add);
         }
         String filter=search.strip().toLowerCase(Locale.ROOT);
         ids.removeIf(id->!id.equals(group) && !(title(id)+" "+id).toLowerCase(Locale.ROOT).contains(filter));
-        return ids;
+        listedGroup=group;listedSearch=search;
+        listing=List.copyOf(ids);
+        return listing;
     }
     public record Model(String id,Map<BlockPos,BlockState> cells,BlockPos min,int w,int h,int d) {}
     public final class Build {
@@ -102,7 +114,7 @@ public final class SceneStructures {
             canvas=new StructureCanvas(world,seed);
             if(last!=null && last.id.equals(id)){model=last;pieces=null;pivot=null;return;}
             if(id.contains("/")){
-                require(parts.contains(id),"找不到结构部件");
+                require(parts().contains(id),"找不到结构部件");
                 var t=templates.getTemplate(Identifier.ofVanilla(id)).orElseThrow();
                 var data=new StructurePlacementData().setIgnoreEntities(true).setRandom(canvas.getRandom());
                 t.place(canvas,BlockPos.ORIGIN,BlockPos.ORIGIN,data,canvas.getRandom(),Block.FORCE_STATE);
@@ -156,14 +168,19 @@ public final class SceneStructures {
     final class Catalog {
         final List<String> ids;
         final List<Building> page=new ArrayList<>();
-        final int first;
+        final int first,batch;
         Build building;
         Catalog(Settings s){
             ids=options(s.group,s.filter);
-            first=Math.min(s.galleryPage*6,ids.size());
+            // Return costly root structures individually so the first image never waits for a second city.
+            batch=galleryBatch(s.group);
+            if(s.galleryPage==0){
+                for(String id:ids)page.add(new Building(id,title(id),-1,0,0,""));
+                first=ids.size();
+            }else first=Math.min((s.galleryPage-1)*batch,ids.size());
         }
         boolean advance(){
-            if(first+page.size()>=ids.size() || page.size()>=6)return true;
+            if(first+page.size()>=ids.size() || page.size()>=batch)return true;
             String id=ids.get(first+page.size());
             try{
                 if(!thumbnails.containsKey(id)){

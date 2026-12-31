@@ -15,40 +15,43 @@ import java.util.concurrent.ConcurrentHashMap;
 
 final class ScenePreviewTextures {
     private static final int MAX_TEXTURES = 64;
-    private static final Map<String, Integer> TEXTURES = new ConcurrentHashMap<>();
+    // Texture access and deletion happen on the client thread. Access order protects visible cards.
+    private static final Map<String, Integer> TEXTURES = new java.util.LinkedHashMap<>(64,.75f,true);
     private static final Set<String> LOADING = ConcurrentHashMap.newKeySet();
     private static final Set<String> FAILED = ConcurrentHashMap.newKeySet();
     private ScenePreviewTextures() {}
 
     static int cachedBuilding(String key){return TEXTURES.getOrDefault(key,0);}
+    static final int CARD_WIDTH=800,CARD_HEIGHT=600;
+    private static final Map<String,Float> BUILDING_ASPECT=new java.util.HashMap<>();
+    static float aspect(String key){return BUILDING_ASPECT.getOrDefault(key,4f/3);}
     static void uploadBuilding(String key,int[] argb){
-        // Resolve to 400 x 225 for the hover image. Mips integrate coverage again for small cards.
-        int[] output=new int[400*225];
-        int background=argb[0]&0xffffff;
-        int left=400,right=0,top=225,bottom=0;
-        for(int y=0;y<225;y++)for(int x=0;x<400;x++){
-            int r=0,g=0,b=0;
-            boolean hit=false;
-            for(int j=0;j<2;j++)for(int i=0;i<2;i++){
-                int rgb=argb[(y*2+j)*800+x*2+i]&0xffffff;
-                if(rgb!=background)hit=true;
-                r+=rgb>>16&255;g+=rgb>>8&255;b+=rgb&255;
-            }
-            if(hit){
-                left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
-                output[y*400+x]=0xff000000|light(r)<<16|light(g)<<8|light(b);
-            }else output[y*400+x]=0xff1a2532;
-        }
-        if(right<=left || bottom<=top){left=0;right=399;top=0;bottom=224;}
-        int w=Math.min(400-left,right-left+1),h=Math.min(225-top,bottom-top+1);
-        int[] cropped=new int[w*h];
-        for(int y=0;y<h;y++)System.arraycopy(output,(top+y)*400+left,cropped,y*w,w);
-        BUILDING_ASPECT.put(key,(float)w/h);
-        upload(key,new PixelData(w,h,cropped));
+        PixelData crop=cropBuilding(argb);
+        BUILDING_ASPECT.put(key,(float)crop.width/crop.height);
+        upload(key,crop);
     }
-    private static final Map<String,Float> BUILDING_ASPECT=new ConcurrentHashMap<>();
-    static float aspect(String key){return BUILDING_ASPECT.getOrDefault(key,16f/9);}
-    private static int light(int sum){return Math.min(255,(int)(Math.sqrt(sum*.25)*6+sum*.19));}
+    static PixelData cropBuilding(int[] argb){
+        int background=argb[0]&0xffffff;
+        int left=CARD_WIDTH,right=-1,top=CARD_HEIGHT,bottom=-1;
+        for(int y=0;y<CARD_HEIGHT;y++)for(int x=0;x<CARD_WIDTH;x++){
+            if((argb[y*CARD_WIDTH+x]&0xffffff)==background)continue;
+            left=Math.min(left,x);right=Math.max(right,x);
+            top=Math.min(top,y);bottom=Math.max(bottom,y);
+        }
+        if(right<left)return new PixelData(1,1,new int[]{0xff1a2532});
+        int pad=Math.max(2,Math.round(Math.min(right-left+1,bottom-top+1)*.045f));
+        int w=right-left+1+pad*2,h=bottom-top+1+pad*2;
+        int[] pixels=new int[w*h];
+        java.util.Arrays.fill(pixels,0xff1a2532);
+        for(int y=top;y<=bottom;y++)for(int x=left;x<=right;x++){
+            int rgb=argb[y*CARD_WIDTH+x]&0xffffff;
+            if(rgb!=background)pixels[(y-top+pad)*w+x-left+pad]=0xff000000|LIGHT[rgb>>16]<<16|LIGHT[rgb>>8&255]<<8|LIGHT[rgb&255];
+        }
+        return new PixelData(w,h,pixels);
+    }
+    private static final int[] LIGHT=java.util.stream.IntStream.range(0,256)
+            .map(v->Math.min(255,(int)(Math.sqrt(v)*7+v*.77))).toArray();
+
     static int texture(String sceneId) {
         Integer texture = TEXTURES.get(sceneId);
         if (texture != null) return texture;
@@ -105,6 +108,7 @@ final class ScenePreviewTextures {
             GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, width, height, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, rgba);
             if(BUILDING_ASPECT.containsKey(sceneId)){
                 org.lwjgl.opengl.GL30.glGenerateMipmap(GL11.GL_TEXTURE_2D);
+                GL11.glTexParameterf(GL11.GL_TEXTURE_2D,org.lwjgl.opengl.GL14.GL_TEXTURE_LOD_BIAS,-.45f);
                 GL11.glTexParameteri(GL11.GL_TEXTURE_2D,GL11.GL_TEXTURE_MIN_FILTER,GL11.GL_LINEAR_MIPMAP_LINEAR);
             }
             TEXTURES.put(sceneId, texture);
@@ -127,14 +131,16 @@ final class ScenePreviewTextures {
 
     private static void evictIfNeeded(String keepSceneId) {
         if (TEXTURES.size() <= MAX_TEXTURES) return;
-        for (var entry : TEXTURES.entrySet()) {
-            if (entry.getKey().equals(keepSceneId)) continue;
-            if (TEXTURES.remove(entry.getKey(), entry.getValue())) {
-                BUILDING_ASPECT.remove(entry.getKey());
-                GL11.glDeleteTextures(entry.getValue()); break;
-            }
+        var oldest=TEXTURES.entrySet().iterator();
+        while(oldest.hasNext()){
+            var entry=oldest.next();
+            if(entry.getKey().equals(keepSceneId))continue;
+            BUILDING_ASPECT.remove(entry.getKey());
+            GL11.glDeleteTextures(entry.getValue());
+            oldest.remove();
+            break;
         }
     }
 
-    private record PixelData(int width, int height, int[] pixels) {}
+    record PixelData(int width, int height, int[] pixels) {}
 }
