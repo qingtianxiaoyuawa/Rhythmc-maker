@@ -804,3 +804,4 @@
 - 底栏调整后隔离 runClient 再次通过，记录 zero transitions 0、minus=-1、plus=1、TOOLBAR QA PASS。最终帧检查确认放大后模型只在右侧视口内显示，帮助和拍长在底栏。
 - `gradlew.bat deploy --offline --build-cache --console=plain --continue` 成功（4m14s，60 项回归、verifyMakerDistribution、build），自动递增 2.4.193 → 2.4.194。工作区目录集合未改变，发布包内版本和依赖校验通过。仅修改用户指定的 RegionScreen 同拍数量与 PhraseView 示意图。
 - Rhythmc 3.0 上次启动日志为 2.4.192，部署前目录中只有经校验的 2.4.193，旧版未被占用。已备份 2.4.193 并维护 10 份清单，安装 2.4.194，实例与构建 SHA-256 均为 77E9FE208CA5130E7AA7E36668A202DAC3DE46EA5A3141B50E255180C2203A4E。未另启完整 PCL 模组环境。
+- 功能提交 536e28a 已推送 origin/main，远端 SHA 核对一致。GitHub Team Compile 运行 52967619903。复用注意：不能依据上一帧值将输入中的零来回映射，预览参数只在有效值发生改变时更新。
