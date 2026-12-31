@@ -74,6 +74,55 @@ final class PhraseView {
         }
         if(item.color==0xff3838ff)d.addCircle(item.point.x,item.point.y,(float)scale*.58f,item.color,18,2);
     }
+    // Keep orientation independent of scene zoom and clipping, including when looking along an axis.
+    private void compass(ImDrawList d,float x,float y,float width,float height){
+        float mid=x+width*.5f,baseline=y+height*.5f-6;
+        float radius=min(width*.36f,(height-36)*.5f);
+        d.addRectFilled(x+3,y+3,x+width,y+height-2,0xff291e16,5);
+        d.addCircle(mid,baseline,radius,0xff493926,48,1);
+        double[] dx={cos(yaw),0,sin(yaw)};
+        double[] dy={sin(yaw)*sin(pitch),-cos(pitch),-cos(yaw)*sin(pitch)};
+        float[] tx=new float[3],ty=new float[3];
+        for(int i=0;i<3;i++){
+            double length=hypot(dx[i],dy[i]);
+            float k=(float)(radius/max(.01,length));
+            tx[i]=mid+k*(float)dx[i];ty[i]=baseline+k*(float)dy[i];
+            if(length<.1){tx[i]=mid-radius;ty[i]=baseline;}
+            for(int j=0;j<i;j++){
+                if(hypot(tx[i]-tx[j],ty[i]-ty[j])<19){
+                    tx[i]=mid+(tx[i]-mid)*.3f;ty[i]=baseline+(ty[i]-baseline)*.3f;
+                }
+            }
+            d.addLine(mid,baseline,tx[i],ty[i],COLORS[i],1.6f);
+        }
+        d.addCircleFilled(mid,baseline,2.5f,INK);
+        for(int i=0;i<3;i++){
+            d.addCircleFilled(tx[i],ty[i],9,COLORS[i],24);
+            String letter="XYZ".substring(i,i+1);
+            var size=new imgui.ImVec2();ImGui.calcTextSize(size,letter);
+            d.addText(tx[i]-size.x/2,ty[i]-size.y/2,0xff21160f,letter);
+        }
+        var size=new imgui.ImVec2();ImGui.calcTextSize(size,"Z 拍点");
+        d.addText(mid-size.x/2,y+height-size.y-4,INK,"Z 拍点");
+    }
+    private void fit(Phrase phrase,boolean mirror,double rx,double half,double floor,
+                     float left,float top,float width,float height){
+        scale=1;cx=cy=0;
+        double xmin=Double.MAX_VALUE,xmax=-Double.MAX_VALUE,ymin=Double.MAX_VALUE,ymax=-Double.MAX_VALUE;
+        for(int i=0;i<4;i++){
+            P p=point((i&1)==0?-rx:rx,floor,(i&2)==0?-3:3);
+            xmin=min(xmin,p.x);xmax=max(xmax,p.x);ymin=min(ymin,p.y);ymax=max(ymax,p.y);
+        }
+        for(var t:phrase.notes()){
+            var p=point(mirror?-t.x():t.x(),t.y()-half,depth(t,phrase));
+            double r=.4*sqrt(t.sx()*t.sx()+t.sy()*t.sy()+t.sz()*t.sz());
+            xmin=min(xmin,p.x-r);xmax=max(xmax,p.x+r);ymin=min(ymin,p.y-r);ymax=max(ymax,p.y+r);
+        }
+        scale=zoom*min(max(1,width-12)/max(1,xmax-xmin),max(1,height-10)/max(1,ymax-ymin));
+        cx=left+(float)(width-(xmin+xmax)*scale)/2;
+        cy=top+(float)(height-(ymin+ymax)*scale)/2;
+    }
+    private static double depth(Tone t,Phrase phrase){return phrase.duration()==0?0:6*t.beat()/phrase.duration()-3;}
     private float leftEdge,rightEdge,topEdge,bottomEdge;
     private boolean visible;
     void routeWheel(){
@@ -107,26 +156,23 @@ final class PhraseView {
         d.addRectFilled(left,top,left+width,top+height,0xff21160f,6);
 
         var bounds=RegionClient.bounds;
-        double rx=1,high=2;
-        for(var t:phrase.notes()){rx=max(rx,abs(t.x()));high=max(high,t.y());}
-        double half=(high-1)*.5;
-        cx=left+width/2;cy=top+height/2+4;
-        cy-=12;
-        scale=zoom*min((width-50)/(2*rx+7.5),(height-34)/(high+4.6));
-        for(int i=0;i<=6;i++)line(d,point(-rx,-1-half,i-3),point(rx,-1-half,i-3),GRID,1);
-        for(int i=(int)-rx;i<=rx;i++)line(d,point(i,-1-half,-3),point(i,-1-half,3),GRID,1);
-        var origin=point(-rx,-1-half,-3);
-        int j=0;
-        for(P tip:List.of(point(rx,-1-half,-3),point(-rx,high-half,-3),point(-rx,-1-half,3.9))){
-            int color=COLORS[j];line(d,origin,tip,color,1.5f);
-            String label=new String[]{"X","Y","Z 拍点"}[j++];
-            var extent=new imgui.ImVec2();ImGui.calcTextSize(extent,label);
-            float labelX=tip.x+(tip.x<cx?-extent.x-5:6);
-            d.addText(labelX,tip.y-8,color,label);
-        }
+        double rx=1,high=0,low=0;
+        for(var t:phrase.notes()){rx=max(rx,abs(t.x()));high=max(high,t.y());low=min(low,t.y());}
+        double half=(high+low)*.5,floor=low-half-.66;
+        float pad=height-26,side=min(85,width*.27f);
+        float plotX=left+side+5,plotY=top+2,plotW=max(1,width-side-10),plotH=max(1,pad-3);
+        compass(d,left,top,side,pad);
+        boolean inPlot=hover && ImGui.getMousePosX()>=plotX && ImGui.getMousePosY()<plotY+plotH;
+        d.pushClipRect(plotX,plotY,plotX+plotW,plotY+plotH,true);
+        fit(phrase,mirror,rx,half,floor,plotX,plotY,plotW,plotH);
+        var a=point(-rx,floor,-3);var b=point(rx,floor,-3);
+        var c=point(rx,floor,3);var e=point(-rx,floor,3);
+        d.addQuadFilled(a.x,a.y,b.x,b.y,c.x,c.y,e.x,e.y,0x682f2217);
+        for(int i=0;i<=6;i++)line(d,point(-rx,floor,i-3),point(rx,floor,i-3),GRID,1);
+        for(int i=(int)-rx;i<=rx;i++)line(d,point(i,floor,-3),point(i,floor,3),GRID,1);
         var dots=new ArrayList<Dot>();var holds=new HashMap<Integer,P>();
         for(var t:phrase.notes()){
-            double x=mirror?-t.x():t.x(),y=t.y()-half,z=phrase.duration()==0?0:6*t.beat()/phrase.duration()-3;
+            double x=mirror?-t.x():t.x(),y=t.y()-half,z=depth(t,phrase);
             P pos=point(x,y,z);
             int color=bounds!=null && !bounds.inside(x,t.y()+66,-3)?0xff3838ff:COLORS[t.type()];
             dots.add(new Dot(t,pos,x,y,z,color));
@@ -141,8 +187,10 @@ final class PhraseView {
             var pos=dot.point;
             if(pos.x>=left-3*scale && pos.x<=left+width+3*scale && pos.y>=top-3*scale && pos.y<=top+height+3*scale)
                 model(d,dot);
-            if(hover && hypot(ImGui.getMousePosX()-pos.x,ImGui.getMousePosY()-pos.y)<max(5,scale*.32))focus=dot;
+            if(inPlot && hypot(ImGui.getMousePosX()-pos.x,ImGui.getMousePosY()-pos.y)<max(5,scale*.32))focus=dot;
         }
+        d.popClipRect();
+        d.addLine(left+8,top+pad,left+width-8,top+pad,GRID);
         String caption=phrase.notes().size()+" 个音符";
         if(breakdown){
             int[] counts=new int[4];for(var t:phrase.notes())counts[t.type()]++;
@@ -153,13 +201,14 @@ final class PhraseView {
         String duration=beats(phrase.duration()*ratio)+" Beat";
         var size=new imgui.ImVec2();ImGui.calcTextSize(size,duration);
         var label=new imgui.ImVec2();ImGui.calcTextSize(label,caption);
-        d.addText(left+9,top+height-22,INK,caption);
-        d.addText(left+width-size.x-10,top+(label.x+size.x+28>width?31:height-22),INK,duration);
-        d.popClipRect();
-        float helpX=left+width-17,helpY=top+16;
+        if(breakdown && label.x+size.x+52>width)caption=phrase.notes().size()+" 个音符";
+        d.addText(left+9,top+height-21,INK,caption);
+        d.addText(left+width-size.x-34,top+height-21,INK,duration);
+        float helpX=left+width-16,helpY=top+height-13;
         boolean help=hover && hypot(ImGui.getMousePosX()-helpX,ImGui.getMousePosY()-helpY)<12;
         d.addCircleFilled(helpX,helpY,10,help?0xff78572c:0xff392d23);
         d.addText(helpX-4,helpY-8,INK,"?");
+        d.popClipRect();
         if(help){ImGui.setTooltip("拖动旋转 · 滚轮缩放 · 双击复位");return;}
         if(focus!=null){
             var t=focus.note;

@@ -798,3 +798,9 @@
 - `gradlew.bat deploy --offline --build-cache --console=plain --continue` 在 JDK 25 下成功（4m07s），自动增量 2.4.192 → 2.4.193，60 项回归、verifyMakerDistribution、build 均通过。JAR 校验 683 项文件，18 个内置依赖与模组版本一致，构建前后受管理目录集合一致。
 - 已备份 2.4.192、保留 10 份回滚包并更新清单。Rhythmc 3.0 实例 mods 已替换为 rhythmc-maker-2.4.193.jar，版本和 SHA-256 7C6A7198FD363B99039AE94CF1D42A7A398F01155DC88210622D902786401B82 与构建一致。本轮 UI、模组业务源码和 HUD 资源按用户需求修改，build.gradle 仅登记新回归任务，版本由 deploy 维护。
 - 功能提交 bbbbf3b 已推送 origin/main，git ls-remote 验证通过。GitHub Team Compile 运行 52965361722。经验：单独校验离屏拼装与场景实际放置，含水结构需要禁用写入回调；图库只传渲染数据，预设完整方块与属性另行持久化；旧文件无可逆原名，按短编号展示，仍可按原名载入。
+## 2.4.194 音符示意图与同拍数量
+- 工作区起点 6536aae，基线 72b8c81（2.4.192 音符模型及随机生成界面，2.4.193 未改动这两处）。用隔离 runClient 探针输入 0，旧版出现 55 次有效值切换；区分输入和显式加减，拒绝将无效中间态用于预览。
+- 修改后同一隔离客户端流程 `gradlew.bat -I <本机探针> runClient --offline --build-cache --console=plain` 通过。输入 0 未造成有效数量切换，1 和 -1 的 +/- 步进正常，随机范围输入 0 保持展开，1220×720 与 854×480 下均可独立旋转、缩放。放大时帮助图标仍可能盖住模型，移至底栏再验。
+- 底栏调整后隔离 runClient 再次通过，记录 zero transitions 0、minus=-1、plus=1、TOOLBAR QA PASS。最终帧检查确认放大后模型只在右侧视口内显示，帮助和拍长在底栏。
+- `gradlew.bat deploy --offline --build-cache --console=plain --continue` 成功（4m14s，60 项回归、verifyMakerDistribution、build），自动递增 2.4.193 → 2.4.194。工作区目录集合未改变，发布包内版本和依赖校验通过。仅修改用户指定的 RegionScreen 同拍数量与 PhraseView 示意图。
+- Rhythmc 3.0 上次启动日志为 2.4.192，部署前目录中只有经校验的 2.4.193，旧版未被占用。已备份 2.4.193 并维护 10 份清单，安装 2.4.194，实例与构建 SHA-256 均为 77E9FE208CA5130E7AA7E36668A202DAC3DE46EA5A3141B50E255180C2203A4E。未另启完整 PCL 模组环境。

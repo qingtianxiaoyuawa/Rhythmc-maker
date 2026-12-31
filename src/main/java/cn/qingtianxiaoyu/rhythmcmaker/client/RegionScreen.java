@@ -798,9 +798,23 @@ final class RegionScreen extends Screen {
     private void rhythm(Settings p){
         p.type=combo("音符类型",p.type,NOTE_TYPES);
         interval(p);
-        int count=integer("同拍数量",p.simultaneous,-1,54);
-        p.simultaneous=count==0?(p.simultaneous==1?-1:1):count;
-        if(ImGui.isItemHovered())ImGui.setTooltip("填写 1–54，或填 -1 在指定范围内逐拍随机。数量不超过可用位置。");
+        String countId=field("同拍数量");
+        int current=p.simultaneous;
+        var count=new ImInt(current);
+        float button=ImGui.getFrameHeight();
+        ImGui.setNextItemWidth(Math.max(1,ImGui.getContentRegionAvailX()-2*(button+4)));
+        boolean typed=ImGui.inputInt(countId,count,0,0);
+        if(ImGui.isItemHovered())ImGui.setTooltip("填写 1–54，或填 -1 在指定范围内逐拍随机。输入 0 保留原值。");
+        int next=typed && (count.get()==-1 || count.get()>=1 && count.get()<=54)?count.get():current;
+        // Only explicit step buttons may cross the gap between -1 and 1.
+        int step=ImGui.getIO().getKeyCtrl()?100:1;
+        ImGui.pushButtonRepeat(true);
+        ImGui.sameLine(0,4);
+        if(ImGui.button("-##chord-minus",button,button))next=current<=step?-1:current-step;
+        ImGui.sameLine(0,4);
+        if(ImGui.button("+##chord-plus",button,button))next=Math.clamp(current+step,1,54);
+        ImGui.popButtonRepeat();
+        if(next!=current){p.simultaneous=next;changed=true;}
         if(p.simultaneous==-1){
             String id=field("随机范围");
             float half=Math.max(1,(ImGui.getContentRegionAvailX()-32)/2);
