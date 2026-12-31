@@ -780,3 +780,4 @@
 - 调整噪声排序与折叠分组后，再次用隔离 runClient 检查两种分辨率。图内滚轮只缩放，图外滚轮滚动参数。Delete 预览后取消、再次确认删除 1 个音符及撤销恢复通过，最终 TOOLBAR QA PASS。核对目录时发现新回归文件一度生成到主源集，已移到 src/test/java，并在发布校验中检查 JAR 排除该类。
 - gradlew.bat deploy --offline --build-cache --console=plain --continue 自动递增 2.4.191 → 2.4.192，BUILD SUCCESSFUL，3 分 50 秒，59 项回归与 verifyMakerDistribution 通过。发布 JAR 内含 18 项依赖，通过 ZIP、元数据、WebGUI、测试类排除与版本一致性检查，SHA-256 为 B6E8F989187A0B048A36A06B48463693019418F41B9A35A11021F779547D8B21。
 - 实例加载的 2.4.191 被占用，已保留 10 个回滚包并更新 SHA-256 清单。pending replace，目标 Rhythmc 3.0 实例 mods，源 build/libs/rhythmc-maker-2.4.192.jar。本机 .local-workspace/deployment/replace-2.4.192-20261231-193925.ps1，2 小时上限。PowerShell 的 ChangeExtension(path, $null) 产生了多一个点的基名，首次按单点文件名检查未命中。已通过实际的同名前缀 ..json、..log 和进程复核等待状态。
+- 业务提交 72b8c81 已推送并核对 origin/main。[GitHub Team Compile 52958023948](https://github.com/qingtianxiaoyuawa/Rhythmc-maker/actions/runs/52958023948) 完成，结果 success。复验时替换进程仍存活，PCL 旧包尚未释放。未在完整 PCL 实例运行新版。
