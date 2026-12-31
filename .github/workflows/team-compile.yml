@@ -3,6 +3,13 @@ name: Team Compile
 on:
   push:
     branches: [main]
+    # Keep PR checks required even for documentation-only changes.
+    paths-ignore:
+      - 'docs/**/*.md'
+      - 'README.md'
+      - 'AGENTS.md'
+      - 'tools/**/README.md'
+      - 'examples/**/README.md'
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -26,5 +33,28 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: gradle
+      # The timeline raster test needs OpenGL even with a hidden GLFW window.
+      # Install only the WGL libraries beside this runner's java.exe.
+      - name: Set up Mesa software OpenGL for the Windows runner
+        shell: pwsh
+        run: |
+          $version = '26.3.3'
+          $sha256 = '13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c'
+          $archive = Join-Path $env:RUNNER_TEMP "mesa-$version.7z"
+          $url = "https://github.com/pal1000/mesa-dist-win/releases/download/$version/mesa3d-$version-release-msvc.7z"
+          Invoke-WebRequest -Uri $url -OutFile $archive -MaximumRetryCount 2 -RetryIntervalSec 5
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $sha256) {
+            throw 'Mesa archive checksum mismatch'
+          }
+          $bin = Join-Path $env:JAVA_HOME 'bin'
+          7z e -y "-o$bin" $archive 'x64/opengl32.dll' 'x64/libgallium_wgl.dll'
+          if ($LASTEXITCODE -ne 0) { throw 'Mesa extraction failed' }
+          foreach ($dll in 'opengl32.dll', 'libgallium_wgl.dll') {
+            if (!(Test-Path -LiteralPath (Join-Path $bin $dll) -PathType Leaf)) {
+              throw "Missing Mesa library $dll"
+            }
+          }
       - name: Compile and build mod
+        env:
+          GALLIUM_DRIVER: llvmpipe
         run: .\gradlew.bat build -x bumpPatchVersion --no-daemon
