@@ -764,3 +764,10 @@
 - 默认 Java 启动器指向失效的旧运行时。仅在当前进程选择 JDK 25，执行 `.\gradlew.bat --offline --console=plain --dry-run runClient check`，任务解析通过。`node --check tools/hud-event-browser-regression.mjs` 和 `git fsck --connectivity-only --no-dangling --no-reflogs` 通过。仅修改文档和忽略规则，无需源码编译、升版或部署。
 - 通过标准输入向 Git 传路径时，Windows 的 CRLF 会影响按行匹配。使用 `git check-ignore --no-index -z --stdin` 和 NUL 分隔的字节流，避免将回车识别为文件名的一部分。
 - 整理提交 `478279c` 已推送并用 `git ls-remote` 核对 `origin/main`。暂存清单限 9 份说明与 `.gitignore`。目录清单、70 个相对链接与锚点、45 个忽略与保留用例通过。414 个工程输入文件的 SHA-256 未变，2.4.191 现有 JAR 完整性和 18 个内嵌依赖通过检查，实例与构建目录内 JAR 的 SHA-256 均为 `cc4473c083aee3c25e47d69b1762d0340d246e7dc9309fc032a86a9064aa8dbb`。
+
+## 2026-12-31 · Windows CI 图形回归（保持 2.4.191）
+
+- 基线 2121f9d。GitHub Team Compile 的 52942792103 和 52949411312 都在 EditorTimelineControlsRegression.java 第 57 行创建隐藏 GLFW 窗口时失败。Java 配置和检出均已通过。空窗口句柄后的非零退出码是 Gradle 任务失败的直接原因。
+- 92f09fb 已推送 main。仅在托管运行器的 JDK bin 中安装 [Mesa 26.3.3 MSVC](https://github.com/pal1000/mesa-dist-win/releases/tag/26.3.3) 的 x64 opengl32.dll 和 libgallium_wgl.dll，先核对固定的发布包 SHA-256，构建时使用 llvmpipe。保留所有测试。仅 main 推送中列明的纯文档变更跳过编译，PR 和手动运行保留。
+- 本机通过 SnakeYAML 和 PowerShell Parser 校验。用 7-Zip 解压，临时 Java 25 环境运行现有测试类，时间轴控件、标记点与音符图集像素回归通过。Windows tar 无法解码此包的 LZMA。临时环境已清理，未修改本机 JDK 或 PCL 实例。
+- GitHub [Team Compile 52952600377](https://github.com/qingtianxiaoyuawa/Rhythmc-maker/actions/runs/52952600377) 运行 gradlew.bat build -x bumpPatchVersion --no-daemon 成功，用时 4 分 55 秒，66 个任务全部执行。日志确认 editorTimelineControlsRegression、verifyMakerDistribution、check、build 通过。仅 CI 环境与文档变更，无模组源码改动，本机未重新打包、升版或部署。
