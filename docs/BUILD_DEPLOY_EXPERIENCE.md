@@ -837,3 +837,4 @@
 - entry196i 同一世界再重启，密集分轨按列合并恢复并跳过相同装饰后 2801 ms 就绪，近端激活与非激活轨方块、起始框及移动正常。稀疏分轨保留按需加载。
 - 2.4.196 `gradlew.bat deploy --continue --offline --build-cache --console=plain` 5m 7s 成功，61 项 Regression。为进谱与工坊修改主源码，build.gradle 注册起始框专项回归，gradle.properties 由 deploy 递增。无目录变更，JAR 版本、CRC、18 项内置和探针隔离检查通过。
 - 2.4.196 已备份 2.4.195，保留 10 份，已更新 PCL 的 Rhythmc 3.0/mods/rhythmc-maker-2.4.196.jar，构建与部署 SHA-256 同为 69E65D69E6698AD43024382F2DB8273BF30A495AC7EC0EB1A34CFFDB96912A24。隔离客户端时间从发起命令到确认可编辑，未在 PCL 完整模组环境计时。
+- 2.4.196 功能提交 4b8ac42 已推送 origin/main 并按 SHA 核验，Team Compile 53023043421 成功。按列合并装饰与音符，预取区块并限制保留窗口，歌曲解码与铺轨并行，仍等就绪确认。已清理 9 份隔离测试世界。
