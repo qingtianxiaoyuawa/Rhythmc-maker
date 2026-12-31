@@ -24,7 +24,7 @@ final class RegionScreen extends Screen {
     private static final String[] GENERATORS={"曲线插值","音符配置","随机生成"};
     private static final String[] NOTE_TYPES={"TAP","LOOK","HOLD","DODGE"};
     private static final String[] TRACK={"多选设置","批量编辑","音符生成","预设管理"};
-    private static final String[] SCENE={"选区设置","基础操作","填充","替换","几何生成","建筑预设"};
+    private static final String[] SCENE={"选区设置","基础操作","填充","替换","几何生成","结构生成","预设生成","建筑预设"};
     private static final String[] TYPES={"TAP 音符","LOOK 音符","HOLD 音符","DODGE 音符"};
     private static final String[] EASE={"线性","缓入","缓出","缓入缓出"};
     private static final Op[] NOTE_OPS={Op.DUPLICATE,Op.MOVE,Op.DELETE,Op.MIRROR,Op.FLIP,Op.SWAP,Op.TYPE,Op.ATTR,
@@ -47,6 +47,7 @@ final class RegionScreen extends Screen {
     private int settingsPage=-1;
     private boolean focusSettings;
     private Op op;
+    private final BuildingGallery buildings=new BuildingGallery();
     private final RegionDiagram diagram=new RegionDiagram();
     RegionScreen(){
         super(Text.literal("区域编辑器"));
@@ -91,7 +92,14 @@ final class RegionScreen extends Screen {
     static boolean preciseMove(){return panel!=null && panel.precise && currentAction()==Op.MOVE;}
     static Op currentAction(){
         if(!scene)return trackAction();
-        return tools[1]==1?BLOCK_OPS[actions[1]]:null;
+        return switch(tools[1]){
+            case 2 -> Op.FILL;
+            case 3 -> Op.REPLACE;
+            case 4 -> Op.SHAPE;
+            case 5 -> Op.STRUCTURE;
+            case 6 -> Op.LOAD;
+            default -> BLOCK_OPS[actions[1]];
+        };
     }
     static void selectDuplicate(){
         var p=currentPanel();
@@ -102,7 +110,10 @@ final class RegionScreen extends Screen {
     @Override public boolean shouldPause(){return false;}
     @Override public void renderBackground(DrawContext context,int x,int y,float delta){}
     static RegionScreen currentPanel(){
-        if(panel==null || panel.mode!=(scene?1:0))panel=new RegionScreen();
+        if(panel==null || panel.mode!=(scene?1:0)){
+            panel=new RegionScreen();
+            if(scene && singlePoint())panel.buildings.open(panel.page==6);
+        }
         return panel;
     }
     static void releasePanel(){panel=null;}
@@ -132,11 +143,18 @@ final class RegionScreen extends Screen {
             if(chosen==0 || chosen==titles.length-1){
                 if(placing())cancelPlacement();
                 settingsPage=chosen;
+                if(scene && chosen==7)buildings.open(true);
                 focusSettings=true;
             }else if(chosen>=0){
                 settingsPage=-1;
                 if(page!=chosen)toolChanged();
                 page=chosen;
+                if(scene){
+                    rememberPage();
+                    if(page==5 || page==6)buildings.open(page==6);
+                    if(page==2)s.form=fillForm;
+                    if(page==4)s.form=shapeForm;
+                }
                 if(!scene && page==2)schedule(MODES[RegionComposer.mode]);
                 else if(!scene && s.a!=null && s.b!=null)schedule(trackAction()==Op.ATTR?Op.ATTR:Op.SELECT);
                 detailsOpen=true;
@@ -162,6 +180,17 @@ final class RegionScreen extends Screen {
                 if(RegionComposer.mode==1 && custom && config.phrase==null && pendingSave==null)
                     height=Math.min(height,206+6*ImGui.getFontSize());
             }
+            if(scene){
+                top=margin+RegionToolbar.HEIGHT+10;
+                width=Math.min(w-2*margin,Math.clamp(w*.32f,370,486));
+                int rows=switch(page){case 1 -> precise?9:6;case 2,3,4 -> 5;default -> 18;};
+                height=Math.min(h-top-margin,138+rows*(ImGui.getFontSize()+18));
+                if(singlePoint()){
+                    int cards=gallery==null?6:gallery.entries().size();
+                    int lines=Math.ceilDiv(cards,width>=470?3:2);
+                    height=Math.min(h-top-margin,352+Math.max(1,lines)*126);
+                }
+            }
             boolean editable=interactive;
             ImGui.setNextWindowPos(margin,top,ImGuiCond.Always);
             if(!scene && page==1){
@@ -169,9 +198,6 @@ final class RegionScreen extends Screen {
                 int rows=switch(active){case ATTR -> (s.attributes&128)!=0?9:8;case MOVE -> placing()?2:precise?6:2;case DUPLICATE -> placing()?2:3;case TYPE -> 3;default -> 1;};
                 if(s.a==null || s.b==null)rows++;
                 height=Math.min(h-top-margin,304+rows*ImGui.getFrameHeightWithSpacing());
-            }else if(scene && page==1 && (currentAction()==Op.DUPLICATE || currentAction()==Op.MOVE)){
-                int rows=placing()?4:currentAction()==Op.DUPLICATE?6:precise?8:5;
-                height=Math.min(h-top-margin,157+rows*ImGui.getFrameHeightWithSpacing());
             }
             ImGui.setNextWindowSize(width,detailsOpen?height:46,ImGuiCond.Always);
             ImGui.setNextWindowBgAlpha(.96f);
@@ -206,7 +232,9 @@ final class RegionScreen extends Screen {
             float tab=(ImGui.getContentRegionAvailX()-8)/2;
             if(tabButton(titles[0],settingsPage==0,tab))settingsPage=0;
             ImGui.sameLine();
-            if(tabButton(titles[last],settingsPage==last,tab))settingsPage=last;
+            if(tabButton(titles[last],settingsPage==last,tab)){
+                settingsPage=last;if(scene)buildings.open(true);
+            }
             boolean select=settingsPage==0;
             float body=Math.max(72,ImGui.getContentRegionAvailY()-ImGui.getFrameHeightWithSpacing()-10);
             changed=false;
@@ -215,7 +243,7 @@ final class RegionScreen extends Screen {
                     selection();
                     ImGui.separator();
                     live=toggle("实时预览",live);
-                    if(changed)schedule(singlePoint()?Op.CONFIG:Op.SELECT);
+                    if(changed)schedule(singlePoint()?currentAction():Op.SELECT);
                 }else presets();
             }
             ImGui.endChild();
@@ -226,7 +254,10 @@ final class RegionScreen extends Screen {
                 ImGui.sameLine();
             }
             ImGui.setCursorPosX(Math.max(ImGui.getCursorPosX(),ImGui.getWindowWidth()-128));
-            if(ImGui.button("返回编辑",108,0))settingsPage=-1;
+            if(ImGui.button("返回编辑",108,0)){
+                settingsPage=-1;
+                if(scene && singlePoint())buildings.open(page==6);
+            }
         }
         ImGui.end();
         ImGui.popStyleVar(3);
@@ -272,7 +303,7 @@ final class RegionScreen extends Screen {
         if(hover)pen.addRectFilled(x,y,x+width,y+30,0xff3d2f21,5);
         pen.addRectFilled(x+3,y+7,x+6,y+23,accent(),2);
         float textY=y+15-ImGui.getFontSize()/2;
-        pen.addText(x+15,textY,0xfffdf6ef,!scene && page==1?"编辑工具":"详细参数");
+        pen.addText(x+15,textY,0xfffdf6ef,scene?titles[page]:page==1?"编辑工具":"详细参数");
         pen.addText(x+width-60,textY,hover?accent():MUTED,detailsOpen?"收起":"展开");
         RegionToolbar.chevron(pen,x+width-13,y+15,detailsOpen,hover?accent():MUTED);
         if(toggle)detailsOpen=!detailsOpen;
@@ -288,7 +319,7 @@ final class RegionScreen extends Screen {
     }
     private void layout(){
         changed=false;
-        op=null;
+        op=scene?currentAction():null;
         float width=ImGui.getContentRegionAvailX();
         boolean split=width<(scene?590:512);
         rememberPage();
@@ -302,17 +333,27 @@ final class RegionScreen extends Screen {
         if(ImGui.beginChild("##region-body-"+mode+"-"+page+(composing?"-"+RegionComposer.mode:""),main,body,true)){
             ImGui.pushID(page+100*mode);
             try{
+                if(scene){
+                    if(singlePoint()){
+                        ImGui.textColored(PURPLE,buildingPoint==null?"左键设置 A 点":"A  ·  "+describe(buildingPoint));
+                        ImGui.sameLine();
+                        ImGui.textDisabled(page==5?"底面中心":"最小坐标角");
+                    }else if(s.a==null || s.b==null)ImGui.textDisabled("左键选择 A 点，右键选择 B 点");
+                    else ImGui.textColored(PURPLE,"选区   "+(Math.abs(s.a.x()-s.b.x())+1)+" × "+(Math.abs(s.a.y()-s.b.y())+1)+" × "+(Math.abs(s.a.z()-s.b.z())+1));
+                    ImGui.separator();
+                }
                 switch(titles[page]){
                     case "批量编辑","基础操作" -> edit();
                     case "音符生成" -> generator();
                     case "填充","替换","几何生成" -> blocks();
+                    case "结构生成","预设生成" -> buildingBrowser();
                 }
                 if(op!=null){
                     if(scene || page!=1 && !composing){
                         ImGui.separator();
                         live=toggle("实时预览",live);
                     }
-                    if(op==Op.SHAPE || op==Op.FILL || op==Op.REPLACE){
+                    if(op==Op.SHAPE || op==Op.FILL || op==Op.REPLACE || op==Op.LOAD || op==Op.STRUCTURE){
                         if(ImGui.getContentRegionAvailX()>=330)ImGui.sameLine(140);
                         s.skip=toggle(scene?"跳过越界方块":"跳过越界或撞位的音符",s.skip);
                     }
@@ -348,15 +389,17 @@ final class RegionScreen extends Screen {
     private void footer(float width,boolean split){
         float height=ImGui.getFrameHeight();
         float start=ImGui.getCursorPosX();
-        float unit=scene?54:Math.max(48,(width-44)/4);
+        float unit=scene?(width-64)/4:Math.max(48,(width-44)/4);
         if(ImGui.button("撤销",unit,height))send(Op.UNDO,false);
         ImGui.sameLine();
         if(ImGui.button("恢复",unit,height))send(Op.REDO,false);
         ImGui.sameLine();
-        if(ImGui.button(singlePoint()?"清除起点":"清除选区",scene?84:unit+20,height))clear();
+        if(ImGui.button(singlePoint()?(scene?"清除 A 点":"清除起点"):"清除选区",unit+20,height))clear();
         if(scene){
             ImGui.sameLine();
-            if(ImGui.button("取消操作",Math.max(76,width-216),height))send(Op.CANCEL,false);
+            if(ImGui.button("取消操作",unit+20,height)){
+                if(placing() && !writing())cancelPlacement();else send(Op.CANCEL,false);
+            }
         }
         if(!scene || !split)ImGui.sameLine();
         float previewWidth=scene?60:Math.round((width-8)*.32f);
@@ -378,12 +421,12 @@ final class RegionScreen extends Screen {
         ImGui.sameLine();
         String label=begin?"开始定位":placing()?"确认":scene?(op==Op.FLIP?"前后镜像":op.label):op==Op.DELETE?"删除":"应用";
         if(!scene && generation(op))label="生成音符";
-        if(!scene || placing() || position)label+="   ·   "+generateKey();
+        label+="   ·   "+generateKey();
         ImGui.pushStyleColor(ImGuiCol.Button,op==Op.DELETE?0xff4145aa:scene?0xffab5864:0xff916315);
         ImGui.pushStyleColor(ImGuiCol.ButtonHovered,op==Op.DELETE?0xff5051cc:scene?0xffce6978:0xffb67b21);
         boolean submit=ImGui.button(label+"###apply",primary,height);
         ImGui.popStyleColor(2);
-        if(submit){if(position)applyCurrent();else send(op,false);}
+        if(submit){if(scene || position)applyCurrent();else send(op,false);}
     }
     private void section(String label){
         ImGui.spacing();ImGui.separator();ImGui.textColored(accent(),label);
@@ -394,6 +437,15 @@ final class RegionScreen extends Screen {
     private void selection(){
         distance=integer("定位距离（格）",distance,1,128);
         if(singlePoint()){
+            if(scene){
+                if(ImGui.button("准星设为 A 点"))setAnchor(s.target);
+                if(buildingPoint!=null){
+                    Point next=point("A 点",buildingPoint);
+                    if(!next.equals(buildingPoint))setAnchor(next);
+                }
+                ImGui.textWrapped("生成只使用 A 点，原有的双点选区会保留。");
+                return;
+            }
             if(ImGui.button("准星设为起点"))setAnchor(s.target);
             if(anchor!=null){
                 Point next=point("起点",anchor);
@@ -842,11 +894,12 @@ final class RegionScreen extends Screen {
         if(op==Op.SHAPE)s.form=shapeForm=combo("形状",shapeForm,"球体","圆柱","圆环","直线","曲线");
         if(op==Op.SHAPE && s.form==2 || op==Op.FILL && s.form>0 && s.form<7)
             s.thickness=integer("厚度（格）",s.thickness,1,128);
-        ImGui.textWrapped("仅限已加载的搭建区域，单次最多 65536 格。涉及方块实体的操作会停止。");
     }
     private void blockPicker(String label,String id,boolean from){
         field(label);
-        if(ImGui.button(id+"###"+label,Math.max(1,ImGui.getContentRegionAvailX()),ImGui.getFrameHeight()))pick(from);
+        var key=net.minecraft.util.Identifier.tryParse(id);
+        String text=key==null?id:Registries.BLOCK.getOptionalValue(key).map(b->b.getName().getString()).orElse(id);
+        if(ImGui.button(text+"###"+label,Math.max(1,ImGui.getContentRegionAvailX()),ImGui.getFrameHeight()))pick(from);
         if(ImGui.isItemHovered())ImGui.setTooltip(id);
     }
     private void pick(boolean from){
@@ -857,13 +910,38 @@ final class RegionScreen extends Screen {
             }
         },item->item instanceof BlockItem b && !b.getBlock().getDefaultState().hasBlockEntity()));
     }
-    private void titleInput(){if(ImGui.inputText(field("预设名称"),name))s.name=name.get();}
+    private void useBuilding(){
+        toolChanged();settingsPage=-1;detailsOpen=true;page=pages[1]=tools[1]=6;
+        status="已选择 "+s.name+" · 左键设置 A 点";
+        schedule(Op.LOAD);
+    }
+    private void buildingBrowser(){
+        boolean saved=page==6;
+        op=saved?Op.LOAD:Op.STRUCTURE;
+        if(saved){
+            titleInput();
+            s.air=toggle("用预设中的空气清空原方块",s.air);
+        }else ImGui.textWrapped("当前  "+buildings.selection());
+        if(buildings.draw(saved)){
+            if(saved)name.set(s.name);
+            changed=true;
+        }
+    }
+    private void titleInput(){
+        if(!name.get().equals(s.name))name.set(s.name);
+        if(ImGui.inputText(field("预设名称"),name))s.name=name.get();
+    }
     private void presets(){
         if(scene){
+            ImGui.textWrapped("框选建筑后保存 A/B 选区。同名保存会更新原预设。");
             titleInput();
-            if(ImGui.button("保存建筑预设"))send(Op.STORE,false);
-            ImGui.sameLine();if(ImGui.button("载入并粘贴"))send(Op.LOAD,false);
-            ImGui.textWrapped("按名称载入当前玩家的预设，粘贴到目标位置。同名保存将更新原预设。");
+            ImGui.beginDisabled(s.a==null || s.b==null || writing());
+            if(ImGui.button("保存 A/B 选区"))send(Op.STORE,false);
+            ImGui.endDisabled();
+            ImGui.sameLine();
+            if(ImGui.button("按名称生成"))useBuilding();
+            ImGui.separator();
+            if(buildings.draw(true)){name.set(s.name);useBuilding();}
             return;
         }
         ImGui.setNextItemWidth(Math.max(96,ImGui.getContentRegionAvailX()-116));
@@ -963,5 +1041,9 @@ final class RegionScreen extends Screen {
     }
     @Override public boolean charTyped(CharInput input){return true;}
     @Override public boolean keyPressed(KeyInput input){if(input.isEscape()){close();return true;}return super.keyPressed(input);}
-    @Override public void removed(){deleting=null;settingsPage=-1;focusSettings=false;ImGuiRuntime.discardPendingDrawData();ImGuiRuntime.saveWindowSettings();}
+    @Override public void removed(){
+        if(scene && settingsPage==7 && page==5)buildings.open(false);
+        deleting=null;settingsPage=-1;focusSettings=false;
+        ImGuiRuntime.discardPendingDrawData();ImGuiRuntime.saveWindowSettings();
+    }
 }

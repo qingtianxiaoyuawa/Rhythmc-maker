@@ -13,39 +13,34 @@ import java.util.function.Consumer;
 import static java.lang.Math.*;
 
 public final class RegionBlocks {
-    public record Change(BlockPos pos,BlockState before,BlockState after) {}
-    private record Clip(Map<BlockPos,BlockState> data) {}
+    // Do not let water, gravity or redstone mutate the next section before it is validated.
+    private static final int WRITE_FLAGS=Block.NOTIFY_LISTENERS|Block.FORCE_STATE_AND_SKIP_CALLBACKS_AND_DROPS;
     private static final BlockState AIR=Blocks.AIR.getDefaultState();
-    private final Deque<List<Change>> undo=new ArrayDeque<>(),redo=new ArrayDeque<>();
-    private Clip clipboard;
-    private final Map<String,Clip> presets=new HashMap<>();
+    private record History(SceneGrid before,SceneGrid after,Map<Integer,net.minecraft.nbt.NbtCompound> entities) {}
+    private final Deque<History> undo=new ArrayDeque<>(),redo=new ArrayDeque<>();
+    public record Structure(Building card,List<String> palette,int[] cells) {}
+    private Structure clipboard,preset;
+    private SceneStructures library;
     private Job job;
-    public record Structure(List<String> palette,int[] cells) {}
     public Structure snapshot(String name){
-        Clip clip=presets.get(name);require(clip!=null && !clip.data.isEmpty(),"建筑预设为空");
-        Map<BlockState,Integer> indices=new LinkedHashMap<>();
-        int[] cells=new int[clip.data.size()*4];int i=0;
-        for(var e:clip.data.entrySet()){
-            var p=e.getKey();cells[i++]=p.getX();cells[i++]=p.getY();cells[i++]=p.getZ();
-            cells[i++]=indices.computeIfAbsent(e.getValue(),k->indices.size());
-        }
-        return new Structure(indices.keySet().stream().map(net.minecraft.command.argument.BlockArgumentParser::stringifyBlockState).toList(),cells);
+        require(preset!=null && preset.card()!=null && name.equals(preset.card().id()),"建筑预设为空");
+        return preset;
     }
     public void restore(String name,Structure data){
-        require(data.cells.length>0 && data.cells.length<=4*65536 && data.cells.length%4==0 && data.palette.size()<=65536,"无效建筑预设");
-        var states=new ArrayList<BlockState>();
-        for(String text:data.palette){
-            try{
-                var state=net.minecraft.command.argument.BlockArgumentParser.block(Registries.BLOCK,text,false).blockState();
-                require(!state.hasBlockEntity(),"无法放置方块实体");states.add(state);
-            }catch(com.mojang.brigadier.exceptions.CommandSyntaxException e){throw new IllegalArgumentException("无效建筑方块");}
+        require(data!=null && data.cells!=null && data.cells.length>0 && data.palette!=null && !data.palette.isEmpty(),"无效建筑预设");
+        if(data.card==null)require(data.cells.length%4==0,"建筑坐标损坏");
+        else{
+            var b=data.card;
+            require(name.equals(b.id()) && b.width()>0 && b.height()>0 && b.depth()>0
+                    && Math.multiplyExact(Math.multiplyExact(b.width(),b.height()),b.depth())==data.cells.length,"无效建筑尺寸");
         }
-        var map=new LinkedHashMap<BlockPos,BlockState>();int[] a=data.cells;
-        for(int i=0;i<a.length;i+=4){
-            for(int j=0;j<3;j++)require(a[i+j]>=0 && a[i+j]<=65535,"建筑坐标无效");
-            map.put(new BlockPos(a[i],a[i+1],a[i+2]),states.get(a[i+3]));
-        }
-        presets.clear();presets.put(name,new Clip(map));
+        preset=data;
+    }
+    private static BlockState parse(String text){
+        try{
+            var state=net.minecraft.command.argument.BlockArgumentParser.block(Registries.BLOCK,text,false).blockState();
+            require(!state.hasBlockEntity(),"预设包含方块实体");return state;
+        }catch(com.mojang.brigadier.exceptions.CommandSyntaxException e){throw new IllegalArgumentException("无效建筑方块");}
     }
     private static BlockState block(String id){
         Identifier key=Identifier.tryParse(id);
@@ -56,22 +51,37 @@ public final class RegionBlocks {
     }
     private static BlockPos pos(Point p){require(p!=null,"请指定目标位置");return new BlockPos(p.x(),p.y(),p.z());}
     private static boolean inside(Bounds b,BlockPos p){return b.inside(p.getX(),p.getY(),p.getZ());}
-    public void resetHistory(){undo.clear();redo.clear();clipboard=null;}
+    public void resetHistory(){undo.clear();redo.clear();clipboard=preset=null;library=null;}
     public boolean busy(){return job!=null;}
     public String progress(){
         if(job==null)return "";
-        if(!job.planned)return "正在读取选区  "+job.read+" / "+job.total;
-        return "正在写入方块  "+job.written+" / "+job.changes.size();
+        if(job.reverting)return "正在撤回 · 剩余 "+job.written+" 格";
+        if(job.catalog!=null)return "正在生成缩略图";
+        if(job.build!=null)return "正在拼装原版结构";
+        if(job.read<job.total)return "正在读取  "+job.read+" / "+job.total;
+        if(!job.planned)return "正在检查目标方块";
+        return "正在写入  "+job.written+" / "+job.f.changed;
     }
-    public void cancel(){if(job!=null){job.rollback();job=null;}}
+    public void requestCancel(Consumer<Feedback> done){
+        if(job==null){var f=new Feedback();f.message="已取消区域操作";done.accept(f);return;}
+        job.reverting=true;job.complete=done;job.f.message="已取消区域操作";
+    }
+    // Session teardown is the last chance to revert before the world is unloaded.
+    public void cancel(){if(job!=null){while(!job.rollback(Long.MAX_VALUE)){}job=null;}}
     public void tick(){
-        if(job==null)return;
         Job current=job;
+        if(current==null)return;
+        long deadline=System.nanoTime()+4_000_000;
         try{
-            if(!current.advance())return;
-            job=null;current.finish();
+            if(current.reverting){
+                if(!current.rollback(deadline))return;
+                job=null;current.f.samples.clear();current.complete.accept(current.f);
+            }else if(current.advance(deadline)){
+                job=null;current.finish();
+            }
         }catch(RuntimeException error){
-            job=null;current.rollback();current.f.message="区域操作已撤回 · "+error.getMessage();current.complete.accept(current.f);
+            job=current;
+            current.reverting=true;current.f.message="区域操作已撤回 · "+error.getMessage();
         }
     }
     public void start(ServerWorld world,Bounds bounds,Settings s,boolean preview,Feedback f,Consumer<Feedback> done){
@@ -100,58 +110,110 @@ public final class RegionBlocks {
         final Settings s;
         final boolean preview;
         final Feedback f;
-        final Consumer<Feedback> complete;
-        final Map<BlockPos,BlockState> source=new LinkedHashMap<>(),desired=new LinkedHashMap<>();
-        final List<Change> changes=new ArrayList<>();
-        int x,y,z,w,h,d,total,read,written;
-        boolean planned;
+        Consumer<Feedback> complete;
+        SceneGrid before,desired;
+        Map<Integer,net.minecraft.nbt.NbtCompound> entities=new HashMap<>();
+        int x,y,z,w,h,d,total,read,written,next,last=-1;
+        int minI,minJ,minK,scanWidth,scanHeight;
+        boolean planned,reverting;
         BlockState fill,from;
         Set<BlockPos> path=Set.of();
+        Structure clip;
+        BlockState[] palette;
+        int[] captured;
+        BuildingThumbnail image;
+        Map<BlockState,Integer> indices;
+        SceneStructures.Catalog catalog;
+        SceneStructures.Build build;
+        Iterator<Map.Entry<BlockPos,BlockState>> pieces;
+        BlockPos origin;
         Job(ServerWorld world,Bounds bounds,Settings s,boolean preview,Feedback f,Consumer<Feedback> done){
             this.world=world;this.bounds=bounds;this.s=s;this.preview=preview;this.f=f;complete=done;
             if(s.op==Op.UNDO || s.op==Op.REDO){
-                var list=s.op==Op.UNDO?undo.peek():redo.peek();
-                require(list!=null,"没有可撤销或恢复的操作");
-                for(var c:list) changes.add(s.op==Op.UNDO?new Change(c.pos,c.after,c.before):c);
-                planned=true;return;
+                var history=s.op==Op.UNDO?undo.peek():redo.peek();
+                require(history!=null,"没有可撤销或恢复的操作");
+                before=s.op==Op.UNDO?history.after:history.before;
+                desired=s.op==Op.UNDO?history.before:history.after;
+                entities=history.entities;f.changed=desired.size();planned=true;return;
             }
-            if(s.op==Op.PASTE || s.op==Op.LOAD){
-                Clip clip=s.op==Op.LOAD?presets.get(s.name):clipboard;require(clip!=null,"暂无剪贴板或建筑预设");
-                BlockPos target=pos(s.target);
-                clip.data.forEach((p,state)->{if(!state.isAir()||s.air)put(target.add(p),state);});
+            if(s.op==Op.CATALOG || s.op==Op.STRUCTURE){
+                if(library==null)library=new SceneStructures(world);
+                if(s.op==Op.CATALOG){catalog=library.new Catalog(s);return;}
+            }
+            before=new SceneGrid(bounds);desired=new SceneGrid(bounds);
+            if(s.op==Op.STRUCTURE || s.op==Op.PASTE || s.op==Op.LOAD){
+                origin=pos(s.op==Op.PASTE?s.target:s.a);
+                require(inside(bounds,origin),"请在搭建区域内设置 A 点");
+                if(s.op==Op.STRUCTURE){build=library.build(s.structure);return;}
+                clip=s.op==Op.LOAD?preset:clipboard;
+                require(clip!=null,"暂无剪贴板或建筑预设");
+                total=clip.card==null?clip.cells.length/4:clip.cells.length;
+                palette=new BlockState[clip.palette.size()];
                 return;
             }
             BlockPos a=pos(s.a),b=pos(s.b);
+            boolean crop=s.skip && (s.op==Op.FILL || s.op==Op.REPLACE || s.op==Op.SHAPE && s.form<3);
+            require(crop || inside(bounds,a) && inside(bounds,b),"A、B 点须在搭建区域内");
             x=min(a.getX(),b.getX());y=min(a.getY(),b.getY());z=min(a.getZ(),b.getZ());
             w=abs(a.getX()-b.getX())+1;h=abs(a.getY()-b.getY())+1;d=abs(a.getZ()-b.getZ())+1;
-            require((long)w*h*d<=65536,"单次最多处理 65536 格，请缩小选区");
-            total=w*h*d;
+            minI=Math.max(0,bounds.min().x()-x);minJ=Math.max(0,bounds.min().y()-y);minK=Math.max(0,bounds.min().z()-z);
+            scanWidth=Math.min(w,bounds.max().x()-x+1)-minI;
+            scanHeight=Math.min(h,bounds.max().y()-y+1)-minJ;
+            int scanDepth=Math.min(d,bounds.max().z()-z+1)-minK;
+            require(scanWidth>0 && scanHeight>0 && scanDepth>0,"选区完全位于场景之外");
+            total=Math.multiplyExact(Math.multiplyExact(scanWidth,scanHeight),scanDepth);
+            if(crop)f.out=(int)Math.min(Integer.MAX_VALUE,(double)w*h*d-total);
+            if(!preview && (s.op==Op.STORE || s.op==Op.COPY)){
+                captured=new int[total];indices=new LinkedHashMap<>();image=new BuildingThumbnail(w,h,d);
+            }
             if(s.op==Op.FILL || s.op==Op.REPLACE || s.op==Op.SHAPE)fill=block(s.block);
             if(s.op==Op.REPLACE)from=block(s.from);
             if(s.op==Op.SHAPE && (s.form==3 || s.form==4))path=trace(a,b,s.form==4);
         }
         void put(BlockPos p,BlockState state){
-            if(!inside(bounds,p)){f.out++;f.mark(p.getX(),p.getY(),p.getZ(),-1);return;}
-            desired.put(p,state);
+            if(!inside(bounds,p) || !world.isInBuildLimit(p) || !world.getWorldBorder().contains(p)){
+                f.out++;f.mark(p.getX(),p.getY(),p.getZ(),-1);return;
+            }
+            desired.set(desired.index(p),state);
         }
         BlockState get(BlockPos p){
             require(inside(bounds,p) && world.isInBuildLimit(p) && world.getWorldBorder().contains(p),"超出场景边界");
-            require(world.isChunkLoaded(p),"目标区块未加载，请靠近后重试");
-            BlockState state=world.getBlockState(p);
-            require(!state.hasBlockEntity(),"选区涉及方块实体，已保护原数据");
+            var state=world.getBlockState(p);
+            require(!state.hasBlockEntity(),"目标含方块实体，已保护原数据");
             return state;
         }
         void scan(int index){
-            int i=index%w,j=index/w%h,k=index/w/h;
+            if(pieces!=null){
+                var e=pieces.next();put(origin.add(e.getKey()),e.getValue());f.selected++;f.nonAir++;return;
+            }
+            if(clip!=null){
+                var b=clip.card;
+                int[] a=clip.cells;
+                int i=b==null?a[index*4]:index%b.width(),j=b==null?a[index*4+1]:index/b.width()%b.height(),
+                    k=b==null?a[index*4+2]:index/b.width()/b.height();
+                int key=b==null?a[index*4+3]:a[index];
+                require(i>=0 && j>=0 && k>=0 && key>=0 && key<palette.length,"无效预设坐标或方块");
+                if(palette[key]==null)palette[key]=parse(clip.palette.get(key));
+                BlockState value=palette[key];
+                f.selected++;
+                if(!value.isAir())f.nonAir++;
+                if(!value.isAir() || s.air)put(origin.add(i,j,k),value);
+                return;
+            }
+            int i=minI+index%scanWidth,j=minJ+index/scanWidth%scanHeight,k=minK+index/scanWidth/scanHeight;
             var p=new BlockPos(x+i,y+j,z+k);
-            if(!inside(bounds,p)){f.out++;f.mark(p.getX(),p.getY(),p.getZ(),-1);return;}
             var old=get(p);
             f.selected++;if(!old.isAir())f.nonAir++;
             int t=s.thickness;
             boolean ex=min(i,w-1-i)<t,ey=min(j,h-1-j)<t,ez=min(k,d-1-k)<t;
             switch(s.op){
                 case SELECT -> {}
-                case COPY,STORE -> source.put(new BlockPos(i,j,k),old);
+                case COPY,STORE -> {
+                    if(captured!=null){
+                        captured[index]=indices.computeIfAbsent(old,key->indices.size());
+                        image.add(i,j,k,old);
+                    }
+                }
                 case DUPLICATE -> {
                     if(!old.isAir() || s.air)put(p.add((int)s.dx,(int)s.dy,(int)s.dz),old);
                 }
@@ -175,7 +237,7 @@ public final class RegionBlocks {
                     })put(p,fill);
                 }
                 case MOVE,MIRROR,FLIP,ROTATE -> {
-                    desired.putIfAbsent(p,AIR);
+                    int key=desired.index(p);if(!desired.keys.get(key))desired.set(key,AIR);
                     if(old.isAir()&&!s.air)return;
                     switch(s.op){
                         case MOVE -> put(p.add((int)s.dx,(int)s.dy,(int)s.dz),old);
@@ -192,60 +254,98 @@ public final class RegionBlocks {
                 default -> throw new IllegalArgumentException("不支持的场景操作");
             }
         }
-        Iterator<Map.Entry<BlockPos,BlockState>> targets;
-        boolean advance(){
-            int budget=2048;
-            while(read<total && budget-->0)scan(read++);
+        boolean matches(int key,BlockPos p,BlockState expected){
+            if(!inside(bounds,p) || !world.isInBuildLimit(p) || !world.getWorldBorder().contains(p) || world.getBlockState(p)!=expected)return false;
+            if(!expected.hasBlockEntity())return true;
+            var entity=world.getBlockEntity(p);
+            return entity!=null && entity.createNbt(world.getRegistryManager()).equals(entities.get(key));
+        }
+        boolean advance(long deadline){
+            if(catalog!=null){
+                while(!catalog.advance())if(System.nanoTime()>=deadline)return false;
+                f.gallery=new Gallery(s.group,s.galleryPage,catalog.ids.size(),catalog.page);
+                return true;
+            }
+            if(build!=null){
+                while(!build.advance())if(System.nanoTime()>=deadline)return false;
+                var m=build.model();
+                origin=origin.add(-m.w()/2,0,-m.d()/2).subtract(m.min());
+                pieces=m.cells().entrySet().iterator();total=m.cells().size();build=null;
+            }
+            int budget=8192;
+            while(read<total && budget-->0 && System.nanoTime()<deadline)scan(read++);
             if(read<total)return false;
             if(!planned){
-                if(targets==null)targets=desired.entrySet().iterator();
-                while(targets.hasNext() && budget-->0){
-                    var e=targets.next();var p=e.getKey();var old=get(p);
-                    if(old!=e.getValue()){
-                        changes.add(new Change(p,old,e.getValue()));
-                        f.mark(p.getX(),p.getY(),p.getZ(),5);
-                    }
+                for(int k;(k=desired.keys.nextSetBit(next))>=0;){
+                    if(budget--<=0 || System.nanoTime()>=deadline)return false;
+                    var p=desired.position(k);
+                    var old=get(p);
+                    if(old!=desired.get(k)){
+                        before.set(k,old);
+                        int count=++f.changed;
+                        if(count<=512)f.mark(p.getX(),p.getY(),p.getZ(),5);
+                        else{
+                            int pick=(int)Math.floorMod(0x9e3779b97f4a7c15L*count,count);
+                            if(pick<512)f.samples.set(pick,new Sample(p.getX(),p.getY(),p.getZ(),5));
+                        }
+                    }else desired.remove(k);
+                    next=k+1;
                 }
-                if(targets.hasNext())return false;
-                planned=true;
+                next=0;planned=true;
             }
-            f.changed=changes.size();
             if(preview)return true;
             require(f.out==0 || s.skip && switch(s.op){
-                case FILL,REPLACE,SHAPE,PASTE,LOAD,DUPLICATE -> true;
+                case FILL,REPLACE,SHAPE,PASTE,LOAD,STRUCTURE,DUPLICATE -> true;
                 default -> false;
-            },
-                    "越界 "+f.out+" 格，未修改场景");
-            if(s.op==Op.DUPLICATE || s.op==Op.MOVE)require(!changes.isEmpty(),"目标没有变化");
-            if(s.op==Op.COPY || s.op==Op.STORE)require(!source.isEmpty(),"选区为空");
-            for(int i=0;i<512 && written<changes.size();i++){
-                var c=changes.get(written);
-                require(get(c.pos)==c.before,"方块已变化，请重新预览");
-                require(world.setBlockState(c.pos,c.after,Block.NOTIFY_LISTENERS|Block.FORCE_STATE),"方块写入失败");written++;
+            },"越界 "+f.out+" 格，未修改场景");
+            if(s.op==Op.DUPLICATE || s.op==Op.MOVE)require(f.changed>0,"目标没有变化");
+            // A single history spans every section. Never continue into the next 65,536-cell batch this tick.
+            int limit=Math.min(1024,65536-(written&65535));
+            for(int i=0;i<limit && written<f.changed && System.nanoTime()<deadline;i++){
+                int k=desired.keys.nextSetBit(next);
+                var p=desired.position(k);
+                if(!matches(k,p,before.get(k)))throw new IllegalArgumentException("方块已变化，请重新预览 · "+p.toShortString());
+                var state=desired.get(k);
+                require(world.setBlockState(p,state,WRITE_FLAGS),"方块写入失败");
+                written++;last=k;next=k+1;
+                if(state.hasBlockEntity()){
+                    var entity=world.getBlockEntity(p);
+                    if(entity!=null)entities.put(k,entity.createNbt(world.getRegistryManager()));
+                }
             }
-            return written==changes.size();
+            return written==f.changed;
         }
-        void rollback(){
-            while(written>0){
-                Change c=changes.get(--written);
-                if(inside(bounds,c.pos)&&world.getBlockState(c.pos)==c.after)world.setBlockState(c.pos,c.before,Block.NOTIFY_LISTENERS|Block.FORCE_STATE);
+        boolean rollback(long deadline){
+            for(int i=0;i<1024 && written>0 && System.nanoTime()<deadline;i++){
+                int k=last;
+                BlockPos p=desired.position(k);
+                if(matches(k,p,desired.get(k)))world.setBlockState(p,before.get(k),WRITE_FLAGS);
+                written--;last=desired.keys.previousSetBit(k-1);
             }
+            return written==0;
         }
         void finish(){
+            if(catalog!=null){complete.accept(f);return;}
             if(!preview){
-                if(s.op==Op.COPY)clipboard=new Clip(source);
-                if(s.op==Op.STORE){require(!source.isEmpty(),"选区为空");presets.clear();presets.put(s.name,new Clip(source));}
-                if(!changes.isEmpty()){
+                if(captured!=null){
+                    if(s.op==Op.STORE)require(f.nonAir>0,"选区内没有建筑，未覆盖预设");
+                    var data=new Structure(image.image(s.name,s.name),
+                            indices.keySet().stream().map(net.minecraft.command.argument.BlockArgumentParser::stringifyBlockState).toList(),captured);
+                    if(s.op==Op.COPY)clipboard=data;else preset=data;
+                }
+                if(f.changed>0){
                     if(s.op==Op.UNDO)redo.push(undo.pop());
                     else if(s.op==Op.REDO)undo.push(redo.pop());
                     else {
-                        undo.push(changes);redo.clear();
-                        while(undo.size()>20 || undo.stream().mapToInt(List::size).sum()>262144)undo.removeLast();
+                        undo.push(new History(before,desired,entities));redo.clear();
+                        while(undo.size()>1 && (undo.size()>20 || undo.stream().mapToLong(item->(long)item.before.allocated()+item.after.allocated()).sum()>40_000_000L))undo.removeLast();
                     }
                 }
                 f.applied=true;
             }
-            f.message=(preview?"预览":(s.op==Op.FLIP?"前后镜像":s.op.label)+"完成")+" · "+f.selected+" 格 · 非空气 "+f.nonAir+" · 修改 "+f.changed+" · 越界 "+f.out;
+            String label=s.op==Op.FLIP?"前后镜像":s.op.label;
+            f.message=(preview?"预览":label+"完成")+" · "+(s.op==Op.SELECT?"总计 "+f.selected+" 格 · 非空气 "+f.nonAir:
+                    (preview?"将修改 ":"修改 ")+f.changed+" 格")+(f.out>0?" · 越界 "+f.out:"");
             complete.accept(f);
         }
     }

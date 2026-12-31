@@ -539,6 +539,17 @@ tasks.register("regionPlacementRulesRegression", JavaExec) {
 }
 tasks.named("check") { dependsOn tasks.named("regionPlacementRulesRegression") }
 
+tasks.register("sceneBuildingRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.scene.SceneBuildingRegression"
+    workingDir layout.buildDirectory.dir("scene-building-regression").get().asFile
+    doFirst { workingDir.mkdirs() }
+    systemProperty "fabric.remapClasspathFile", file(".gradle/loom-cache/remapClasspath.txt").absolutePath
+}
+tasks.named("check") { dependsOn tasks.named("sceneBuildingRegression") }
+
 tasks.register("regionPatternRegression", JavaExec) {
     group = "verification"
     dependsOn testClasses

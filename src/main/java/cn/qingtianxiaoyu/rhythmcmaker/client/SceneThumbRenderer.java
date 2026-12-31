@@ -1,6 +1,8 @@
 package cn.qingtianxiaoyu.rhythmcmaker.client;
 
 import cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneStructure;
+import cn.qingtianxiaoyu.rhythmcmaker.scene.BuildingThumbnail;
+import cn.qingtianxiaoyu.rhythmcmaker.common.chart.RegionTool.Building;
 import com.mojang.blaze3d.systems.ProjectionType;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.textures.GpuTextureView;
@@ -136,15 +138,79 @@ final class SceneThumbRenderer {
             pos.set(x, y, z);
             BlockState state = world.getBlockState(pos);
             if (state.isAir() || state.getRenderType() != BlockRenderType.MODEL || world.hidden(x, y, z)) continue;
-            List<BlockModelPart> parts = blocks.getModel(state).getParts(Random.create(state.getRenderingSeed(pos)));
-            matrices.push();
-            matrices.translate(x, y, z);
-            models.render(world, parts, state, pos, matrices,
-                    consumers.getBuffer(BlockRenderLayers.getMovingBlockLayer(state)),
-                    true, OverlayTexture.DEFAULT_UV);
-            matrices.pop();
+            drawModel(blocks,models,consumers,world,matrices,pos,state);
         }
         consumers.draw();
+    }
+
+    private static void drawModel(BlockRenderManager blocks,BlockModelRenderer models,VertexConsumerProvider.Immediate consumers,
+                                  StructureView world,MatrixStack matrices,BlockPos pos,BlockState state){
+        List<BlockModelPart> parts=blocks.getModel(state).getParts(Random.create(state.getRenderingSeed(pos)));
+        matrices.push();
+        matrices.translate(pos.getX(),pos.getY(),pos.getZ());
+        models.render(world,parts,state,pos,matrices,consumers.getBuffer(BlockRenderLayers.getMovingBlockLayer(state)),
+                true,OverlayTexture.DEFAULT_UV);
+        matrices.pop();
+    }
+
+    /** Render a bounded number of real baked block models per frame. Depth survives between batches. */
+    static final class GalleryRender {
+        private final StructureView world;
+        private final int[] positions;
+        private final SceneThumbView view;
+        private final SimpleFramebuffer target;
+        private int cursor;
+        GalleryRender(Building b,BuildingThumbnail.Geometry geometry){
+            world=new StructureView(b,geometry);
+            positions=geometry.positions();
+            view=SceneThumbView.of(b.width(),b.height(),b.depth());
+            target=new SimpleFramebuffer("Maker building thumbnail",800,450,true);
+            RenderSystem.getDevice().createCommandEncoder().clearColorAndDepthTextures(
+                    target.getColorAttachment(),0xff1a2532,target.getDepthAttachment(),1);
+        }
+        boolean draw(){
+            var client=MinecraftClient.getInstance();
+            var previousColor=RenderSystem.outputColorTextureOverride;
+            var previousDepth=RenderSystem.outputDepthTextureOverride;
+            var mv=RenderSystem.getModelViewStack();
+            RenderSystem.backupProjectionMatrix();
+            mv.pushMatrix();
+            try(var projection=new RawProjectionMatrix("Maker gallery")){
+                RenderSystem.setProjectionMatrix(projection.set(new Matrix4f().setOrtho(
+                        (float)view.left(),(float)view.right(),(float)view.bottom(),(float)view.top(),
+                        (float)view.near(),(float)view.far())),ProjectionType.ORTHOGRAPHIC);
+                mv.identity();
+                RenderSystem.outputColorTextureOverride=target.getColorAttachmentView();
+                RenderSystem.outputDepthTextureOverride=target.getDepthAttachmentView();
+                var matrices=new MatrixStack();
+                var e=view.eye();var c=view.center();
+                matrices.peek().getPositionMatrix().lookAt((float)e[0],(float)e[1],(float)e[2],(float)c[0],(float)c[1],(float)c[2],0,1,0);
+                var renderer=client.getBlockRenderManager();
+                var buffers=client.getBufferBuilders().getEntityVertexConsumers();
+                var p=new BlockPos.Mutable();
+                int end=Math.min(positions.length,cursor+3072);
+                while(cursor<end){
+                    int k=positions[cursor++];
+                    p.set(k%world.width,k/world.width%world.height,k/world.width/world.height);
+                    var state=world.getBlockState(p);
+                    if(state.getRenderType()==BlockRenderType.MODEL)
+                        drawModel(renderer,renderer.getModelRenderer(),buffers,world,matrices,p,state);
+                }
+                buffers.draw();
+                return cursor==positions.length;
+            }finally{
+                RenderSystem.outputColorTextureOverride=previousColor;
+                RenderSystem.outputDepthTextureOverride=previousDepth;
+                mv.popMatrix();RenderSystem.restoreProjectionMatrix();
+            }
+        }
+        void dispose(){target.delete();}
+        void finish(java.util.function.Consumer<int[]> callback){
+            ScreenshotRecorder.takeScreenshot(target,image->{
+                try(image){callback.accept(image.copyPixelsArgb());}
+                finally{dispose();}
+            });
+        }
     }
 
     private static final class StructureView implements BlockRenderView {
@@ -155,6 +221,13 @@ final class SceneThumbRenderer {
         private final int[] blocks;
         private final Map<Integer, BlockState> states = new HashMap<>();
 
+        private it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap sparse;
+        StructureView(Building card, BuildingThumbnail.Geometry data) {
+            width=card.width();height=card.height();length=card.depth();
+            palette=data.palette();blocks=null;
+            sparse=new it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap(data.positions(),data.materials());
+            sparse.defaultReturnValue(-1);
+        }
         StructureView(SceneStructure structure) {
             width = structure.size().width();
             height = structure.size().height();
@@ -174,7 +247,8 @@ final class SceneThumbRenderer {
 
         private BlockState stateAt(int x, int y, int z) {
             if (x < 0 || y < 0 || z < 0 || x >= width || y >= height || z >= length) return Blocks.AIR.getDefaultState();
-            int id = blocks[(y * length + z) * width + x];
+            int id = sparse==null?blocks[(y * length + z) * width + x]:sparse.get((z * height + y) * width + x);
+            if(id<0)return Blocks.AIR.getDefaultState();
             return states.computeIfAbsent(id, this::parse);
         }
 

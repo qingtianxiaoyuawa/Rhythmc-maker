@@ -17,7 +17,7 @@ public final class RegionTool {
         @Deprecated STACK("已停用"), CURVE("曲线插值"), GENERATE("生成音符"), REGENERATE("重新生成"),
         FILL("填充"), REPLACE("替换"), ROTATE("旋转"), SHAPE("几何生成"), UNDO("撤销"), REDO("恢复"),
         CONFIG("音符配置生成"), RANDOM("随机生成"), CAPTURE("读取当前选区"),
-        STORE("保存选区预设"), LOAD("载入并粘贴");
+        STORE("保存选区预设"), LOAD("预设生成"), STRUCTURE("结构生成"), CATALOG("浏览建筑");
         public final String label;
         Op(String label) { this.label = label; }
     }
@@ -103,7 +103,11 @@ public final class RegionTool {
             var json=text.toString();text=null;return json;
         }
     }
+    public record Building(String id,String title,int width,int height,int depth,String mesh) {}
+    public record Gallery(String group,int page,int count,List<Building> entries) {}
     public static class Settings {
+        public String structure="village_plains", group="", filter="";
+        public int galleryPage;
         public Op op=Op.GENERATE;
         public Pattern pattern=Pattern.LR;
         public Curve curve=Curve.LINE;
@@ -130,6 +134,8 @@ public final class RegionTool {
         public int easingX,easingY;
         public Settings copy(){return JSON.fromJson(JSON.toJson(this),Settings.class);}
         public void check() {
+            require(structure!=null && group!=null && filter!=null && structure.length()<=256 && group.length()<=128
+                    && filter.length()<=128 && galleryPage>=0 && galleryPage<1000000,"无效图库请求");
             require(interval>=1.0/4096 && interval<=100000 && maxHold>0 && maxHold<=100000,"请检查音符间隔和拍长");
             require(noise!=null && chance>=0 && chance<=100 && strength>=0 && strength<=100
                     && (simultaneous==-1 || simultaneous>=1 && simultaneous<=54)
@@ -152,6 +158,7 @@ public final class RegionTool {
     public record Sample(double x,double y,double z,int kind) {}
     public static final class Feedback {
         public Bounds bounds;
+        public Gallery gallery;
         public String message="";
         public int selected,changed,out,clash,nonAir,replaced,skipped;
         public int disabled;

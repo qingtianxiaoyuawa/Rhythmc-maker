@@ -14,7 +14,7 @@ final class RegionToolbar {
             | ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoNav | ImGuiWindowFlags.NoFocusOnAppearing;
     static final float HEIGHT = 48;
     private static final int[] TRACK_TOOLS = {1, 2}, TRACK_SETTINGS = {0, 3};
-    private static final int[] SCENE_TOOLS = {1, 2, 3, 4}, SCENE_SETTINGS = {0, 5};
+    private static final int[] SCENE_TOOLS = {1, 2, 3, 4, 5, 6}, SCENE_SETTINGS = {0, 7};
     private static final int INK = 0xfffdf6ef, SOFT = 0xffcebba7;
     private static final int CYAN = 0xffffdf79, LILAC = 0xffffb9d1;
     private RegionToolbar() {}

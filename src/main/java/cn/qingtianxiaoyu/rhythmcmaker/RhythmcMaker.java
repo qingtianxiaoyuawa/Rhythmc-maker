@@ -4529,7 +4529,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         final RegionBlocks blocks=new RegionBlocks();
         final Map<String,RegionNotes.Clip> presets=new java.util.LinkedHashMap<>();
         String scope="";
-        long serial;int ticks;boolean preview;
+        long serial,readSerial;int ticks;boolean preview;
     }
     private static void clearRegion(UUID id) {
         var session=REGIONS.remove(id);
@@ -4606,14 +4606,28 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                 RegionTool.require(!session.blocks.busy(),"正在处理场景");
                 session.scope=scope;session.notes.reset();session.blocks.resetHistory();
             }
+            session.readSerial=req.serial();
             if(s.op==RegionTool.Op.CANCEL){
-                session.blocks.cancel();f.message="已取消区域操作";regionReply(player,req,f);return;
+                session.serial=req.serial();session.preview=false;
+                session.blocks.requestCancel(answer->regionReply(player,req,answer));return;
             }
             if(sceneId!=null && session.blocks.busy() && session.preview)session.blocks.cancel();
+            RegionTool.require(!session.blocks.busy(),"正在处理场景，请等待或取消操作");
+            if(s.op==RegionTool.Op.CATALOG){
+                RegionTool.require(sceneId!=null && req.preview(),"请在场景编辑中浏览建筑");
+                if(s.group.equals("presets")){
+                    RegionPresetStore.catalog(id,s.galleryPage,s.filter,CHART_PERSISTENCE_EXECUTOR).whenComplete((gallery,error)->server.execute(()->{
+                        if(REGIONS.get(id)!=session || session.readSerial!=req.serial() || server.getPlayerManager().getPlayer(id)!=player)return;
+                        if(error!=null)f.message="无法读取建筑预设";else f.gallery=gallery;
+                        regionReply(player,req,f);
+                    }));
+                    return;
+                }
+            }
             if(s.op==RegionTool.Op.LOAD){
                 if(preset==null){
                     RegionPresetStore.read(id,s.name,sceneId!=null,CHART_PERSISTENCE_EXECUTOR).whenComplete((value,error)->server.execute(()->{
-                        if(server.getPlayerManager().getPlayer(id)!=player)return;
+                        if(REGIONS.get(id)!=session || session.readSerial!=req.serial() || server.getPlayerManager().getPlayer(id)!=player)return;
                         if(error!=null || value==null){f.message="找不到预设或数据无效";regionReply(player,req,f);return;}
                         handleRegion(player,req,value);
                     }));

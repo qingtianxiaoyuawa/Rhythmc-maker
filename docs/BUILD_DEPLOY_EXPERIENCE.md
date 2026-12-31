@@ -781,3 +781,19 @@
 - gradlew.bat deploy --offline --build-cache --console=plain --continue 自动递增 2.4.191 → 2.4.192，BUILD SUCCESSFUL，3 分 50 秒，59 项回归与 verifyMakerDistribution 通过。发布 JAR 内含 18 项依赖，通过 ZIP、元数据、WebGUI、测试类排除与版本一致性检查，SHA-256 为 B6E8F989187A0B048A36A06B48463693019418F41B9A35A11021F779547D8B21。
 - 实例加载的 2.4.191 被占用，已保留 10 个回滚包并更新 SHA-256 清单。pending replace，目标 Rhythmc 3.0 实例 mods，源 build/libs/rhythmc-maker-2.4.192.jar。本机 .local-workspace/deployment/replace-2.4.192-20261231-193925.ps1，2 小时上限。PowerShell 的 ChangeExtension(path, $null) 产生了多一个点的基名，首次按单点文件名检查未命中。已通过实际的同名前缀 ..json、..log 和进程复核等待状态。
 - 业务提交 72b8c81 已推送并核对 origin/main。[GitHub Team Compile 52958023948](https://github.com/qingtianxiaoyuawa/Rhythmc-maker/actions/runs/52958023948) 完成，结果 success。复验时替换进程仍存活，PCL 旧包尚未释放。未在完整 PCL 实例运行新版。
+## 2.4.193 场景区域编辑器
+- 基线 e406ed5，导入 ef80b86、物品选择器 4c79315、区域界面 72b8c81。2.4.192 替换进程已完成，SHA-256 B6E8F989187A0B048A36A06B48463693019418F41B9A35A11021F779547D8B21 与部署一致，已清理完成标记。首轮 compileJava 提示离屏结构世界缺少 BlockRenderView 光照接口，按 1.21.11 本地映射补全。
+- 第二次 compileJava 定位 TestableWorld 的流体、方块条件测试，改为仅查询离屏方块。
+- compileJava 随隔离 runClient 通过。首轮原版结构探测中 33/34 个完整结构与平原铁匠铺有有效方块，海底神殿受生物群系过滤，村庄在噪声地形采高耗时 0.9–2.2 秒。调整为平坦采高及原版神殿 Base 拼装。
+- 第二次隔离 runClient 通过，34 种完整结构与平原铁匠铺均非空，海底神殿 105776 格。该探测仅检查离屏生成，另测写入及预览。
+- 界面接入后 compileJava 提示当前 ImGui 的 calcTextSize(String) 非静态，改用项目已有 ImVec2 输出参数重载。
+- 隔离场景首轮通过 G 填充、铁匠铺预览/放置/撤销、越界拒绝/裁边、67240 格填充/保存/回放、几何和替换。神殿写入时遇到方块变化，后续撤销断言未通过。对照 WorldChunk.setBlockState 的 onBlockAdded 回调，改用原版批量写入标志。sceneBuildingRegression 普通 JavaExec 引发注册表 IllegalAccessError，沿用项目现有 Knot 测试启动器。
+- Knot 引导后 sceneBuildingRegression 与 6 项区域编辑器回归同轮通过。用户补充缩略图须真实模型与抗锯齿，初版地图色方案停止使用。
+- 隔离客户端第二轮完整链路通过，神殿实际放置及单步撤销 105776 格、G、缩略图选村庄、A 点铁匠铺、局部越界、保存并回放大预设、滚动物品窗口、生成中取消均通过。后续替换图库渲染路径，另验最终画面。
+- 真实模型路径 sceneBuildingRegression 通过，隔离客户端帧截图确认模型被提交到图库。检查发现远古城市对比度、主体占比仍需提高，继续调光、裁边和悬停大图。
+- 首轮真实模型客户端 runClient 探测通过，已复核原版和子结构卡片。进一步采用视口自动裁边、多级纹理缩放和悬停大图。
+- 悬停大图首次编译命中局部变量 t 重名，拆分为 top 与文字宽度变量。部署前确认实例实际加载 2.4.192，实例存在旧版仅使用哈希文件名的建筑，补充只读缩略图浏览。
+- 包含旧版四元坐标预设缩略图与 131072 个格索引往返的 sceneBuildingRegression 已通过。
+- 最终隔离 runClient 探针通过。6 页 34 个原版入口均产生缩略图数据，实测平原村庄进入部件列表、铁匠铺悬停大图及单点生成、模拟旧版阶梯与新版 67240 格预设缩略图、海底神殿实际放置及撤销、越界、取消、G 应用、854×480 滚动选择方块。未逐项放置每个部件。本轮实际测试为隔离 Fabric 客户端，未接管 PCL。
+- `gradlew.bat deploy --offline --build-cache --console=plain --continue` 在 JDK 25 下成功（4m07s），自动增量 2.4.192 → 2.4.193，60 项回归、verifyMakerDistribution、build 均通过。JAR 校验 683 项文件，18 个内置依赖与模组版本一致，构建前后受管理目录集合一致。
+- 已备份 2.4.192、保留 10 份回滚包并更新清单。Rhythmc 3.0 实例 mods 已替换为 rhythmc-maker-2.4.193.jar，版本和 SHA-256 7C6A7198FD363B99039AE94CF1D42A7A398F01155DC88210622D902786401B82 与构建一致。本轮 UI、模组业务源码和 HUD 资源按用户需求修改，build.gradle 仅登记新回归任务，版本由 deploy 维护。

@@ -413,7 +413,6 @@ final class StartChartWorkspaceScreen extends Screen {
 
     private void renderImportType() {
         ImGui.beginDisabled(busy);
-        ImGui.textWrapped("3.0 一键导入可选择歌曲文件夹、难度文件或项目索引。多个难度共用目录时，请选择具体的 .rmcc。");
         ImGui.text("谱面类型");
         ImInt selectedVersion = new ImInt(importVersionIndex);
         ImGui.setNextItemWidth(-1);
@@ -426,23 +425,28 @@ final class StartChartWorkspaceScreen extends Screen {
         }
         if (importVersionIndex == 1 && importModeIndex == 0) {
             importButtons();
-        } else if (ImGui.button("继续##import-continue") && !busy) {
-            page = importVersionIndex == 0 ? Page.IMPORT_2 : Page.IMPORT_3;
+        } else {
+            ImGui.textWrapped(importVersionIndex==0?"准备好 2.0 谱面文件与音频，下一步填写难度和 BPM。":"文件分散在不同目录时，逐项指定谱面、歌曲信息和音频。");
+            if (ImGui.button("继续##import-continue") && !busy) {
+                page = importVersionIndex == 0 ? Page.IMPORT_2 : Page.IMPORT_3;
+            }
         }
         ImGui.endDisabled();
     }
 
     private void importButtons() {
+        ImGui.separator();
         if (ImGui.button("选择歌曲文件夹##import3-folder") && !busy) chooseImportRoot(true);
-        ImGui.sameLine();
+        ImGui.textWrapped("适合只有一个难度的完整歌曲包。选择包含 manifest.yml 的目录，自动查找谱面、音频和场景。");
+        ImGui.spacing();
         if (ImGui.button("选择谱面或项目文件##import3-file") && !busy) chooseImportRoot(false);
-        ImGui.textWrapped("支持 .rmcc、manifest.yml 和 maker/project.json");
+        ImGui.textWrapped("多个难度共用目录时，直接选目标难度的 .rmcc。也可选 manifest.yml 或 Maker 项目索引 maker/project.json 扫描歌曲包。");
     }
 
     private void renderSummary(ChartManifest chart) { ImGui.text("歌曲名称：" + safe(chart.title, "未命名")); ImGui.text("曲师：" + safe(chart.artist, "未填写")); ImGui.text("谱师：" + safe(chart.charter, "未填写")); ImGui.text("难度：" + safe(chart.difficulty, "未填写") + "  定数：" + chart.level); ImGui.text("BPM：" + chart.bpm); ImGui.text("音频：" + safe(chart.audioFile, "未绑定")); }
 
     private void renderImport2() {
-        ImGui.textWrapped("选择 2.0 难度文件和歌曲文件；必要数据校验通过后一次性创建，不生成残缺谱面。");
+        ImGui.textWrapped("选择 2.0 谱面和对应的音频，再核对 BPM、定数和难度。");
         if (ImGui.button("选择谱面文件##import2-chart")) GenericFileChooser.choose("谱面文件|*.json;*.rmcc", path -> difficultyPath = path);
         ImGui.sameLine(); ImGui.text(pathText(difficultyPath));
         if (ImGui.button("选择歌曲文件##import2-audio")) GenericFileChooser.choose("音频文件|*.mp3;*.ogg;*.wav;*.flac", path -> audioPath = path);
@@ -471,7 +475,7 @@ final class StartChartWorkspaceScreen extends Screen {
                 if (ImGui.button("清除选择##import3-clear-root")) { resetImport(); clearMessage(); }
             }
         } else {
-            ImGui.textWrapped("分别选择难度、歌曲信息和音频。导入 Maker 导出包时，选择项目索引即可恢复该难度的全部编辑器设置。");
+            ImGui.textWrapped("必选 .rmcc、manifest.yml 和歌曲音频。要恢复该难度的编辑器设置，请同时选择 maker/project.json。");
             importPathRow("难度文件", difficultyPath, "难度文件|*.rmcc", path -> difficultyPath = path);
             importPathRow("歌曲信息", manifestPath, "歌曲信息|manifest.yml", path -> manifestPath = path);
             importPathRow("歌曲音频", audioPath, "音频文件|*.mp3;*.ogg;*.wav;*.flac;*.m4a;*.aac", path -> audioPath = path);

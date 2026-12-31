@@ -228,12 +228,12 @@
     $('distance').textContent = r.stamp ? '上滚 ' + r.key : r.distance + ' 格';
     $('aim').textContent = r.stamp ? (r.outside ? '冲突' : '偏移') : r.outside ? '越界' : '目标';
     showPoint('target', r.target, '等待目标');
-    showPoint('pointA', r.a, r.singlePoint ? '点击设置起点' : r.stamp ? '未设' : '左键选点');
+    showPoint('pointA', r.a, r.singlePoint ? (r.scene ? '左键定位' : '点击设置起点') : r.stamp ? '未设' : '左键选点');
     $('pointB').parentElement.hidden = !!r.singlePoint;
     showPoint('pointB', r.b, r.stamp ? '未设' : '右键选点');
-    $('aKey').textContent = r.singlePoint ? '起点' : r.a && !r.stamp ? 'A 左' : 'A';
+    $('aKey').textContent = r.singlePoint ? (r.scene ? 'A 左' : '起点') : r.a && !r.stamp ? 'A 左' : 'A';
     $('bKey').textContent = r.b && !r.stamp ? 'B 右' : 'B';
-    $('rule').hidden = r.scene && !r.stamp;
+    $('rule').hidden = false;
     $('selection').hidden = r.scene || !!r.singlePoint;
     $('selection').textContent = r.scene ? '' : '选中 ' + (r.selected ?? 0) + ' 个音符';
     $('quickKey').textContent = r.stamp ? '右键' : r.key;
