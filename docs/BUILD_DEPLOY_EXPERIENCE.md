@@ -797,3 +797,4 @@
 - 最终隔离 runClient 探针通过。6 页 34 个原版入口均产生缩略图数据，实测平原村庄进入部件列表、铁匠铺悬停大图及单点生成、模拟旧版阶梯与新版 67240 格预设缩略图、海底神殿实际放置及撤销、越界、取消、G 应用、854×480 滚动选择方块。未逐项放置每个部件。本轮实际测试为隔离 Fabric 客户端，未接管 PCL。
 - `gradlew.bat deploy --offline --build-cache --console=plain --continue` 在 JDK 25 下成功（4m07s），自动增量 2.4.192 → 2.4.193，60 项回归、verifyMakerDistribution、build 均通过。JAR 校验 683 项文件，18 个内置依赖与模组版本一致，构建前后受管理目录集合一致。
 - 已备份 2.4.192、保留 10 份回滚包并更新清单。Rhythmc 3.0 实例 mods 已替换为 rhythmc-maker-2.4.193.jar，版本和 SHA-256 7C6A7198FD363B99039AE94CF1D42A7A398F01155DC88210622D902786401B82 与构建一致。本轮 UI、模组业务源码和 HUD 资源按用户需求修改，build.gradle 仅登记新回归任务，版本由 deploy 维护。
+- 功能提交 bbbbf3b 已推送 origin/main，git ls-remote 验证通过。GitHub Team Compile 运行 52965361722。经验：单独校验离屏拼装与场景实际放置，含水结构需要禁用写入回调；图库只传渲染数据，预设完整方块与属性另行持久化；旧文件无可逆原名，按短编号展示，仍可按原名载入。
