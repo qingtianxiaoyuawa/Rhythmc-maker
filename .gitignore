@@ -32,8 +32,28 @@ hs_err_pid*
 
 .example_charts
 .ai_generated_util_file/
+
+# Local archives, browser state, and unpublished chart skill drafts.
 /.local-workspace/
+/rhythmc-skill-workspace/
+
+# Defense in depth. Keep credentials outside the repository.
+/* secrets/
+.env
+.env.*
+!.env.example
+*.pem
+*.pfx
+*.p12
+*.key
+
+# Local release recovery artifacts; never commit.
+/backups/
+
+# Local reference code and transient deployment output
 /deploy-tools/
 /logs/
 /examples/RhythMC-Charter-V2/*
 !/examples/RhythMC-Charter-V2/README.md
+/tools/deployment/replace-*.ps1
+/tools/deployment/replace-*.log

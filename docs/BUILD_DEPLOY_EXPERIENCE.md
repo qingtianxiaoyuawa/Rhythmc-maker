@@ -756,3 +756,10 @@
 - gradlew.bat deploy --offline --build-cache --console=plain BUILD SUCCESSFUL in 4m 3s，56 项 Regression、check、build、deploy 通过。build.gradle 仅挂接新回归；发布任务 bumpPatchVersion 自动递增为 2.4.191。ZIP CRC 通过，包内版本和 18 个内置依赖正确，无 QA 探针。
 - 构建前后受管目录 73 项一致。核对 PCL 最近加载 2.4.190 后备份并替换，保留 10 份及 SHA256SUMS。build/libs/rhythmc-maker-2.4.191.jar 与 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.191.jar 的 SHA-256 均为 CC4473C083AEE3C25E47D69B1762D0340D246E7DC9309FC032A86A9064AA8DBB；主目录按基线同步 9 个文件并核对哈希。未启动 PCL 完整实例逐个试听或观看预设，未在用户预设库写入测试数据。
 - 业务与回归提交 68f99e1，已推送 origin/main，git ls-remote 核验远端与本地一致。
+
+## 2026-12-31 · 主目录与共享文档整理（2.4.191）
+
+- 以 `092fb06` 为共同基线，保留远端的安装、使用及历史经验，合并本机的工程导航、工具入口和迁移检查表。原始文档和清单见本机 `.local-workspace/README.md`，制作稿独立保留。
+- Git 状态按目录汇总时可能隐藏多份文件。用 `git status --short -uall` 展开后逐项归类。`.gitignore` 不能撤销已有跟踪，已移除对 `AGENTS.md` 的冲突规则。保留稀疏签出范围和已有历史文件。
+- 默认 Java 启动器指向失效的旧运行时。仅在当前进程选择 JDK 25，执行 `.\gradlew.bat --offline --console=plain --dry-run runClient check`，任务解析通过。`node --check tools/hud-event-browser-regression.mjs` 和 `git fsck --connectivity-only --no-dangling --no-reflogs` 通过。仅修改文档和忽略规则，无需源码编译、升版或部署。
+- 通过标准输入向 Git 传路径时，Windows 的 CRLF 会影响按行匹配。使用 `git check-ignore --no-index -z --stdin` 和 NUL 分隔的字节流，避免将回车识别为文件名的一部分。

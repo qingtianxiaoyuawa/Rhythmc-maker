@@ -1,9 +1,10 @@
-# Rhythmc maker
+# RhythMC Maker
 
-## Project structure
+Fabric client mod and chart editor for Minecraft 1.21.11.
 
-- Main Java sources and tests: `cn.qingtianxiaoyu.rhythmcmaker`. The Fabric mod ID and resource namespace remain `rhythmc_maker`.
-- See [the directory and package index](docs/PROJECT_STRUCTURE.md) and [the upstream reference setup](examples/README.md).
+- Developer: `qingtianxiaoyu`
+- Java package: `cn.qingtianxiaoyu.rhythmcmaker`
+- Mod ID / resource namespace: `rhythmc_maker`
 
 ## 安装前置
 
@@ -33,28 +34,35 @@ The RhythMC site administrator must register a **public native OAuth client** fo
 
 - 在 **声音设置** 选择整套音符打击音，调整音高并试听。默认使用经典音色。音色和外观保存在本机实例的 `config/rhythmc_maker/`，所有谱面共用，导出谱面时不附带。
 - 在制谱器大厅的 **显示设置 → 制谱器轨道** 切换外观。进入谱面后锁定这一项。右键大厅悬浮的黄色羊毛可预览、创建、复制、重命名、删除或导入导出 `.rmstyle`。经典外观只读，选「复制并编辑」开始设计。
-- 在工坊中右键第九格白色羊毛打开菜单。选择尺寸后，从创造物品栏取出完整装饰方块。对准样板右键替换、左键还原、中键取材，Ctrl+Z 撤销，Ctrl+Y 重做。相同的整拍或分拍样板会同步更新。
-- 每套外观分别保存 15 种尺寸的整拍、分拍 A、分拍 B、制谱器起点平台和播放初始平台。播放初始平台只在未指定初始场景时使用。自动拉伸支持选择结构和目标尺寸，先预览再确认，默认跳过手动修改过的结构。
+- 在工坊中右键第九格白色羊毛打开菜单。选择尺寸后，从创造物品栏取出完整装饰方块。对准样板左键挖掘、右键放置、中键取材。相同的整拍或分拍样板会同步更新。
+- 每套外观分别保存 15 种尺寸的整拍、分拍 A、分拍 B、制谱器起点平台。播放初始平台只读，自动同步制谱器起点平台，仅在未指定初始场景时使用。自动拉伸支持选择结构和目标尺寸，先预览再确认，默认跳过手动修改过的结构。
 - **保存** 更新正在编辑的外观，**保存并使用** 同时选用它。结束编辑后回到大厅出生点并恢复原物品栏。外观只改变材质，音符范围、判定和站位保持原样。
 
 ## Chart backups
 
 In an integrated single-player editor world, select a chart in the chart library and click **备份**. ZIP archives are stored in `<instance>/rhythmc maker/bak` and can be managed from **备份管理** in any world in that instance. Import creates a new chart rather than overwriting an existing one. Use the original game instance directory, not `mods/` or `saves/<world>/`.
 
-## Launch the test client
+## 从这里开始
 
-Use JDK 25 to run Gradle. The mod targets Java 21 for Minecraft 1.21.11.
+从当前工程根目录运行 Gradle Wrapper。使用 JDK 25 启动 Gradle 和 Loom，模组目标为 Java 21。项目版本、游戏版本与依赖版本见 [gradle.properties](gradle.properties)。
 
-To preview the WebGUI sidebar in a regular browser, open `src/main/resources/assets/rhythmc_maker/textures/gui/sidebar.html?preview=editor`. Other preview modes: `playback`, `paused`, and `hub`.
+| 需要做什么 | 入口 |
+|---|---|
+| 启动开发客户端 | `.\gradlew.bat runClient` |
+| 检查项目 | `.\gradlew.bat check` |
+| 构建但保持当前版本 | `.\gradlew.bat build -x bumpPatchVersion` |
+| 制作发布包 | 先读[构建与发布规则](docs/agent-rules/build-release-and-git.md)，再执行 `.\gradlew.bat deploy` |
+| 本地预览 WebGUI 侧栏 | 在浏览器打开 [sidebar.html](src/main/resources/assets/rhythmc_maker/textures/gui/sidebar.html)，在地址末尾加 `?preview=editor`，也可选 `playback`、`paused`、`hub` |
 
-Run the following command after cloning the project:
+**版本提示**　当前 [build.gradle](build.gradle) 让 `build` 依赖 `bumpPatchVersion`。`.\gradlew.bat buildAndRunClient` 会先构建再启动开发客户端，也会递增补丁版本。`deploy` 负责升版和打包，实例替换另按部署规则处理。
 
-```powershell
-.\gradlew.bat buildAndRunClient
-```
+## 工程导航
 
-This compiles the project first, then starts Fabric Loom's development client with RhythMC Maker and its bundled Arcade runtime dependencies. The client task is intentionally separate from the normal `build` task so CI and packaging builds do not open a Minecraft window.
+| 范围 | 从哪里查 |
+|---|---|
+| 源码、资源、测试与目录职责 | [工程索引](docs/PROJECT_STRUCTURE.md) · [Fabric 入口声明](src/main/resources/fabric.mod.json) |
+| 维护规则和验证记录 | [工程规则](AGENTS.md) · [构建部署经验](docs/BUILD_DEPLOY_EXPERIENCE.md) |
+| 工具和环境维护 | [工具索引](tools/README.md) · [目录迁移检查表](docs/PROJECT_MIGRATION.md) |
+| 官方制谱器对照 | [参考项目说明](examples/README.md) · 该工程独立构建，不进入 Maker 的 JAR |
 
-Fabric mod for Minecraft 1.21.11.
-
-A useful tool to make Rhythmc3.0 chart
+开发、校验和发布统一从主目录的 `main` 分支进行，上游为 `origin/main`。用 `git status -sb` 查看本机修改，用 `git worktree list` 核对工作树。发布产物以本次构建的 `build/libs/` 为准。本机资料按 `.local-workspace/README.md` 分类，回滚包统一保存在 `backups/releases/`。
