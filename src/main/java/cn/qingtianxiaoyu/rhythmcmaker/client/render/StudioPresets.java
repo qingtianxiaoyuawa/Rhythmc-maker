@@ -251,6 +251,76 @@ final class StudioPresets {
         model.restoreEvent(type(d),0,Math.max(1,chart.divisionsPerBeat),null);
         return capture(name,chart,List.of(d),model,Set.of(0));
     }
+    private static JsonObject burst(double beat,int x,String shape,int rgb,int fade){
+        var p=EffectParameterCodec.getInstance().createDefaults("FIREWORK");
+        p.addProperty("type",shape);
+        var position=new JsonArray();position.add(x);position.add(4);position.add(5);
+        var locations=new JsonArray();locations.add(position);p.add("locations",locations);
+        p.add("colors",color(rgb));p.add("fadeColors",color(fade));
+        return event("FIREWORK",beat,p);
+    }
+    private static JsonArray color(int rgb){
+        var components=new JsonArray();
+        components.add(rgb>>16);components.add((rgb>>8)&255);components.add(rgb&255);
+        var colors=new JsonArray();colors.add(components);
+        return colors;
+    }
+    private static JsonObject part(Map<String,JsonObject> singles,String name,double at){
+        var d=singles.get(name).deepCopy();
+        d.addProperty("beat",at);
+        return d;
+    }
+    private static JsonObject line(Map<String,JsonObject> singles,String name,double at,String text,double offset){
+        var d=part(singles,name,at);
+        var p=d.getAsJsonObject("properties");
+        p.addProperty("text",text);
+        var pos=p.getAsJsonArray("position");
+        pos.set(1,new JsonPrimitive(pos.get(1).getAsDouble()+offset));
+        return d;
+    }
+    private static JsonObject combo(ChartManifest chart,String name,JsonObject... parts){
+        var model=new EffectTrackLayoutModel(null,true);
+        var data=new ArrayList<JsonObject>();
+        var selection=new LinkedHashSet<Integer>();
+        for(var d:parts){
+            String t=type(d);
+            if(t.equals("TEXT_DISPLAY")||t.equals("HOLOGRAM"))
+                d.getAsJsonObject("properties").add("id",EffectParameterCodec.getInstance().createDefaults(t,data).get("id"));
+            // Each insertion remaps this shared group and all entity IDs independently.
+            d.addProperty("editGroup",name);
+            var lane=t.equals("TEXT_DISPLAY")?model.addTrack(t).id:null;
+            model.restoreEvent(t,StudioEdit.start(d),Math.max(1,chart.divisionsPerBeat),lane);
+            selection.add(data.size());data.add(d);
+        }
+        return capture(name,chart,data,model,selection);
+    }
+    static List<JsonObject> catalog(ChartManifest chart){
+        var list=builtins(chart);
+        var singles=new HashMap<String,JsonObject>();
+        for(var item:list)singles.put(item.get("name").getAsString(),
+                item.getAsJsonArray("strips").get(0).getAsJsonObject().getAsJsonObject("data"));
+        list.add(combo(chart,"晨光序章",part(singles,"破晓",0),part(singles,"开场序曲",0),
+                line(singles,"微光浮现",4,"&e第一束光",0)));
+        list.add(combo(chart,"暮色流星",part(singles,"暮色",0),line(singles,"流星划过",0,"&6流星",0),
+                burst(3,-3,"STAR",0xffb548,0xff5682)));
+        list.add(combo(chart,"双声部",line(singles,"左右穿梭",0,"&b问",.65),
+                line(singles,"反向滑步",1,"&d答",-.65)));
+        list.add(combo(chart,"夜空回信",part(singles,"午夜",0),line(singles,"字里行间",0,"&f致远方的你",.6),
+                line(singles,"深空漂浮",1.5,"&b星光已抵达",-.6)));
+        list.add(combo(chart,"倒数起跑",part(singles,"节拍倒数",0),
+                burst(3,-4,"BURST",0x52efca,0xffffff),burst(3,4,"BURST",0x52efca,0xffffff),
+                line(singles,"跃动标记",4,"&a出发",0)));
+        list.add(combo(chart,"重拍绽放",line(singles,"坠落重音",0,"&c重拍",0),
+                burst(1,-3,"BALL",0xff4949,0xffad40),burst(2,3,"BALL",0xffad40,0xffff89),
+                burst(3,0,"LARGE_BALL",0xffff89,0xffffff)));
+        list.add(combo(chart,"星幕换章",line(singles,"横向光幕",0,"&b第一幕",0),
+                part(singles,"章节转场",4),burst(4,0,"STAR",0x8feeff,0x8568ff)));
+        list.add(combo(chart,"终场礼花",part(singles,"谢幕",0),burst(1,-4,"STAR",0x36deff,0xffffff),
+                burst(2,4,"STAR",0xff82d8,0xffffff),burst(4,0,"LARGE_BALL",0xffce4f,0xffffff),
+                line(singles,"翻页告别",6,"&f再会",0)));
+        return list;
+    }
+
     static List<JsonObject> builtins(ChartManifest chart){
         var list=new ArrayList<JsonObject>();
         for(var caption:List.of(
@@ -263,7 +333,17 @@ final class StudioPresets {
                 new Caption("纵深呼吸","&b深海",ZOOM_IN,BREATHE,ZOOM_OUT),
                 new Caption("翻页告别","&f终章",SWIVEL_IN,SWAY,SWIVEL_OUT),
                 new Caption("旋转升空","&d升空",SPIN_IN,BOB,RISE_OUT),
-                new Caption("霓虹脉冲","&d霓虹",STRETCH_IN,FLASH,SPIN_OUT))){
+                new Caption("霓虹脉冲","&d霓虹",STRETCH_IN,FLASH,SPIN_OUT),
+                new Caption("折扇开合","&6折扇",SWIVEL_IN,BREATHE,STRETCH_OUT),
+                new Caption("跃动标记","&e重拍",POP_IN,PULSE,SINK_OUT),
+                new Caption("流星划过","&b流星",SLIDE_IN_RIGHT,SWAY,SLIDE_OUT),
+                new Caption("深空漂浮","&3星海",FADE_IN,BOB,ZOOM_OUT),
+                new Caption("字里行间","&f未完待续",TYPEWRITER,BREATHE,FADE_OUT),
+                new Caption("旋转唱片","&d回旋",ZOOM_IN,SPIN,SHRINK_OUT),
+                new Caption("横向光幕","&b光幕",STRETCH_IN,BREATHE,STRETCH_OUT),
+                new Caption("纸飞机","&f远航",RISE_IN,SWAY,SLIDE_OUT_RIGHT),
+                new Caption("坠落重音","&c落点",DROP_IN,PULSE,SPIN_OUT),
+                new Caption("倒影回收","&9倒影",SLIDE_IN,BOB,SWIVEL_OUT))){
             var d=event("TEXT_DISPLAY",0,EffectParameterCodec.getInstance().createDefaults("TEXT_DISPLAY"));
             initialize(d,chart,List.of());
             d.addProperty("span",4);
@@ -286,6 +366,25 @@ final class StudioPresets {
                 double z=EffectClipFrames.initial(p,"position.Z").getAsDouble();
                 key(d,"position.Z",2,z-.6);
                 key(d,"position.Z",3.25,z);
+            }
+            switch(caption.name){
+                case "流星划过","纸飞机","倒影回收"->{
+                    double x=EffectClipFrames.initial(p,"position.X").getAsDouble();
+                    double y=EffectClipFrames.initial(p,"position.Y").getAsDouble();
+                    double sign=caption.name.equals("流星划过")?-1:1;
+                    key(d,"position.X",.75,x-sign*1.4);
+                    key(d,"position.Y",2,y+sign*.8);
+                    key(d,"position.X",3.25,x+sign*1.4);
+                    key(d,"position.Y",3.25,y);
+                }
+                case "折扇开合","横向光幕","坠落重音"->{
+                    key(d,"scale.X",1,1.35);key(d,"scale.Y",1,.85);
+                    key(d,"scale.X",2.5,1);key(d,"scale.Y",2.5,1);
+                }
+                case "跃动标记","旋转唱片"->motions.get(1).getAsJsonObject().addProperty("period",caption.accent==SPIN?2.5:.5);
+                case "深空漂浮","字里行间"->{
+                    key(d,"targetOpacity",2,180);key(d,"targetOpacity",3,255);
+                }
             }
             var item=builtin(chart,caption.name,d);
             item.addProperty("category",caption.in==SPIN_IN||caption.in==SWIVEL_IN||caption.in==ZOOM_IN?"空间变换":"文字动画");

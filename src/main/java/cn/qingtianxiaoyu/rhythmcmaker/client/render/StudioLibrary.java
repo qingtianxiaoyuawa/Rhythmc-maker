@@ -65,7 +65,7 @@ final class StudioLibrary {
     private void load(ChartManifest chart){
         if(loaded)return;
         loaded=true;
-        factory=StudioPresets.builtins(chart);fetchScenes();
+        factory=StudioPresets.catalog(chart);fetchScenes();
         try{
             var library=StudioPresetFiles.load();
             for(var entry:library.entrySet())StudioPresets.check(entry.getValue().getAsJsonObject(),chart);
@@ -85,6 +85,39 @@ final class StudioLibrary {
         try{
             StudioPresetFiles.store(next);local=next;message="本地预设已更新";
         }catch(IOException e){message="未保存："+e.getMessage();}
+    }
+
+    static final String SAVE_SELECTION="保存所选为预设";
+    private String saveError="";
+    void saveDialog(boolean request,boolean dismiss,ChartManifest chart,List<JsonObject> data,EffectTrackLayoutModel layout,Set<Integer> selection){
+        if(request){
+            load(chart);
+            saveError="";
+            ImGui.openPopup(SAVE_SELECTION);
+        }
+        if(!ImGui.beginPopupModal(SAVE_SELECTION,imgui.flag.ImGuiWindowFlags.AlwaysAutoResize))return;
+        if(dismiss){ImGui.closeCurrentPopup();ImGui.endPopup();return;}
+        if(local==null)ImGui.textDisabled("本地预设库不可读，已停止写入");
+        else{
+            ImGui.textDisabled("保存 "+selection.size()+" 个事件，保留相对拍点和组合关系");
+            if(ImGui.isWindowAppearing())ImGui.setKeyboardFocusHere();
+            ImGui.inputText("名称",name);
+            ImGui.inputText("分类（可选）",categoryName);
+            if(!saveError.isEmpty())ImGui.textWrapped(saveError);
+            if(ImGui.button("保存")){
+                try{
+                    var item=StudioPresets.capture(name.get().strip(),chart,data,layout,selection);
+                    categorize(item,categoryName.get());
+                    var before=local;
+                    save(item,null,chart);
+                    if(local==before)saveError=message;
+                    else{notify.accept("预设已保存");ImGui.closeCurrentPopup();}
+                }catch(IllegalArgumentException invalid){saveError=invalid.getMessage();}
+            }
+            ImGui.sameLine();
+        }
+        if(ImGui.button("取消"))ImGui.closeCurrentPopup();
+        ImGui.endPopup();
     }
 
     boolean matches(String type,String title){

@@ -90,6 +90,7 @@ public final class EffectEditorImGuiView {
     private final StudioLibrary studioLibrary=new StudioLibrary();
     public boolean cancelStudioTool(){
         if(!second)return false;
+        if(editPopupOpen){dismissEditPopup=true;return true;}
         if(studioLibrary.cancel())return true;
         return clipInspector.curves.cancel();
     }
@@ -322,7 +323,7 @@ public final class EffectEditorImGuiView {
             ImGui.endPopup();
         }
         createRequested = false;
-        stagePopupOpen = ImGui.isPopupOpen("关闭特效编辑器") || timelinePopupOpen();
+        stagePopupOpen = ImGui.isPopupOpen("关闭特效编辑器") || editPopupOpen || timelinePopupOpen();
         applyDefaultDockLayout = false;
     }
 
@@ -893,6 +894,12 @@ public final class EffectEditorImGuiView {
         float canvasTop = ImGui.getCursorScreenPosY();
         ImGui.invisibleButton("##timeline-canvas", canvasWidth, canvasHeight);
         drawTimelineCanvas(canvasLeft, canvasTop, canvasWidth, canvasHeight, maxBeat);
+        // Query IDs inside the timeline window: the parent uses a different ID stack.
+        durationOpen=second&&ImGui.isPopupOpen(DURATION);
+        editPopupOpen=second&&(durationOpen||ImGui.isPopupOpen(StudioLibrary.SAVE_SELECTION)
+                ||ImGui.isPopupOpen("特效操作##event-context")||ImGui.isPopupOpen("剪辑工具")
+                ||ImGui.isPopupOpen("波纹删除"));
+        dismissEditPopup=submitDuration=false;
         ImGui.end();
     }
 
@@ -1142,6 +1149,7 @@ public final class EffectEditorImGuiView {
         if(time){ImGui.sameLine();ImGui.textUnformatted(position);}
         if(pitch){ImGui.sameLine();pitchControl();}
         if(ImGui.beginPopup("剪辑工具")){
+            if(dismissEditPopup)ImGui.closeCurrentPopup();
             if(!time)ImGui.textUnformatted(position);
             if(!steps){
                 if(ImGui.menuItem("前移（←）"))activateTimelineControl(TimelineControl.PREVIOUS);
@@ -1154,13 +1162,19 @@ public final class EffectEditorImGuiView {
             if(ImGui.menuItem("切分所选    Ctrl+Shift+B"))split(true);
             if(ImGui.menuItem("合并相邻片段"))join();
             if(ImGui.menuItem("快速复制    Ctrl+D"))duplicate(Double.NaN);
+            if(ImGui.menuItem(DURATION+"…","",false,!protectedSelection()
+                    &&StudioEdit.range(workingEffects,selectedIndices).length()>0))durationRequest=true;
             if(ImGui.menuItem("组合    Ctrl+G"))group(false);
             if(ImGui.menuItem("取消组合    Ctrl+Shift+G"))group(true);
             if(ImGui.menuItem("波纹删除    Shift+Del"))rippleRequest=true;
             ImGui.endPopup();
         }
+        durationDialog();
+        studioLibrary.saveDialog(savePresetRequest,dismissEditPopup,chart,workingEffects,layoutModel,selectedIndices);
+        savePresetRequest=false;
         if(rippleRequest){rippleRequest=false;ImGui.openPopup("波纹删除");}
         if(ImGui.beginPopupModal("波纹删除",ImGuiWindowFlags.AlwaysAutoResize)){
+            if(dismissEditPopup)ImGui.closeCurrentPopup();
             var d=selectedEvent();
             if(selectedIndices.size()!=1||d==null||EffectClips.span(d)<=0)ImGui.textDisabled("请选择一个长条");
             else{
@@ -1213,9 +1227,64 @@ public final class EffectEditorImGuiView {
         workingEffects.remove(i);layoutModel.removeEvent(i);removeKeyframePositions(i);
     }
 
+    private final ImDouble targetBeats=new ImDouble();
+    private boolean durationRequest,savePresetRequest;
+    private boolean editPopupOpen,dismissEditPopup,durationOpen,submitDuration;
+    private String durationError="";
+    private static final String DURATION="等比调整时长";
+
+    private void durationDialog(){
+        if(durationRequest){
+            durationRequest=false;
+            targetBeats.set(StudioEdit.range(workingEffects,selectedIndices).length());
+            durationError="";
+            ImGui.openPopup(DURATION);
+        }
+        if(!ImGui.beginPopupModal(DURATION,ImGuiWindowFlags.AlwaysAutoResize))return;
+        if(dismissEditPopup){ImGui.closeCurrentPopup();ImGui.endPopup();return;}
+        double original=StudioEdit.range(workingEffects,selectedIndices).length();
+        ImGui.text(String.format(Locale.ROOT,"%d 个事件   ·   原时长 %.4f 拍",selectedIndices.size(),original));
+        ImGui.textDisabled("固定选区起点，同步缩放间隔、关键帧、动画和淡化。");
+        if(ImGui.isWindowAppearing())ImGui.setKeyboardFocusHere();
+        ImGui.setNextItemWidth(166);
+        ImGui.inputDouble("目标拍长",targetBeats,0,0,"%.4f",imgui.flag.ImGuiInputTextFlags.AutoSelectAll);
+        if(ImGui.isItemEdited())durationError="";
+        for(int percent:new int[]{50,75,100,150,200}){
+            if(percent!=50)ImGui.sameLine();
+            if(ImGui.button(percent+"%")){
+                targetBeats.set(original*percent/100);
+                durationError="";
+            }
+        }
+        if(!durationError.isEmpty())ImGui.textWrapped(durationError);
+        ImGui.separator();
+        if(ImGui.button("应用")||submitDuration){
+            try{
+                if(protectedSelection())throw new IllegalArgumentException("选区包含锁定轨道");
+                if(Math.abs(targetBeats.get()-original)>1e-8||!Double.isFinite(targetBeats.get())){
+                    var plan=StudioEdit.scaleSelection(chart,workingEffects,layoutModel,selectedIndices,targetBeats.get());
+                    rememberForUndo();
+                    plan.forEach((i,d)->{
+                        var pos=layoutModel.position(i);
+                        layoutModel.previewMove(i,eventType(d),eventBeat(d),pos.trackId,pos.denominator);
+                        workingEffects.set(i,d);
+                    });
+                    clipInspector.blur();cachedTimelineRows=null;modified();bufferIndex=-1;syncBuffers();
+                }
+                ImGui.closeCurrentPopup();
+            }catch(IllegalArgumentException invalid){durationError=invalid.getMessage();}
+        }
+        ImGui.sameLine();
+        if(ImGui.button("取消"))ImGui.closeCurrentPopup();
+        ImGui.endPopup();
+    }
+
     private void group(boolean clear){
         if(protectedSelection())return;
-        if(selectedIndices.size()<(clear?1:2)){showDeletionNotice("请选择要组合的多个事件");return;}
+        if(clear){
+            if(!hasGroup()){showDeletionNotice("所选事件未组合");return;}
+            includeGroups();
+        }else if(selectedIndices.size()<2){showDeletionNotice("请选择要组合的多个事件");return;}
         rememberForUndo();
         String id=java.util.UUID.randomUUID().toString();
         for(int i:selectedIndices){
@@ -1223,6 +1292,10 @@ public final class EffectEditorImGuiView {
             else workingEffects.get(i).addProperty("editGroup",id);
         }
         modified();
+    }
+
+    private boolean hasGroup(){
+        return selectedIndices.stream().anyMatch(i->workingEffects.get(i).has("editGroup"));
     }
 
     private void includeGroups(){
@@ -1375,6 +1448,9 @@ public final class EffectEditorImGuiView {
         if (!ImGuiRuntime.isInitialized()) return false;
         ImGuiIO io = ImGui.getIO();
         boolean control = (input.modifiers() & GLFW.GLFW_MOD_CONTROL) != 0;
+        if(durationOpen&&(input.key()==GLFW.GLFW_KEY_ENTER||input.key()==GLFW.GLFW_KEY_KP_ENTER)){
+            submitDuration=true;return true;
+        }
         if (io.getWantTextInput() || ImGui.isMouseDown(0) || blocksStageShortcut()) return false;
         if (input.key() == GLFW.GLFW_KEY_R && (input.modifiers() & (GLFW.GLFW_MOD_ALT | GLFW.GLFW_MOD_SHIFT | GLFW.GLFW_MOD_CONTROL | GLFW.GLFW_MOD_SUPER)) == 0) {
             if (!createHeld) createRequested = true;
@@ -1385,6 +1461,9 @@ public final class EffectEditorImGuiView {
             boolean shift=(input.modifiers()&GLFW.GLFW_MOD_SHIFT)!=0;
             if(control&&input.key()==GLFW.GLFW_KEY_B){split(shift);return true;}
             if(control&&input.key()==GLFW.GLFW_KEY_D){duplicate(Double.NaN);return true;}
+            if(control&&input.key()==GLFW.GLFW_KEY_X&&isTimelineKeyboardTarget()){
+                cutSelection();return true;
+            }
             if(control&&input.key()==GLFW.GLFW_KEY_G){group(shift);return true;}
             if(input.key()==GLFW.GLFW_KEY_M&&!control){magnet=!magnet;return true;}
             if(shift&&input.key()==GLFW.GLFW_KEY_DELETE){rippleRequest=true;return true;}
@@ -1840,6 +1919,10 @@ public final class EffectEditorImGuiView {
                             }
                             selectedIndices.clear();
                         }else if(!selectedIndices.contains(owner))select(owner);
+                        else if(second&&owner!=selectedIndex){
+                            // Keep a multi-selection, but act on the member under the mouse.
+                            selectedIndex=owner;clipInspector.blur();cachedTimelineRows=null;syncBuffers();
+                        }
                         ImGui.openPopup("特效操作##event-context");
                     } else {
                         ImGui.openPopup("新增特效##create-context");
@@ -2333,6 +2416,70 @@ public final class EffectEditorImGuiView {
         return null;
     }
 
+    private void studioContextMenu(){
+        var d=selectedEvent();
+        if(d==null)return;
+        if(clipInspector.focused(d)){
+            boolean many=clipInspector.selection().size()>1;
+            if(ImGui.menuItem(many?"剪切所选关键帧":"剪切关键帧","Ctrl+X")){cutSelection();return;}
+            if(ImGui.menuItem(many?"复制所选关键帧":"复制关键帧","Ctrl+C"))copySelectedEffects();
+            if(clipboard.available()&&ImGui.menuItem("粘贴事件到此处")){pasteEvents(contextBeat,contextTrackId);return;}
+            if(ImGui.menuItem(many?"删除所选关键帧":"删除此关键帧","Del")
+                    &&clipInspector.removeFrame(d,this::rememberForUndo)){
+                modified();cachedTimelineRows=null;select(selectedIndex);
+            }
+            return;
+        }
+        if(selectedIndices.isEmpty())return;
+        boolean single=selectedIndices.size()==1;
+        boolean grouped=hasGroup();
+        if(ImGui.menuItem("剪切","Ctrl+X")){cutSelection();return;}
+        if(ImGui.menuItem("复制","Ctrl+C"))copySelectedEffects();
+        if(ImGui.menuItem("粘贴到此处","",false,clipboard.available())){pasteEvents(contextBeat,contextTrackId);return;}
+        if(clipboard.hasFrame()&&contextKeyEvent>=0&&ImGui.menuItem("粘贴关键帧")){
+            pasteFrame(contextKeyEvent,snapPosition(contextKeyBeat));return;
+        }
+        if(ImGui.menuItem("快速复制","Ctrl+D")){duplicate(Double.NaN);return;}
+        ImGui.separator();
+        boolean sameGroup=grouped&&selectedIndices.stream().allMatch(i->
+                StudioEdit.group(d).equals(StudioEdit.group(workingEffects.get(i))));
+        if(!sameGroup&&ImGui.menuItem("组合","Ctrl+G",false,!single))group(false);
+        if(grouped&&ImGui.menuItem("取消组合","Ctrl+Shift+G"))group(true);
+        if(d.has("editGroup")){
+            if(single){
+                if(ImGui.menuItem("选中整个组合"))select(selectedIndex);
+            }else if(ImGui.menuItem("进入组内编辑")){
+                selectedIndices.clear();selectedIndices.add(selectedIndex);clipInspector.blur();
+            }
+        }
+        if(ImGui.menuItem("保存为预设…","",false,selectedIndices.size()<=128))savePresetRequest=true;
+        ImGui.separator();
+        if(ImGui.menuItem(DURATION+"…","",false,StudioEdit.range(workingEffects,selectedIndices).length()>0))
+            durationRequest=true;
+        boolean canSplit=selectedIndices.stream().map(workingEffects::get).anyMatch(e->
+                EffectClipFrames.canAuthorKeys(eventType(e))&&playhead[0]>eventBeat(e)&&playhead[0]<StudioEdit.end(e));
+        if(ImGui.menuItem(single?"在播放头分割":"在播放头分割所选",single?"Ctrl+B":"Ctrl+Shift+B",false,canSplit)){
+            split(!single);return;
+        }
+        if(single&&d.has("cutId")){
+            if(ImGui.menuItem("合并相邻片段")){join();return;}
+            if(ImGui.menuItem("解除切分关联")){
+                rememberForUndo();var id=d.get("cutId");
+                for(var other:workingEffects)if(id.equals(other.get("cutId")))StudioEdit.detach(other);
+                modified();
+            }
+        }
+        if(single&&(d.has("trimKeys")||d.has("trimTimeEnd")||d.has("trimOrigin")||d.has("trimTimeStart"))
+                &&ImGui.menuItem("永久删除裁剪区域内容")){
+            rememberForUndo();
+            for(String name:List.of("trimKeys","trimBase","trimTimeEnd","trimTimeValue","trimTimeStart","trimTimeOrigin","trimOrigin"))d.remove(name);
+            modified();
+        }
+        ImGui.separator();
+        if(single&&EffectClips.span(d)>0&&ImGui.menuItem("波纹删除…","Shift+Del"))rippleRequest=true;
+        if(ImGui.menuItem(single?"删除事件":"删除所选事件","Del"))deleteSelectedEffects();
+    }
+
     private void drawTimelineMenus() {
         timelineMenuHovered = false;
         if (ImGui.beginPopup("新增特效##create-context")) {
@@ -2362,12 +2509,10 @@ public final class EffectEditorImGuiView {
             ImGui.endPopup();
         }
         if (ImGui.beginPopup("特效操作##event-context")) {
+            if(dismissEditPopup){ImGui.closeCurrentPopup();ImGui.endPopup();return;}
             timelineMenuHovered = ImGui.isWindowHovered();
             if(protectedSelection()){
                 ImGui.textDisabled("锁定轨道或组合 · 只读");ImGui.endPopup();return;
-            }
-            if(second&&selectedEvent()!=null&&selectedEvent().has("editGroup")&&ImGui.menuItem("进入组内编辑")){
-                selectedIndices.clear();selectedIndices.add(selectedIndex);clipInspector.blur();
             }
             if (second && overlappingContext.size() > 1 && ImGui.beginMenu("选择重叠事件")) {
                 for (int i : overlappingContext)
@@ -2403,40 +2548,16 @@ public final class EffectEditorImGuiView {
                 ImGui.endDisabled();
                 ImGui.separator();
             }
-            if (clipboard.available() && ImGui.menuItem("粘贴事件")) pasteEvents(contextBeat,contextTrackId);
-            if (second && clipboard.hasFrame() && contextKeyEvent >= 0 && ImGui.menuItem("粘贴关键帧"))
-                pasteFrame(contextKeyEvent, snapPosition(contextKeyBeat));
-            if(second&&!protectedSelection()&&selectedEvent()!=null&&!clipInspector.focused(selectedEvent())){
-                if(ImGui.menuItem("快速复制    Ctrl+D"))duplicate(Double.NaN);
-                if(ImGui.menuItem("在播放头分割    Ctrl+B"))split(false);
-                if(selectedEvent().has("cutId")&&ImGui.menuItem("合并相邻片段"))join();
-                if(selectedEvent().has("cutId")&&ImGui.menuItem("解除切分关联")){
-                    rememberForUndo();var id=selectedEvent().get("cutId");
-                    for(var other:workingEffects)if(id.equals(other.get("cutId")))StudioEdit.detach(other);
-                    modified();
+            if(second)studioContextMenu();
+            else{
+                if (clipboard.available() && ImGui.menuItem("粘贴事件")) pasteEvents(contextBeat,contextTrackId);
+                if (selectedIndices.size() > 1) {
+                    if (ImGui.menuItem("复制选中特效")) copySelectedEffects();
+                    if (ImGui.menuItem("删除选中特效")) deleteSelectedEffects();
+                } else {
+                    if (ImGui.menuItem("复制特效")) copySelectedEffects();
+                    if (ImGui.menuItem("删除特效")) deleteSelected();
                 }
-                if((selectedEvent().has("trimKeys")||selectedEvent().has("trimTimeEnd")||selectedEvent().has("trimOrigin")||selectedEvent().has("trimTimeStart"))
-                        &&ImGui.menuItem("永久删除裁剪区域内容")){
-                    rememberForUndo();
-                    for(String name:List.of("trimKeys","trimBase","trimTimeEnd","trimTimeValue","trimTimeStart","trimTimeOrigin","trimOrigin"))selectedEvent().remove(name);
-                    modified();
-                }
-            }
-            if (second && clipInspector.focused(selectedEvent())) {
-                boolean many=clipInspector.selection().size()>1;
-                if (ImGui.menuItem(many?"复制所选关键帧":"复制关键帧")) copySelectedEffects();
-                if (ImGui.menuItem(many?"删除所选关键帧":"删除此关键帧")
-                        && clipInspector.removeFrame(selectedEvent(), this::rememberForUndo)) {
-                    modified();
-                    cachedTimelineRows = null;
-                    select(selectedIndex);
-                }
-            } else if (selectedIndices.size() > 1) {
-                if (ImGui.menuItem("复制选中特效")) copySelectedEffects();
-                if (ImGui.menuItem("删除选中特效")) deleteSelectedEffects();
-            } else {
-                if (ImGui.menuItem("复制特效")) copySelectedEffects();
-                if (ImGui.menuItem("删除特效")) deleteSelected();
             }
             ImGui.endPopup();
         }
@@ -2475,7 +2596,7 @@ public final class EffectEditorImGuiView {
     }
 
     private boolean timelinePopupOpen() {
-        return ImGui.isPopupOpen("剪辑工具") || ImGui.isPopupOpen("波纹删除") || ImGui.isPopupOpen("新增特效##create-context") || ImGui.isPopupOpen("特效操作##event-context")
+        return ImGui.isPopupOpen(DURATION) || ImGui.isPopupOpen(StudioLibrary.SAVE_SELECTION) || ImGui.isPopupOpen("剪辑工具") || ImGui.isPopupOpen("波纹删除") || ImGui.isPopupOpen("新增特效##create-context") || ImGui.isPopupOpen("特效操作##event-context")
                 || ImGui.isPopupOpen("轨道操作##track-context") || ImGui.isPopupOpen("删除轨道确认");
     }
 
@@ -3125,6 +3246,21 @@ public final class EffectEditorImGuiView {
         cachedTimelineRows = null;
         syncBuffers();
         showDeletionNotice("已删除特效：" + registry.find(eventType(event)).displayName());
+    }
+
+    private void cutSelection(){
+        if(protectedSelection()){showDeletionNotice("选区包含锁定轨道，未剪切");return;}
+        if(clipInspector.focused(selectedEvent())){
+            copySelectedEffects();
+            if(clipInspector.removeFrame(selectedEvent(),this::rememberForUndo)){
+                modified();cachedTimelineRows=null;select(selectedIndex);showDeletionNotice("已剪切关键帧");
+            }
+        }else if(!selectedIndices.isEmpty()){
+            int count=selectedIndices.size();
+            copySelectedEffects();
+            deleteSelectedEffects();
+            showDeletionNotice("已剪切 "+count+" 个事件");
+        }
     }
 
     private void copySelectedEffects() {

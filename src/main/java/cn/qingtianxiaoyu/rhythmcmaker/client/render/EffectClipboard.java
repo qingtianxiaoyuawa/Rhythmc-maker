@@ -16,6 +16,7 @@ final class EffectClipboard {
     private final List<EffectEditorLayout.KeyframePosition> keys = new ArrayList<>();
     private final List<JsonObject> frames = new ArrayList<>();
     private String frameType, sourceChart;
+    private boolean preset;
     private boolean frameLast;
     private Set<String> sceneChoices;
     void sceneChoices(Set<String> choices){sceneChoices=Set.copyOf(choices);}
@@ -27,7 +28,7 @@ final class EffectClipboard {
     }
     private double start;
     EffectClipboard(boolean second) { this.second = second; }
-    void external(){sourceChart="preset:"+UUID.randomUUID();}
+    void external(){preset=true;sourceChart="preset:"+UUID.randomUUID();}
     boolean available() { return !entries.isEmpty(); }
     boolean hasFrame() { return !frames.isEmpty(); }
     boolean matchesProperty(String field) {
@@ -71,7 +72,7 @@ final class EffectClipboard {
     void copy(ChartManifest chart, List<JsonObject> data, EffectTrackLayoutModel model, Set<Integer> selection,
               List<EffectEditorLayout.KeyframePosition> positions) {
         if (selection.isEmpty()) return;
-        sourceChart = chart.id; frameLast = false;
+        sourceChart = chart.id; frameLast = false; preset=false;
         entries.clear(); keys.clear(); start = Double.POSITIVE_INFINITY;
         Map<String,Integer> rows = new HashMap<>(), counts = new HashMap<>();
         for (var t : model.tracks()) rows.put(t.id, counts.merge(t.type,1,Integer::sum)-1);
@@ -132,6 +133,8 @@ final class EffectClipboard {
             String type = group.getKey();
             var lanes = new ArrayList<String>();
             for (var t : model.tracks()) if (type.equals(t.type)) lanes.add(t.id);
+            // A preset can span several types. Provision missing singleton lanes only on the plan.
+            if(preset&&lanes.isEmpty()&&model.singleton(type))lanes.add(model.addTrack(type).id);
             int first = group.getValue().stream().mapToInt(Entry::row).min().orElseThrow();
             int preferred = lanes.indexOf(row);
             if (preferred >= 0) matched = true;

@@ -72,6 +72,15 @@ final class StudioEdit {
             double origin=scale?number(d,"trimOrigin",0)*ratio:number(d,"trimOrigin",0)-shift;
             if(origin< -1e-8)d.addProperty("trimOrigin",origin);else d.remove("trimOrigin");
         }
+        if(scale && type(d).equals("TITLE")){
+            // Convert legacy millisecond fades at the original BPM before moving either edge.
+            for(String field:List.of("fadeIn","fadeOut"))
+                d.addProperty(field+"Grid",fadeBeats(chart,original,field)*ratio);
+        }
+        if(scale && type(d).equals("TIME")){
+            for(String field:List.of("trimTimeStart","trimTimeEnd"))
+                if(d.has(field))d.addProperty(field,number(original,field,0)*ratio);
+        }
         if(!scale && type(d).equals("TIME")){
             if(until<end(original)&&!d.has("trimTimeEnd")){
                 d.addProperty("trimTimeEnd",end(original)-from);
@@ -134,6 +143,46 @@ final class StudioEdit {
         if(!hidden.isEmpty())d.add("trimKeys",hidden);
         d.addProperty("beat",from);d.addProperty("span",length);fitFade(chart,d);
         return d;
+    }
+
+    record Range(double start,double length){}
+    static Range range(List<JsonObject> data,Set<Integer> selection){
+        if(selection.isEmpty())return new Range(0,0);
+        double first=Double.POSITIVE_INFINITY,last=Double.NEGATIVE_INFINITY;
+        for(int i:selection){
+            first=Math.min(first,start(data.get(i)));
+            last=Math.max(last,end(data.get(i)));
+        }
+        return new Range(first,last-first);
+    }
+
+    // Plan on copies. Even a failure in the last lane must leave the draft and undo stack untouched.
+    static Map<Integer,JsonObject> scaleSelection(ChartManifest chart,List<JsonObject> data,
+            EffectTrackLayoutModel layout,Set<Integer> selection,double length){
+        var range=range(data,selection);
+        if(!Double.isFinite(length)||length<1e-7||range.length()<1e-7)
+            throw new IllegalArgumentException("请输入大于 0 的拍长");
+        if(range.start()+length>cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.limit(chart)+1e-7)
+            throw new IllegalArgumentException("调整后超出歌曲末尾");
+        double ratio=length/range.length();
+        var plan=new LinkedHashMap<Integer,JsonObject>();
+        for(int i:selection){
+            var original=data.get(i);
+            double from=range.start()+(start(original)-range.start())*ratio;
+            double until=from+span(original)*ratio;
+            var lane=layout.position(i).trackId;
+            for(int j=0;j<data.size();j++){
+                if(!lane.equals(layout.position(j).trackId))continue;
+                var other=selection.contains(j)?plan.get(j):data.get(j);
+                if(other!=null&&intersects(from,until,other))
+                    throw new IllegalArgumentException("调整后与同轨事件重叠");
+            }
+            var copy=span(original)>0?resizeEvent(chart,original,from,until,true,0):original.deepCopy();
+            copy.addProperty("beat",from);
+            compile(chart,copy);
+            plan.put(i,copy);
+        }
+        return plan;
     }
 
     record Cut(JsonObject left,JsonObject right){}

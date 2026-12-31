@@ -101,7 +101,9 @@ public final class TimelineHelp {
             row("Ctrl + 单击菱形","增减关键帧选择。拖动已选帧可一起移动。");
             row("Ctrl + D / Alt + 拖动","快速复制片段 / 拖出副本。");
             row("Ctrl + B / Ctrl + Shift + B","在播放头处分割当前片段 / 分割所选可切分片段。");
-            row("Ctrl + G / Ctrl + Shift + G","组合 / 取消组合。");
+            row("Ctrl + X","剪切所选事件或关键帧，移动播放头后按 Ctrl + V 粘贴。");
+            row("Ctrl + G / Ctrl + Shift + G","组合 / 取消组合。右键可进入组内编辑或保存为预设。");
+            row("右键 → 等比调整时长","固定选择起点，按目标拍长同步缩放所选事件的间隔、动画、淡化和关键帧。");
             row("M / Alt + 拖动边缘","切换磁吸 / 暂时忽略磁吸裁剪。");
             row("拖动片段边缘","裁剪起点或终点。按住 Shift 拖动可等比拉伸关键帧和动画。");
             row("Shift + Delete","打开波纹删除确认。");

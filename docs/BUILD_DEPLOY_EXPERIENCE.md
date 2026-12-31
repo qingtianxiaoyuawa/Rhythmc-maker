@@ -745,3 +745,13 @@
 - 依据 2.4.190（ab1c844）实现整理文件、音符、轨道、入场动画、特效和场景规则。导出时长以 Rhythmc3EffectTiming 为准，不能直接照搬编辑器毫秒字段。仅明确生成 RhythMC 谱面时使用，关闭隐式调用。
 - quick_validate.py、JSON/YAML、18 类特效与 10 个轨道通道覆盖通过。JDK 25 临时探针按 Windows 启动器本地编码传递类路径，ChartStorage 和 Rhythmc3Exporter 对示例回读导出一致，18 类默认参数导出通过。未实机试玩。
 - 本机已同步发布源码并保留旧工作资料。定向 noteMotionRegression、noteDistanceRegression、makerProjectRegression 与 verifyMakerDistribution 通过。统一文本资源检出换行并等打包退出再校验后，主目录 remapJar 与已部署 2.4.190 的 SHA-256 一致。未再升版或重复部署。技能与文档在独立工作树提交，不带入本机迁移改动。
+
+## 2026-12-31 · 2.4.191 特效编辑器 2.0 菜单、等比时长与内置组合
+- 以 3d51f26（2.4.190，参数/动画基线 f36d7bb）在 chart-export-menu 工作树隔离主目录的 549 项既有变更。JDK 25.0.1，首次构建前 src、docs、gradle 的 73 个子目录与基线一致。参照本地 EffectPresetRules 相对拍点和 CapCut 桌面分割说明 https://www.capcut.com/features/how-to-split-a-video-capcut-workflow 。保留 Shift 拖边、Ctrl+B，增加右键入口，组合按共同起点缩放。
+- gradlew.bat studioDurationRegression textEdgesRegression effectClipsRegression studioPlaybackRegression textMotionRegression --offline --build-cache --console=plain 首次编译通过，新增回归失败（39s）。组合在空时间轴插入时缺少另一条唯一轨道。限定预设在副本上补齐缺失类型，普通粘贴不改变规则。二次插入测试使用 restore 恢复位置。
+- 同组定向复测 15s，唯一轨道已补齐，新增测试误把 Paste.events 的新增项当作全量列表而越界。按 applyPaste 合并新旧事件后再校验。
+- 同组五项定向回归 BUILD SUCCESSFUL in 41s，覆盖标题变 BPM 淡化、动画周期与关键帧、组合边界/冲突、36 个预设和组合二次插入、回读与官方格式导出。
+- 隔离 QA 首轮 gradlew.bat -I build/studio191.gradle runClient --offline --build-cache --console=plain BUILD SUCCESSFUL in 1m 8s。58 模组测试客户端通过 ImGui 输入命中组合、等比调整为 50%、撤销、取消组合和保存弹窗，交换缓冲前采集四张实际画面。继续核对弹窗的键盘和手输提交。
+- 隔离 QA 同命令二次运行 BUILD SUCCESSFUL in 1m 8s，FX QA PASS。修正手输时仅按回车回写的风险及跨 ImGui 窗口判断弹窗状态问题。复测右键、多选组合、50%、撤销、解组、保存弹窗、Esc 留在编辑器，输入 9 拍点应用、再次减半并回车均通过。
+- gradlew.bat deploy --offline --build-cache --console=plain BUILD SUCCESSFUL in 4m 3s，56 项 Regression、check、build、deploy 通过。build.gradle 仅挂接新回归；发布任务 bumpPatchVersion 自动递增为 2.4.191。ZIP CRC 通过，包内版本和 18 个内置依赖正确，无 QA 探针。
+- 构建前后受管目录 73 项一致。核对 PCL 最近加载 2.4.190 后备份并替换，保留 10 份及 SHA256SUMS。build/libs/rhythmc-maker-2.4.191.jar 与 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.191.jar 的 SHA-256 均为 CC4473C083AEE3C25E47D69B1762D0340D246E7DC9309FC032A86A9064AA8DBB；主目录按基线同步 9 个文件并核对哈希。未启动 PCL 完整实例逐个试听或观看预设，未在用户预设库写入测试数据。
