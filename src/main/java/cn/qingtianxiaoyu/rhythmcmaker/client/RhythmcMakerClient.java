@@ -133,6 +133,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> cn.qingtianxiaoyu.rhythmcmaker.client.render.ImGuiRuntime.dispose());
         RhythmcAccountUi.register();
         WEB_SIDEBAR.register();
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client->PlayTestClient.shutdown());
         HudEventOverlay.getInstance().register();
         ClientPlayNetworking.registerGlobalReceiver(SceneSettings.Open.ID, (packet, context) ->
                 context.client().execute(() -> {
@@ -307,6 +308,11 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             return ActionResult.FAIL;
         });
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            if(PlayTestClient.tick()){
+                while(settingsKey.wasPressed()){}
+                return;
+            }
+            PlayTestClient.highlight();
             StyleClient.tick(client);
             boolean inEditorDimension = isEditorDimension(client);
             if (client.player != null && previousEditorDimension != null && previousEditorDimension != inEditorDimension) {
@@ -841,6 +847,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         selectedPlaybackBeat = Math.max(1, Math.min(Math.max(1, chart.beatCount), chart.selectedStartBeat));
     }
     private static void renderHudEvents(DrawContext context) {
+        if(PlayTestClient.active()){PlayTestClient.hud(context);return;}
         MinecraftClient client = MinecraftClient.getInstance();
         int scale = Math.max(1, (int) client.getWindow().getScaleFactor());
         int sidebarHeight = RegionClient.showsHud() || WEB_SIDEBAR.regionExiting() ? WebSidebarHud.viewportHeight(false,false,scale,true)
@@ -850,6 +857,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     }
 
     private static void renderEditorSidebar(DrawContext drawContext) {
+        if(PlayTestClient.active())return;
         MinecraftClient client = MinecraftClient.getInstance();
         if (client.player == null || client.options.hudHidden ||
                 (client.currentScreen != null && !(client.currentScreen instanceof RegionScreen))) return;
@@ -1017,6 +1025,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     }
 
     static boolean canEditTracks(MinecraftClient client) {
+        if(PlayTestClient.active())return false;
         return client.player != null && TrackEditorClient.matches(client, null)
                 && !CHART_ENTRY_TRANSFER.isLoading() && (!ClientSceneAccess.operationBusy() || waitingForGrid(client)) && !inSceneEditor(client)
                 && !playbackSessionActive && (!effectEditorPreviewPrepared || client.currentScreen instanceof TrackPreviewScreen);
@@ -1125,6 +1134,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     }
 
     private static void renderTempoLabels(WorldRenderContext context) {
+        if(PlayTestClient.active())return;
         var mc=MinecraftClient.getInstance();
         var points=TrackEditorClient.tempos;
         if(points.isEmpty()||mc.player==null||!isEditorDimension(mc)||isEditorStageView()||playbackSessionActive&&!effectEditorPreviewPrepared)return;
@@ -1155,6 +1165,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     }
 
     private static void renderScrollPlaybackBox(WorldRenderContext context) {
+        if(PlayTestClient.active())return;
         if (isEditorStageView()) return;
         MinecraftClient client = MinecraftClient.getInstance();
         boolean frozenEditorPreview = effectEditorPreviewPrepared && (isEffectEditorCameraLocked() || isTrackEditorCameraLocked()) && !playbackAudioRequested;
@@ -1357,6 +1368,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     }
 
     private static void renderOperationProgress(DrawContext drawContext) {
+        if(PlayTestClient.active())return;
         MinecraftClient client = MinecraftClient.getInstance();
         HudEventOverlay events = HudEventOverlay.getInstance();
         if (client.player == null) { events.finishProgress(); return; }

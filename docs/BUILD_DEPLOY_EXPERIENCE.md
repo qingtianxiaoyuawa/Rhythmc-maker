@@ -838,3 +838,14 @@
 - 2.4.196 `gradlew.bat deploy --continue --offline --build-cache --console=plain` 5m 7s 成功，61 项 Regression。为进谱与工坊修改主源码，build.gradle 注册起始框专项回归，gradle.properties 由 deploy 递增。无目录变更，JAR 版本、CRC、18 项内置和探针隔离检查通过。
 - 2.4.196 已备份 2.4.195，保留 10 份，已更新 PCL 的 Rhythmc 3.0/mods/rhythmc-maker-2.4.196.jar，构建与部署 SHA-256 同为 69E65D69E6698AD43024382F2DB8273BF30A495AC7EC0EB1A34CFFDB96912A24。隔离客户端时间从发起命令到确认可编辑，未在 PCL 完整模组环境计时。
 - 2.4.196 功能提交 4b8ac42 已推送 origin/main 并按 SHA 核验，Team Compile 53023043421 成功。按列合并装饰与音符，预取区块并限制保留窗口，歌曲解码与铺轨并行，仍等就绪确认。已清理 9 份隔离测试世界。
+
+## 2.4.197 实机测试
+- 1904cf2，谱面菜单沿用 07899d9。JDK 25 / 1.21.11 Yarn。gradlew.bat compileJava --offline --build-cache --console=plain 首次失败，新增的 saveActiveChart 调用缺少 player，按现有签名修正。
+- 2.4.197 第二次 compileJava 确认服务端通过，PlayTestPanel 选中参数需要布尔值，已改为 tab == i。
+- 2.4.197 gradlew.bat -I .local-workspace/tmp/play197/probe.gradle runClient --offline --build-cache --console=plain 主源码编译通过，临时探针沿用原有 case 5、6 与新流程重复，去掉临时脚本重复分支。
+- 2.4.197 隔离 runClient 首次启动拍摄菜单、设置和历史页成功，探针第 10 步快捷栏未切换。现有 queueChartSave 对无脏数据或正在保存也返回 false，调整为按需排队并等待实际完成。
+- 2.4.197 playTestRegression 首次通过，覆盖判定时窗、同拍跨轨与近邻不同拍、身体碰撞、连续镜头、成绩持久化与版本隔离。
+- 2.4.197 隔离 runClient + playTestRegression 通过，TOOLBAR QA PASS。1120×700 实测菜单、设置、暂停恢复、第 5 格重开、第 9 格退出、完整 AUTO 8/8 100%，手动不瞄准 50% 且 4 条问题明细，独立存档和静音 WAV。
+- 2.4.197 截图发现 ImGui 将百分号与 ACE 视作格式符，改用 textUnformatted。修正同拍 LOOK 优先、回正与转速限制、精确定位、临时物品保护、暂停尾段与评级条。gradlew.bat playTestRegression -I .local-workspace/tmp/play197/probe.gradle runClient --continue --offline --build-cache --console=plain 1m21s 通过，TOOLBAR QA PASS。复核 100.000% ACE、带时间的两条历史、四项判定明细、定位高亮和指定 Beat 1.5× 基础平台练习不计最佳。未实测 PCL 完整模组环境、长谱高密度极限和各音色听感。
+- 2.4.197 发布构建 gradlew.bat deploy --continue --offline --build-cache --console=plain 成功，4m17s，62 个 Regression 任务通过，2.4.196 → 2.4.197。build.gradle 将本轮测试纳入 check，主源码及现有客户端 Mixin 接入测试模式、输入隔离和播放生命周期，未更改注册标识。
+- 2.4.197 已部署到 PCL 的 Rhythmc 3.0 实例 mods/rhythmc-maker-2.4.197.jar。文件名、元数据、构建与部署 SHA-256 AA4390BCA68A3D26E301292EF24D46E57657BAB5760CB2D12E4B9E34D8348835 一致，18 个嵌套依赖、CRC、测试类隔离、受管理目录差异 0。旧 JAR 已备份，清单保留 10 份。

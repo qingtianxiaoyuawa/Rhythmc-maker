@@ -691,6 +691,16 @@ tasks.register("workshopPlatformRegression", JavaExec) {
 }
 tasks.named("check") { dependsOn tasks.named("workshopPlatformRegression") }
 
+tasks.register("playTestRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.PlayTestRegression"
+    workingDir layout.buildDirectory.dir("playtest-regression").get().asFile
+    doFirst { workingDir.mkdirs() }
+}
+tasks.named("check") { dependsOn tasks.named("playTestRegression") }
+
 tasks.register("startBeatStyleRegression", JavaExec) {
     group = "verification"
     dependsOn testClasses

@@ -1,0 +1,62 @@
+package cn.qingtianxiaoyu.rhythmcmaker.client;
+
+import cn.qingtianxiaoyu.rhythmcmaker.chart.PlayTest;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.DrawContext;
+import java.util.Locale;
+
+final class PlayTestHud {
+    static final int[] COLOR={0xffff751e,0xff6294ff,0xff52df88,0xffaaaaaa};
+    static String percent(double acc){return String.format(Locale.ROOT,"%.3f%%",acc);}
+    static String time(double seconds){return String.format(Locale.ROOT,"%02d:%02d",(int)seconds/60,(int)seconds%60);}
+    static String line(int index,PlayTest game){
+        return switch(index){
+            case 1->"连击  §e"+(game==null?"326 §7/ §6412":game.combo+" §7/ §6"+game.maxCombo);
+            case 2->"准度  §d"+(game==null?"40.125% §7/ §d99.625%":percent(game.acc())+" §7/ §d"+percent(game.possible()));
+            case 3->"统计  §e"+(game==null?"510 P  §a6 G  §c1 M":game.perfect+" P  §a"+game.great+" G  §c"+game.miss+" M");
+            case 4->"已完成  §b"+(game==null?"517 / 1284":game.hits.size()+" / "+game.total());
+            default->"";
+        };
+    }
+    static void render(DrawContext ctx,PlayTest game,PlayTestRecords book,boolean playing,long stamp){
+        var font=MinecraftClient.getInstance().textRenderer;
+        int w=ctx.getScaledWindowWidth(),h=ctx.getScaledWindowHeight(),mid=w/2;
+        var opt=book.options;
+        double seconds=game.link.seconds;
+        double progress=Math.clamp(seconds/Math.max(.001,game.end),0,1);
+        int width=Math.min(146,w/3);
+        int y=Math.max(28,h/2-50);
+        int left=w-width-4;
+        ctx.fill(left,y-3,w-1,y+88,0x90090810);
+        ctx.fill(left,y-3,w-1,y+9,0xb3172532);
+        ctx.drawCenteredTextWithShadow(font,game.link.setup.auto()?"§bRhythMC  §eAUTO":"§bRhythMC",left+width/2,y,0xffffffff);
+        y+=13;
+        ctx.drawTextWithShadow(font,"§a"+font.trimToWidth(book.chart.title+"  Lv."+book.chart.level,width-6),left+4,y,0xffffffff);
+        ctx.drawTextWithShadow(font,"§b"+time(seconds)+" §7/ §3"+time(game.end)+"  §6"+(int)(progress*100)+"%",left+4,y+11,0xffffffff);
+        y+=23;
+        for(int row:opt.lines){
+            ctx.drawTextWithShadow(font,font.trimToWidth(line(row,game),width-6),left+4,y,0xffffffff);
+            y+=10;
+        }
+        if(opt.bar!=0){
+            double part=switch(opt.bar){
+                case 1->progress;case 2->game.hits.size()/(double)game.total();
+                case 3->game.acc()/100;default->game.possible()/100;
+            };
+            String label=switch(opt.bar){
+                case 1->time(seconds)+" / "+time(game.end);case 2->game.hits.size()+" / "+game.total();
+                case 3,4->percent(part*100)+"  "+PlayTest.rank(part*100);default->game.miss!=0?"连击中断":game.great==0?"ALL PERFECT":"FULL COMBO";
+            };
+            ctx.drawCenteredTextWithShadow(font,label,mid,4,0xffffffff);
+            int x=Math.min(92,mid-6);
+            ctx.fill(mid-x,15,mid+x,20,0xcc242633);
+            ctx.fill(mid-x,15,mid-x+(int)(part*2*x),20,opt.bar==5?(game.miss>0?0xffee5664:game.great==0?0xffffd44c:0xff52df88):0xff4ccbe7);
+        }
+        if(!playing){
+            ctx.drawCenteredTextWithShadow(font,game.link.ready?"§e§lGET READY...":"正在准备播放区…",mid,h/2-26,0xffffffff);
+        }else if(opt.indicator!=2 && game.last>=0 && System.nanoTime()-stamp<440_000_000L){
+            int row=opt.indicator==0?h/2+18:h-67;
+            ctx.drawCenteredTextWithShadow(font,"§l"+PlayTest.LABEL[game.last]+(game.combo>=5?"  §f"+game.combo+" COMBO":""),mid,row,COLOR[game.last]);
+        }
+    }
+}

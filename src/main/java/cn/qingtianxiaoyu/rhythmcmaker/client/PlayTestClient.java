@@ -1,0 +1,272 @@
+package cn.qingtianxiaoyu.rhythmcmaker.client;
+
+import cn.qingtianxiaoyu.rhythmcmaker.RhythmcMaker;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.*;
+import cn.qingtianxiaoyu.rhythmcmaker.client.playback.InternalAudioEngine;
+import cn.qingtianxiaoyu.rhythmcmaker.client.PlayTestRecords.*;
+import cn.qingtianxiaoyu.rhythmcmaker.common.chart.TrackEditorPackets;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.DrawContext;
+import net.minecraft.particle.ParticleTypes;
+import net.minecraft.sound.SoundEvents;
+import net.minecraft.util.Hand;
+import net.minecraft.util.math.Vec3d;
+import org.joml.Vector3d;
+import java.util.*;
+
+public final class PlayTestClient {
+    private static final MinecraftClient MC=MinecraftClient.getInstance();
+    private static PlayTestClient current;
+    private static InternalAudioEngine audio;
+    final PlayTestRecords book;
+    final PlayTest game;
+    final PlayTest.Link link;
+    private final UUID owner;
+    private final int savedSlot;
+    private long countdown,tail,tailPause,feedback,started=System.nanoTime();
+    private int emitted;
+    private boolean loaded,paused,wasPaused,running,ending,submitted;
+    private final Map<String,ChartManifest.Note> notes=new HashMap<>();
+    private static PlayTest.Hit locating;
+    private static String locationChart;
+    private static long deadline,highlighted;
+    private static boolean switched;
+
+    static void start(PlayTestRecords book,PlayTest.Setup setup){
+        if(active() || MC.player==null || MC.getServer()==null)return;
+        if(!RhythmcMakerClient.canEditTracks(MC)){ClientChartAccess.status("请等待当前编辑操作完成");return;}
+        var currentChart=ClientChartAccess.resolveActiveChart();
+        if(currentChart==null || !currentChart.id.equals(book.chart.id))return;
+        var trial=new PlayTestClient(book,setup);
+        if(trial.game.total()==0){ClientChartAccess.status("此范围没有可判定的音符");return;}
+        current=trial;
+        locating=null;
+        MC.setScreen(null);
+        if(audio==null)audio=new InternalAudioEngine();
+        audio.open(book.audio,trial.link.start,setup.rate(),ClientChartAccess.config().musicVolumeMultiplier,false)
+                .whenComplete((ignored,error)->MC.execute(()->{
+                    if(trial!=current)return;
+                    if(error!=null || trial.link.start>=audio.durationSeconds())trial.stop(false,false,"音频不可用或起点超出歌曲");
+                    else trial.loaded=true;
+                }));
+    }
+    private PlayTestClient(PlayTestRecords book,PlayTest.Setup setup){
+        this.book=book;
+        owner=MC.player.getUuid();savedSlot=MC.player.getInventory().getSelectedSlot();
+        var chart=book.chart;
+        double beat=setup.origin()==1?chart.playbackStart(chart.selectedStartBeat):setup.beat()-1;
+        double start=setup.origin()==0?0:Math.max(0,ChartTiming.prepare(chart).beatToSeconds(beat)+chart.offsetMillis/1000.0);
+        link=new PlayTest.Link(setup,chart.id,start);
+        game=new PlayTest(chart,link);
+        game.notes.forEach(n->notes.put(n.id,n));
+    }
+    public static boolean active(){return current!=null;}
+    public static boolean auto(){return active()&&current.link.setup.auto();}
+    public static boolean pause(){
+        if(!active())return false;
+        var s=current;
+        if(!s.ending && !s.paused){
+            s.paused=true;s.wasPaused=true;s.link.playing=false;
+            if(s.running)s.pauseAudio();
+            s.running=false;s.countdown=0;
+            MC.setScreen(PlayTestPanel.pause());
+        }
+        return true;
+    }
+    static void resume(){
+        if(!active())return;
+        MC.setScreen(null);
+        current.paused=false;
+        current.countdown=0;
+    }
+    static void leave(boolean retry){
+        if(!active())return;
+        if(MC.currentScreen instanceof PlayTestPanel)MC.setScreen(null);
+        current.stop(retry,false,null);
+    }
+    public static boolean use(boolean fresh){
+        if(!active())return false;
+        if(fresh && MC.player!=null && MC.currentScreen==null){
+            int slot=MC.player.getInventory().getSelectedSlot();
+            if(slot==4||slot==8)leave(slot==4);
+        }
+        return true;
+    }
+    private static Vector3d vec(Vec3d p){return new Vector3d(p.x,p.y,p.z);}
+    private static PlayTest.View view(){
+        var p=MC.player;
+        return new PlayTest.View(vec(p.getEyePos()),new Vector3d(p.getX(),p.getY(),p.getZ()),vec(p.getRotationVector()));
+    }
+    public static boolean attack(){
+        if(!active())return false;
+        if(!auto() && current.running && !current.ending && MC.currentScreen==null){
+            current.game.click(view(),current.time());
+            MC.player.swingHand(Hand.MAIN_HAND);
+        }
+        return true;
+    }
+    private void pauseAudio(){
+        audio.pause();
+        if(tail!=0)tailPause=System.nanoTime();
+    }
+    private double time(){
+        if(!audio.isAtEnd())return Math.max(link.seconds,audio.seconds());
+        if(tail==0)tail=System.nanoTime();
+        return audio.durationSeconds()+(System.nanoTime()-tail)*1e-9*link.setup.rate();
+    }
+    static boolean tick(){
+        if(!active()){locateTick();return false;}
+        var s=current;
+        if(s.ending)return true;
+        if(MC.player==null || MC.world==null || MC.getServer()==null || !RhythmcMakerClient.isEditorDimension(MC)
+                || s.link.closed || s.link.error!=null || audio.outputFailure()!=null){
+            s.stop(false,false,s.link.error==null?"测试已中断":s.link.error);return true;
+        }
+        if(!s.link.ready && System.nanoTime()-s.started>120_000_000_000L){
+            s.stop(false,false,"播放区准备超时");return true;
+        }
+        if(s.loaded && !s.submitted && !RhythmcMaker.isChartImporting(s.link.chart)){
+            s.submitted=true;
+            var server=MC.getServer();
+            server.execute(()->RhythmcMaker.beginPlayTest(server,s.owner,s.link));
+        }
+        if(MC.currentScreen==null && s.link.ready && !s.paused && !s.running && s.countdown==0){
+            if(!s.wasPaused)MC.player.getInventory().setSelectedSlot(0);
+            s.countdown=System.nanoTime()+1_000_000_000L;
+        }
+        if(s.running && MC.currentScreen!=null && !(MC.currentScreen instanceof PlayTestPanel)){
+            if(!s.paused){s.pauseAudio();s.link.playing=false;s.wasPaused=true;s.running=false;s.countdown=0;}
+        }
+        return true;
+    }
+    public static void frame(){
+        if(!active() || current.ending || current.paused || MC.player==null || MC.world==null || MC.currentScreen!=null)return;
+        var s=current;
+        if(s.countdown==0 || !s.link.ready)return;
+        long now=System.nanoTime();
+        if(!s.running && now>=s.countdown){
+            if(s.tailPause!=0){s.tail+=now-s.tailPause;s.tailPause=0;}
+            else audio.resume();
+            s.running=true;s.link.playing=true;
+        }
+        double seconds=s.running?s.time():s.link.seconds;
+        if(auto()){
+            var v=view();
+            double t=s.running?seconds:seconds-(s.countdown-now)*1e-9*s.link.setup.rate();
+            var ray=s.game.steer(v,t);
+            var player=MC.player;
+            float yaw=(float)Math.toDegrees(Math.atan2(-ray.x,ray.z));
+            player.setYaw(player.getYaw()+net.minecraft.util.math.MathHelper.wrapDegrees(yaw-player.getYaw()));
+            player.setPitch((float)-Math.toDegrees(Math.asin(Math.clamp(ray.y,-1,1))));
+            player.lastYaw=player.getYaw();player.lastPitch=player.getPitch();
+        }
+        if(!s.running)return;
+        s.link.seconds=seconds;
+        var view=view();
+        if(auto() && s.game.dueTap(seconds) && s.game.click(view,seconds)!=null)MC.player.swingHand(Hand.MAIN_HAND);
+        s.game.update(view,seconds);
+        s.emit(view,seconds);
+        if(s.game.hits.size()==s.game.total() && seconds>=s.game.end && audio.isAtEnd())s.stop(false,true,null);
+    }
+    private long pointerAt;
+    private void emit(PlayTest.View view,double time){
+        var opt=book.options;
+        if(opt.pointer && System.nanoTime()>pointerAt){
+            pointerAt=System.nanoTime()+50_000_000L;
+            var pt=game.pointer(view,time);
+            if(pt!=null)MC.world.addParticleClient(ParticleTypes.END_ROD,pt.x,pt.y,pt.z,0,0,0);
+        }
+        boolean sounded=false;
+        while(emitted<game.hits.size()){
+            var hit=game.hits.get(emitted++);
+            feedback=System.nanoTime();
+            if(hit.result()==PlayTest.MISS)continue;
+            if(!sounded && hit.type()!=3){sound(opt);sounded=true;}
+            if(opt.particles>0){
+                var pt=game.target(notes.get(hit.id()),time).point();
+                for(int i=0;i<opt.particles*3;i++)
+                    MC.world.addParticleClient(ParticleTypes.CRIT,pt.x,pt.y,pt.z,Math.random()-.5,Math.random()-.5,Math.random()-.5);
+            }
+        }
+    }
+    static void sound(Options o){
+        if(MC.player==null||o.volume==0)return;
+        var instruments=List.of(SoundEvents.BLOCK_NOTE_BLOCK_BASEDRUM,SoundEvents.BLOCK_NOTE_BLOCK_BASS,
+                SoundEvents.BLOCK_NOTE_BLOCK_HARP,SoundEvents.BLOCK_NOTE_BLOCK_XYLOPHONE,SoundEvents.BLOCK_NOTE_BLOCK_BELL,
+                SoundEvents.BLOCK_NOTE_BLOCK_FLUTE,SoundEvents.BLOCK_NOTE_BLOCK_PLING,SoundEvents.BLOCK_NOTE_BLOCK_SNARE);
+        int index=o.sound==6?o.instrument:o.sound>=2&&o.sound<=4?o.sound:0;
+        int key=new int[]{0,2,4,5,7,9,11}[o.tone]+(o.sharp?1:0);
+        float pitch=o.sound==6?(float)Math.pow(2,(key+o.octave*12-18)/12.0):o.sound==5?.595f:.5f;
+        float volume=o.volume*.1f*(o.sound==6?o.level*.1f:1);
+        MC.player.playSound(instruments.get(index).value(),volume,pitch);
+        if(o.sound==1)MC.player.playSound(instruments.get(1).value(),volume,pitch);
+    }
+    private void stop(boolean retry,boolean finished,String error){
+        if(ending)return;
+        ending=true;link.playing=false;audio.stop();
+        var server=MC.getServer();
+        if(server==null){current=null;return;}
+        server.execute(()->{
+            RhythmcMaker.endPlayTest(server,owner,link);
+            MC.execute(()->{
+                if(current!=this)return;
+                current=null;
+                if(MC.player==null || MC.getServer()!=server)return;
+                MC.player.getInventory().setSelectedSlot(savedSlot);
+                if(MC.currentScreen instanceof PlayTestPanel)MC.setScreen(null);
+                if(error!=null){ClientChartAccess.status(error);return;}
+                if(retry){start(book,link.setup);return;}
+                if(finished){
+                    var result=book.finish(game,wasPaused);
+                    var write=book.save(result);
+                    MC.setScreen(PlayTestPanel.result(book,result,write));
+                }
+            });
+        });
+    }
+    static void shutdown(){
+        if(audio!=null)audio.close();
+        PlayTestRecords.flush();
+    }
+    static void locate(PlayTestRecords book,PlayTest.Hit hit){
+        var updated=RhythmcMaker.activeChartSnapshot(MC.getServer(),book.chart.id);
+        if(updated==null || updated.notes.stream().noneMatch(hit::matches)){
+            ClientChartAccess.status("该音符已被修改或删除");return;
+        }
+        locating=hit;locationChart=book.chart.id;switched=false;
+        deadline=System.nanoTime()+30_000_000_000L;
+        MC.setScreen(null);
+    }
+    private static void locateTick(){
+        if(locating==null)return;
+        if(MC.player==null || MC.getServer()==null || !locationChart.equals(RhythmcMakerClient.confirmedEditorChartId())
+                || System.nanoTime()>deadline){locating=null;return;}
+        var state=TrackEditorClient.state;
+        if(state==null || TrackEditorClient.busy())return;
+        if(state.active()!=locating.track()){
+            if(!switched)switched=TrackEditorClient.send(TrackEditorPackets.Action.SELECT,locating.track(),null);
+            return;
+        }
+        var chart=RhythmcMaker.activeChartSnapshot(MC.getServer(),locationChart);
+        var hit=locating;locating=null;
+        if(chart==null)return;
+        for(var n:chart.notes)if(hit.matches(n)){
+            var server=MC.getServer();
+            var owner=MC.player.getUuid();
+            String chartId=locationChart;
+            server.execute(()->RhythmcMaker.locatePlayTestNote(server,owner,chartId,hit));
+            highlighted=System.nanoTime()+4_000_000_000L;
+            mark=n;return;
+        }
+    }
+    private static ChartManifest.Note mark;
+    static void highlight(){
+        if(mark==null||MC.world==null||active()||!locationChart.equals(RhythmcMakerClient.confirmedEditorChartId())||System.nanoTime()>highlighted){mark=null;return;}
+        double a=System.nanoTime()*1e-8;
+        MC.world.addParticleClient(ParticleTypes.END_ROD,mark.x+.5+.8*Math.cos(a),mark.y+.5+.8*Math.sin(a),mark.z+.5,0,0,0);
+    }
+    static void hud(DrawContext context){
+        if(active() && MC.player!=null && !MC.options.hudHidden && MC.currentScreen==null)
+            PlayTestHud.render(context,current.game,current.book,current.running,current.feedback);
+    }
+}

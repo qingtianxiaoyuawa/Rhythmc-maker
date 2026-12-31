@@ -24,8 +24,10 @@ public final class ChartMenuScreen extends Screen {
     private static final int PAGE_QUICK = 0;
     private static final int PAGE_INFO = 1;
     private static final int PAGE_TRACK = 2;
-    private static final int PAGE_EXPORT = 3;
-    private static final String[] PAGE_LABELS = {"快捷功能", "谱面信息", "修改制谱器轨道", "导出"};
+    private static final int PAGE_TEST = 3;
+    private static final int PAGE_EXPORT = 4;
+    private final PlayTestPanel.Entry trial = new PlayTestPanel.Entry();
+    private static final String[] PAGE_LABELS = {"快捷功能", "谱面信息", "修改制谱器轨道", "实机测试", "导出"};
     private final ImInt divisions = new ImInt();
     private final ImInt lanes = new ImInt();
     private final ImInt height = new ImInt();
@@ -148,8 +150,10 @@ public final class ChartMenuScreen extends Screen {
             boolean contentVisible =
                     ImGui.beginChild("chart-menu-content", 0.0f, contentHeight, true);
             if (contentVisible) {
+                if (page != PAGE_TEST) trial.invalidate();
                 if (page == PAGE_QUICK) quickPage(client, chart);
                 else if (page == PAGE_TRACK) trackPage(client, chart);
+                else if (page == PAGE_TEST) trial.draw(this,chart,infoSaveQueued || infoSaveInFlight);
                 else if (page == PAGE_EXPORT)
                     ChartExportPage.render(chart, infoSaveQueued || infoSaveInFlight);
                 else infoPage(chart);
