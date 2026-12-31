@@ -818,3 +818,22 @@
 - 本地制作稿按音源与缺项询问、玩法提案、共用乐句表和交付核验衔接。python -B -X utf8 运行 skill-creator 的 quick_validate.py 通过。Python 静态核对 88 个相关链接，其中包内 67 个，10 段 JSON、显式触发策略与分支内容检查通过。维护手册列出 8 个对话用例，未执行真实生成对话或游戏试玩。
 - 无新增工具错误。仅维护本机 Skill 与文档，未触碰仓库技能或稀疏签出。技能部署、模组编译发布、提交推送不适用。
 - 功能提交 3edf168 已推送 origin/main 并核对 SHA。GitHub 连接器未返回结果，改用 GitHub Actions 公开 API 核对，Team Compile 53010100623 已成功。可复用做法是单独传目录、按可视行请求模型，用投影后的实际方块边界取景，保留完整原始放置数据。
+
+## 2.4.196 进谱性能和起始 Beat 框
+- ef5b17e，工坊采用 ac8c088 已验收布局。JDK 25，`gradlew.bat -I .local-workspace/tmp/entry196/probe.gradle runClient --offline --build-cache --console=plain` 首次仅临时探针编译缺少 java.util 和 ServerPlayerEntity 导入，补齐后重试。
+- 同命令基线探针通过。独立世界 617 Beat、12 分、7404 列、1004 个音符，308.5 s 单声道静音 WAV。从命令到客户端确认就绪首次 65618 ms（铺轨 28607 ms、音符 30343 ms），同会话再次 5848 ms。
+- entry196b 首次 runClient 编译失败。当前 1.21.11 MinecraftServer.isHost 参数为 PlayerConfigEntry，通过 javap 核对后改用 getPlayerConfigEntry()。
+- entry196b 隔离 runClient 通过，首进 13940 ms（铺轨、音符同一遍 12552 ms），同会话再次 958 ms，冷启动仍高于 10 秒。
+- entry196c 隔离探针通过，首次 10839 ms，复进 948 ms，切换自定义起始框后 2840 ms。完成工坊编辑、撤销重做、9×5 拉伸、外观包编解码和起始拍往返切换。冷启动继续优化。
+- entry196c 完整退出并重启后读取原测试谱面，首进 1212 ms，样式签名命中，复核起始框材质、起拍移动、近端实体方块音符，通过。
+- entry196d 隔离 runClient 通过，歌曲传输、解码与轨道并行，仍在服务器与客户端均完成后才就绪。初次 9870 ms，复进 946 ms，切换自定义 1489 ms。
+- entry196e 双轨测试就绪 12466 ms、复进 955 ms、自定义 1648 ms。激活轨音符与另一轨的清理通过，冷启动仍需优化。
+- entry196f 隔离 runClient 通过但将预取扩大到 144 对、边界退让 250 ms 的冷启动为 13307 ms，继续按逐刻耗时调优。
+- entry196g 隔离客户端通过，缩小到 32 对会导致多次等到整批末尾，单轨 17105 ms，不采用该策略。
+- entry196h 隔离 runClient 通过。96 对前向预取、保留后方区块避免生成期间反复卸载，首次 8098 ms、复进 951 ms、换外观 1639 ms。
+- .\gradlew.bat startBeatStyleRegression --offline --build-cache --console=plain 通过。验证 15 种尺寸、框内保护、方向和空气、普通整拍隔离、外观包往返和签名失效。
+- entry196i 双轨隔离客户端通过，首次 7244 ms，复进 951 ms，自定义外观 1604 ms。检查激活轨方块与非激活轨清理、工坊保存及起拍往返。
+- entry196i 重启加载同一双轨世界，功能通过但耗时 27272 ms。旧分轨恢复每批仅 24 个带半径的区块，已建轨道仍需长时间等待，需单独改进。
+- entry196i 同一世界再重启，密集分轨按列合并恢复并跳过相同装饰后 2801 ms 就绪，近端激活与非激活轨方块、起始框及移动正常。稀疏分轨保留按需加载。
+- 2.4.196 `gradlew.bat deploy --continue --offline --build-cache --console=plain` 5m 7s 成功，61 项 Regression。为进谱与工坊修改主源码，build.gradle 注册起始框专项回归，gradle.properties 由 deploy 递增。无目录变更，JAR 版本、CRC、18 项内置和探针隔离检查通过。
+- 2.4.196 已备份 2.4.195，保留 10 份，已更新 PCL 的 Rhythmc 3.0/mods/rhythmc-maker-2.4.196.jar，构建与部署 SHA-256 同为 69E65D69E6698AD43024382F2DB8273BF30A495AC7EC0EB1A34CFFDB96912A24。隔离客户端时间从发起命令到确认可编辑，未在 PCL 完整模组环境计时。

@@ -37,6 +37,7 @@ public final class StyleArchive {
                 tag.putString("Origin",sample.origin().name());
                 tag.putInt("Width",k.w());tag.putInt("Height",k.h());tag.putInt("Depth",k.d());
                 for(int i=0;i<k.count();i++) {
+                    if(sample.frame().containsKey(i))tag.putString("frame"+i,materialId(sample.marker(i)));
                     var block=sample.blocks().get(i);
                     if (!classic().get(k).blocks().get(i).isAir()) tag.putString("b"+i,materialId(block));
                 }
@@ -117,10 +118,16 @@ public final class StyleArchive {
                     var state=material(tag.getString("b"+i,""));
                     cells.set(i,state);fields++;
                 }
+                // Older packs have no frame fields and therefore keep the classic lime marker.
+                var frame=new HashMap<Integer,net.minecraft.block.BlockState>();
+                if(k.part()==Part.BEAT)for(int i=0;i<k.count();i++){
+                    if(!k.frameCell(i) || !tag.contains("frame"+i))continue;
+                    frame.put(i,material(tag.getString("frame"+i,"")));fields++;
+                }
                 if (tag.getKeys().size()!=fields) throw new IOException("结构超出允许边界");
                 var origin=Origin.valueOf(tag.getString("Origin",""));
-                if(origin==Origin.ORIGINAL && !cells.equals(base)) throw new IOException("经典结构与原版不符");
-                parts.put(k,legacy ? parts.get(new Key(k.size(),Part.START)) : new Sample(origin,cells));
+                if(origin==Origin.ORIGINAL && (!cells.equals(base) || !frame.isEmpty())) throw new IOException("经典结构与原版不符");
+                parts.put(k,legacy ? parts.get(new Key(k.size(),Part.START)) : new Sample(origin,cells,frame));
             }
             return new TrackStyle(id,m.name,parts).named(id,m.name);
         } catch (RuntimeException ex) { throw new IOException("外观名称、材质或结构数据无效",ex); }

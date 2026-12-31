@@ -101,8 +101,7 @@ public final class StyleClient {
                 && TrackStyle.allowed(block.getBlock().getDefaultState());
         String focus="对准轨道或平台样板";
         if(cell!=null){
-            var sample=v.draft().get(cell.key());
-            focus=cell.key().part().label+"  ·  "+sample.blocks().get(cell.index()).getBlock().getName().getString();
+            focus=(cell.marker()?"起始 Beat 框":cell.key().part().label)+"  ·  "+cell.state(v.draft()).getBlock().getName().getString();
         }
         String material=menu?"白色羊毛  ·  工坊菜单":usable?hand.getName().getString():
                 hand.isEmpty()?"从创造物品栏选取装饰方块":"此物品不能作为装饰方块";

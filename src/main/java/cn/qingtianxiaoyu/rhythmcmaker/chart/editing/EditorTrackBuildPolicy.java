@@ -13,6 +13,12 @@ public final class EditorTrackBuildPolicy {
     // Grid changes have a separate budget: notes and decoration are updated in one chunk pass.
     public static final long GRID_SLICE_NANOS = 22_000_000L;
     public static final int GRID_LOOKAHEAD = 48;
+    // Keep the request queue local to the cursor and reserve time for the rest of the 50 ms tick.
+    public static final int ENTRY_LOOKAHEAD = 96;
+    // Defer unload/save churn while generating fresh chunks. Release all tickets on finish.
+    public static final int ENTRY_RETAIN = 256;
+    public static final int ENTRY_COLUMNS = 384;
+    public static final long ENTRY_SLICE_NANOS = 32_000_000L;
     public static int gridColumnsPerTick(int length) {
         return Math.clamp(Math.ceilDiv(length, 64), 192, 1024);
     }

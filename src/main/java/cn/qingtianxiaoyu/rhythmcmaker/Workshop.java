@@ -28,7 +28,12 @@ import static cn.qingtianxiaoyu.rhythmcmaker.TrackStyle.*;
 public final class Workshop {
     private Workshop() {}
     private static final org.slf4j.Logger LOG=org.slf4j.LoggerFactory.getLogger("Maker/Workshop");
-    public record Cell(Key key,int index) {}
+    public record Cell(Key key,int index,boolean marker) {
+        public BlockState state(TrackStyle style){
+            var sample=style.get(key);
+            return marker?sample.marker(index):sample.blocks().get(index);
+        }
+    }
     public record View(UUID owner,TrackStyle draft,Size size,Map<BlockPos,Cell> cells,boolean dirty,boolean undo,boolean redo) {}
     private static volatile View view;
     public static View view(){return view;}
@@ -142,11 +147,11 @@ public final class Workshop {
             Key k=new Key(size,part);
             var base=classic().get(k).blocks();
             for(int index=0;index<base.size();index++) {
-                if(base.get(index).isAir())continue;
+                if(i==0?!k.frameCell(index):base.get(index).isAir())continue;
                 int x=(part==Part.PLAY ? 9:-9)+index%k.w()-k.w()/2;
                 int y=(part.platform()?65:64)+index/(k.w()*k.d());
                 int z=part.platform()?25+index/k.w()%5:24-i;
-                cells.put(at(dir,x,y,z),new Cell(k,index));
+                cells.put(at(dir,x,y,z),new Cell(k,index,i==0));
             }
         }
         return Map.copyOf(cells);
@@ -186,17 +191,21 @@ public final class Workshop {
             int top=66+size.height();
             // In this four-subdivision sample, indices 8, 5, 2 are respectively a beat, A and B.
             sign(Part.BEAT,edge,top,16,"每拍的起点");
+            sign(Part.BEAT,edge,top+2,24,"选中起始拍时显示","起始 Beat 框");
             sign(Part.A,edge,top,19,"奇数分拍");
             sign(Part.B,edge,top,22,"偶数分拍");
             sign(Part.START,-9,top+4,27,"进入谱面时站立");
             sign(Part.PLAY,9,top+4,27,"同步起点平台 · 只读");
         }
         void sign(Part part,int x,int y,int z,String purpose) {
+            sign(part,x,y,z,purpose,part.label);
+        }
+        void sign(Part part,int x,int y,int z,String purpose,String title) {
             var pos=at(journal.direction,x,y,z);
             var sign=new DisplayEntity.TextDisplayEntity(EntityType.TEXT_DISPLAY,hub){
                 @Override public boolean shouldSave(){return false;}
             };
-            caption(sign,part.label,purpose);
+            caption(sign,title,purpose);
             float scale=part.platform()?2.12f:part==Part.BEAT?1.40f:1.58f;
             sign.setTransformation(new AffineTransformation(new Vector3f(),new Quaternionf(),new Vector3f(scale),new Quaternionf()));
             // Wider samples put the wall closer to the viewing aisle. Clear its near edge at oblique angles.
@@ -213,10 +222,10 @@ public final class Workshop {
             Map<BlockPos,BlockState> floor=new HashMap<>();
             var newCells=layout(journal.direction,next);
             for(var p:cells.keySet())if(!newCells.containsKey(p))floor.putIfAbsent(p,Blocks.AIR.getDefaultState());
-            boolean refreshSigns=!next.equals(size) || signs.size()!=Part.values().length;
+            boolean refreshSigns=!next.equals(size) || signs.size()!=Part.values().length+1;
             cells=newCells;size=next;
             if(refreshSigns)showSigns();
-            cells.forEach((p,c)->floor.put(p,style.get(c.key).blocks().get(c.index)));
+            cells.forEach((p,c)->floor.put(p,c.state(style)));
             draw(hub,floor);
             update();
         }
@@ -235,7 +244,7 @@ public final class Workshop {
             if(cell==null || cell.key.part()==Part.PLAY)return;
             var state=hub.getBlockState(pos);
             if(!state.isAir()&&!allowed(state)){render(size);return;}
-            change(style.change(cell.key,cell.index,state),true);
+            change(cell.marker?style.changeMarker(cell.key,cell.index,state):style.change(cell.key,cell.index,state),true);
         }
         void change(TrackStyle next,boolean history) {
             next=next.synchronizedPlatforms();
@@ -326,6 +335,7 @@ public final class Workshop {
     public static void finish(ServerPlayerEntity p,boolean save,boolean apply) throws IOException {
         var s=owner(p);
         if(save) {
+            s.flushEdit();
             Personalization.save(p,s.style);
             if(apply)Personalization.use(p,s.style.id());
         }
@@ -341,7 +351,7 @@ public final class Workshop {
         restoreInventory(p,s.journal);
         s.clearSigns();
         Map<BlockPos,BlockState> owned=new HashMap<>();
-        s.cells.forEach((pos,cell)->owned.put(pos,s.style.get(cell.key).blocks().get(cell.index)));
+        s.cells.forEach((pos,cell)->owned.put(pos,cell.state(s.style)));
         owned.forEach((pos,state)->{
             if(hub.getBlockState(pos)==state)hub.setBlockState(pos,Blocks.AIR.getDefaultState(),Block.NOTIFY_LISTENERS);
         });

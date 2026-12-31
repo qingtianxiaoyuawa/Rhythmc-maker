@@ -48,6 +48,9 @@ public record TrackStyle(String id, String name, Map<Key, Sample> samples) {
         public int h() { return size.height+2; }
         public int d() { return part.platform() ? 5 : 1; }
         public int count() { return w()*h()*d(); }
+        public boolean frameCell(int i) {
+            return part==Part.BEAT && i>=0 && i<count() && (i<w() || i%w()==0 || i%w()==w()-1);
+        }
         public int index(int x,int y,int z) { return (y*d()+z)*w()+x; }
         public String path() { return "structures/"+size.width+"x"+size.height+"/"+part.name().toLowerCase(Locale.ROOT)+".nbt"; }
     }
@@ -56,8 +59,11 @@ public record TrackStyle(String id, String name, Map<Key, Sample> samples) {
         public final String label;
         Origin(String label) { this.label=label; }
     }
-    public record Sample(Origin origin,List<BlockState> blocks) {
-        public Sample { blocks=List.copyOf(blocks); }
+    // The starting beat is an overlay on an ordinary beat. Only non-default border cells are stored.
+    public record Sample(Origin origin,List<BlockState> blocks,Map<Integer,BlockState> frame) {
+        public Sample(Origin origin,List<BlockState> blocks){this(origin,blocks,Map.of());}
+        public Sample { blocks=List.copyOf(blocks);frame=Map.copyOf(frame); }
+        public BlockState marker(int index){return frame.getOrDefault(index,Blocks.LIME_CONCRETE.getDefaultState());}
     }
     public static final List<Key> KEYS = SIZES.stream().flatMap(s -> Arrays.stream(Part.values()).map(p -> new Key(s,p))).toList();
 
@@ -95,7 +101,19 @@ public record TrackStyle(String id, String name, Map<Key, Sample> samples) {
         var cells=new ArrayList<>(old.blocks);
         cells.set(index,state);
         var next=new HashMap<>(samples);
-        next.put(key,cells.equals(base.blocks) ? base : new Sample(Origin.MANUAL,cells));
+        next.put(key,cells.equals(base.blocks) && old.frame.isEmpty() ? base : new Sample(Origin.MANUAL,cells,old.frame));
+        return new TrackStyle(id,name,next);
+    }
+    public TrackStyle changeMarker(Key key,int index,BlockState state) {
+        if (builtin() || !key.frameCell(index) || !state.isOf(Blocks.AIR) && !allowed(state))
+            throw new IllegalArgumentException("起始 Beat 框只能使用安全的装饰方块或空气");
+        var old=get(key);
+        if(old.marker(index)==state)return this;
+        var frame=new HashMap<>(old.frame);
+        if(state.isOf(Blocks.LIME_CONCRETE))frame.remove(index);else frame.put(index,state);
+        var next=new HashMap<>(samples);
+        var base=classic().get(key);
+        next.put(key,frame.isEmpty() && old.blocks.equals(base.blocks)?base:new Sample(Origin.MANUAL,old.blocks,frame));
         return new TrackStyle(id,name,next);
     }
     public TrackStyle restore(Set<Key> keys) {
@@ -127,16 +145,18 @@ public record TrackStyle(String id, String name, Map<Key, Sample> samples) {
             Key source=new Key(from,k.part);
             var src=get(source).blocks;
             var cells=new ArrayList<>(classic().get(k).blocks);
+            var frame=new HashMap<Integer,BlockState>();
             for (int y=0;y<k.h();y++) for (int z=0;z<k.d();z++) for (int x=0;x<k.w();x++) {
                 int i=k.index(x,y,z);
-                if (cells.get(i).isAir()) continue;
                 int ax=horizontal(x,k.w(),source.w());
                 int ay=vertical(y,k.h(),source.h(),k.part.platform());
                 int mapped=source.index(ax,ay,z);
+                if(k.frameCell(i) && get(source).frame.containsKey(mapped))frame.put(i,get(source).marker(mapped));
+                if (cells.get(i).isAir()) continue;
                 // Keep the template mask distinct from deliberately erased decoration.
                 if (!classic().get(source).blocks.get(mapped).isAir()) cells.set(i,src.get(mapped));
             }
-            next.put(k,new Sample(Origin.STRETCHED,cells));
+            next.put(k,new Sample(Origin.STRETCHED,cells,frame));
             updated++;
         }
         var result=new TrackStyle(id,name,next);

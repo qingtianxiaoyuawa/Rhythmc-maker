@@ -36,7 +36,7 @@ final class StylePreview {
             Key k=new Key(size,part);
             var blocks=style.get(k).blocks();
             for(int j=0;j<blocks.size();j++) {
-                var state=blocks.get(j);
+                var state=i==0 && k.frameCell(j)?style.get(k).marker(j):blocks.get(j);
                 if(state.isAir())continue;
                 int x=j%k.w()-k.w()/2;
                 int y=j/(k.w()*k.d())+(part.platform()?1:0);

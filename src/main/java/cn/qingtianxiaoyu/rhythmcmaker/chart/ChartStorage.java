@@ -1303,6 +1303,7 @@ public final class ChartStorage {
         copy.editorTrackBuiltLaneCount = 0;
         copy.editorTrackBuiltDivisionsPerBeat = 0;
         copy.editorTrackBuiltHeight = 0;
+        copy.editorTrackStyleStamp = null;
         Path sourceDirectory = chartDirectory(server, original.id);
         Path targetDirectory = chartDirectory(server, copy.id);
         if (!Files.isDirectory(sourceDirectory)) throw new IOException("原谱面文件不完整");
@@ -1466,6 +1467,7 @@ public static Path temporaryDirectory(MinecraftServer server) throws IOException
         metadata.editorTrackBuiltLaneCount = source.editorTrackBuiltLaneCount;
         metadata.editorTrackBuiltDivisionsPerBeat = source.editorTrackBuiltDivisionsPerBeat;
         metadata.editorTrackBuiltHeight = source.editorTrackBuiltHeight;
+        metadata.editorTrackStyleStamp = source.editorTrackStyleStamp;
         metadata.dimensionId = source.dimensionId;
         metadata.selectedStartBeat = source.selectedStartBeat;
         metadata.preciseStartBeat = source.preciseStartBeat;

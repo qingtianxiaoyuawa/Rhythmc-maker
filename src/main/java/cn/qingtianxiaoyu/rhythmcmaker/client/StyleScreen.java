@@ -275,7 +275,7 @@ final class StyleScreen extends Screen {
         }
         ImGui.separator();
         for(Part part:EDITABLE){
-            ImGui.text(part.label);
+            ImGui.text(part==Part.BEAT?"整拍与起始 Beat 框":part.label);
             ImGui.sameLine(Math.min(235,ImGui.getWindowWidth()*.54f));
             var origin=v.draft().get(new Key(v.size(),part)).origin();
             if(origin==Origin.MANUAL)ImGui.textColored(.42f,.86f,1,1,origin.label);
@@ -303,7 +303,7 @@ final class StyleScreen extends Screen {
     private void parts(){
         for(Part part:EDITABLE) {
             if((part==Part.A || part==Part.B) && ImGui.getContentRegionAvailX()>=222)ImGui.sameLine();
-            if(ImGui.checkbox(part.label,parts.contains(part))) {
+            if(ImGui.checkbox(part==Part.BEAT?"整拍与起始 Beat 框":part.label,parts.contains(part))) {
                 if(!parts.remove(part))parts.add(part);
                 plan=null;
             }

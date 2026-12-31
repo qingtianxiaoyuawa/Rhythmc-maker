@@ -691,6 +691,17 @@ tasks.register("workshopPlatformRegression", JavaExec) {
 }
 tasks.named("check") { dependsOn tasks.named("workshopPlatformRegression") }
 
+tasks.register("startBeatStyleRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.StartBeatStyleRegression"
+    workingDir layout.buildDirectory.dir("start-beat-style-regression").get().asFile
+    doFirst { workingDir.mkdirs() }
+    systemProperty "fabric.remapClasspathFile", file(".gradle/loom-cache/remapClasspath.txt").absolutePath
+}
+tasks.named("check") { dependsOn tasks.named("startBeatStyleRegression") }
+
 tasks.register("textMotionRegression", JavaExec) {
     group = "verification"
     dependsOn testClasses

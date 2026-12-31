@@ -1052,7 +1052,7 @@ public final class RhythmcMaker implements ModInitializer {
             if (entry.transfer.length > ChartEntryPayload.MAX_TRANSFER_BYTES) throw new IOException("谱面超过 64 MiB 的传输上限");
         }
         if (entry.handshake.advance()) sendEntryProgress(entry, 0, "正在准备轨道");
-        else if (entry.transfer != null) sendEntryBlock(entry);
+        else if (entry.transfer != null) sendEntryBlocks(entry);
     }
 
     private static void loadEntryTrack(MinecraftServer server, PendingEditorEntry entry) throws IOException {
@@ -1063,65 +1063,68 @@ public final class RhythmcMaker implements ModInitializer {
         if (!entry.trackInitializationStarted) {
             var worldKey = entry.editor.getRegistryKey();
             CHART_CACHE_BY_WORLD.put(worldKey, chart);
-            boolean restyle = BUILT_STYLES.get(worldKey) != Personalization.current();
+            TrackStyle style=Personalization.current();
+            boolean built=hasEditorTrack(chart);
+            boolean restyle=BUILT_STYLES.get(worldKey)!=style;
             if (!EDITOR_TRACK_REBUILD_TASKS.containsKey(worldKey) && !EDITOR_AREA_TASKS.containsKey(worldKey)) {
-                if (restyle || !hasEditorTrack(chart)) {
-                    restoreEditorTrackFoundation(entry.editor, 0, chart.trackLength, laneCount(chart));
-                    extendEditorArea(entry.editor, 0, chart.trackLength, divisionsPerBeat(chart), laneCount(chart));
-                } else if (entry.editor.getPlayers().isEmpty()) {
-                    EDITOR_NOTE_REFRESH_TASKS.remove(worldKey);
-                    clearAllChartNoteDisplays(entry.editor);
-                    refreshNoteDisplays(entry.editor, chart);
+                // A freshly loaded persistent dimension has no in-memory style identity. Check the
+                // local build stamp and end wall before trusting the previous session's work.
+                if (restyle && built && styleStamp(chart,style).equals(chart.editorTrackStyleStamp)
+                        && entry.editor.getBlockState(new BlockPos(0,64,-3-chart.trackLength)).isOf(Blocks.RED_STAINED_GLASS)) {
+                    BUILT_STYLES.put(worldKey,style);
+                    restyle=false;
+                }
+                // A saved multi-track world still needs its active projection restored once.
+                // Use the ordered pass for large footprints, skipping unchanged decoration.
+                // Sparse charts retain the targeted recovery instead of loading the whole line.
+                boolean reuse = built && !restyle;
+                boolean recover = reuse && !TRACK_INITIALIZED.contains(worldKey)
+                        && !TRACK_SWITCHES.containsKey(worldKey) && needsOrderedRecovery(chart);
+                if (!reuse || recover) {
+                    var task=new EditorTrackRebuildTask(worldKey,0,chart.editorTrackBuiltLength,chart.trackLength,
+                            divisionsPerBeat(chart),laneCount(chart),chart.editorTrackBuiltLaneCount,
+                            entry.player.getUuid(),chart.selectedStartBeat);
+                    task.entering=true;
+                    task.grid=new GridRebuild(chart,divisionsPerBeat(chart),reuse);
+                    task.grid.prefetch(entry.editor,0,task.totalWork,true);
+                    chart.editorTrackStyleStamp=null;
+                    EDITOR_TRACK_REBUILD_TASKS.put(worldKey,task);
                 }
             }
             if (!chart.playbackStageInitialized || restyle && openingSceneId(chart).isEmpty()) queueOpeningStage(server, chart);
+            reserveEntryChunks(entry);
+            startEntryAudio(server,entry);
             entry.trackInitializationStarted = true;
-        }
-        var key = entry.editor.getRegistryKey();
-        EditorAreaTask area = EDITOR_AREA_TASKS.get(key);
-        if (area != null) {
-            sendEntryProgress(entry, area.cursor * 80 / Math.max(1, area.totalBeats), "正在生成轨道");
-            return;
-        }
-        EditorTrackRebuildTask rebuild = EDITOR_TRACK_REBUILD_TASKS.get(key);
-        if (rebuild != null) {
-            int completed = Math.min(rebuild.newLength, rebuild.cursor)
-                    + Math.max(0, Math.min(rebuild.oldLength - rebuild.newLength, rebuild.clearCursor - rebuild.newLength));
-            sendEntryProgress(entry, completed * 80 / Math.max(1, rebuild.totalWork), "正在重建制谱器轨道");
-            return;
-        }
-        EditorNoteRefreshTask refresh = EDITOR_NOTE_REFRESH_TASKS.get(key);
-        if (refresh != null) {
-            sendEntryProgress(entry, 80 + refresh.cursor * 10 / Math.max(1, refresh.notes.size()), "正在载入音符");
-            return;
-        }
-        if (!hasEditorTrack(chart)) throw new IOException("制谱器轨道未能完整生成");
-        var switching = TRACK_SWITCHES.get(key);
-        if (switching != null) {
-            if (switching.blocked) throw new IOException("轨道方块恢复失败，请重新载入世界");
-            sendEntryProgress(entry, 90 + switching.progress() / 10, "正在预加载分轨音符与区块 " + switching.progress() + "%");
-            return;
-        }
-        if (TRACK_INITIALIZED.add(key)) {
-            if (chart.tracks.size() > 1) HoldGroupModel.getInstance().reconcile(chart);
-            var footprint = trackFootprint(chart);
-            int active = activeNoteTrack(chart);
-            if (footprint.hasOtherTrack(active)) {
-                TRACK_SWITCHES.put(key, new EditorTrackSwitch(entry.editor, chart, active, active, footprint, true));
-                sendEntryProgress(entry, 90, "正在预加载分轨音符与区块");
-                return;
-            }
         }
         entry.handshake.advance();
         sendEntryProgress(entry, 0, "正在准备歌曲");
     }
 
+    private static boolean needsOrderedRecovery(ChartManifest chart) {
+        int active = activeNoteTrack(chart);
+        var footprint = trackFootprint(chart);
+        if (!footprint.hasOtherTrack(active)) return false;
+        int occupied = footprint.chunks(active,active,true).size();
+        return occupied > EditorTrackSwitch.WINDOW && occupied >= Math.ceilDiv(chart.trackLength,64);
+    }
+
     private static void loadEntrySong(MinecraftServer server, PendingEditorEntry entry) throws IOException {
         if (entry.handshake.awaitingAck()) return;
         if (entry.handshake.advance()) {
-            sendEntryProgress(entry, 0, "正在加载出生点与播放区");
+            sendEntryProgress(entry, 0, "正在检查制谱器轨道与播放区");
             return;
         }
+        if (!entry.audioRead.isDone()) return;
+        if (entry.transfer == null) {
+            try { entry.transfer = entry.audioRead.join(); }
+            catch (java.util.concurrent.CompletionException failure) {
+                throw new IOException("歌曲读取失败或文件不存在", failure.getCause());
+            }
+        }
+        sendEntryBlocks(entry);
+    }
+
+    private static void startEntryAudio(MinecraftServer server, PendingEditorEntry entry) throws IOException {
         if (entry.chart.audioFile == null || entry.chart.audioFile.isBlank()) throw new IOException("谱面未配置歌曲");
         if (entry.audioRead == null) {
             Path path = ChartStorage.audioPath(server, entry.chart);
@@ -1140,14 +1143,14 @@ public final class RhythmcMaker implements ModInitializer {
                 }
             });
         }
-        if (!entry.audioRead.isDone()) return;
-        if (entry.transfer == null) {
-            try { entry.transfer = entry.audioRead.join(); }
-            catch (java.util.concurrent.CompletionException failure) {
-                throw new IOException("歌曲读取失败或文件不存在", failure.getCause());
-            }
-        }
-        sendEntryBlock(entry);
+    }
+
+    private static void sendEntryBlocks(PendingEditorEntry entry) {
+        // Keep the existing packet limit, ordering and final ACK. Bound both bytes and tick time.
+        long deadline=System.nanoTime()+3_000_000L;
+        int remaining=entry.editor.getServer().isHost(entry.player.getPlayerConfigEntry())?16:4;
+        do {sendEntryBlock(entry);}
+        while (entry.transfer!=null && --remaining>0 && System.nanoTime()<deadline);
     }
 
     private static void sendEntryBlock(PendingEditorEntry entry) {
@@ -1169,25 +1172,65 @@ public final class RhythmcMaker implements ModInitializer {
         }
     }
 
+    private static void reserveEntryChunks(PendingEditorEntry entry) {
+        ServerWorld editor=entry.editor;
+        int beat=Math.clamp(entry.chart.selectedStartBeat,1,Math.max(1,entry.chart.beatCount));
+        Set<ChunkPos> chunks = new java.util.LinkedHashSet<>();
+        addEntryChunkArea(chunks, new ChunkPos(EDITOR_SPAWN), 1);
+        chunks.addAll(playbackChunks(editor));
+        int z = (int) Math.floor(PlaybackCoordinates.editorWorldZAtBeat(entry.chart, beat - 1.0));
+        addEntryChunkArea(chunks, new ChunkPos(0, Math.floorDiv(z, 16)), 1);
+        for (ChunkPos pos : chunks) {
+            editor.getChunkManager().addTicket(EDITOR_ENTRY_TICKET, pos, 0);
+            entry.chunks.add(pos);
+        }
+    }
+
     private static void loadEntryChunks(MinecraftServer server, PendingEditorEntry entry) throws IOException {
         ServerWorld editor = entry.editor;
         int beat = Math.clamp(entry.chart.selectedStartBeat, 1, Math.max(1, entry.chart.beatCount));
-        if (entry.chunks.isEmpty()) {
-            Set<ChunkPos> chunks = new java.util.LinkedHashSet<>();
-            addEntryChunkArea(chunks, new ChunkPos(EDITOR_SPAWN), 1);
-            chunks.addAll(playbackChunks(editor));
-            int z = (int) Math.floor(PlaybackCoordinates.editorWorldZAtBeat(entry.chart, beat - 1.0));
-            addEntryChunkArea(chunks, new ChunkPos(0, Math.floorDiv(z, 16)), 1);
-            for (ChunkPos pos : chunks) {
-                editor.getChunkManager().addTicket(EDITOR_ENTRY_TICKET, pos, 0);
-                entry.chunks.add(pos);
-            }
+        // Transfer and decode audio while the server builds. Do not enable editing until BOTH
+        // the client ACK and all track / projection / chunk checks have completed.
+        ChartManifest chart=entry.chart;
+        var key = entry.editor.getRegistryKey();
+        EditorAreaTask area = EDITOR_AREA_TASKS.get(key);
+        if (area != null) {
+            sendEntryProgress(entry, area.cursor * 60 / Math.max(1, area.totalBeats), "正在生成轨道");
             return;
+        }
+        EditorTrackRebuildTask rebuild = EDITOR_TRACK_REBUILD_TASKS.get(key);
+        if (rebuild != null) {
+            int completed = Math.min(rebuild.newLength, rebuild.cursor)
+                    + Math.max(0, Math.min(rebuild.oldLength - rebuild.newLength, rebuild.clearCursor - rebuild.newLength));
+            sendEntryProgress(entry, completed * 60 / Math.max(1, rebuild.totalWork), "正在生成轨道与音符");
+            return;
+        }
+        EditorNoteRefreshTask refresh = EDITOR_NOTE_REFRESH_TASKS.get(key);
+        if (refresh != null) {
+            sendEntryProgress(entry, 60 + refresh.cursor * 5 / Math.max(1, refresh.notes.size()), "正在载入音符");
+            return;
+        }
+        if (!hasEditorTrack(chart)) throw new IOException("制谱器轨道未能完整生成");
+        var switching = TRACK_SWITCHES.get(key);
+        if (switching != null) {
+            if (switching.blocked) throw new IOException("轨道方块恢复失败，请重新载入世界");
+            sendEntryProgress(entry, 65 + switching.progress() / 10, "正在预加载分轨音符与区块 " + switching.progress() + "%");
+            return;
+        }
+        if (TRACK_INITIALIZED.add(key)) {
+            if (chart.tracks.size() > 1) HoldGroupModel.getInstance().reconcile(chart);
+            var footprint = trackFootprint(chart);
+            int active = activeNoteTrack(chart);
+            if (footprint.hasOtherTrack(active)) {
+                TRACK_SWITCHES.put(key, new EditorTrackSwitch(entry.editor, chart, active, active, footprint, true));
+                sendEntryProgress(entry, 65, "正在预加载分轨音符与区块");
+                return;
+            }
         }
         int ready = 0;
         for (ChunkPos pos : entry.chunks) if (editor.getChunkManager().getWorldChunk(pos.x, pos.z) != null) ready++;
         if (ready != entry.chunks.size()) {
-            sendEntryProgress(entry, ready * 75 / entry.chunks.size(), "区块 " + ready + "/" + entry.chunks.size());
+            sendEntryProgress(entry, 75 + ready * 10 / entry.chunks.size(), "区块 " + ready + "/" + entry.chunks.size());
             return;
         }
         if (isChartImporting(entry.chartId)) return;
@@ -1202,7 +1245,7 @@ public final class RhythmcMaker implements ModInitializer {
             parkStageNote(display);
             return editor.spawnEntity(display) ? display : null;
         });
-        sendEntryProgress(entry, 75 + 25 * entry.notePool.size() / Math.max(1, entry.notePool.target()),
+        sendEntryProgress(entry, 85 + 15 * entry.notePool.size() / Math.max(1, entry.notePool.target()),
                 "音符实体 " + entry.notePool.size() + "/" + entry.notePool.target());
         if (!warm) return;
         String validationError = validateEditorEntry(server, entry.player, entry.chart, editor);
@@ -4243,30 +4286,24 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         clearSelectedStartBeatColumn(world, chart, selectedBeat);
     }
     private static void markSelectedStartBeat(ServerWorld world, ChartManifest chart, int selectedBeat) {
-        clearSelectedStartBeatColumn(world, chart, selectedBeat);
-        int z = (int) Math.floor(PlaybackCoordinates.editorWorldZAtBeat(chart, Math.max(0, selectedBeat - 1.0)));
-        int left = laneWallLeftX(chart);
-        int right = laneWallRightX(chart);
-        int topY = EditorTrackLayout.of(chart).startBeatFrameTopY();
-        for (int x = left; x <= right; x++) for (int y = 64; y <= topY; y++) {
-            if (x != left && x != right && y != 64) continue;
-            BlockPos pos = new BlockPos(x, y, z);
-            BlockState state = world.getBlockState(pos);
-            if (!isNoteBlock(state.getBlock())) world.setBlockState(pos, Blocks.LIME_CONCRETE.getDefaultState(), 3);
-        }
+        paintStartBeatColumn(world,chart,selectedBeat,true);
     }
     private static void clearSelectedStartBeatColumn(ServerWorld world, ChartManifest chart, int selectedBeat) {
-        int z = (int) Math.floor(PlaybackCoordinates.editorWorldZAtBeat(chart, Math.max(0, selectedBeat - 1.0)));
-        // The green start marker temporarily covers a beat. Restore its actual sample, including lime cells.
-        var key = new TrackStyle.Key(new TrackStyle.Size(laneCount(chart),editorTrackHeight(world)),TrackStyle.Part.BEAT);
-        var cells = Personalization.current().get(key).blocks();
-        int left = laneWallLeftX(chart);
-        for (int dx=0;dx<key.w();dx++) for (int dy=0;dy<key.h();dy++) {
-            if (dy!=0 && dx!=0 && dx!=key.w()-1) continue;
-            BlockPos pos = new BlockPos(left+dx,64+dy,z);
-            if (!world.getBlockState(pos).isOf(Blocks.LIME_CONCRETE)) continue;
-            var original = cells.get(key.index(dx,dy,0));
-            if (!original.isOf(Blocks.LIME_CONCRETE)) world.setBlockState(pos,original,3);
+        paintStartBeatColumn(world,chart,selectedBeat,false);
+    }
+    private static void paintStartBeatColumn(ServerWorld world,ChartManifest chart,int beat,boolean selected){
+        int z=(int)Math.floor(PlaybackCoordinates.editorWorldZAtBeat(chart,Math.max(0,beat-1.0)));
+        var key=new TrackStyle.Key(new TrackStyle.Size(laneCount(chart),editorTrackHeight(world)),TrackStyle.Part.BEAT);
+        var sample=Personalization.current().get(key);
+        int left=laneWallLeftX(chart);
+        for(int i=0;i<key.count();i++){
+            if(!key.frameCell(i))continue;
+            BlockPos pos=new BlockPos(left+i%key.w(),64+i/key.w(),z);
+            var actual=world.getBlockState(pos);
+            var marker=sample.marker(i);
+            var desired=selected?marker:sample.blocks().get(i);
+            if(actual!=desired && (selected || actual==marker) && !isNoteBlock(actual.getBlock()))
+                world.setBlockState(pos,desired,net.minecraft.block.Block.NOTIFY_LISTENERS|net.minecraft.block.Block.FORCE_STATE);
         }
     }
     private static cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneStructure.Cropped defaultStage(int laneCount) {
@@ -8126,6 +8163,17 @@ private static void showSceneBoundary(MinecraftServer server) {
     }
 
     private static final Map<RegistryKey<World>,TrackStyle> BUILT_STYLES = new java.util.HashMap<>();
+    private static String styleStamp(ChartManifest chart,TrackStyle style) {
+        var size=new TrackStyle.Size(laneCount(chart),EditorTrackLayout.of(chart).trackHeight());
+        StringBuilder data=new StringBuilder("editor-v1/");
+        for(var part:TrackStyle.EDITABLE){
+            var sample=style.get(new TrackStyle.Key(size,part));
+            for(var block:sample.blocks())data.append(TrackStyle.materialId(block)).append(';');
+            if(part==TrackStyle.Part.BEAT)
+                for(int i=0;i<sample.blocks().size();i++)data.append(TrackStyle.materialId(sample.marker(i))).append(';');
+        }
+        return UUID.nameUUIDFromBytes(data.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+    }
     private static boolean hasEditorTrack(ChartManifest chart) {
         return chart.editorTrackBuiltLength == chart.trackLength
                 && chart.editorTrackBuiltLaneCount == laneCount(chart)
@@ -8136,6 +8184,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         ChartManifest chart = CHART_CACHE_BY_WORLD.get(worldKey);
         if (chart == null) return;
         BUILT_STYLES.put(worldKey,Personalization.current());
+        chart.editorTrackStyleStamp=styleStamp(chart,Personalization.current());
         chart.editorTrackBuiltLength = length;
         chart.editorTrackBuiltLaneCount = lanes;
         chart.editorTrackBuiltDivisionsPerBeat = divisions;
@@ -8219,6 +8268,9 @@ private static void showSceneBoundary(MinecraftServer server) {
         private final int width,height;
         private int firstChunk=1,nextChunk=1;
         private EditorNoteRefreshTask refresh;
+        private List<ChartManifest.Note> recovery=List.of();
+        private int recovered;
+        private long waitingSince;
 
         GridRebuild(ChartManifest chart,int oldDivisions,boolean reuse){
             this.chart=chart;
@@ -8233,15 +8285,16 @@ private static void showSceneBoundary(MinecraftServer server) {
                 samples.put(part,style.get(new TrackStyle.Key(size,part)).blocks());
         }
 
-        private void prefetch(ServerWorld world,int slot,int length){
+        private void prefetch(ServerWorld world,int slot,int length,boolean entering){
+            int lookahead=entering?EditorTrackBuildPolicy.ENTRY_LOOKAHEAD:EditorTrackBuildPolicy.GRID_LOOKAHEAD;
             int current=-((-3-slot)>>4);
             var manager=world.getChunkManager();
-            int end=Math.min(-((-3-length)>>4)+1,current+EditorTrackBuildPolicy.GRID_LOOKAHEAD);
+            int end=Math.min(-((-3-length)>>4)+1,current+lookahead);
             while(nextChunk<end){
                 for(int x=-1;x<=0;x++)manager.addTicket(LOAD,new ChunkPos(x,-nextChunk),0);
                 nextChunk++;
             }
-            releaseBefore(world,current-1);
+            releaseBefore(world,current-(entering?EditorTrackBuildPolicy.ENTRY_RETAIN:1));
         }
         private void releaseBefore(ServerWorld world,int stop){
             while(firstChunk<stop && firstChunk<nextChunk){
@@ -8258,6 +8311,16 @@ private static void showSceneBoundary(MinecraftServer server) {
                 if(isNoteBlock(world.getBlockState(old).getBlock()))world.setBlockState(old,Blocks.AIR.getDefaultState(),3);
                 task.obsoleteCursor++;
             }
+            // Recover block notes from other tracks before drawing this column. Entity cleanup
+            // is covered by beginNoteRefresh's generation, including chunks that unload again.
+            while(recovered<recovery.size()){
+                var note=recovery.get(recovered);
+                if(Math.floor(note.z)<z && slot<task.totalWork)break;
+                BlockPos old=BlockPos.ofFloored(note.x,note.y,note.z);
+                if(noteTypeForBlockState(world.getBlockState(old))==note.type)
+                    world.setBlockState(old,Blocks.AIR.getDefaultState(),net.minecraft.block.Block.NOTIFY_LISTENERS);
+                recovered++;
+            }
             boolean common=reuse && slot<Math.min(task.oldLength,task.newLength) && slot!=oldMarker;
             var oldPart=common?TrackStyle.Part.at(slot,oldDivisions):null;
             var newPart=slot<task.newLength?TrackStyle.Part.at(slot,task.divisions):null;
@@ -8267,13 +8330,17 @@ private static void showSceneBoundary(MinecraftServer server) {
                 boolean compact=common || reuse && slot>=task.newLength;
                 int half=compact?width/2:EditorTrackLayout.MAX_LANE_COUNT/2+1;
                 int rows=compact?height:EditorTrackLayout.MAX_HEIGHT+2;
-                for(int y=0;y<rows;y++)for(int x=-half;x<=half;x++){
+                // Stay in one chunk for each side of the lane. Read via the chunk; writes still
+                // use the world so lighting, updates, saves and clients all see each change.
+                var left=world.getChunk((task.x-half)>>4,z>>4);
+                var right=world.getChunk((task.x+half)>>4,z>>4);
+                for(int x=-half;x<=half;x++)for(int y=0;y<rows;y++){
                     int i=y*width+x+width/2;
                     BlockState desired=after!=null && y<height && Math.abs(x)<=width/2
                             ? after.get(i) : Blocks.AIR.getDefaultState();
                     if(before!=null && before.get(i)==desired)continue;
                     pos.set(task.x+x,64+y,z);
-                    BlockState actual=world.getBlockState(pos);
+                    BlockState actual=((task.x+x)>>4==left.getPos().x?left:right).getBlockState(pos);
                     if(actual!=desired && !isNoteBlock(actual.getBlock()))
                         world.setBlockState(pos,desired,net.minecraft.block.Block.NOTIFY_LISTENERS|net.minecraft.block.Block.FORCE_STATE);
                 }
@@ -8290,7 +8357,7 @@ private static void showSceneBoundary(MinecraftServer server) {
 
         void advance(ServerWorld world,EditorTrackRebuildTask task){
             int slot=task.cursor<task.newLength?task.cursor:task.clearCursor;
-            prefetch(world,slot,task.totalWork);
+            prefetch(world,slot,task.totalWork,task.entering);
             if(refresh==null){
                 refresh=beginNoteRefresh(world,chart,task.oldLength,task.previousLaneCount,true);
                 if(refresh==null){
@@ -8298,15 +8365,34 @@ private static void showSceneBoundary(MinecraftServer server) {
                     task.grid=null; // fall back to the general rebuild, including its generation refresh
                     return;
                 }
+                if(task.entering && chart.notes!=null){
+                    int active=activeNoteTrack(chart);
+                    recovery=chart.notes.stream().filter(n->n!=null && n.trackId!=active && n.id!=null
+                            && Double.isFinite(n.x) && Double.isFinite(n.y) && Double.isFinite(n.z)
+                            && !NoteEditRules.requiresDisplayEntity(n.x,n.y,n.z))
+                            .sorted(java.util.Comparator.comparingDouble((ChartManifest.Note n)->n.z).reversed()).toList();
+                }
                 if(!reuse)restoreEditorTrackFoundation(world,task.x,task.newLength,task.laneCount);
                 return; // let the chunk manager start the first batch
             }
             int budget=EditorTrackBuildPolicy.gridColumnsPerTick(task.totalWork);
-            long deadline=System.nanoTime()+EditorTrackBuildPolicy.GRID_SLICE_NANOS;
+            if(task.entering)budget=Math.max(EditorTrackBuildPolicy.ENTRY_COLUMNS,budget);
+            long deadline=System.nanoTime()+(task.entering?EditorTrackBuildPolicy.ENTRY_SLICE_NANOS:EditorTrackBuildPolicy.GRID_SLICE_NANOS);
             // Include the old end wall on shrink. Growth overwrites it with a regular column.
             int end=task.totalWork+(task.oldLength>task.newLength?1:0);
             while(slot<end && budget-->0 && System.nanoTime()<deadline){
-                if((slot+3)%16==1)prefetch(world,slot,task.totalWork);
+                if((slot+3)%16==1)prefetch(world,slot,task.totalWork,task.entering);
+                if(task.entering && (slot+3)%16==1){
+                    int cz=(-3-slot)>>4;
+                    var chunks=world.getChunkManager();
+                    if(chunks.getWorldChunk(-1,cz)==null || chunks.getWorldChunk(0,cz)==null){
+                        // Yield to the chunk scheduler instead of immediately forcing the next
+                        // pair. Fall back to a synchronous load if a short-lived ticket expired.
+                        if(waitingSince==0)waitingSince=System.nanoTime();
+                        if(System.nanoTime()-waitingSince<100_000_000L)break;
+                    }
+                    waitingSince=0;
+                }
                 column(world,task,slot++);
             }
             task.cursor=Math.min(slot,task.newLength);
@@ -8399,12 +8485,14 @@ private static void showSceneBoundary(MinecraftServer server) {
                 continue;
             }
             markEditorTrackBuilt(server, world.getRegistryKey(), task.newLength, task.laneCount, task.divisions);
+            if(task.entering && task.grid!=null)TRACK_INITIALIZED.add(task.worldKey);
             LOGGER.info("Editor track rebuild: columns={}, worldMs={}, finalMs={}, totalMs={}", task.totalWork,
                     (task.columnsDone - task.started) / 1_000_000, (System.nanoTime() - task.columnsDone) / 1_000_000,
                     (System.nanoTime() - task.started) / 1_000_000);
+            iterator.remove();
+            if(task.entering)continue;
             EDITOR_TRACK_ADJUSTMENTS.remove(task.playerId);
             EDITOR_TRACK_ADJUSTMENT_NOTICES.remove(task.playerId);
-            iterator.remove();
             ChartManifest completedChart = CHART_CACHE_BY_WORLD.get(world.getRegistryKey());
             if (completedChart != null) {
                 String notice = task.grid==null ? "" : "制谱器轨道调整完成 · 每 Beat "+task.divisions+" 分";
@@ -8689,6 +8777,7 @@ private static void showSceneBoundary(MinecraftServer server) {
     private static final class EditorTrackRebuildTask {
         private final long started = System.nanoTime();
         private GridRebuild grid;
+        private boolean entering;
         private long columnsDone;
         private List<BlockPos> obsoleteBlocks = List.of();
         private int obsoleteCursor;
