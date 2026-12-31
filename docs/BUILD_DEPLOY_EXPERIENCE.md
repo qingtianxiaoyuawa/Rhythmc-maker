@@ -755,3 +755,4 @@
 - 隔离 QA 同命令二次运行 BUILD SUCCESSFUL in 1m 8s，FX QA PASS。修正手输时仅按回车回写的风险及跨 ImGui 窗口判断弹窗状态问题。复测右键、多选组合、50%、撤销、解组、保存弹窗、Esc 留在编辑器，输入 9 拍点应用、再次减半并回车均通过。
 - gradlew.bat deploy --offline --build-cache --console=plain BUILD SUCCESSFUL in 4m 3s，56 项 Regression、check、build、deploy 通过。build.gradle 仅挂接新回归；发布任务 bumpPatchVersion 自动递增为 2.4.191。ZIP CRC 通过，包内版本和 18 个内置依赖正确，无 QA 探针。
 - 构建前后受管目录 73 项一致。核对 PCL 最近加载 2.4.190 后备份并替换，保留 10 份及 SHA256SUMS。build/libs/rhythmc-maker-2.4.191.jar 与 F:\b晴天小雨awa\程序\我的世界PCL\.minecraft\versions\Rhythmc 3.0\mods\rhythmc-maker-2.4.191.jar 的 SHA-256 均为 CC4473C083AEE3C25E47D69B1762D0340D246E7DC9309FC032A86A9064AA8DBB；主目录按基线同步 9 个文件并核对哈希。未启动 PCL 完整实例逐个试听或观看预设，未在用户预设库写入测试数据。
+- 业务与回归提交 68f99e1，已推送 origin/main，git ls-remote 核验远端与本地一致。
