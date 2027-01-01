@@ -17,7 +17,20 @@ final class StageSelection {
     record Pick(int index,JsonObject leaf,double local,int point,double depth,boolean locked) {
         boolean text(){return point<0;}
         String channel(){return CODEC.type(leaf).equals("HOLOGRAM")?"contents":"text";}
-        JsonObject currentKey(){
+        boolean canInsertTextKey(){
+            return ClipInspector.hasChannel(leaf,"frames",channel())
+                    && ClipInspector.accepts(leaf,channel(),StudioEdit.start(leaf)+local,null);
+        }
+        private JsonObject keyHere(){
+            return leaf.has("frames") ? ClipInspector.atBeat(leaf,local,channel()) : null;
+        }
+        String editLabel(){
+            if(keyHere()!=null)return "修改当前文字关键帧";
+            return currentKey()==null?"修改图层初始文字":"修改上一文字关键帧";
+        }
+        private JsonObject currentKey(){
+            var here=keyHere();
+            if(here!=null)return here;
             JsonObject last=null;
             double latest=Double.NEGATIVE_INFINITY;
             // A trim samples step channels into properties. Hidden keys belong to the cropped material.
@@ -39,6 +52,15 @@ final class StageSelection {
             for(var line:source.getAsJsonArray())lines.add(line.getAsString());
             return lines.toString();
         }
+        void writeAtPlayhead(String value){
+            if(canInsertTextKey()){
+                var key=ClipInspector.newKey(leaf,channel(),local,0);
+                if(key==null)throw new IllegalArgumentException("此处无法添加文字关键帧");
+                leaf.getAsJsonArray("frames").add(key);
+            }
+            write(value);
+        }
+        // Segment edits intentionally change the key that supplied the current text.
         void write(String value){
             var normalized=EffectTextFormatter.getInstance().normalize(value);
             JsonElement data=new JsonPrimitive(normalized);

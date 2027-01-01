@@ -7,6 +7,9 @@ import cn.qingtianxiaoyu.rhythmcmaker.client.PlayTestRecords.*;
 import cn.qingtianxiaoyu.rhythmcmaker.common.chart.TrackEditorPackets;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.render.entity.state.DisplayEntityRenderState;
+import net.minecraft.entity.decoration.DisplayEntity;
+import cn.qingtianxiaoyu.rhythmcmaker.common.note.NoteGeometry;
 import net.minecraft.particle.ParticleTypes;
 import net.minecraft.particle.DustColorTransitionParticleEffect;
 import net.minecraft.particle.ItemStackParticleEffect;
@@ -84,11 +87,29 @@ public final class PlayTestClient {
         game.notes.forEach(n->notes.put(n.id,n));
     }
     public static boolean active(){return current!=null;}
-    public static boolean hideDodge(int entityId){
+    public static void renderDodge(int entityId,DisplayEntityRenderState state){
         var s=current;
-        if(s==null)return false;
+        if(s==null || state.displayRenderState==null)return;
         var id=s.link.dodgeDisplays.get(entityId);
-        return id!=null && s.link.judged.contains(id);
+        if(id==null)return;
+        var note=s.notes.get(id);
+        if(note!=null && note.type==3 && s.link.center!=null)applyDodgeFrame(s.game,note,state);
+    }
+    private static void applyDodgeFrame(PlayTest game,ChartManifest.Note note,DisplayEntityRenderState state){
+        if(game.link.judged.contains(note.id)){
+            state.displayRenderState=null;
+            return;
+        }
+        // Vanilla's interpolated entity can still be approaching when the audio frame judges it.
+        // Render the same rotated/scaled block the collision test sees, without moving the entity.
+        var target=game.target(note,game.link.seconds);
+        var base=state.displayRenderState;
+        state.x=target.point().x;
+        state.y=target.point().y;
+        state.z=target.point().z;
+        state.displayRenderState=new DisplayEntity.RenderState(
+                DisplayEntity.AbstractInterpolator.constant(NoteGeometry.centeredTransform(target.rotation(),target.scale())),
+                base.billboardConstraints(),base.brightnessOverride(),base.shadowRadius(),base.shadowStrength(),base.glowColorOverride());
     }
     public static boolean auto(){return active()&&current.link.setup.auto();}
     public static boolean pause(){
@@ -214,7 +235,7 @@ public final class PlayTestClient {
                 case RELEASE -> MC.player.playSound(SoundEvents.BLOCK_STONE_PRESSURE_PLATE_CLICK_OFF,opt.volume*.1f,1);
                 case NONE -> {}
             }
-            if(hit.result()!=PlayTest.MISS && hit.type()!=3 && opt.particles>0)
+            if(opt.particles>0 && hit.dustColor()>=0)
                 particles(hit,game.particlePoint(notes.get(hit.id()),time),opt.particles);
         }
     }
@@ -226,11 +247,7 @@ public final class PlayTestClient {
             case 2 -> glass?Items.LIGHT_BLUE_STAINED_GLASS:Items.DIAMOND_BLOCK;
             default -> glass?Items.LIGHT_GRAY_STAINED_GLASS:Items.TNT;
         };
-        int color=hit.type()==2?0x00ffff:switch(hit.result()){
-            case PlayTest.FAST -> 0x0000ff;
-            case PlayTest.LATE -> 0x008000;
-            default -> 0xffa500;
-        };
+        int color=hit.dustColor();
         var debris=new ItemStackParticleEffect(ParticleTypes.ITEM,new ItemStack(item));
         var dust=new DustColorTransitionParticleEffect(color,color,.5f);
         var rng=MC.world.random;

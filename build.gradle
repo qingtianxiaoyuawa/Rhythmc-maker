@@ -817,6 +817,17 @@ tasks.register("stageInteractionRegression", JavaExec) {
 }
 tasks.named("check") { dependsOn tasks.named("stageInteractionRegression") }
 
+tasks.register("captionJudgementRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.render.CaptionJudgementRegression"
+    workingDir layout.buildDirectory.dir("caption-judgement-regression").get().asFile
+    doFirst { workingDir.mkdirs() }
+    systemProperty "fabric.remapClasspathFile", file(".gradle/loom-cache/remapClasspath.txt").absolutePath
+}
+tasks.named("check") { dependsOn tasks.named("captionJudgementRegression") }
+
 tasks.register("captionLifecycleRegression", JavaExec) {
     group = "verification"
     dependsOn testClasses

@@ -434,7 +434,7 @@ public final class EffectEditorImGuiView {
                 client.isWindowFocused(),RhythmcMakerClient.isEffectEditorPlaybackRequested(),localFrame());
     }
 
-    private boolean emptyPress,dismissCaption;
+    private boolean emptyPress,dismissCaption,insertCaptionKey;
     private StageSelection.Pick captionEdit;
     private JsonObject lastCaption, lastCaptionOwner;
     private imgui.type.ImString captionBuffer;
@@ -447,7 +447,9 @@ public final class EffectEditorImGuiView {
         }
         try{
             var pick=captionEdit;
-            ImGui.textDisabled(pick.currentKey()!=null?"当前文字关键帧":"图层初始文字");
+            boolean canInsert=pick.canInsertTextKey();
+            if(canInsert && ImGui.checkbox("在当前拍新增文字关键帧",insertCaptionKey))insertCaptionKey=!insertCaptionKey;
+            if(!canInsert || !insertCaptionKey)ImGui.textDisabled(pick.editLabel());
             if(ImGui.isWindowAppearing())ImGui.setKeyboardFocusHere();
             ImGui.inputTextMultiline("##caption",captionBuffer,Math.min(460,ImGui.getIO().getDisplaySizeX()*.7f),
                     ImGui.getTextLineHeightWithSpacing()*5);
@@ -458,7 +460,8 @@ public final class EffectEditorImGuiView {
                         && !pick.value().equals(captionBuffer.get())){
                     var before=snapshot();
                     try{
-                        pick.write(captionBuffer.get());
+                        if(canInsert && insertCaptionKey)pick.writeAtPlayhead(captionBuffer.get());
+                        else pick.write(captionBuffer.get());
                         if(second){
                             var outer=parents.isEmpty()?selectedEvent():root(false).edits.get(parents.getLast().index);
                             EffectClips.compile(chart,outer);
@@ -551,7 +554,7 @@ public final class EffectEditorImGuiView {
                     showDeletionNotice(playing?"暂停后可编辑文字":pick.locked()||protectedSelection()?"轨道已锁定":"请先完成参数输入");
                     return;
                 }
-                captionEdit=pick;dismissCaption=false;
+                captionEdit=pick;dismissCaption=false;insertCaptionKey=true;
                 String value=pick.value();
                 captionBuffer=new imgui.type.ImString(value,Math.max(8192,value.length()*4+2048));
                 ImGui.openPopup(EDIT_CAPTION);

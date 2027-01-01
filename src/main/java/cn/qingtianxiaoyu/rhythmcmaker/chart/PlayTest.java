@@ -31,6 +31,17 @@ public final class PlayTest {
     }
     public record View(Vector3d eye,Vector3d feet,Vector3d aim) {}
     public record Hit(String id,int type,int track,double beat,double x,double y,int result,long delta,String reason) {
+        /** Reborn DustParticleGuidance uses Bukkit RGB constants, independent of the item skin. */
+        public int dustColor(){
+            if(result==MISS || type==3)return -1;
+            if(type==2)return 0x00ffff;
+            return switch(result){
+                case CRIT -> 0xffa500;
+                case FAST -> 0x0000ff;
+                case LATE -> 0x008000;
+                default -> -1;
+            };
+        }
         public boolean matches(Note note){
             return note!=null && Objects.equals(id,note.id) && type==note.type && track==note.trackId
                     && Math.abs(beat-note.beat)<1e-6 && x==note.x && y==note.y && !note.visualOnly;
@@ -85,7 +96,12 @@ public final class PlayTest {
     private void prepareHolds(ChartManifest chart){
         var groups=new HashMap<HoldKey,List<Note>>();
         for(var n:chart.notes){
-            if(n==null || n.type!=2 || n.holdGroup<0 || n.visualOnly || n.id==null || !Double.isFinite(n.beat))continue;
+            if(n==null || n.type!=2 || n.visualOnly || n.id==null || !Double.isFinite(n.beat))continue;
+            // Maker also allows standalone HOLDs without a group ID. Each is its own SOLO.
+            if(n.holdGroup<0){
+                boundaries.put(n.id,Cue.PRESS);
+                continue;
+            }
             groups.computeIfAbsent(new HoldKey(n.trackId,n.holdGroup),k->new ArrayList<>()).add(n);
         }
         for(var group:groups.values()){

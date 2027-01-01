@@ -17,9 +17,8 @@ abstract class NoteDisplayRendererMixin {
         if (state instanceof net.minecraft.client.render.entity.state.TextDisplayEntityRenderState caption
                 && cn.qingtianxiaoyu.rhythmcmaker.client.RhythmcMakerClient.isStudioStageView())
             cn.qingtianxiaoyu.rhythmcmaker.client.render.StageFrame.caption(entity.getId(),caption);
-        if (entity instanceof DisplayEntity.BlockDisplayEntity
-                && cn.qingtianxiaoyu.rhythmcmaker.client.PlayTestClient.hideDodge(entity.getId()))
-            state.displayRenderState=null;
+        if (entity instanceof DisplayEntity.BlockDisplayEntity)
+            cn.qingtianxiaoyu.rhythmcmaker.client.PlayTestClient.renderDodge(entity.getId(),state);
         if (MinecraftClient.getInstance().currentScreen instanceof NoteEditScreen screen) screen.applyDragPreview(entity, state);
     }
 }

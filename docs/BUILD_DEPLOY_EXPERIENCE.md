@@ -997,3 +997,14 @@ gradlew.bat --offline --build-cache --console=plain deploy --continue 通过（4
 - 206专项 · gradlew.bat --offline --build-cache --console=plain deploy --continue，8m16s 成功，69 项 Regression，check/build/deploy 通过，版本 2.4.206。构建仅新增生命周期专项任务并挂入 check。
 
 - 206专项 · 受管目录 312 项无变化，关键方法无重复，verifyMakerDistribution 通过。build/libs/rhythmc-maker-2.4.206.jar SHA-256 0FDE13ABC1335A69E640C460D00C2C29423AB978CBE08F0523B58264DEC9A655，备份 205 并核对 10 份清单。Rhythmc 3.0/mods 目标占用，日志加载 2.4.205，pending replace。tools/deployment/replace-2.4.206-20270102-001906.ps1（同名 .marker.json 与 .log），已验证脚本、源包、备份及进程 36748，最长等待 7200 秒。未在游戏内验收经典预览、原谱播放或偏差定位。
+
+### 2.4.207 · 文字内容自动关键帧与实机测试判定反馈
+- 207专项 · 基线 78a8e18（2.4.206）的双击文字、实机测试。复验 206 已生效，标记 done、日志、安装包版本与 SHA-256 一致，清除该标记。JDK 25.0.1，gradlew.bat --offline --build-cache --console=plain captionJudgementRegression stageInteractionRegression playTestRegression --continue 编译及新增、游玩测试通过，stageInteractionRegression 暴露裁剪后首段文字初始值与插键冲突，保留原测试。
+
+- 207专项 · gradlew.bat --offline --build-cache --console=plain captionJudgementRegression stageInteractionRegression --continue，43s 通过。双击默认按播放头插入，保留原段编辑，覆盖同拍复用、裁剪、复合子层和全息多行。Knot 回归以 20 格/秒检验红石块在判定前 100/50/10/1 ms 的位置、命中消失和碰撞待判。候选 2.4.206 → 2.4.207。
+
+- 207专项 · gradlew.bat --offline --build-cache --console=plain deploy --continue，6m45s 成功，70 项 Regression 及 check/build/deploy 通过，版本 2.4.207。构建配置仅增加 captionJudgementRegression 和 check 依赖。
+
+- 207专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/stage207.gradle stage207Capture，21s 成功。Knot + 隐藏 GLFW 窗口，通过 ImGuiRuntime.endFrame 和 renderPendingDrawData 绘制及回读文字弹窗，验证勾选切换。
+
+- 207专项 · Charter V2 的 Level、HitSoundManager 和 Reborn 的 Level、SoundGuidance 均跳过无组号 HOLD，Maker 实机测试按普通单点命中补 PRESS，组规则不变。Reborn JudgeManager、NoteObject 和 DustParticleGuidance/ItemParticleGuidance 对照，按判定帧渲染 DODGE；PaperMC/Paper main 的 org/bukkit/Color.java 核实橙、蓝、绿、青 RGB。312 项受管目录不变，verifyMakerDistribution 通过。Rhythmc 3.0/mods 已部署唯一 Maker 2.4.207，SHA-256 7CA06E1C79DF8E3DBE0D7A44530A88A3C7AEAC7C22E28C7AD28BF270C494DBBE，备份 206 且清单 10 份。未启动新版本实机确认声音、移动、文字双击。
