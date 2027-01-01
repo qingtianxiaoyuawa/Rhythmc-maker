@@ -338,7 +338,7 @@ final class ClipInspector {
         }
         var here=atBeat(d,at,ch);
         boolean inside=at>1e-8&&at<EffectClips.span(d)-1e-8;
-        boolean animated=here!=null||prev>=0||Double.isFinite(next);
+        boolean animated=here!=null||prev>=0||Double.isFinite(next)||hasChannel(d,"trimKeys",ch);
         boolean toggle=heading(ch,here!=null,inside,prev,next,d);
         if(toggle){
             before.run();
@@ -428,10 +428,17 @@ final class ClipInspector {
         return true;
     }
 
-    boolean insert(JsonObject d, String ch, double absolute, Runnable before) {
-        if (!accepts(d, ch, absolute, null)) return false;
+    static boolean hasChannel(JsonObject d,String list,String channel) {
+        if (d.has(list)) for (var item : d.getAsJsonArray(list))
+            if (channel.equals(item.getAsJsonObject().get("channel").getAsString())) return true;
+        return false;
+    }
+
+    // Construct the same sampled key for both controls. Only the inspector changes focus.
+    static JsonObject newKey(JsonObject d, String ch, double at, long timeOrigin) {
+        if (!accepts(d, ch, StudioEdit.start(d)+at, null)) return null;
         JsonObject k = new JsonObject();
-        k.addProperty("at", absolute - EffectClips.number(d, "beat", 0));
+        k.addProperty("at", at);
         k.addProperty("channel", ch);
         k.addProperty(
                 "curve",
@@ -440,8 +447,13 @@ final class ClipInspector {
                         : EffectClipFrames.studioCurve(EffectClips.type(d), ch)
                                 ? "studio:0"
                                 : "step");
-        k.add("value", EffectClipFrames.sample(d,ch,absolute - EffectClips.number(d,"beat",0),
-                ch.equals("time") ? timeOrigin.applyAsLong(d) : 0));
+        k.add("value", EffectClipFrames.sample(d,ch,at,timeOrigin));
+        return k;
+    }
+
+    boolean insert(JsonObject d, String ch, double absolute, Runnable before) {
+        var k = newKey(d,ch,absolute-StudioEdit.start(d),ch.equals("time") ? timeOrigin.applyAsLong(d) : 0);
+        if (k==null) return false;
         before.run();
         d.getAsJsonArray("frames").add(k);
         focus(d, k);

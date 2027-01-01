@@ -40,14 +40,25 @@ record SpatialProjection(Vector3d eye, Vector3d right, Vector3d up, Vector3d for
     Vector3d plane(double dx,double dy,double depth) {
         return new Vector3d(right).mul(dx*depth/fx).fma(-dy*depth/fy,up);
     }
-    /** Invert perspective along one straight axis, including foreshortening off centre. */
-    double axisDelta(Vector3d p,Vector3d axis,Vector2d pixels) {
+    // The displayed arrow and its inverse must switch to the depth handle together.
+    private Vector2d slope(Vector3d p,Vector3d axis) {
         var screen = project(p);
-        double z = depth(p), dz = axis.dot(forward);
+        double dz = axis.dot(forward);
         var slope = new Vector2d(fx*axis.dot(right)-(screen.x-cx)*dz,
                 -fy*axis.dot(up)-(screen.y-cy)*dz);
-        if (slope.length()<fy*axis.length()*.14)
-            return (pixels.x-pixels.y)*z/(fy*axis.length()) * (dz<0 ? -1 : 1);
+        return slope.length()<fy*axis.length()*.14 ? null : slope;
+    }
+    Vector2d axisDirection(Vector3d p,Vector3d axis) {
+        var slope = slope(p,axis);
+        return slope!=null ? slope.normalize() : new Vector2d(1,-1).normalize().mul(axis.dot(forward)<0?-1:1);
+    }
+
+    /** Invert perspective along one straight axis, including foreshortening off centre. */
+    double axisDelta(Vector3d p,Vector3d axis,Vector2d pixels) {
+        double z = depth(p), dz = axis.dot(forward);
+        var slope = slope(p,axis);
+        if (slope==null)
+            return pixels.dot(axisDirection(p,axis))*z/(fy*axis.length());
         double k = slope.dot(pixels)/slope.lengthSquared();
         return z*k/Math.max(.15,1-dz*k);
     }

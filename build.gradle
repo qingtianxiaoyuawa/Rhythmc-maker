@@ -778,6 +778,17 @@ tasks.register("spatialRegression", JavaExec) {
 }
 tasks.named("check") { dependsOn tasks.named("spatialRegression") }
 
+tasks.register("spatialConflictRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.render.SpatialConflictRegression"
+    workingDir layout.buildDirectory.dir("spatial-conflict-regression").get().asFile
+    doFirst { workingDir.mkdirs() }
+    systemProperty "fabric.remapClasspathFile", file(".gradle/loom-cache/remapClasspath.txt").absolutePath
+}
+tasks.named("check") { dependsOn tasks.named("spatialConflictRegression") }
+
 tasks.register("studioPlaybackRegression", JavaExec) {
     group = "verification"
     dependsOn testClasses

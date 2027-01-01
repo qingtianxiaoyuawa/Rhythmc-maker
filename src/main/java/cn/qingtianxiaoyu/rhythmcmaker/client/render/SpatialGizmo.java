@@ -20,6 +20,18 @@ final class SpatialGizmo {
     private SpatialTarget.Tool tool = MOVE;
     private Drag drag;
     private Vector3d reading;
+    private boolean consumeRight;
+
+    // Runs after GLFW input, before ImGui routes clicks and wheel to the dock under the cursor.
+    void routeInput() {
+        var io=ImGui.getIO();
+        consumeRight=io.getMouseDown(1) && (consumeRight || active());
+        if (consumeRight) io.setMouseDown(1,false);
+        if (active()) {
+            io.setMouseWheel(0);
+            io.setMouseWheelH(0);
+        }
+    }
 
     interface History {
         void begin();
@@ -27,6 +39,7 @@ final class SpatialGizmo {
         void finish(boolean cancel);
     }
     boolean active() { return drag!=null; }
+    void restored(JsonObject event) { owner=event; }
     void finish(History history, boolean cancel) {
         if (drag==null) return;
         drag=null;
@@ -69,9 +82,12 @@ final class SpatialGizmo {
     }
     private record Handle(int axis, Vector2d direction, Vector3d worldAxis, double distance, Ring ring) {}
     private record Drag(SpatialTarget target, int index, SpatialTarget.Tool tool, Handle handle,
-                        SpatialProjection camera, Vector3d center, Vector2d start, Vector3d initial) {
+                        SpatialProjection camera, Vector3d origin, Vector3d center, Vector2d previous,
+                        Vector2d delta, Vector3d initial, float width, float height) {
         Vector3d value(Vector2d mouse,boolean fine,boolean snap) {
-            var delta = new Vector2d(mouse).sub(start).mul(fine?.1:1);
+            // Shift changes sensitivity only for the distance travelled while held.
+            delta.fma(fine?.1:1,new Vector2d(mouse).sub(previous));
+            previous.set(mouse);
             var next = new Vector3d(initial);
             int axis = handle.axis;
             double amount = delta.dot(handle.direction);
@@ -91,11 +107,42 @@ final class SpatialGizmo {
             for (int i=0;i<3;i++) {
                 if ((axis!=3 && i!=axis) || !target.allows(tool,i) || tool==SCALE && axis==3) continue;
                 double unit = tool==ROTATE ? snap?15:1 : snap ? tool==MOVE?.25:.1 : .001;
-                if (Math.abs(next.get(i)-initial.get(i))>1e-9)
-                    next.setComponent(i,Math.rint(next.get(i)/unit)*unit);
+                if (Math.abs(next.get(i)-initial.get(i))<1e-9) next.setComponent(i,initial.get(i));
+                else next.setComponent(i,Math.rint(next.get(i)/unit)*unit);
             }
             return next;
         }
+    }
+
+    // Resolve the previous gesture before taking the pose used to draw this frame.
+    void advance(EffectPreviewViewport view, SpatialProjection camera, Vector3d origin, JsonObject event,
+                 ClipInspector inspector, double beat, boolean blocked, History history) {
+        if (drag==null) return;
+        view.claimPointer();
+        if (blocked || owner!=event || consumeRight || ImGui.isMouseClicked(1) || !origin.equals(drag.origin,1e-6)
+                || drag.width!=view.width() || drag.height!=view.height()
+                || camera.cx()!=drag.camera.cx() || camera.cy()!=drag.camera.cy()
+                || !drag.target.matches(inspector,beat)) {
+            finish(history,true);
+            return;
+        }
+        var mouse=new Vector2d(ImGui.getMousePosX(),ImGui.getMousePosY());
+        if (!mouse.isFinite() || mouse.x<=-1e6 || mouse.y<=-1e6) {
+            finish(history,true);
+            return;
+        }
+        var io=ImGui.getIO();
+        if (drag.delta.lengthSquared()==0 && mouse.distanceSquared(drag.previous)<=1) {
+            if (!ImGui.isMouseDown(0)) finish(history,true);
+            return;
+        }
+        var next=drag.value(mouse,io.getKeyShift(),io.getKeyCtrl());
+        if (!next.equals(reading,1e-9)) {
+            reading=next;
+            history.changed();
+            drag.target.write(drag.tool,drag.index,next);
+        }
+        if (!ImGui.isMouseDown(0)) finish(history,drag.initial.equals(reading,1e-9));
     }
 
     void draw(EffectPreviewViewport view, SpatialProjection camera, Vector3d origin, SpatialTarget t,
@@ -107,6 +154,7 @@ final class SpatialGizmo {
         index = Math.min(index,t.points.size()-1);
         if (!t.allows(tool)) for (var candidate : SpatialTarget.Tool.values())
             if (t.allows(candidate)) { tool=candidate; break; }
+        if (blocked.isEmpty() && t.multipleTimes) blocked="请只选择同一拍的关键帧";
         if (blocked.isEmpty() && !t.allows(tool)) blocked="请选中位置、旋转或缩放关键帧";
         if (blocked.isEmpty() && Math.abs(t.parent.determinant())<1e-10) blocked="上级缩放为零";
         if (blocked.isEmpty() && t.following) blocked="轨道正在控制变换";
@@ -114,19 +162,6 @@ final class SpatialGizmo {
         var mouse=new Vector2d(ImGui.getMousePosX(),ImGui.getMousePosY());
         boolean over=view.contains((float)mouse.x,(float)mouse.y) && !io.getWantCaptureMouse()
                 && !io.getWantTextInput() && !ImGui.isAnyItemActive() && !StageFlight.captured();
-        if (drag!=null) {
-            view.claimPointer();
-            if (!blocked.isEmpty() || ImGui.isMouseClicked(1)) { finish(history,true); return; }
-            if (mouse.x>-1e6 && mouse.y>-1e6 && (mouse.distanceSquared(drag.start)>1 || !drag.initial.equals(reading,1e-9))) {
-                var next=drag.value(mouse,io.getKeyShift(),io.getKeyCtrl());
-                if (!next.equals(reading,1e-9)) {
-                    reading=next;
-                    history.changed();
-                    drag.target.write(tool,index,next);
-                }
-            }
-            if (!ImGui.isMouseDown(0)) { finish(history,drag.initial.equals(reading,1e-9)); return; }
-        }
         var draw=ImGui.getBackgroundDrawList();
         float left=view.right()-view.width(), bottom=view.top()+view.height();
         draw.pushClipRect(left,view.top(),view.right(),bottom,true);
@@ -134,21 +169,28 @@ final class SpatialGizmo {
             var world=t.world(origin,index);
             var center=camera.project(world);
             boolean visible=center!=null && view.contains((float)center.x,(float)center.y);
-            boolean click=over && ImGui.isMouseClicked(0) && drag==null;
+            boolean click=over && !consumeRight && ImGui.isMouseClicked(0) && drag==null;
             int hit=-1;
             double nearest=Double.MAX_VALUE;
-            for (int n=0;n<t.points.size();n++) {
-                var p=t.world(origin,n);
-                var screen=camera.project(p);
+            var positions=t.points.size()>1 ? new java.util.HashSet<Vector3d>() : null;
+            for (int j=0;j<t.points.size();j++) {
+                // Paint the selected point first so coincident emitters cannot steal its handle.
+                int n=(index+j)%t.points.size();
+                var p=n==index ? world : t.world(origin,n);
+                if (positions!=null && !positions.add(p)) continue;
+                var screen=n==index ? center : camera.project(p);
                 if (screen==null || !view.contains((float)screen.x,(float)screen.y)) continue;
                 if (t.field.equals("locations") || t.field.equals("location"))
                     cube(draw,camera,p,n==index?GOLD:0xccfff3cb);
                 if (t.points.size()>1) {
                     int col=n==index?GOLD:WHITE;
                     float x=(float)screen.x,y=(float)screen.y;
-                    draw.addCircleFilled(x,y,5,INK);
-                    draw.addCircleFilled(x,y,3,col);
-                    badge(draw,x+9,y+9,"#"+(n+1),col);
+                    if (n!=index || !blocked.isEmpty() || StageFlight.captured()) {
+                        draw.addCircleFilled(x,y,5,INK);
+                        draw.addCircleFilled(x,y,3,col);
+                    }
+                    if (n==index || !visible || screen.distanceSquared(center)>28*28)
+                        badge(draw,x+9,y+9,"#"+(n+1),col);
                     double distance=screen.distance(mouse);
                     if (distance<11 && distance<nearest) { nearest=distance; hit=n; }
                 }
@@ -194,7 +236,7 @@ final class SpatialGizmo {
                 badge(draw,left+8,y-26,!blocked.isEmpty()?blocked:!visible?"画面外 · 点击对准":t.label(tool),GOLD);
             }
             if (!over || view.pointerClaimed()) return;
-            if (hit>=0 && hit!=index) {
+            if (hit>=0 && hit!=index && (handle==null || handle.axis!=3)) {
                 if (click) { view.claimPointer(); index=hit; }
                 ImGui.setTooltip("选择发射点 #"+(hit+1));
             } else if (handle!=null) {
@@ -203,7 +245,8 @@ final class SpatialGizmo {
                     view.claimPointer();
                     history.begin();
                     reading=t.value(tool,index);
-                    drag=new Drag(t,index,tool,handle,camera,world,mouse,reading);
+                    drag=new Drag(t,index,tool,handle,camera,new Vector3d(origin),world,mouse,
+                            new Vector2d(),reading,view.width(),view.height());
                 } else ImGui.setTooltip((handle.axis==3 ? tool==MOVE?"平面移动":"等比缩放"
                         : tool.label+" · "+"XYZ".charAt(handle.axis))+"    Shift 精调   Ctrl 吸附");
             }
@@ -273,10 +316,7 @@ final class SpatialGizmo {
                 }
                 continue;
             }
-            var p=cam.project(new Vector3d(world).fma(.1*cam.depth(world)/axis.length(),axis));
-            var dir=p.sub(center);
-            if (dir.length()<.014*cam.fy()) dir.set(.707,-.707).mul(axis.dot(cam.forward())<0?-1:1);
-            else dir.normalize();
+            var dir=cam.axisDirection(world,axis);
             var end=new Vector2d(center).fma(radius,dir);
             double dist=distance(mouse,center,end);
             if (dist<8 && (nearest==null || dist<nearest.distance)) nearest=new Handle(i,dir,axis,dist,null);

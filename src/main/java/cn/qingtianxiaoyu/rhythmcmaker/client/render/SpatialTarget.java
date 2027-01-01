@@ -27,7 +27,9 @@ final class SpatialTarget {
     final Matrix4d parent = new Matrix4d();
     final Vector3d angles;
     final Vector3d size;
-    private final Set<JsonObject> selection;
+    private final List<JsonObject> selection;
+    private final Map<String,Double> insertedAxes = new HashMap<>();
+    final boolean multipleTimes;
     boolean following;
 
     static SpatialTarget read(JsonObject d, double beat, List<JsonObject> parents, ClipInspector inspector) {
@@ -49,11 +51,11 @@ final class SpatialTarget {
         this.field = field;
         event = d;
         focused = inspector.focused(d);
-        selection = focused ? inspector.selection() : Set.of();
+        selection = focused ? List.copyOf(inspector.selection()) : List.of();
+        multipleTimes = selection.stream().anyMatch(k -> !ClipInspector.same(inspector.at(),k.get("at").getAsDouble()));
         keyed = d.has("frames") && d.has("span") && !field.equals("locations");
-        double start = EffectClips.number(d,"beat",0);
-        double time = focused ? inspector.at() : beat-start;
-        at = keyed && time > 1e-8 && time < EffectClips.span(d)-1e-8 ? time : 0;
+        double start = StudioEdit.start(d);
+        at = localTime(inspector,beat);
         if (field.equals("locations")) {
             for (var p : CODEC.read(d,field).getAsJsonArray()) points.add(vec(p));
         } else {
@@ -94,6 +96,17 @@ final class SpatialTarget {
         return v;
     }
 
+    private double localTime(ClipInspector inspector,double beat) {
+        if (!keyed) return 0;
+        double time=focused ? inspector.at() : beat-StudioEdit.start(event);
+        return time>1e-8 && time<EffectClips.span(event)-1e-8 ? time : 0;
+    }
+
+    boolean matches(ClipInspector inspector,double beat) {
+        return focused==inspector.focused(event) && ClipInspector.same(at,localTime(inspector,beat))
+                && (!focused || inspector.selection().size()==selection.size() && inspector.selection().containsAll(selection));
+    }
+
     Vector3d world(Vector3d origin, int index) {
         return parent.transformPosition(new Vector3d(points.get(index))).add(origin);
     }
@@ -103,6 +116,7 @@ final class SpatialTarget {
     boolean allows(Tool tool, int i) {
         if (tool != Tool.MOVE && !field.equals("position")) return false;
         if (!focused) return true;
+        if (multipleTimes) return false;
         String ch = channel(tool);
         for (var k : selection) {
             String name = k.get("channel").getAsString();
@@ -115,11 +129,8 @@ final class SpatialTarget {
         return allows(tool,0) || allows(tool,1) || allows(tool,2);
     }
     private boolean animated(String ch) {
-        if (!keyed || at==0) return false;
-        for (String list : List.of("frames","trimKeys")) if (event.has(list))
-            for (var item : event.getAsJsonArray(list))
-                if (ch.equals(item.getAsJsonObject().get("channel").getAsString())) return true;
-        return false;
+        return keyed && at!=0 && (ClipInspector.hasChannel(event,"frames",ch)
+                || ClipInspector.hasChannel(event,"trimKeys",ch));
     }
     private String component(String ch, int i) {
         return keyed && componentMode(event,ch) ? ch+"."+"XYZ".charAt(i) : ch;
@@ -151,17 +162,18 @@ final class SpatialTarget {
             if (animated(ch)) {
                 var key = ClipInspector.atBeat(event,at,ch);
                 if (key==null) {
-                    if (focused || !ClipInspector.accepts(event,ch,StudioEdit.start(event)+at,null))
-                        throw new IllegalArgumentException("此处无法添加关键帧");
-                    key = new JsonObject();
-                    key.addProperty("at",at); key.addProperty("channel",ch);
-                    key.addProperty("curve",studioCurve(CODEC.type(event),ch) ? "studio:0" : "step");
-                    key.add("value",sample(event,ch,at,0));
+                    key = focused ? null : ClipInspector.newKey(event,ch,at,0);
+                    if (key==null) throw new IllegalArgumentException("此处无法添加关键帧");
+                    if (axis(ch)>=0) insertedAxes.put(ch,key.get("value").getAsDouble());
                     event.getAsJsonArray("frames").add(key);
                 }
                 double n = tool==Tool.ROTATE ? Math.toRadians(next.get(i)) : next.get(i);
                 if (axis(ch)<0) key.getAsJsonArray("value").set(i,new JsonPrimitive(n));
-                else key.addProperty("value",n);
+                else if (insertedAxes.containsKey(ch) && Math.abs(insertedAxes.get(ch)-n)<1e-9) {
+                    // A plane drag may return just one axis to its original curve.
+                    event.getAsJsonArray("frames").remove(key);
+                    insertedAxes.remove(ch);
+                } else key.addProperty("value",n);
             } else if (!focused) {
                 initial.set(i,new JsonPrimitive(next.get(i)));
                 changed = true;

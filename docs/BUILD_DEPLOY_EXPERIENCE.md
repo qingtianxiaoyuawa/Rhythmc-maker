@@ -915,3 +915,13 @@ gradlew.bat --offline --build-cache --console=plain deploy --continue 通过（4
 - 三维特效操作 · `gradlew.bat --offline --build-cache --console=plain deploy --continue` 成功，4m 54s，75 个任务中 72 个执行、3 个已是最新，发布任务自动递增 2.4.200 → 2.4.201。
 
 - 三维特效操作 · 64 项回归通过，310 项受管目录一致。已备份旧版 2.4.200，保留 10 份与 SHA-256 清单。Rhythmc 3.0/mods/rhythmc-maker-2.4.201.jar 唯一部署，包内版本与构建产物一致，SHA-256 8D169BA74159799E28003A067FEA1BCF92CF5F27E711EC18B20A07791B7823BF。自动回归使用原生 ImGui 和模拟投影，未启动客户端实机验收。提交和推送见本机发布记录。
+
+### 2.4.202 · 三维操作复查（基线 45fd777）
+
+- 三维操作复查 · gradlew.bat --offline --build-cache --console=plain spatialConflictRegression spatialRegression compoundOperationsRegression editorStageViewRegression --continue，BUILD SUCCESSFUL in 1m 5s。新增 ImGui + OpenGL 像素读回核验手柄与松开帧，覆盖重叠发射点、精调切换、回退分轴键、裁剪曲线、跨拍保护、取消和窗口变化，原有三维、复合片段及正式预览回归通过。
+
+- 三维操作复查 · gradlew.bat --offline --build-cache --console=plain spatialConflictRegression spatialRegression --continue，BUILD SUCCESSFUL in 35s。右键取消在 ImGui.newFrame 前处理，持续按住不会在时间轴或预设库再次触发。
+
+- 三维操作复查 · gradlew.bat --offline --build-cache --console=plain deploy --continue，BUILD SUCCESSFUL in 5m 7s，deploy 自动递增 2.4.201 → 2.4.202。
+
+- 三维操作复查 · 65 项回归通过，310 项受管目录集合不变。确认 blitToScreen 后提交绘制数据，隐藏窗口验证渲染。已备份旧版并部署 Rhythmc 3.0/mods/rhythmc-maker-2.4.202.jar，版本与 SHA-256 28BD64B1317324B55B6D5C4A3FCC9880F2E7B64707F686AAA96D51243B913431 一致。未进行 PCL 实机验收。

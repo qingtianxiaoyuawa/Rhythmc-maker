@@ -54,7 +54,7 @@ public final class EffectTrackScreen extends Screen {
     @Override
     public void render(DrawContext drawContext, int mouseX, int mouseY, float delta) {
         MinecraftClient client = MinecraftClient.getInstance();
-        if (!ImGuiRuntime.beginFrame(client)) return;
+        if (!ImGuiRuntime.beginFrame(client,editor::routeSpatialInput)) return;
         try {
             editor.render(client);
             EditorStageCamera.frame(editor.viewport(),editor.isInputLocked() || editor.blocksStageShortcut(),editor.stageRevision());
@@ -100,6 +100,10 @@ public final class EffectTrackScreen extends Screen {
 
     @Override
     public boolean keyPressed(KeyInput input) {
+        if (editor.draggingSpatial()) {
+            if (input.isEscape()) editor.escapePressed(false);
+            return true;
+        }
         boolean consumed=(!StageFlight.captured()&&editor.helpKey(input))||EditorStageCamera.control(input);
         if (input.isEscape()) {
             if(editor.escapePressed(consumed))return true;

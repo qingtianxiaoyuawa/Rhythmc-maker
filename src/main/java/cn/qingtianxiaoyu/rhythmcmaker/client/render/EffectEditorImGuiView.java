@@ -400,15 +400,18 @@ public final class EffectEditorImGuiView {
             }
             if (cancel || saved.effects().equals(workingEffects)) {
                 restoreSnapshot(saved);
+                spatial.restored(selectedEvent());
                 dirty=wasDirty;
                 stageRevision++;
             } else {
-                while (undoHistory.size()>=80) undoHistory.removeLast();
-                undoHistory.push(saved);
-                redoHistory.clear();
+                rememberForUndo(saved);
             }
         }
     };
+
+    public boolean draggingSpatial() { return spatial.active(); }
+
+    public void routeSpatialInput() { spatial.routeInput(); }
 
     private void drawSpatial(MinecraftClient client) {
         var origin=cn.qingtianxiaoyu.rhythmcmaker.client.StageFlight.stageOrigin();
@@ -430,10 +433,11 @@ public final class EffectEditorImGuiView {
             return;
         }
         try {
-            var target=SpatialTarget.read(event,beat,inherit ? parents.stream().map(Parent::clip).toList() : List.of(),clipInspector);
-            if (target==null) { spatial.finish(spatialHistory,true); return; }
             String blocked=playing?"暂停后可拖动":protectedSelection()?"轨道已锁定":
                     parameterEditor.pendingInput(event)?"请先完成参数输入":"";
+            spatial.advance(viewport,camera,origin,event,clipInspector,beat,!blocked.isEmpty(),spatialHistory);
+            var target=SpatialTarget.read(selectedEvent(),beat,inherit ? parents.stream().map(Parent::clip).toList() : List.of(),clipInspector);
+            if (target==null) { spatial.finish(spatialHistory,true); return; }
             spatial.draw(viewport,camera,origin,target,blocked,spatialHistory,this::showDeletionNotice);
         } catch (RuntimeException invalid) {
             // A partial JSON edit can temporarily lack one or more coordinates.
@@ -542,6 +546,7 @@ public final class EffectEditorImGuiView {
     }
 
     public void dispose() {
+        spatial.finish(spatialHistory,true);
         viewport.close();
         cameraDragging = false;
         parameterEditor.clear();
@@ -799,8 +804,12 @@ public final class EffectEditorImGuiView {
 
     private void rememberForUndo() {
         if (restoringSnapshot) return;
+        rememberForUndo(snapshot());
+    }
+
+    private void rememberForUndo(EditorSnapshot saved) {
         while(undoHistory.size()>=80)undoHistory.removeLast();
-        undoHistory.push(snapshot());
+        undoHistory.push(saved);
         redoHistory.clear();
     }
 
@@ -2204,7 +2213,7 @@ public final class EffectEditorImGuiView {
     private void handleTimelineInteraction(float left, float top, float width, float height, float timelineLeft,
                                             float timelineWidth, float footerTop, double maxBeat,
                                             double minBeat, double maxVisibleBeat, List<TimelineHit> hits) {
-        if (inputLocked || ImGui.isPopupOpen("关闭特效编辑器")) return;
+        if (inputLocked || viewport.pointerClaimed() || ImGui.isPopupOpen("关闭特效编辑器")) return;
         float mouseX = ImGui.getMousePosX();
         float mouseY = ImGui.getMousePosY();
         float right = left + width;
