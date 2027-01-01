@@ -109,9 +109,12 @@ public final class EffectEditorImGuiView {
         if(parents.isEmpty())return false;
         leaveCompound(parents.size()-1,false);return true;
     }
+    private boolean timelineGestureActive(){
+        return timelineDragSnapshot!=null || timelineDraggedEvent>=0 || selectionDragging
+                || timelineDraggingPlayhead || timelineDraggingRange || timelineDraggingScrollBar;
+    }
     private boolean cancelTimelineGesture(){
-        if(timelineDragSnapshot==null&&timelineDraggedEvent<0&&!selectionDragging
-                &&!timelineDraggingPlayhead&&!timelineDraggingRange&&!timelineDraggingScrollBar)return false;
+        if(!timelineGestureActive())return false;
         if(timelineDragSnapshot!=null){
             restoreSnapshot(timelineDragSnapshot);
             dirty=timelineDragWasDirty;
@@ -2213,7 +2216,9 @@ public final class EffectEditorImGuiView {
     private void handleTimelineInteraction(float left, float top, float width, float height, float timelineLeft,
                                             float timelineWidth, float footerTop, double maxBeat,
                                             double minBeat, double maxVisibleBeat, List<TimelineHit> hits) {
-        if (inputLocked || viewport.pointerClaimed() || ImGui.isPopupOpen("关闭特效编辑器")) return;
+        // A gesture belongs to the surface where it began, including the release frame.
+        if (inputLocked || (viewport.pointerClaimed() && !timelineGestureActive())
+                || ImGui.isPopupOpen("关闭特效编辑器")) return;
         float mouseX = ImGui.getMousePosX();
         float mouseY = ImGui.getMousePosY();
         float right = left + width;
@@ -2484,16 +2489,8 @@ public final class EffectEditorImGuiView {
                 selectionDragging = false;
                 selectMarkersInRectangle(second?rectangleHits(rowsTop,timelineLeft,timelineWidth,minBeat,maxVisibleBeat):hits);
             }
-            timelineDraggingRange = false;
-            timelineDraggingScrollBar = false;
-            timelineDraggingPlayhead = false;
+            clearGesture();
             RhythmcMakerClient.flushEffectEditorPreviewSeek();
-            timelineControlSelection = false;
-            resizeEdge=0;fadeEdge=0;copyDrag=false;guide=null;
-            timelineDraggedEvent = -1;
-            timelineDraggedChannel = -1;
-            timelineDraggedKeyframe = -1;
-            timelineLastSeekBeat = Double.NaN;
         }
     }
 

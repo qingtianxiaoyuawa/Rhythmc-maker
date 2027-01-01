@@ -789,6 +789,17 @@ tasks.register("spatialConflictRegression", JavaExec) {
 }
 tasks.named("check") { dependsOn tasks.named("spatialConflictRegression") }
 
+tasks.register("previewBoundaryRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.render.PreviewBoundaryRegression"
+    workingDir layout.buildDirectory.dir("preview-boundary-regression").get().asFile
+    doFirst { workingDir.mkdirs() }
+    systemProperty "fabric.remapClasspathFile", file(".gradle/loom-cache/remapClasspath.txt").absolutePath
+}
+tasks.named("check") { dependsOn tasks.named("previewBoundaryRegression") }
+
 tasks.register("studioPlaybackRegression", JavaExec) {
     group = "verification"
     dependsOn testClasses

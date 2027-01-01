@@ -140,6 +140,15 @@ public final class TextCompound {
             if(ch.equals("position"))k.add("value",array(vector(k.get("value")).add(adjustment)));
             else if(base(ch).equals("position"))k.addProperty("value",k.get("value").getAsDouble()+adjustment.get(axis(ch)));
         }
+        // A left trim samples the original incoming segment from trimBase, before the visible keys.
+        if(d.has("trimBase")){
+            var source=d.getAsJsonObject("trimBase");
+            if(source.has("position"))source.add("position",array(vector(source.get("position")).add(adjustment)));
+            for(int i=0;i<3;i++){
+                String ch="position."+"XYZ".charAt(i);
+                if(source.has(ch))source.addProperty(ch,source.get(ch).getAsDouble()+adjustment.get(i));
+            }
+        }
         info(d).add("pivot",next.deepCopy());
     }
     public static void reset(JsonObject d){

@@ -96,6 +96,8 @@ final class EditorStageCamera {
                     RhythmcMakerClient.effectEditorCurrentBeat(), RhythmcMakerClient.stageAudioRunning(),
                     RhythmcMakerClient.getPlaybackPitchPercent() / 100.0, draft));
             sentRevision = revision;
+            // A quick exit and re-entry can precede both replies. Do not reuse the old world origin.
+            if (!stage) origin = null;
             wanted = stage; lastDraft = stage ? draft : null;
             pending = true; sentAt = System.nanoTime();
             return true;

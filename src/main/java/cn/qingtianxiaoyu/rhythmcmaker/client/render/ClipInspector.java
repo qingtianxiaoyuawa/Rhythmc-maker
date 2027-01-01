@@ -338,7 +338,7 @@ final class ClipInspector {
         }
         var here=atBeat(d,at,ch);
         boolean inside=at>1e-8&&at<EffectClips.span(d)-1e-8;
-        boolean animated=here!=null||prev>=0||Double.isFinite(next)||hasChannel(d,"trimKeys",ch);
+        boolean animated=here!=null||prev>=0||Double.isFinite(next)||hasTrimCurve(d,ch);
         boolean toggle=heading(ch,here!=null,inside,prev,next,d);
         if(toggle){
             before.run();
@@ -426,6 +426,11 @@ final class ClipInspector {
                     && Math.abs(k.get("at").getAsDouble() - at) < 1e-7) return false;
         }
         return true;
+    }
+
+    static boolean hasTrimCurve(JsonObject d,String channel) {
+        return "TEXT_DISPLAY".equals(EffectClips.type(d)) && EffectClipFrames.studioCurve("TEXT_DISPLAY",channel)
+                && hasChannel(d,"trimKeys",channel);
     }
 
     static boolean hasChannel(JsonObject d,String list,String channel) {

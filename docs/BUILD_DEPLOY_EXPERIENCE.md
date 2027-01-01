@@ -925,3 +925,13 @@ gradlew.bat --offline --build-cache --console=plain deploy --continue 通过（4
 - 三维操作复查 · gradlew.bat --offline --build-cache --console=plain deploy --continue，BUILD SUCCESSFUL in 5m 7s，deploy 自动递增 2.4.201 → 2.4.202。
 
 - 三维操作复查 · 65 项回归通过，310 项受管目录集合不变。确认 blitToScreen 后提交绘制数据，隐藏窗口验证渲染。已备份旧版并部署 Rhythmc 3.0/mods/rhythmc-maker-2.4.202.jar，版本与 SHA-256 28BD64B1317324B55B6D5C4A3FCC9880F2E7B64707F686AAA96D51243B913431 一致。未进行 PCL 实机验收。
+
+### 跨版复查 · 基线 2.4.202 d282a0b
+
+- 跨版复查 · gradlew.bat --offline --build-cache --console=plain previewBoundaryRegression spatialRegression spatialConflictRegression compoundOperationsRegression editorStageViewRegression --continue，BUILD SUCCESSFUL in 1m 50s。
+
+- 跨版复查 · 2.4.199 至 202 的交互回归，时间轴手势在预览按钮上释放时必须结束，且仅实际点击占用指针。裁剪片段修改枢轴须同步 trimBase，隐藏阶跃键不触发新的位置动画。退出预览后清除旧原点。原实例按 Fabric ID 只有一个 Maker。预检曾误将构建后才变更的版本文件列为必改项，已按阶段区分。
+
+- 跨版复查 · gradlew.bat --offline --build-cache --console=plain deploy --continue，BUILD SUCCESSFUL in 6m 12s。
+
+- 跨版复查 · 2.4.203 完整回归 66 项通过，310 项受管目录未变化，JAR 无重复类。备份 2.4.202 后部署到 Rhythmc 3.0/mods/rhythmc-maker-2.4.203.jar，版本和 SHA-256 3BA4C09C53BC01A71A8471AE9EAF38ADB157FF9A83259BAF5270B9E9AB5A4F0D 已校验。新增独立回归接入 check，保留原测试和界面布局。未启动 PCL 实机验收。

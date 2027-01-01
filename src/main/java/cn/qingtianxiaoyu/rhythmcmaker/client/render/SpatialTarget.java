@@ -130,7 +130,7 @@ final class SpatialTarget {
     }
     private boolean animated(String ch) {
         return keyed && at!=0 && (ClipInspector.hasChannel(event,"frames",ch)
-                || ClipInspector.hasChannel(event,"trimKeys",ch));
+                || ClipInspector.hasTrimCurve(event,ch));
     }
     private String component(String ch, int i) {
         return keyed && componentMode(event,ch) ? ch+"."+"XYZ".charAt(i) : ch;

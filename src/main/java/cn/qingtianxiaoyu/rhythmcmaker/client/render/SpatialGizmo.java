@@ -207,13 +207,15 @@ final class SpatialGizmo {
             for (var candidate : SpatialTarget.Tool.values()) {
                 if (!t.allows(candidate)) continue;
                 if (button(draw,mouse,x,y,w,candidate.label,candidate==tool,over)) {
-                    view.claimPointer();
-                    if (click) tool=candidate;
+                    if (click) {
+                        view.claimPointer();
+                        tool=candidate;
+                    }
                 }
                 x+=w+2;
             }
             if (button(draw,mouse,x,y,w,"对准",false,over)) {
-                view.claimPointer();
+                if (click) view.claimPointer();
                 if (click && !StageFlight.framePoint(new Vec3d(world.x,world.y,world.z)))
                     notice.accept("目标超出预览相机范围，请在参数面板调整位置");
                 if (drag==null) ImGui.setTooltip("以选中点为中心取景，并停止相机跟随");
@@ -223,9 +225,9 @@ final class SpatialGizmo {
                 boolean prev=button(draw,mouse,px,py,26,"<",false,over);
                 boolean next=button(draw,mouse,px+98,py,26,">",false,over);
                 badge(draw,px+32,py+4,(index+1)+" / "+t.points.size(),WHITE);
-                if (prev||next) {
+                if (click && (prev||next)) {
                     view.claimPointer();
-                    if (click) index=Math.floorMod(index+(next?1:-1),t.points.size());
+                    index=Math.floorMod(index+(next?1:-1),t.points.size());
                 }
             }
             if (drag!=null) {
