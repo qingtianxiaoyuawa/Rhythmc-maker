@@ -33,7 +33,7 @@ public final class StageFlight {
 
     private static void reset() { offset.zero(); yaw = pitch = 0; cached = null; path = null; }
     static void close() {
-        release(); reset();
+        release(); reset(); cameraBase = null;
         follow = speed = 0; translate = rotate = true; speedUntil = 0;
     }
 
@@ -88,7 +88,7 @@ public final class StageFlight {
         if (!captured()) {
             boolean over = view.contains(ImGui.getMousePosX(),ImGui.getMousePosY());
             boolean toolbar = toolbar(view);
-            if (!toolbar && over && !io.getWantCaptureMouse() && !io.getWantTextInput()
+            if (!view.pointerClaimed() && !toolbar && over && !io.getWantCaptureMouse() && !io.getWantTextInput()
                     && ImGui.isMouseClicked(0) && !ImGui.isAnyItemActive()) {
                 window = handle;
                 restoreCursorBackend = !io.hasConfigFlags(ImGuiConfigFlags.NoMouseCursorChange);
@@ -196,8 +196,30 @@ public final class StageFlight {
         return inside;
     }
 
+    private static Vec3d cameraBase;
+    private static float baseYaw, basePitch;
+    public static Vec3d stageOrigin() { return EditorStageCamera.active() ? EditorStageCamera.origin : null; }
+
+    /** Frame the selection using only the preview camera. The player's position is unchanged. */
+    public static boolean framePoint(Vec3d target) {
+        if (cameraBase == null || stageOrigin() == null || captured()) return false;
+        var delta = target.add(3, 2, 6).subtract(cameraBase);
+        if (delta.lengthSquared() > 64*64) return false;
+        var world = MinecraftClient.getInstance().world;
+        var pos = cameraBase.add(delta);
+        if (world == null || !world.getChunkManager().isChunkLoaded(
+                Math.floorDiv((int)Math.floor(pos.x),16),Math.floorDiv((int)Math.floor(pos.z),16))) return false;
+        follow = -1;
+        reset();
+        offset.set((float)delta.x, (float)delta.y, (float)delta.z);
+        yaw = (float)Math.toDegrees(Math.atan2(3, -6)) - baseYaw;
+        pitch = (float)Math.toDegrees(Math.atan2(2, Math.hypot(3,6))) - basePitch;
+        return true;
+    }
+
     public record Pose(Vec3d position, float yaw, float pitch, Quaternionf rotation) {}
     public static Pose pose(Vec3d origin,float heading,float tilt) {
+        cameraBase = origin; baseYaw = heading; basePitch = tilt;
         var p = path == null ? null : path.poseAt(RhythmcMakerClient.editorPreviewFrameBeat());
         var q = new Quaternionf();
         if (p != null && rotate) {

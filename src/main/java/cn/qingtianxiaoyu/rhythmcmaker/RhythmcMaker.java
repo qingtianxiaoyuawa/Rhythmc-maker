@@ -314,6 +314,7 @@ public final class RhythmcMaker implements ModInitializer {
         Workshop.register();
         PayloadTypeRegistry.playC2S().register(EditorStageView.Request.ID, EditorStageView.Request.CODEC);
         PayloadTypeRegistry.playS2C().register(EditorStageView.State.ID, EditorStageView.State.CODEC);
+        PayloadTypeRegistry.playS2C().register(EditorStageView.Origin.ID, EditorStageView.Origin.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(EditorStageView.Request.ID, (packet, context) ->
                 context.server().execute(() -> switchEditorStageView(context.player(), packet)));
         PayloadTypeRegistry.playC2S().register(TrackEditorPackets.Request.ID, TrackEditorPackets.Request.CODEC);
@@ -5097,6 +5098,10 @@ private static void showSceneBoundary(MinecraftServer server) {
         var remaining = editorStageSession(player);
         if (remaining != null && remaining.chart.id.equals(request.chart())) remaining.editorViewSerial = request.serial();
         stageViewReply(player, request.chart(), request.serial(), remaining != null, error);
+        if (remaining != null) {
+            remaining.sentEditorOrigin = null;
+            remaining.syncEditorOrigin(player);
+        }
     }
 
     private static void returnToEditorView(ServerPlayerEntity player, ScrollJudgementSession scroll, double beat, boolean running, double rate) {
@@ -5403,6 +5408,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             session.playedLookSoundThisTick = false;
             session.currentPlaybackBeat = session.score.beatAt(songTime);
             if (session.editorReturnPreview != null) {
+                session.syncEditorOrigin(player);
                 session.lastStageSample = songTime;
                 session.expireStagePotions(player,songTime);
             }
@@ -6221,6 +6227,14 @@ private static void showSceneBoundary(MinecraftServer server) {
         private boolean wasFlying,couldFly,trialPrimed;
         private ScrollJudgementSession editorReturnPreview;
         private int editorViewSerial;
+        private SceneManifest.Point sentEditorOrigin;
+        private void syncEditorOrigin(ServerPlayerEntity player) {
+            if (editorReturnPreview == null || editorReturnPreview.trackPreview || judgeCenter.equals(sentEditorOrigin)
+                    || !ServerPlayNetworking.canSend(player, EditorStageView.Origin.ID)) return;
+            ServerPlayNetworking.send(player, new EditorStageView.Origin(editorViewSerial,
+                    judgeCenter.x(), judgeCenter.y(), judgeCenter.z()));
+            sentEditorOrigin = judgeCenter;
+        }
         private double editorStartEdge = Double.NaN;
         private double lastStageSample;
         private final NavigableMap<Double,JsonObject> stageMasks=new TreeMap<>();

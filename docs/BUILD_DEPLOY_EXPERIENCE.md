@@ -903,3 +903,15 @@ gradlew.bat --offline --build-cache --console=plain deploy --continue 通过（4
 - 复合片段操作复查 · `gradlew.bat --offline --build-cache --console=plain deploy --continue` 成功，5m 1s。发布任务自动递增 2.4.199 → 2.4.200，74 个任务中 71 个执行，3 个已是最新。
 
 - 复合片段操作复查 · 63 项回归通过，310 个受管目录无变化。`Rhythmc 3.0/mods/rhythmc-maker-2.4.200.jar` 唯一部署，构建、部署的版本和 SHA-256 均一致，`938FA91A637D54976746C34E048A135D1E6E513127CDF7C094DA57267A1FEEF0`。旧版 2.4.199 已备份，保留 10 份与清单。无运行中的游戏，未实机验收。编辑状态以保存成功回执更新，解除裁剪片段按文字实体 ID 恢复分轨与分拍。提交与推送见本机发布记录。
+
+### 2.4.201 · 三维特效操作（基线 ffbc09b）
+
+- 三维特效操作 · `gradlew.bat --offline --build-cache --console=plain compileJava` 增量编译成功，15s。B 预览复用现有 ImGui 提交及画面裁切，用独立可选消息同步场景判定中心。
+
+- 三维特效操作 · `gradlew.bat --offline --build-cache --console=plain spatialRegression compoundOperationsRegression editorStageViewRegression --continue` 成功，44s。原生 ImGui 输入模拟通过多点烟花、平面移动、单轴拖动、播放保护、取消与撤销重做，另验证复合变换与编译结果、同拍分轴及场景原点协议。
+
+- 三维特效操作 · `gradlew.bat --offline --build-cache --console=plain spatialRegression` 再测成功，20s。补测沿环转 90°、等比缩放、进入片段后反算父级变换、失焦回滚，以及烟花同一手势中一轴退回原值。圆环采用射线与旋转平面交点，近乎侧视时沿切线调整。
+
+- 三维特效操作 · `gradlew.bat --offline --build-cache --console=plain deploy --continue` 成功，4m 54s，75 个任务中 72 个执行、3 个已是最新，发布任务自动递增 2.4.200 → 2.4.201。
+
+- 三维特效操作 · 64 项回归通过，310 项受管目录一致。已备份旧版 2.4.200，保留 10 份与 SHA-256 清单。Rhythmc 3.0/mods/rhythmc-maker-2.4.201.jar 唯一部署，包内版本与构建产物一致，SHA-256 8D169BA74159799E28003A067FEA1BCF92CF5F27E711EC18B20A07791B7823BF。自动回归使用原生 ImGui 和模拟投影，未启动客户端实机验收。提交和推送见本机发布记录。

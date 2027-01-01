@@ -23,8 +23,15 @@ final class EditorStageCamera {
         return mc!=null && mc.isWindowFocused() && GLFW.glfwGetKey(mc.getWindow().getHandle(),key)==GLFW.GLFW_PRESS;
     }
     static boolean active() { return active; }
+    static net.minecraft.util.math.Vec3d origin;
+    static void receiveOrigin(EditorStageView.Origin point) {
+        if (active && wanted && point.serial() == serial && Double.isFinite(point.x())
+                && Double.isFinite(point.y()) && Double.isFinite(point.z()))
+            origin = new net.minecraft.util.math.Vec3d(point.x(), point.y(), point.z());
+    }
     static boolean requested() { return wanted || active; }
     static void clear() {
+        origin = null;
         ++serial; active = wanted = pending = editing = held = false;
         lastDraft = null; sentRevision = -1; nextUpdate = 0; interval = 33_000_000L;
         StageFlight.close();
@@ -108,7 +115,7 @@ final class EditorStageCamera {
             RhythmcMakerClient.stopEffectEditorPreview();
             RhythmcMakerClient.prepareEffectEditorPreview();
         }
-        if (!active) StageFlight.close();
+        if (!active) { origin = null; StageFlight.close(); }
         if (!active || !reply.error().isEmpty()) {
             lastDraft = null;
             sentRevision = -1;

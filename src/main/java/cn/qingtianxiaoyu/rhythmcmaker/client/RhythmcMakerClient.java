@@ -171,6 +171,8 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                 case SCENE -> overlay.showToast("删除场景", "场景已删除，后续场景已前移补位");
             }
         }));
+        ClientPlayNetworking.registerGlobalReceiver(cn.qingtianxiaoyu.rhythmcmaker.common.chart.EditorStageView.Origin.ID,
+                (packet, context) -> context.client().execute(() -> EditorStageCamera.receiveOrigin(packet)));
         ClientPlayNetworking.registerGlobalReceiver(cn.qingtianxiaoyu.rhythmcmaker.common.chart.EditorStageView.State.ID,
                 (packet, context) -> context.client().execute(() -> EditorStageCamera.receive(context.client(), packet)));
         ClientPlayNetworking.registerGlobalReceiver(EditorHudNotice.ID, (packet, context) -> context.client().execute(() -> receiveEditorHud(packet)));

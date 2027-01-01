@@ -19,6 +19,14 @@ public final class EditorStageView {
                 b.readDouble(), b.readBoolean(), b.readDouble(), b.readString(TrackEditorPackets.MAX_DOCUMENT)));
         @Override public Id<Request> getId() { return ID; }
     }
+    /** Separate, optional payload so existing stage requests and acknowledgements keep their wire format. */
+    public record Origin(int serial, double x, double y, double z) implements CustomPayload {
+        public static final Id<Origin> ID = new Id<>(Identifier.of("rhythmc_maker", "editor_stage_origin"));
+        public static final PacketCodec<RegistryByteBuf, Origin> CODEC = PacketCodec.of((v,b) -> {
+            b.writeVarInt(v.serial); b.writeDouble(v.x); b.writeDouble(v.y); b.writeDouble(v.z);
+        }, b -> new Origin(b.readVarInt(), b.readDouble(), b.readDouble(), b.readDouble()));
+        @Override public Id<Origin> getId() { return ID; }
+    }
     public record State(String chart, int serial, boolean stage, String error) implements CustomPayload {
         public static final Id<State> ID = new Id<>(Identifier.of("rhythmc_maker", "editor_stage_view_result"));
         public static final PacketCodec<RegistryByteBuf, State> CODEC = PacketCodec.of((v, b) -> {

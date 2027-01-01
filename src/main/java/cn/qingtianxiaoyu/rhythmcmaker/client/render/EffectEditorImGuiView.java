@@ -86,11 +86,12 @@ public final class EffectEditorImGuiView {
     private final ClipInspector clipInspector = new ClipInspector();
     private final TimelineHelp help=new TimelineHelp();
     public boolean helpKey(net.minecraft.client.input.KeyInput input){
-        return help.key(input,inputLocked||closeRequested||stagePopupOpen);
+        return help.key(input,spatial.active()||inputLocked||closeRequested||stagePopupOpen);
     }
     private final StudioLibrary studioLibrary=new StudioLibrary();
     public boolean escapePressed(boolean consumed){
-        if(!second)return consumed;
+        if (spatial.active()) { spatial.finish(spatialHistory,true); escapeHeld=true; return true; }
+        if(!second)return consumed || escapeHeld;
         if(escapeHeld)return true;
         escapeHeld=true;
         return consumed||cancelStudioTool();
@@ -328,6 +329,7 @@ public final class EffectEditorImGuiView {
         ImGuiRuntime.pushEditorStyle();
         drawToolbar(width);
         drawDockspace(width, height);
+        drawSpatial(client);
         if(!help.active())handleCameraDrag();
         if (chart == null) {
             drawEmptyState(width, height);
@@ -366,6 +368,80 @@ public final class EffectEditorImGuiView {
             var operation=pendingScope;pendingScope=null;operation.run();
         }
         applyDefaultDockLayout = false;
+    }
+
+    private final SpatialGizmo spatial = new SpatialGizmo();
+    private final SpatialGizmo.History spatialHistory = new SpatialGizmo.History() {
+        private EditorSnapshot before;
+        private boolean wasDirty, moved;
+        public void begin() {
+            before=snapshot();
+            wasDirty=dirty;
+            moved=false;
+            parameterEditHistoryArmed=false;
+        }
+        public void changed() {
+            moved=true;
+            cachedTimelineRows=null;
+            modified();
+        }
+        public void finish(boolean cancel) {
+            var saved=before;
+            before=null;
+            if (saved==null || !moved) return;
+            if (!cancel && (TextCompound.is(selectedEvent()) || !parents.isEmpty())) {
+                try {
+                    var outer=parents.isEmpty()?selectedEvent():root(false).edits.get(parents.getLast().index);
+                    EffectClips.compile(chart,outer);
+                } catch (RuntimeException conflict) {
+                    cancel=true;
+                    showDeletionNotice("已还原变换 · "+conflict.getMessage());
+                }
+            }
+            if (cancel || saved.effects().equals(workingEffects)) {
+                restoreSnapshot(saved);
+                dirty=wasDirty;
+                stageRevision++;
+            } else {
+                while (undoHistory.size()>=80) undoHistory.removeLast();
+                undoHistory.push(saved);
+                redoHistory.clear();
+            }
+        }
+    };
+
+    private void drawSpatial(MinecraftClient client) {
+        var origin=cn.qingtianxiaoyu.rhythmcmaker.client.StageFlight.stageOrigin();
+        if (client==null || !RhythmcMakerClient.isEditorStageView() || origin==null || viewport.height()<120
+                || viewport.width()<180 || selectedEvent()==null) {
+            spatial.finish(spatialHistory,true);
+            return;
+        }
+        drawSpatialView(SpatialProjection.capture(client,viewport),SpatialProjection.vec(origin),
+                client.isWindowFocused(),RhythmcMakerClient.isEffectEditorPlaybackRequested(),localFrame());
+    }
+
+    private void drawSpatialView(SpatialProjection camera,org.joml.Vector3d origin,boolean focus,boolean playing,double beat) {
+        var event=selectedEvent();
+        if (!focus || event==null || inputLocked || blocksStageShortcut() || timelineDragSnapshot!=null
+                || selectedIndices.size()>1 || viewport.width()<180 || viewport.height()<120
+                || studioLibrary.dragging() || pendingScope!=null) {
+            spatial.finish(spatialHistory,true);
+            return;
+        }
+        try {
+            var target=SpatialTarget.read(event,beat,inherit ? parents.stream().map(Parent::clip).toList() : List.of(),clipInspector);
+            if (target==null) { spatial.finish(spatialHistory,true); return; }
+            String blocked=playing?"暂停后可拖动":protectedSelection()?"轨道已锁定":
+                    parameterEditor.pendingInput(event)?"请先完成参数输入":"";
+            spatial.draw(viewport,camera,origin,target,blocked,spatialHistory,this::showDeletionNotice);
+        } catch (RuntimeException invalid) {
+            // A partial JSON edit can temporarily lack one or more coordinates.
+            if (spatial.active()) {
+                spatial.finish(spatialHistory,true);
+                showDeletionNotice("已取消拖动，请检查变换参数");
+            }
+        }
     }
 
     private void handleCameraDrag() {
@@ -1729,7 +1805,7 @@ public final class EffectEditorImGuiView {
     }
 
     public boolean handlePlaybackKey(KeyInput input) {
-        if (inputLocked) return true;
+        if (inputLocked || spatial.active()) return true;
         if (!ImGuiRuntime.isInitialized()) return false;
         ImGuiIO io = ImGui.getIO();
         boolean control = (input.modifiers() & GLFW.GLFW_MOD_CONTROL) != 0;

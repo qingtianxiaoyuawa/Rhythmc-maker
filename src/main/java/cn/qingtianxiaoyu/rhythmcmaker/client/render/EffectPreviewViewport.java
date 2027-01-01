@@ -10,6 +10,10 @@ import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
 
 public final class EffectPreviewViewport {
+    private boolean pointerClaimed;
+    void claimPointer() { pointerClaimed = true; }
+    public boolean pointerClaimed() { return pointerClaimed; }
+
     private float left;
     private float top;
     private float width;
@@ -20,6 +24,7 @@ public final class EffectPreviewViewport {
     private int sourceHeight;
 
     public void setBounds(float left, float top, float width, float height) {
+        pointerClaimed = false;
         this.left = left;
         this.top = top;
         this.width = width;

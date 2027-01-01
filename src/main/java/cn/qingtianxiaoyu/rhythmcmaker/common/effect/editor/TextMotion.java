@@ -192,6 +192,19 @@ public final class TextMotion {
         }
     }
 
+    /** Evaluate just the visible pose for the stage handles, without baking a whole clip per frame. */
+    public static JsonArray pose(JsonObject d, String channel, double at) {
+        var values = sample(d, channel, at, 0).getAsJsonArray();
+        if (d.has("motions")) for (var item : d.getAsJsonArray("motions")) {
+            var motion = item.getAsJsonObject();
+            if (!motion.get("enabled").getAsBoolean()) continue;
+            var block = new Block(motion);
+            if (block.kind.affects(channel) && (block.kind.group() != Group.LOOP || at >= block.from && at < block.to))
+                block.apply(channel, at, values);
+        }
+        return values;
+    }
+
     static JsonObject bake(JsonObject d){
         var motions=d.getAsJsonArray("motions");
         if(!type(d).equals("TEXT_DISPLAY")||motions.size()>32)throw new IllegalArgumentException("每个文本展示实体最多添加 32 个动画");
