@@ -255,7 +255,9 @@ Git 只跟踪工程文件。下表同时列出可选的本机资料目录和工�
 | `src/main/java/cn/qingtianxiaoyu/rhythmcmaker/mixin/` | Fabric Mixin 实现根 |
 | `src/main/resources/assets/` | Minecraft 资源包 assets 根 |
 | `src/main/resources/assets/minecraft/` | 对原版资源命名空间的有意扩展 |
-| `src/main/resources/assets/rhythmc_maker/textures/` | 模组贴图根 |
+| `src/main/resources/assets/rhythmc_maker/textures/` | 模组贴图根，含大厅开发者皮肤 |
+| `src/main/resources/assets/rhythmc_maker/textures/item/` | 唱片和字标的物品图集纹理 |
+| `src/main/resources/assets/rhythmc_maker/models/` | 制谱器大厅的唱片和字标展示模型 |
 | `src/main/resources/data/` | Minecraft 数据包资源根 |
 | `src/main/resources/data/minecraft/` | 原版数据命名空间扩展 |
 | `src/main/resources/data/minecraft/tags/` | 原版注册表/数据标签根 |

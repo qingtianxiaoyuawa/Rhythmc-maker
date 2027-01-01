@@ -340,6 +340,7 @@ public final class RhythmcMaker implements ModInitializer {
         ServerPlayNetworking.registerGlobalReceiver(ChartEntryAck.ID, (ack, context) -> context.server().execute(() -> acknowledgeEditorEntry(context.player(), ack)));
         Registry.register(Registries.TICKET_TYPE, Identifier.of(MOD_ID, "editor_entry"), EDITOR_ENTRY_TICKET);
         Registry.register(Registries.TICKET_TYPE, Identifier.of(MOD_ID, "editor_grid"), GridRebuild.LOAD);
+        HubGuide.register();
         ServerLifecycleEvents.SERVER_STARTING.register(server -> {
             activeServer = server;
             chartCacheServer = server;
@@ -356,9 +357,12 @@ public final class RhythmcMaker implements ModInitializer {
             if (styleServer!=null) Personalization.load();
         });
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
+            if (server==styleServer && !HubGuide.start(server.getOverworld()))
+                LOGGER.warn("Maker stage footprint has custom blocks. Preserving the existing lobby.");
             LOGGER.info("Rhythmc maker dynamic chart dimensions are loaded on demand");
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+            HubGuide.stop();
             Workshop.stop(server);
             styleServer=null;
             REGIONS.keySet().forEach(RhythmcMaker::clearRegion);
@@ -392,7 +396,10 @@ public final class RhythmcMaker implements ModInitializer {
             if (isEditorWorld(world)) configureEditorWorld(server, world);
         });
         ServerTickEvents.END_SERVER_TICK.register(server -> {
-            if (server==styleServer) Workshop.tick(server);
+            if (server==styleServer) {
+                Workshop.tick(server);
+                HubGuide.tick(server.getOverworld());
+            }
             updatePendingHoldGroups(server);
             for (UUID id : List.copyOf(NOTE_SLIDER_DRAGS.keySet())) {
                 var drag = NOTE_SLIDER_DRAGS.get(id);
@@ -554,7 +561,7 @@ public final class RhythmcMaker implements ModInitializer {
             releaseStageReserve(player.getUuid());
             releasePlaybackChunkTickets(server, player.getUuid());
             if (returningFromChart && isCharterWorld(server, server.getOverworld())) {
-                player.teleport(server.getOverworld(), CHARTER_SPAWN.getX(), CHARTER_SPAWN.getY(), CHARTER_SPAWN.getZ(), Set.of(), 0.0f, 0.0f, false);
+                player.teleport(server.getOverworld(), CHARTER_SPAWN.getX()+.5, CHARTER_SPAWN.getY(), CHARTER_SPAWN.getZ()+.5, Set.of(), 0.0f, 0.0f, false);
                 setPlayerSpawn(player, server.getOverworld(), CHARTER_SPAWN);
             }
             saveActiveChart(server, player);
@@ -832,11 +839,7 @@ public final class RhythmcMaker implements ModInitializer {
         configureCharterWorld(server, hub);
         player.getInventory().clear();
         player.changeGameMode(GameMode.CREATIVE);
-        if (player.getEntityWorld() == hub) {
-            player.requestTeleport(0.0, 65.0, 0.0);
-        } else {
-            player.teleport(hub, 0.0, 65.0, 0.0, Set.of(), 0.0f, 0.0f, false);
-        }
+        player.teleport(hub, 0.5, 65.0, 0.5, Set.of(), 0.0f, 0.0f, false);
         setPlayerSpawn(player, hub, CHARTER_SPAWN);
         giveCharterItems(player);
         LOGGER.info("Prepared hub player {} at {}", player.getName().getString(), player.getBlockPos());
@@ -8220,6 +8223,8 @@ private static void showSceneBoundary(MinecraftServer server) {
         Path marker = worldRoot.resolve(HUB_MAP_MARKER);
         if (Files.exists(marker)) return;
         Path regionDirectory = worldRoot.resolve("region");
+        // New saves only. Never overwrite an existing world's region files to install a lobby.
+        for (String region : HUB_MAP_REGIONS) if (Files.exists(regionDirectory.resolve(region))) return;
         Path stagingDirectory = worldRoot.resolve(".rhythmc_maker_hub_map_staging");
         try {
             Files.createDirectories(regionDirectory);
@@ -8232,13 +8237,13 @@ private static void showSceneBoundary(MinecraftServer server) {
                 }
             }
             for (String region : HUB_MAP_REGIONS) {
-                Files.move(stagingDirectory.resolve(region), regionDirectory.resolve(region), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                Files.move(stagingDirectory.resolve(region), regionDirectory.resolve(region), StandardCopyOption.ATOMIC_MOVE);
             }
             Files.deleteIfExists(stagingDirectory);
             Files.createFile(marker);
-            LOGGER.info("Installed Rhythmc maker hub map after server shutdown");
+            LOGGER.info("Installed Rhythmc maker hub template");
         } catch (IOException exception) {
-            LOGGER.error("Failed to install Rhythmc maker hub map after server shutdown", exception);
+            LOGGER.error("Failed to install Rhythmc maker hub template", exception);
         }
     }
     private static void restoreEditorTrackFoundation(ServerWorld world, int x, int length, int laneCount) {

@@ -40,9 +40,15 @@ public final class Workshop {
     public static boolean editing(ServerPlayerEntity p){return view!=null && view.owner.equals(p.getUuid());}
     private static Session session;
     private static ServerWorld hub;
-    private static DisplayEntity.BlockDisplayEntity wool;
+    private static volatile DisplayEntity.BlockDisplayEntity wool;
     private static DisplayEntity.TextDisplayEntity label;
     public static final Vec3d ENTRANCE=new Vec3d(.5,66.25,4.5);
+    // Keep the centreline anchor separate from the offset interaction and display position.
+    static final Vec3d PORTAL=ENTRANCE.add(-3,0,0);
+
+    public static boolean isGuide(net.minecraft.entity.Entity target) {
+        return HubGuide.isGuide(target);
+    }
 
     private static void portal(ServerWorld world,int tick) {
         if(world.getPlayers().isEmpty()) return;
@@ -52,13 +58,14 @@ public final class Workshop {
                 @Override public boolean shouldSave(){return false;}
             };
             wool.setBlockState(Blocks.YELLOW_WOOL.getDefaultState());
-            wool.setPosition(ENTRANCE);
+            wool.setPosition(PORTAL);
             world.spawnEntity(wool);
             label=new DisplayEntity.TextDisplayEntity(EntityType.TEXT_DISPLAY,world) {
                 @Override public boolean shouldSave(){return false;}
             };
             caption(label,"轨道外观","右键以管理");
-            label.setPosition(ENTRANCE.add(0,.58,0));
+            label.setPosition(PORTAL.add(0,.58,0));
+            label.setBackground(0x88131e33);
             world.spawnEntity(label);
         }
         float angle=(float)((tick*.033)%(Math.PI*2));
@@ -82,7 +89,7 @@ public final class Workshop {
     }
     public static boolean aiming(net.minecraft.entity.player.PlayerEntity player) {
         var eye=player.getEyePos();
-        return new Box(ENTRANCE.add(-.5,-.52,-.5),ENTRANCE.add(.5,1.13,.5)).raycast(eye,eye.add(player.getRotationVec(1f).multiply(5.5))).isPresent();
+        return new Box(PORTAL.add(-.5,-.52,-.5),PORTAL.add(.5,1.13,.5)).raycast(eye,eye.add(player.getRotationVec(1f).multiply(5.5))).isPresent();
     }
     public static boolean entranceVisible(){return wool!=null && view==null;}
 
@@ -115,6 +122,8 @@ public final class Workshop {
     }
     private static BlockPos at(int dir,int x,int y,int z){
         return switch(dir) {
+            // Keep legacy directions intact for recovery of unfinished workshop sessions.
+            case 3 -> new BlockPos(x+36,y,-z+21);
             case 1 -> new BlockPos(x,y,z);
             case 2 -> new BlockPos(z,y,-x);
             case -2 -> new BlockPos(-z,y,x);
@@ -122,7 +131,7 @@ public final class Workshop {
         };
     }
     private static int locate(ServerWorld w) throws IOException {
-        for(int dir:new int[]{1,2,-2}) {
+        for(int dir:new int[]{3,1,2,-2}) {
             boolean clear=true;
             for(int z=13;z<=29 && clear;z++)
                 for(int x=-14;x<=14 && clear;x++) for(int y=64;y<=71;y++)
@@ -134,7 +143,7 @@ public final class Workshop {
     private static void standAtStart(ServerPlayerEntity player,int dir) {
         var pos=at(dir,-9,66,27);
         player.teleport(hub,pos.getX()+.5,pos.getY(),pos.getZ()+.5,Set.of(),
-                dir==1 ? 180 : dir==2 ? 90 : -90,0,false);
+                dir==3 ? 0 : dir==1 ? 180 : dir==2 ? 90 : -90,0,false);
         if(hub.getBlockState(pos.down()).isAir() && player.getAbilities().allowFlying){
             player.getAbilities().flying=true;
             player.sendAbilitiesUpdate();
@@ -347,7 +356,7 @@ public final class Workshop {
         s.flushEdit();
         if(discard || s.style.equals(s.findOriginal())) Files.deleteIfExists(draftPath(p));
         else StyleArchive.atomic(draftPath(p),StyleArchive.encode(s.style));
-        if(p.getEntityWorld()==hub) p.requestTeleport(0,65,0);
+        if(p.getEntityWorld()==hub) p.teleport(hub,.5,65,.5,Set.of(),0,0,false);
         restoreInventory(p,s.journal);
         s.clearSigns();
         Map<BlockPos,BlockState> owned=new HashMap<>();
@@ -379,7 +388,7 @@ public final class Workshop {
                 hub=server.getOverworld();
                 if(Files.isRegularFile(marker(hub))) {
                     var saved=JSON.fromJson(Files.readString(marker(hub)),Journal.class);
-                    if(saved!=null && (saved.direction==1 || Math.abs(saved.direction)==2)) {
+                    if(saved!=null && (saved.direction==3 || saved.direction==1 || Math.abs(saved.direction)==2)) {
                         pending=saved;cleanup(hub,saved);
                     }
                 }

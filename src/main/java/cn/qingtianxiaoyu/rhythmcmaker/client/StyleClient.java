@@ -71,6 +71,12 @@ public final class StyleClient {
         var p=mc.player;
         var v=editing(mc);
         if(v==null) {
+            if(mc.crosshairTarget instanceof net.minecraft.util.hit.EntityHitResult hit && Workshop.isGuide(hit.getEntity())) {
+                // Consume held use as well, so the hotbar menu never opens underneath the conversation.
+                if(fresh && mc.interactionManager!=null)
+                    mc.interactionManager.interactEntityAtLocation(p,hit.getEntity(),hit,net.minecraft.util.Hand.MAIN_HAND);
+                return true;
+            }
             if(!Workshop.entranceVisible() || !Workshop.aiming(p))return false;
             if(fresh)mc.setScreen(new StyleScreen(Workshop.hasRecovery(p.getUuid())?StyleScreen.Page.RECOVERY:StyleScreen.Page.LIBRARY));
             return true;

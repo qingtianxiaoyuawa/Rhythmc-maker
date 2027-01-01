@@ -935,3 +935,33 @@ gradlew.bat --offline --build-cache --console=plain deploy --continue 通过（4
 - 跨版复查 · gradlew.bat --offline --build-cache --console=plain deploy --continue，BUILD SUCCESSFUL in 6m 12s。
 
 - 跨版复查 · 2.4.203 完整回归 66 项通过，310 项受管目录未变化，JAR 无重复类。备份 2.4.202 后部署到 Rhythmc 3.0/mods/rhythmc-maker-2.4.203.jar，版本和 SHA-256 3BA4C09C53BC01A71A8471AE9EAF38ADB157FF9A83259BAF5270B9E9AB5A4F0D 已校验。新增独立回归接入 check，保留原测试和界面布局。未启动 PCL 实机验收。
+
+## 新制谱器大厅与开发者向导（基线 cc914af，2.4.203 → 候选 2.4.204）
+
+- `gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/hubqa/qa.gradle runClient` 首次 compileJava 通过，Fabric Loader 0.19.5 将 fabric.addMods 的临时测试目录当成 JAR 重映射，ProviderNotFoundException。改由开发 classpath 载入隔离探针。
+
+- 大厅自检 · 第二次 runClient 启动测试模组成功，临时存档停在进世界之前，无截图，Gradle 返回成功不能代表已验收。
+
+- 大厅自检 · 第三次 runClient 进入独立 HubStageQA 世界。成功抓取旧大厅画面，首次升级因赭黄蛙明灯轴向不同被安全检查拦下。从内置区域文件读取真实轴向后修正所有权校验。
+
+- 大厅自检 · 第四次 runClient 的新大厅在旧存档升级成功，客户端实际显示了正版细臂皮肤，右键发出一条提示。初稿存在标识超出字形图集、入口重叠及出生视野裁字问题，按用户追加要求整体返工。
+
+- 大厅自检 · 第五次 runClient 检出庭院的灯上地毯阻挡实体生成、模型贴图不在物品图集，以及池后沿漏水。分别改用齐平灯、item 纹理命名及完整池壁，改后使用新测试世界复验。
+
+- 大厅自检 · 第六次 runClient 正确加载唱片、字标与细臂皮肤。已截图核对日夜、俯视、仅名称标签和聊天提示。再次检查重进、瞄准工坊及按键菜单冲突。
+
+- 大厅自检 · 第七次 compileJava 未通过，当前 DFU 的 Codec 不提供 unit，使用明确的版本字段编解码存档安装标记。
+
+- 大厅自检 · 第八次 runClient 通过，临时世界新建、NPC 点击、轨道外观管理、工坊 9×5 和退出回 (0.5,65,0.5) 均实测。发现包含 /hub 的聊天提示误触原有返回提示匹配，需隔离开发者消息。
+
+- 大厅自检 · 更正上一条推断。RhythmcMakerClient 的返回通知只由 previousEditorDimension 变化触发，不读取聊天内容，因此不更改既有通知逻辑。
+
+- 大厅自检 · 第九次 runClient 通过。出生点仅转向即可点到 NPC 和黄色羊毛，连续两次点击产生两条不同聊天提示。通过最终窗口帧核对 ImGui 与轨道预览，验证 9×5 工坊与返回传送。
+
+- 大厅自检 · `gradlew.bat --offline --build-cache --console=plain hubGardenRegression workshopPlatformRegression --continue` 43 秒通过。检查 4,613 个方块、旧模板与冲突保护、池壁、离线皮肤配置、49 条不连续重复的提示和 15 种工坊尺寸。
+
+- 大厅自检 · 第十次 runClient 重新加载同一存档，实测仅 1 名开发者和 3 个美术展示实体，再次交互成功。测试为本机 Fabric 1.21.11 开发客户端。原版映射取自 Yarn build 6，皮肤来自 Mojang 对 qingtianxiaoyu_1 的公开档案，内置当次细臂纹理快照。
+
+- 大厅自检 · `gradlew.bat --offline --build-cache --console=plain deploy --continue` 7 分 4 秒通过。deploy 自动递增 2.4.203 → 2.4.204，67 项回归及 verifyMakerDistribution 通过，JAR 未包含测试探针。
+
+- 大厅自检 · 已备份 2.4.203 并更新十版清单。Rhythmc 3.0/mods/rhythmc-maker-2.4.204.jar 与构建产物版本一致，SHA-256 66925043141330814D4BD782DB9E1ABBDC8F49C0A8512702C34FD52D2EF9B744。312 项受管目录在最终构建前后一致。实机使用独立的开发客户端，未启动 PCL 目标实例。提交和推送结果随本机任务状态一并记录。

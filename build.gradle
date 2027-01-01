@@ -98,6 +98,12 @@ tasks.register("verifyMakerDistribution") {
                 zip.getInputStream(entry).withCloseable { it.bytes }
             }
             def required = [font, 'assets/rhythmc_maker/items/region_editor.json', 'assets/rhythmc_maker/items/track_editor.json']
+            required.add('assets/rhythmc_maker/icon.png')
+            required.add('assets/rhythmc_maker/textures/qingtianxiaoyu_1.png')
+            ['vinyl', 'orbit', 'wordmark'].each { artwork ->
+                ['items', 'models'].each { folder -> required.add("assets/rhythmc_maker/${folder}/${artwork}.json".toString()) }
+                required.add("assets/rhythmc_maker/textures/item/${artwork}.png".toString())
+            }
             ['start', 'green', 'yellow'].each { required.add("rhythmc_maker/templates/track/${it}.nbt".toString()) }
             ['-1.-1', '-1.0', '0.-1', '0.0'].each { required.add("rhythmc_maker/templates/platform/region/r.${it}.mca".toString()) }
             required.each { path ->
@@ -679,6 +685,17 @@ tasks.register("workshopHelpRegression", JavaExec) {
     systemProperty "fabric.remapClasspathFile", file(".gradle/loom-cache/remapClasspath.txt").absolutePath
 }
 tasks.named("check") { dependsOn tasks.named("workshopHelpRegression") }
+
+tasks.register("hubGardenRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.HubGardenRegression"
+    workingDir layout.buildDirectory.dir("hub-garden-regression").get().asFile
+    doFirst { workingDir.mkdirs() }
+    systemProperty "fabric.remapClasspathFile", file(".gradle/loom-cache/remapClasspath.txt").absolutePath
+}
+tasks.named("check") { dependsOn tasks.named("hubGardenRegression") }
 
 tasks.register("workshopPlatformRegression", JavaExec) {
     group = "verification"
