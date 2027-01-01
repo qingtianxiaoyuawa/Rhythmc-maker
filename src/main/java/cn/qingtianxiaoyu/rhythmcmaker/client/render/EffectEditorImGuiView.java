@@ -89,13 +89,45 @@ public final class EffectEditorImGuiView {
         return help.key(input,inputLocked||closeRequested||stagePopupOpen);
     }
     private final StudioLibrary studioLibrary=new StudioLibrary();
+    public boolean escapePressed(boolean consumed){
+        if(!second)return consumed;
+        if(escapeHeld)return true;
+        escapeHeld=true;
+        return consumed||cancelStudioTool();
+    }
     public boolean cancelStudioTool(){
         if(!second)return false;
+        if(inputLocked)return true;
         if(editPopupOpen){dismissEditPopup=true;return true;}
+        if(closeRequested||closePopupOpen){closeRequested=false;dismissClose=true;return true;}
         if(studioLibrary.cancel())return true;
+        // The GLFW backend also receives Escape. Let an open combo or text field consume it first.
+        if(stagePopupOpen||ImGuiRuntime.isInitialized()&&ImGui.getIO().getWantTextInput())return true;
         if(clipInspector.curves.cancel())return true;
+        if(cancelTimelineGesture())return true;
         if(parents.isEmpty())return false;
         leaveCompound(parents.size()-1,false);return true;
+    }
+    private boolean cancelTimelineGesture(){
+        if(timelineDragSnapshot==null&&timelineDraggedEvent<0&&!selectionDragging
+                &&!timelineDraggingPlayhead&&!timelineDraggingRange&&!timelineDraggingScrollBar)return false;
+        if(timelineDragSnapshot!=null){
+            restoreSnapshot(timelineDragSnapshot);
+            dirty=timelineDragWasDirty;
+            stageRevision++;
+        }
+        clearGesture();
+        return true;
+    }
+    private void clearGesture(){
+        timelineDragSnapshot=null;
+        timelineDragOrigins.clear();timelineDraggedEventIndices.clear();
+        timelineDraggingPlayhead=timelineDraggingRange=timelineDraggingScrollBar=selectionDragging=false;
+        timelineControlSelection=copyDrag=false;
+        timelineDraggedEvent=timelineDraggedChannel=timelineDraggedKeyframe=-1;
+        resizeEdge=fadeEdge=0;
+        guide=null;
+        timelineLastSeekBeat=Double.NaN;
     }
     private int resizeEdge;
     private final Runnable saveAction;
@@ -129,7 +161,8 @@ public final class EffectEditorImGuiView {
     private String pendingDeleteTrack;
     private String deletionNotice;
     private long deletionNoticeUntil;
-    private boolean closeRequested, stagePopupOpen;
+    private boolean closeRequested, stagePopupOpen, closePopupOpen, dismissClose;
+    private boolean compoundHeld, backHeld, escapeHeld;
     private Runnable confirmedCloseAction;
     private final Runnable saveAndCloseAction;
     private final ImDouble beatField = new ImDouble();
@@ -309,6 +342,7 @@ public final class EffectEditorImGuiView {
         float timelineHeight = height * 0.32f;
         float contentHeight = Math.max(1.0f, height - top - timelineHeight);
         drawLibrary(0.0f, top, leftWidth, contentHeight);
+        if(second&&compoundPanel.renaming(selectedEvent()))ImGui.setWindowFocus("特效参数设置##effect-inspector");
         drawInspector(leftWidth + centerWidth, top, rightWidth, contentHeight);
         drawTimeline(0.0f, top + contentHeight, width, timelineHeight);
         drawCloseConfirmation();
@@ -326,7 +360,8 @@ public final class EffectEditorImGuiView {
             ImGui.endPopup();
         }
         createRequested = false;
-        stagePopupOpen = ImGui.isPopupOpen("关闭特效编辑器") || editPopupOpen || timelinePopupOpen();
+        closePopupOpen = ImGui.isPopupOpen("关闭特效编辑器");
+        stagePopupOpen = ImGui.isPopupOpen("",imgui.flag.ImGuiPopupFlags.AnyPopup);
         if(pendingScope!=null){
             var operation=pendingScope;pendingScope=null;operation.run();
         }
@@ -449,7 +484,8 @@ public final class EffectEditorImGuiView {
 
     private final CompoundInspector compoundPanel = new CompoundInspector();
     private record Parent(EditorSnapshot scene,int index,List<EditorSnapshot> undo,List<EditorSnapshot> redo,
-                          Set<String> muted,Set<String> solo,double min,double max,int row){
+                          Set<String> muted,Set<String> solo,double min,double max,int row,
+                          boolean dirty,boolean soloStudio,StudioLibrary.Browser browser){
         JsonObject clip(){return scene.effects().get(index);}
     }
     private final Deque<Parent> parents=new ArrayDeque<>();
@@ -462,7 +498,9 @@ public final class EffectEditorImGuiView {
     }
     private double localFrame(){return RhythmcMakerClient.editorPreviewFrameBeat()-offset();}
     private void changeCompound(boolean create,boolean preserve){
+        if(inputLocked||timelineDragSnapshot!=null)return;
         if(protectedSelection()) {showDeletionNotice("所选轨道或组合已锁定");return;}
+        if(!create&&(selectedIndices.size()!=1||!TextCompound.is(selectedEvent())))return;
         try{
             var change=create?CompoundTimeline.wrap(chart,workingEffects,layoutModel,selectedIndices,parents.size())
                     :CompoundTimeline.unwrap(chart,workingEffects,layoutModel,selectedIndex,preserve);
@@ -470,37 +508,46 @@ public final class EffectEditorImGuiView {
             workingEffects.clear();workingEffects.addAll(change.data());
             layoutModel.restore(change.layout());
             cachedTimelineRows=null;bufferIndex=Integer.MIN_VALUE;
-            keyframePositions.clear();select(change.first());
+            if(create&&parents.isEmpty())EffectClips.detachCopy(workingEffects.get(change.first()));
+            selectedIndices.stream().sorted(Comparator.reverseOrder()).forEach(this::removeKeyframePositions);
+            select(change.first());
             for(int i=change.first()+1;i<workingEffects.size();i++)selectedIndices.add(i);
             modified();
         }catch(IllegalArgumentException|IllegalStateException invalid){showDeletionNotice(invalid.getMessage());}
     }
     private void enterCompound(){
         var d=selectedEvent();
-        if(!TextCompound.is(d)||protectedSelection()||timelineDragSnapshot!=null)return;
+        if(inputLocked||!TextCompound.is(d)||protectedSelection()||timelineDragSnapshot!=null)return;
         if(parents.size()>=TextCompound.LIMIT)return;
         TextCompound.validate(d,parents.size());
         parents.push(new Parent(snapshot(),selectedIndex,List.copyOf(undoHistory),List.copyOf(redoHistory),
-                Set.copyOf(muted),Set.copyOf(solo),timelineZoomMin,timelineZoomMax,timelineRowOffset));
+                Set.copyOf(muted),Set.copyOf(solo),timelineZoomMin,timelineZoomMax,timelineRowOffset,
+                dirty,soloStudio,studioLibrary.browser()));
+        studioLibrary.restoreBrowser(new StudioLibrary.Browser(false,""));
+        soloStudio=false;
         undoHistory.clear();redoHistory.clear();muted.clear();solo.clear();
         timelineZoomMin=0;timelineZoomMax=1;timelineRowOffset=0;
         restoreSnapshot(new EditorSnapshot(TextCompound.children(d),TextCompound.layout(d),List.of(),-1,List.of(),null));
         select(0);
-        double from=EffectClips.number(TextCompound.info(d),"in",0);
+        var window=visibleWindow();
         double local=playhead[0]-TextCompound.origin(d);
-        if(local<from||local>=from+EffectClips.span(d))local=from;
+        if(local<window.start()||local>=window.start()+window.length())
+            local=window.length()>0?window.start():Math.max(0,EffectClips.number(TextCompound.info(d),"in",0));
         playhead[0]=(float)Math.max(0,local);
         scopeChanged();
         seekAction.accept(playheadBeat());
     }
     private void scopeChanged(){
-        stageRevision++;timelineLastSeekBeat=Double.NaN;
+        stageRevision++;clearGesture();
+        contextTrackId=null;contextProperty=null;contextKeyEvent=-1;
+        overlappingContext.clear();compoundPanel.cancelRename();
+        createRequested=durationRequest=savePresetRequest=rippleRequest=false;
         parameterEditHistoryArmed=false;parameterEditor.clear();
         studioLibrary.cancel();studioLibrary.textOnly=!parents.isEmpty();clipInspector.localTime=!parents.isEmpty();
         status=parents.isEmpty()?"主时间轴":"正在编辑 · "+TextCompound.name(parents.peek().clip());
     }
     private void leaveCompound(int target,boolean discard){
-        if(timelineDragSnapshot!=null)return;
+        if(inputLocked||timelineDragSnapshot!=null||target<0)return;
         while(parents.size()>target){
             var p=parents.peek();
             var next=p.clip().deepCopy();
@@ -515,11 +562,22 @@ public final class EffectEditorImGuiView {
             undoHistory.clear();undoHistory.addAll(p.undo);redoHistory.clear();redoHistory.addAll(p.redo);
             muted.clear();muted.addAll(p.muted);solo.clear();solo.addAll(p.solo);
             timelineZoomMin=p.min;timelineZoomMax=p.max;timelineRowOffset=p.row;
+            dirty=p.dirty;soloStudio=p.soloStudio;
+            studioLibrary.restoreBrowser(p.browser);
             if(!next.equals(p.clip())){
                 rememberForUndo();workingEffects.set(p.index,next);bufferIndex=Integer.MIN_VALUE;syncBuffers();modified();
             }
             scopeChanged();
         }
+    }
+    private StudioEdit.Range visibleWindow(){
+        double start=0,end=Double.POSITIVE_INFINITY,base=0;
+        for(var parent:parents){
+            base+=TextCompound.origin(parent.clip());
+            start=Math.max(start,eventBeat(parent.clip())-base);
+            end=Math.min(end,StudioEdit.end(parent.clip())-base);
+        }
+        return new StudioEdit.Range(start,Math.max(0,end-start));
     }
     private void breadcrumbs(){
         if(parents.isEmpty())return;
@@ -540,9 +598,10 @@ public final class EffectEditorImGuiView {
         }
         if(ImGui.checkbox("显示外部特效",external)){external=!external;stageRevision++;}
         if(ImGui.checkbox("应用上级变换",inherit)){inherit=!inherit;stageRevision++;}
-        var d=parents.peek().clip();
-        double from=EffectClips.number(TextCompound.info(d),"in",0);
-        ImGui.textDisabled(String.format(Locale.ROOT,"显示区间  %.2f – %.2f beat",from,from+EffectClips.span(d)));
+        var window=visibleWindow();
+        if(workingEffects.isEmpty())ImGui.textWrapped("请添加文本图层，或右键返回按钮放弃本层修改。");
+        else if(window.length()==0)ImGui.textWrapped("当前片段已被上级完全裁剪。");
+        else ImGui.textDisabled(String.format(Locale.ROOT,"显示区间  %.2f – %.2f beat",window.start(),window.start()+window.length()));
         ImGui.separator();
     }
     private record Root(List<JsonObject> edits,EffectEditorLayout layout){}
@@ -590,7 +649,9 @@ public final class EffectEditorImGuiView {
                 var copy=root.edits.get(i).deepCopy();
                 copy.addProperty("hideLane",root.layout.positions.get(i).trackId);root.edits.set(i,copy);
             }
-            return !external||soloStudio&&!solo.isEmpty()?"{\"studioOnly\":"+root.edits+"}":root.edits.toString();
+            boolean isolate=!external||soloStudio&&!solo.isEmpty()
+                    ||parents.stream().anyMatch(p->p.soloStudio&&!p.solo.isEmpty());
+            return isolate?"{\"studioOnly\":"+root.edits+"}":root.edits.toString();
         }
         if (!dirty&&muted.isEmpty()&&solo.isEmpty()) return "";
         if (!second && !parameterEditor.errors(workingEffects).isEmpty())
@@ -727,7 +788,39 @@ public final class EffectEditorImGuiView {
         dirty = false;
     }
 
+    // Advance the discard point only after the server accepted the save. Each parent
+    // keeps one undo step for the saved edit, just as if we had returned manually.
+    private void checkpointParents(){
+        if(parents.isEmpty())return;
+        var saved=new ArrayDeque<Parent>();
+        List<JsonObject> data=workingEffects;
+        var rows=layoutModel.snapshot();
+        for(var p:parents){
+            var scene=p.scene;
+            var clip=p.clip().deepCopy();
+            TextCompound.contents(clip,data,rows);
+            var undo=p.undo;
+            var redo=p.redo;
+            if(!clip.equals(p.clip())){
+                var edits=new ArrayList<>(scene.effects());
+                edits.set(p.index,clip);
+                var history=new ArrayList<EditorSnapshot>();
+                history.add(scene);
+                history.addAll(undo.subList(0,Math.min(79,undo.size())));
+                undo=List.copyOf(history);
+                redo=List.of();
+                scene=new EditorSnapshot(edits,scene.layout(),scene.keyframes(),scene.selectedIndex(),
+                        scene.selectedIndices(),scene.frameSelection());
+            }
+            saved.addLast(new Parent(scene,p.index,undo,redo,p.muted,p.solo,p.min,p.max,p.row,
+                    false,p.soloStudio,p.browser));
+            data=scene.effects();rows=scene.layout();
+        }
+        parents.clear();parents.addAll(saved);
+    }
+
     public void markSaved(String message) {
+        checkpointParents();
         dirty = false;
         status = message;
         statusAction.accept(message);
@@ -928,6 +1021,7 @@ public final class EffectEditorImGuiView {
         boolean readOnly=protectedSelection();
         if(readOnly)ImGui.textDisabled("所选轨道或组合已锁定 · 只读");
         if (selectedIndices.size() > 1) {
+            compoundPanel.cancelRename();
             ImGui.textDisabled("无法设置多个特效参数");
             ImGui.end();
             return;
@@ -1057,9 +1151,7 @@ public final class EffectEditorImGuiView {
         drawTimelineCanvas(canvasLeft, canvasTop, canvasWidth, canvasHeight, maxBeat);
         // Query IDs inside the timeline window: the parent uses a different ID stack.
         durationOpen=second&&ImGui.isPopupOpen(DURATION);
-        editPopupOpen=second&&(durationOpen||ImGui.isPopupOpen(StudioLibrary.SAVE_SELECTION)
-                ||ImGui.isPopupOpen("特效操作##event-context")||ImGui.isPopupOpen("剪辑工具")
-                ||ImGui.isPopupOpen("波纹删除"));
+        editPopupOpen=second&&timelinePopupOpen();
         dismissEditPopup=submitDuration=false;
         ImGui.end();
     }
@@ -1132,10 +1224,18 @@ public final class EffectEditorImGuiView {
         switch (control) {
             case PLAY_PAUSE -> togglePlaybackAction.run();
             case RETURN_TO_START -> {
-                if(parents.isEmpty())replayAction.run();else seekAction.accept(Math.max(0,offset()));
-                playhead[0] = 0.0f;
-                timelineLastSeekBeat = 0.0;
-                status = "已回到开头";
+                if(!parents.isEmpty()){
+                    var window=visibleWindow();
+                    if(window.length()==0){showDeletionNotice("当前片段已被上级完全裁剪");return;}
+                    timelineLastSeekBeat=Double.NaN;
+                    seekExact(window.start(),timelineMaxBeat());
+                    status="已回到片段显示起点";
+                }else{
+                    replayAction.run();
+                    playhead[0]=0.0f;
+                    timelineLastSeekBeat=0.0;
+                    status="已回到开头";
+                }
             }
             case PREVIOUS -> moveTimelinePlayhead(-1, false);
             case NEXT -> moveTimelinePlayhead(1, false);
@@ -1326,6 +1426,7 @@ public final class EffectEditorImGuiView {
             if(ImGui.menuItem(DURATION+"…","",false,!protectedSelection()
                     &&StudioEdit.range(workingEffects,selectedIndices).length()>0))durationRequest=true;
             if(ImGui.menuItem("组合    Ctrl+G"))group(false);
+            createCompoundItem();
             if(ImGui.menuItem("取消组合    Ctrl+Shift+G"))group(true);
             if(ImGui.menuItem("波纹删除    Shift+Del"))rippleRequest=true;
             ImGui.endPopup();
@@ -1604,6 +1705,29 @@ public final class EffectEditorImGuiView {
         return (timelineZoomMin-old)*timelineDragMaximumBeat;
     }
 
+    private boolean compoundShortcut(KeyInput input){
+        boolean control=(input.modifiers()&GLFW.GLFW_MOD_CONTROL)!=0;
+        boolean shift=(input.modifiers()&GLFW.GLFW_MOD_SHIFT)!=0;
+        boolean alt=(input.modifiers()&GLFW.GLFW_MOD_ALT)!=0;
+        boolean superKey=(input.modifiers()&GLFW.GLFW_MOD_SUPER)!=0;
+        if(alt&&input.key()==GLFW.GLFW_KEY_G){
+            if(!control&&!shift&&!superKey&&!compoundHeld&&!clipInspector.focused(selectedEvent()))changeCompound(true,false);
+            compoundHeld=true;
+            return true;
+        }
+        if(alt&&input.key()==GLFW.GLFW_KEY_LEFT){
+            if(!control&&!shift&&!superKey&&!backHeld&&!parents.isEmpty())leaveCompound(parents.size()-1,false);
+            backHeld=true;
+            return true;
+        }
+        if(input.key()==GLFW.GLFW_KEY_F2&&!control&&!shift&&!alt&&!superKey){
+            if(selectedIndices.size()==1&&TextCompound.is(selectedEvent())&&!protectedSelection())
+                compoundPanel.requestRename(selectedEvent());
+            return true;
+        }
+        return false;
+    }
+
     public boolean handlePlaybackKey(KeyInput input) {
         if (inputLocked) return true;
         if (!ImGuiRuntime.isInitialized()) return false;
@@ -1612,20 +1736,16 @@ public final class EffectEditorImGuiView {
         if(durationOpen&&(input.key()==GLFW.GLFW_KEY_ENTER||input.key()==GLFW.GLFW_KEY_KP_ENTER)){
             submitDuration=true;return true;
         }
-        if (io.getWantTextInput() || ImGui.isMouseDown(0) || blocksStageShortcut()) return false;
+        if (io.getWantTextInput() || ImGui.isMouseDown(0) || blocksStageShortcut()
+                || timelineDragSnapshot!=null || studioLibrary.dragging()) return false;
         if (input.key() == GLFW.GLFW_KEY_R && (input.modifiers() & (GLFW.GLFW_MOD_ALT | GLFW.GLFW_MOD_SHIFT | GLFW.GLFW_MOD_CONTROL | GLFW.GLFW_MOD_SUPER)) == 0) {
             if (!createHeld) createRequested = true;
             createHeld = true;
             return true;
         }
         if(second){
+            if(compoundShortcut(input))return true;
             boolean shift=(input.modifiers()&GLFW.GLFW_MOD_SHIFT)!=0;
-            boolean alt=(input.modifiers()&GLFW.GLFW_MOD_ALT)!=0;
-            if(alt&&input.key()==GLFW.GLFW_KEY_G){changeCompound(true,false);return true;}
-            if(alt&&input.key()==GLFW.GLFW_KEY_LEFT&&!parents.isEmpty()){leaveCompound(parents.size()-1,false);return true;}
-            if(input.key()==GLFW.GLFW_KEY_F2&&TextCompound.is(selectedEvent())&&!protectedSelection()){
-                select(selectedIndex);compoundPanel.rename=true;return true;
-            }
             if(control&&input.key()==GLFW.GLFW_KEY_B){split(shift);return true;}
             if(control&&input.key()==GLFW.GLFW_KEY_D){duplicate(Double.NaN);return true;}
             if(control&&input.key()==GLFW.GLFW_KEY_X&&isTimelineKeyboardTarget()){
@@ -1687,6 +1807,9 @@ public final class EffectEditorImGuiView {
     }
 
     public void handlePlaybackKeyRelease(KeyInput input) {
+        if(input.key()==GLFW.GLFW_KEY_G)compoundHeld=false;
+        if(input.key()==GLFW.GLFW_KEY_LEFT)backHeld=false;
+        if(input.isEscape())escapeHeld=false;
         if (input.key() == GLFW.GLFW_KEY_R) createHeld = false;
         if (input.key() == GLFW.GLFW_KEY_SPACE) spaceKeyDown = false;
     }
@@ -1737,6 +1860,7 @@ public final class EffectEditorImGuiView {
             if(mc!=null&&mc.getWindow()!=null){
                 long h=mc.getWindow().getHandle();
                 if(!mc.isWindowFocused()||GLFW.glfwGetKey(h,GLFW.GLFW_KEY_R)==0)createHeld=false;
+                if(!mc.isWindowFocused())compoundHeld=backHeld=escapeHeld=false;
                 if(!mc.isWindowFocused()||GLFW.glfwGetKey(h,GLFW.GLFW_KEY_SPACE)==0)spaceKeyDown=false;
             }
         }
@@ -1960,12 +2084,8 @@ public final class EffectEditorImGuiView {
             }
         }
         if(!parents.isEmpty()){
-            double start=0,end=Double.POSITIVE_INFINITY,base=0;
-            for(var parent:parents){
-                base+=TextCompound.origin(parent.clip());
-                start=Math.max(start,eventBeat(parent.clip())-base);
-                end=Math.min(end,StudioEdit.end(parent.clip())-base);
-            }
+            var window=visibleWindow();
+            double start=window.start(),end=start+window.length();
             float a=Math.clamp(timelineBeatToX(start,minBeat,maxVisibleBeat,timelineLeft,timelineWidth),timelineLeft,timelineRight);
             float b=Math.clamp(timelineBeatToX(end,minBeat,maxVisibleBeat,timelineLeft,timelineWidth),timelineLeft,timelineRight);
             if(a>timelineLeft)drawList.addRectFilled(timelineLeft,rowsTop,a,rowsBottom,0x8c100d12);
@@ -2166,7 +2286,7 @@ public final class EffectEditorImGuiView {
                         clipInspector.pick(d,d.getAsJsonArray("frames").get(marker.keyframeIndex()).getAsJsonObject(),marker.channelIndex()>0,true);
                         return;
                     }
-                    if(second&&marker.kind()==TimelineMarkerKind.EVENT&&ImGui.isMouseDoubleClicked(0)){
+                    if(second&&marker.kind()==TimelineMarkerKind.EVENT&&!isControlPressed()&&!isAltPressed()&&ImGui.isMouseDoubleClicked(0)){
                         select(marker.eventIndex());selectedIndices.clear();selectedIndices.add(selectedIndex);
                         if(TextCompound.is(selectedEvent())){pendingScope=this::enterCompound;return;}
                         seekExact(marker.beat(),maxBeat);ImGui.setWindowFocus("特效参数设置##effect-inspector");return;
@@ -2603,6 +2723,19 @@ public final class EffectEditorImGuiView {
         return null;
     }
 
+    private void createCompoundItem(){
+        String why=protectedSelection()?"所选轨道或组合已锁定":CompoundTimeline.reason(workingEffects,selectedIndices,parents.size());
+        if(ImGui.menuItem("创建复合片段","Alt+G",false,why.isEmpty()))pendingScope=()->changeCompound(true,false);
+        if(!why.isEmpty()&&ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled))ImGui.setTooltip(why);
+    }
+    private void unwrapItem(JsonObject d,boolean preserve){
+        String why=CompoundTimeline.unwrapReason(d,preserve);
+        String label=preserve?"解除复合片段 · 保留画面":"解除复合片段 · 还原内部";
+        if(ImGui.menuItem(label,"",false,why.isEmpty()))pendingScope=()->changeCompound(false,preserve);
+        if(ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.setTooltip(!why.isEmpty()?why:preserve?"保留当前可见画面，有整体变换或裁剪时展开为可见文字图层。"
+                    :"还原一层内部片段，保留被裁剪的内容，去掉本层整体变换与动画。");
+    }
     private void studioContextMenu(){
         var d=selectedEvent();
         if(d==null)return;
@@ -2631,14 +2764,12 @@ public final class EffectEditorImGuiView {
         boolean sameGroup=grouped&&selectedIndices.stream().allMatch(i->
                 StudioEdit.group(d).equals(StudioEdit.group(workingEffects.get(i))));
         if(!sameGroup&&ImGui.menuItem("组合","Ctrl+G",false,!single))group(false);
-        String why=CompoundTimeline.reason(workingEffects,selectedIndices,parents.size());
-        if(ImGui.menuItem("创建复合片段","Alt+G",false,why.isEmpty()))pendingScope=()->changeCompound(true,false);
-        if(!why.isEmpty()&&ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled))ImGui.setTooltip(why);
+        createCompoundItem();
         if(single&&TextCompound.is(d)){
             if(ImGui.menuItem("进入复合片段"))pendingScope=this::enterCompound;
-            if(ImGui.menuItem("重命名","F2"))compoundPanel.rename=true;
-            if(ImGui.menuItem("解除复合片段 · 保留画面"))pendingScope=()->changeCompound(false,true);
-            if(ImGui.menuItem("解除复合片段 · 还原内部"))pendingScope=()->changeCompound(false,false);
+            if(ImGui.menuItem("重命名","F2"))compoundPanel.requestRename(d);
+            unwrapItem(d,true);
+            unwrapItem(d,false);
             if(ImGui.menuItem("重置整体变换与动画")){rememberForUndo();TextCompound.reset(d);modified();cachedTimelineRows=null;}
         }
         if(grouped&&ImGui.menuItem("取消组合","Ctrl+Shift+G"))group(true);
@@ -2667,7 +2798,7 @@ public final class EffectEditorImGuiView {
             }
         }
         if(single&&(d.has("trimKeys")||d.has("trimTimeEnd")||d.has("trimOrigin")||d.has("trimTimeStart"))
-                &&ImGui.menuItem("永久删除裁剪区域内容")){
+                &&ImGui.menuItem(TextCompound.is(d)?"永久删除本层裁剪区外的整体关键帧":"永久删除裁剪区域内容")){
             rememberForUndo();
             for(String name:List.of("trimKeys","trimBase","trimTimeEnd","trimTimeValue","trimTimeStart","trimTimeOrigin","trimOrigin"))d.remove(name);
             modified();
@@ -2680,6 +2811,7 @@ public final class EffectEditorImGuiView {
     private void drawTimelineMenus() {
         timelineMenuHovered = false;
         if (ImGui.beginPopup("新增特效##create-context")) {
+            if(dismissEditPopup){ImGui.closeCurrentPopup();ImGui.endPopup();return;}
             timelineMenuHovered = ImGui.isWindowHovered();
             for (EffectEditorLayout.Track track : layoutModel.tracks()) {
                 if (!track.id.equals(contextTrackId)) continue;
@@ -2759,6 +2891,7 @@ public final class EffectEditorImGuiView {
             ImGui.endPopup();
         }
         if (ImGui.beginPopup("轨道操作##track-context")) {
+            if(dismissEditPopup){ImGui.closeCurrentPopup();ImGui.endPopup();return;}
             timelineMenuHovered = ImGui.isWindowHovered();
             if(second&&layoutModel.track(contextTrackId)!=null)trackTools(layoutModel.track(contextTrackId));
             ImGui.beginDisabled(rowProtected(contextTrackId));
@@ -2774,6 +2907,7 @@ public final class EffectEditorImGuiView {
         }
         if (pendingDeleteTrack != null && !ImGui.isPopupOpen("删除轨道确认")) ImGui.openPopup("删除轨道确认");
         if (ImGui.beginPopupModal("删除轨道确认", ImGuiWindowFlags.AlwaysAutoResize)) {
+            if(dismissEditPopup){pendingDeleteTrack=null;ImGui.closeCurrentPopup();ImGui.endPopup();return;}
             timelineMenuHovered = ImGui.isWindowHovered();
             ImGui.text("是否删除轨道及其全部特效？");
             if (ImGui.button("删除")) {
@@ -2852,7 +2986,10 @@ public final class EffectEditorImGuiView {
             ImGui.openPopup("关闭特效编辑器");
             closeRequested = false;
         }
+        boolean dismiss=dismissClose;
+        dismissClose=false;
         if (ImGui.beginPopupModal("关闭特效编辑器", ImGuiWindowFlags.AlwaysAutoResize)) {
+            if(dismiss){ImGui.closeCurrentPopup();ImGui.endPopup();return;}
             ImGui.text("存在未保存的修改。退出前要如何处理？");
             if (ImGui.button("保存并退出")) saveAndCloseAction.run();
             ImGui.sameLine();

@@ -20,10 +20,16 @@ final class CompoundTimeline {
             if(d.has("editGroup"))groups.add(StudioEdit.group(d));
         }
         if(other>0)return "复合片段仅支持文本展示实体，含 "+other+" 个其他特效";
-        if(depth>=LIMIT)return "复合片段最多嵌套 8 层";
+        for(int index:selection)if(tooDeep(data.get(index),depth+1))
+            return "复合片段最多嵌套 "+LIMIT+" 层";
         for(int i=0;i<data.size();i++)if(groups.contains(StudioEdit.group(data.get(i)))&&!selection.contains(i))
             return "请选中整个组合或先取消组合";
         return "";
+    }
+    private static boolean tooDeep(JsonObject d,int depth){
+        if(depth>LIMIT)return true;
+        if(is(d))for(var child:children(d))if(tooDeep(child,depth+1))return true;
+        return false;
     }
     static Change wrap(ChartManifest chart,List<JsonObject> data,EffectTrackLayoutModel model,Set<Integer> selection,int depth){
         String why=reason(data,selection,depth);
@@ -50,32 +56,59 @@ final class CompoundTimeline {
         int number=1;while(used.contains("复合片段 "+number))number++;
         var clip=create("复合片段 "+number,range.start(),range.length(),layers,rows);
         validate(clip,depth);
-        var next=replace(chart,data,model,selection,List.of(clip),List.of(rows.tracks.getFirst().id));
+        var next=replace(chart,data,model,selection,List.of(clip),List.of(rows.tracks.getFirst().id),null);
         // Keep the owner's lane, remove only now-empty default lanes absorbed by the clip.
         for(var row:rows.tracks)if(row.alias==null&&next.layout.positions.stream().noneMatch(p->row.id.equals(p.trackId)))
             next.layout.tracks.removeIf(t->row.id.equals(t.id));
         return next;
     }
+    static String unwrapReason(JsonObject d,boolean preserve){
+        if(!StudioEdit.group(d).isEmpty())return "请先取消组合，再解除复合片段";
+        if(hasLockedLayer(d,preserve&&!unmodifiedWindow(d)))return "请先解锁片段内部轨道";
+        return "";
+    }
+    private static boolean hasLockedLayer(JsonObject d,boolean recursive){
+        var rows=layout(d);
+        for(var t:rows.tracks)if(t.locked&&rows.positions.stream().anyMatch(p->t.id.equals(p.trackId)))return true;
+        if(recursive)for(var child:children(d))if(is(child)&&hasLockedLayer(child,true))return true;
+        return false;
+    }
+    private record Layer(JsonObject data,EffectEditorLayout.Position pos){}
+    // Baking can drop entire layers outside the trim window. Match surviving text by
+    // its entity id rather than assigning positions by the new, shorter list index.
+    private static void sources(JsonObject d,Map<String,Layer> layers,EffectEditorLayout rows){
+        var local=layout(d);
+        rows.tracks.addAll(local.tracks);
+        int i=0;
+        for(var child:children(d)){
+            if(is(child))sources(child,layers,rows);
+            else layers.put(entity(child),new Layer(child,local.positions.get(i)));
+            i++;
+        }
+    }
+    private static String entity(JsonObject d){return d.getAsJsonObject("properties").get("id").getAsString();}
     static Change unwrap(ChartManifest chart,List<JsonObject> data,EffectTrackLayoutModel model,int index,boolean preserve){
         var d=data.get(index);
+        if(model.locked(model.position(index).trackId))throw new IllegalArgumentException("所选轨道已锁定");
+        String why=unwrapReason(d,preserve);
+        if(!why.isEmpty())throw new IllegalArgumentException(why);
         var parts=new ArrayList<JsonObject>();
-        var preferred=new ArrayList<String>();
         var rows=layout(d);
         if(preserve&&!unmodifiedWindow(d)){
-            var flattened=flatten(d);
-            if(children(d).stream().noneMatch(TextCompound::is)&&flattened.size()==children(d).size()){
-                for(int i=0;i<flattened.size();i++){
-                    var copy=flattened.get(i);
-                    var source=children(d).get(i);
-                    if(source.has("editGroup"))copy.add("editGroup",source.get("editGroup"));
-                    parts.add(copy);preferred.add(rows.positions.get(i).trackId);
-                }
-            }else parts.addAll(flattened);
+            rows=new EffectEditorLayout();
+            var sources=new HashMap<String,Layer>();
+            sources(d,sources,rows);
+            for(var copy:flatten(d)){
+                var layer=sources.get(entity(copy));
+                if(layer==null)throw new IllegalArgumentException("未找到原文本图层");
+                if(layer.data.has("editGroup"))copy.add("editGroup",layer.data.get("editGroup"));
+                rows.positions.add(layer.pos);
+                parts.add(copy);
+            }
         }else{
             for(var value:children(d)){
                 var child=value.deepCopy();
                 child.addProperty("beat",origin(d)+StudioEdit.start(child));
-                preferred.add(rows.positions.get(parts.size()).trackId);
                 parts.add(child);
             }
         }
@@ -87,12 +120,25 @@ final class CompoundTimeline {
                 throw new IllegalArgumentException("还原后超出歌曲范围，请先移动片段");
             EffectClips.detachCopy(child);
         }
-        return replace(chart,data,model,Set.of(index),parts,preferred);
+        return replace(chart,data,model,Set.of(index),parts,rows.positions.stream().map(p->p.trackId).toList(),rows);
     }
     private static Change replace(ChartManifest chart,List<JsonObject> data,EffectTrackLayoutModel model,
-                                  Set<Integer> selection,List<JsonObject> parts,List<String> preferred){
+                                  Set<Integer> selection,List<JsonObject> parts,List<String> preferred,EffectEditorLayout source){
         var next=new ArrayList<>(data);
-        var rows=new EffectTrackLayoutModel(null,true);rows.restore(model.snapshot());
+        var plan=model.snapshot();
+        if(source!=null){
+            var wanted=new HashSet<>(preferred);
+            int insert=plan.tracks.size();
+            for(var t:source.tracks){
+                if(!wanted.remove(t.id))continue;
+                var existing=model.track(t.id);
+                if(existing==null)plan.tracks.add(insert++,t.copy());
+                else if(TEXT.equals(existing.type)){
+                    for(int i=0;i<plan.tracks.size();i++)if(t.id.equals(plan.tracks.get(i).id)){insert=i+1;break;}
+                }
+            }
+        }
+        var rows=new EffectTrackLayoutModel(null,true);rows.restore(plan);
         for(int i:selection.stream().sorted(Comparator.reverseOrder()).toList()){
             next.remove(i);rows.removeEvent(i);
         }
@@ -102,7 +148,7 @@ final class CompoundTimeline {
             int index=next.size()-first;
             var lanes=new LinkedHashSet<String>();
             if(index<preferred.size())lanes.add(preferred.get(index));
-            for(var t:rows.tracks())if(TEXT.equals(t.type))lanes.add(t.id);
+            if(source==null)for(var t:rows.tracks())if(TEXT.equals(t.type))lanes.add(t.id);
             String dest=null;
             search:for(String id:lanes){
                 if(!rows.hasTrack(id,TEXT)||rows.locked(id))continue;
@@ -111,7 +157,8 @@ final class CompoundTimeline {
                 dest=id;break;
             }
             if(dest==null)dest=rows.addTrack(TEXT).id;
-            rows.addEvent(TEXT,StudioEdit.start(part),Math.clamp(chart.divisionsPerBeat,1,32),dest);
+            int denominator=source==null?Math.clamp(chart.divisionsPerBeat,1,32):source.positions.get(index).denominator;
+            rows.addEvent(TEXT,StudioEdit.start(part),denominator,dest);
             next.add(part);
         }
         return new Change(next,rows.snapshot(),first);

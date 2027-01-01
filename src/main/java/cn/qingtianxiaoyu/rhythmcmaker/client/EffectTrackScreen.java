@@ -100,10 +100,9 @@ public final class EffectTrackScreen extends Screen {
 
     @Override
     public boolean keyPressed(KeyInput input) {
-        if(!StageFlight.captured()&&editor.helpKey(input))return true;
-        if (EditorStageCamera.control(input)) return true;
+        boolean consumed=(!StageFlight.captured()&&editor.helpKey(input))||EditorStageCamera.control(input);
         if (input.isEscape()) {
-            if(editor.cancelStudioTool())return true;
+            if(editor.escapePressed(consumed))return true;
             if (ClientSceneAccess.operationBusy()) {
                 ClientChartAccess.status("场景操作正在进行，请完成后再退出特效编辑器");
                 return true;
@@ -111,6 +110,7 @@ public final class EffectTrackScreen extends Screen {
             closeEditor();
             return true;
         }
+        if (consumed) return true;
         if (EditorStageCamera.press(input, editor.isInputLocked() || editor.blocksStageShortcut())) return true;
         if (editor.isInputLocked()) return true;
         editor.handlePlaybackKey(input);

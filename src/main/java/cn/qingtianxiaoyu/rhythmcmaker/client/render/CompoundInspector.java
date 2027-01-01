@@ -10,7 +10,10 @@ import org.joml.Quaterniond;
 
 final class CompoundInspector {
     static final int ACCENT=0xffff9a99;
-    boolean rename;
+    private JsonObject rename;
+    void requestRename(JsonObject d){rename=d;}
+    boolean renaming(JsonObject d){return rename!=null&&rename==d;}
+    void cancelRename(){rename=null;}
     private JsonObject owner;
     private ImString title;
     private final Map<JsonObject,ImString> fields=new IdentityHashMap<>();
@@ -21,9 +24,11 @@ final class CompoundInspector {
         if(owner!=d){
             owner=d;fields.clear();title=new ImString(TextCompound.name(d),Math.max(256,TextCompound.name(d).length()*4+8));
         }
-        if(rename){ImGui.setKeyboardFocusHere();rename=false;}
+        boolean focus=rename==d;
+        rename=null;
+        if(focus){ImGui.setScrollY(0);ImGui.setKeyboardFocusHere();}
         ImGui.setNextItemWidth(-1);
-        if(ImGui.inputText("##name",title)&&!title.get().isBlank()){
+        if(ImGui.inputText("##name",title,imgui.flag.ImGuiInputTextFlags.AutoSelectAll)&&!title.get().isBlank()){
             before.run();meta.addProperty("name",title.get().strip());p.addProperty("text",title.get().strip());changed.run();
         }
         if(ImGui.isItemDeactivated()&&title.get().isBlank())title.set(TextCompound.name(d));
@@ -92,8 +97,13 @@ final class CompoundInspector {
         var layout=TextCompound.layout(d);
         var locked=new HashSet<String>();
         for(var t:layout.tracks)if(t.locked)locked.add(t.id);
-        for(var child:TextCompound.children(d)){
-            boolean readOnly=locked.contains(layout.positions.get(i).trackId);
+        var layers=TextCompound.children(d);
+        var groups=new HashSet<String>();
+        for(int j=0;j<layers.size();j++)if(locked.contains(layout.positions.get(j).trackId))
+            groups.add(StudioEdit.group(layers.get(j)));
+        groups.remove("");
+        for(var child:layers){
+            boolean readOnly=locked.contains(layout.positions.get(i).trackId)||groups.contains(StudioEdit.group(child));
             ImGui.beginDisabled(readOnly);
             ImGui.pushID(++i);
             if(TextCompound.is(child)){

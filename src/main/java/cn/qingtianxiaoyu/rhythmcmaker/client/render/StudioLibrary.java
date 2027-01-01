@@ -123,6 +123,12 @@ final class StudioLibrary {
         ImGui.endPopup();
     }
 
+    record Browser(boolean presets,String filter){}
+    Browser browser(){return new Browser(presets,filter.get());}
+    void restoreBrowser(Browser state){
+        presets=state.presets();filter.set(state.filter());message="";
+    }
+
     boolean matches(String type,String title){
         String query=filter.get().strip().toLowerCase(Locale.ROOT);
         return query.isEmpty()||(type+" "+title).toLowerCase(Locale.ROOT).contains(query);

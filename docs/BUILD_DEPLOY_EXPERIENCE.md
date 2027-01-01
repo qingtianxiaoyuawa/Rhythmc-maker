@@ -893,3 +893,13 @@ gradlew.bat --offline --build-cache --console=plain deploy --continue 通过（4
 - 复合片段发布构建 `gradlew.bat --offline --build-cache --console=plain deploy --continue` 成功，5m 17s。由 deploy 自动递增 2.4.198 → 2.4.199。check 包含 62 项 Regression 任务，发行包检查通过。
 
 - 复合片段部署校验 PCL Rhythmc 3.0 的 `mods/rhythmc-maker-2.4.199.jar` 与构建产物版本和 SHA-256 一致，`82DB1EB19CEC142826766314319C57EA3999A303976F94E90149502BA9D585D4`。旧版 2.4.198 已备份并移除，10 个回滚包及清单校验通过。受管目录前后一致。未启动游戏，未实机验收键鼠、界面和完整播放。
+
+### 2.4.200 · 复合片段操作复查（基线 e47bda3）
+
+- 复合片段操作复查 · JDK 25.0.1，`gradlew.bat --offline --build-cache --console=plain compoundOperationsRegression compoundRegression studioDurationRegression --continue` 成功，46s。新增原生 ImGui 探针覆盖嵌套保存确认、放弃与撤销、拖动取消、快捷键连按、分拍和裁剪后分轨。
+
+- 复合片段操作复查 · `gradlew.bat --offline --build-cache --console=plain compoundOperationsRegression` 再测成功，21s。补充帮助与视角已消费 Esc 的长按保护，验证删除轨道确认弹窗关闭后仍在本层、保存失败保留修改、F2 实际聚焦输入框。
+
+- 复合片段操作复查 · `gradlew.bat --offline --build-cache --console=plain deploy --continue` 成功，5m 1s。发布任务自动递增 2.4.199 → 2.4.200，74 个任务中 71 个执行，3 个已是最新。
+
+- 复合片段操作复查 · 63 项回归通过，310 个受管目录无变化。`Rhythmc 3.0/mods/rhythmc-maker-2.4.200.jar` 唯一部署，构建、部署的版本和 SHA-256 均一致，`938FA91A637D54976746C34E048A135D1E6E513127CDF7C094DA57267A1FEEF0`。旧版 2.4.199 已备份，保留 10 份与清单。无运行中的游戏，未实机验收。编辑状态以保存成功回执更新，解除裁剪片段按文字实体 ID 恢复分轨与分拍。提交与推送见本机发布记录。
