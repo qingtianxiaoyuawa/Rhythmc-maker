@@ -50,14 +50,28 @@ public final class ChartStorage {
 
     public static ChartManifest copy(ChartManifest chart) {
         if (chart == null) throw new IllegalArgumentException("谱面不能为空");
-        return GSON.fromJson(GSON.toJson(chart), CHART_TYPE);
+        return cn.qingtianxiaoyu.rhythmcmaker.common.note.NoteEditorDraft.snapshot(chart);
     }
 
     public static List<ChartManifest> list(MinecraftServer server) throws IOException {
         List<ChartManifest> charts = new ArrayList<>();
         Path root = root(server);
+        Path projects = root.resolve("projects");
+        if (Files.isDirectory(projects)) try (var entries = Files.list(projects)) {
+            for (Path dir : entries.filter(Files::isDirectory).toList()) {
+                String id = dir.getFileName().toString();
+                if (!id.matches("[a-zA-Z0-9_-]+")) continue;
+                try {
+                    var summary = LocalProject.summary(dir);
+                    if (id.equals(summary.id)) charts.add(summary);
+                } catch (IOException failed) {
+                    org.slf4j.LoggerFactory.getLogger(ChartStorage.class).warn("Unreadable Maker project {}", id, failed);
+                }
+            }
+        }
         try (var entries = Files.list(root)) {
             entries.filter(Files::isDirectory)
+                    .filter(path -> !Files.exists(projects.resolve(path.getFileName())))
                     .filter(
                             path ->
                                     !java.util.Set.of(
@@ -266,6 +280,28 @@ public final class ChartStorage {
         ChartManifest chart = new ChartManifest();
         Map<String, Object> manifest = readYaml(files.manifest());
         if (yamlString(manifest, "name", "").isBlank()) throw new IOException("manifest.yml 缺少歌曲名称");
+        if (settings != null && settings.sourceHash() != null) {
+            String key = stripExtension(difficultyFile.getFileName().toString()).toLowerCase(java.util.Locale.ROOT);
+            Path source = files.project().toAbsolutePath().getParent().resolve(key).resolve(LocalProject.SOURCE);
+            chart = MakerRmcd.read(source, settings.sourceHash());
+            if (!settings.grid().equals(EditorTrackLayout.of(chart)) || chart.title == null || chart.title.isBlank()
+                    || chart.difficulty != null && !chart.difficulty.equals(difficultyFromFile(difficultyFile)))
+                throw new IOException("Maker 工程与所选难度或工作区不符");
+            MakerRmcd.clearWorldState(chart);
+            chart.id = UUID.randomUUID().toString();
+            chart.difficulty = difficultyFromFile(difficultyFile);
+            chart.durationSeconds = duration;
+            chart.trackLength = calculateImportedTrackLength(chart);
+            if (chart.tracks.isEmpty()) chart.tracks.add(new ChartManifest.Track(0));
+            if (chart.preciseStartBeat != null)
+                chart.selectedStartBeat = Math.clamp(Math.round(chart.preciseStartBeat) + 1, 1, chart.beatCount);
+            for (String id : referencedSceneNames(chart))
+                if (id.startsWith("arena_") && files.scenes().stream().noneMatch(path -> {
+                    try { return id.equals(cn.qingtianxiaoyu.rhythmcmaker.common.scene.ScenePackageStorage.read(path).manifest().id()); }
+                    catch (IOException bad) { return false; }
+                })) throw new IOException("Maker 工程缺少引用的场景 " + id);
+            return chart;
+        }
         chart.id = UUID.randomUUID().toString();
         chart.title = yamlString(manifest, "name", "未命名谱面");
         chart.artist = yamlString(manifest, "composer", "Unknown");
@@ -1067,7 +1103,7 @@ public final class ChartStorage {
         Files.createDirectories(localDirectory.getParent());
         Files.createDirectory(localDirectory);
         try {
-            Files.move(stagedAudio, localDirectory.resolve(chart.audioFile));
+            Files.move(stagedAudio, Files.createDirectories(localDirectory.resolve("audio")).resolve(chart.audioFile));
             writeLocalChart(server, chart);
             if (ensureReferencedScenes) {
                 RhythmcMaker.queueOpeningStage(server, chart);
@@ -1081,10 +1117,7 @@ public final class ChartStorage {
 
     public static Path effectScenesDirectory(MinecraftServer server, String chartId) throws IOException {
         if (chartId == null || chartId.isBlank()) throw new IOException("谱面编号无效");
-        Path rootDirectory =
-                chartDirectory(server, chartId).resolve("scene").toAbsolutePath().normalize();
-        Path directory = rootDirectory.normalize();
-        if (!directory.startsWith(rootDirectory)) throw new IOException("特效场景目录无效");
+        Path directory = chartDirectoryPath(server, chartId).resolve("arenas");
         Files.createDirectories(directory);
         return directory;
     }
@@ -1158,7 +1191,6 @@ public final class ChartStorage {
             throw new IOException("谱面编号无效");
         }
         migrateLegacyChart(server, chart.id);
-        preventAccidentalContentLoss(server, chart);
         writeLocalChart(server, chart);
     }
 
@@ -1170,17 +1202,7 @@ public final class ChartStorage {
             throw new IOException("谱面编号无效");
         }
         migrateLegacyChart(server, metadata.id);
-        Path path = localChartPath(server, metadata.id);
-        if (!Files.isRegularFile(path)) throw new IOException("谱面文件不存在：" + metadata.id);
-        JsonObject root = JsonParser.parseString(Files.readString(path, StandardCharsets.UTF_8)).getAsJsonObject();
-        JsonObject existingMeta = root.has("meta") && root.get("meta").isJsonObject()
-                ? root.getAsJsonObject("meta") : new JsonObject();
-        ChartManifest merged = GSON.fromJson(existingMeta, CHART_TYPE);
-        if (merged == null) merged = new ChartManifest();
-        applyMetadata(metadata, merged);
-        root.add("meta", GSON.toJsonTree(metadataOnly(merged)));
-        writeJsonAtomically(path, GSON.toJson(root));
-        writeLocalMetadata(server, merged);
+        LocalProject.updateMetadata(chartDirectory(server, metadata.id), metadata);
     }
 
     public static void applyMetadata(ChartManifest source, ChartManifest target) {
@@ -1197,28 +1219,14 @@ public final class ChartStorage {
         target.preciseStartBeat = source.preciseStartBeat;
     }
 
-    private static void preventAccidentalContentLoss(MinecraftServer server, ChartManifest incoming) throws IOException {
-        Path path = localChartPath(server, incoming.id);
-        if (!Files.isRegularFile(path)) return;
-        ChartManifest existing = parseLocalChart(server, incoming.id);
-        if (hasContent(existing) && !hasContent(incoming)) {
-            throw new IOException("拒绝用空谱面覆盖已有谱面内容：" + incoming.id);
-        }
-    }
-
-    private static boolean hasContent(ChartManifest chart) {
-        return chart != null && ((chart.tracks != null && !chart.tracks.isEmpty())
-                || (chart.notes != null && !chart.notes.isEmpty())
-                || (chart.effects != null && !chart.effects.isEmpty()));
-    }
-
     public static ChartManifest find(MinecraftServer server, String chartId) throws IOException {
         if (chartId != null && ("setting".equalsIgnoreCase(chartId) || "charts".equalsIgnoreCase(chartId)
                 || "manifests".equalsIgnoreCase(chartId) || "audio".equalsIgnoreCase(chartId)
                 || "imports".equalsIgnoreCase(chartId) || "exports".equalsIgnoreCase(chartId)
                 || "scene-editors".equalsIgnoreCase(chartId) || "scenes".equalsIgnoreCase(chartId))) return null;
         Path localManifest = localManifestPath(server, chartId);
-        if (Files.isRegularFile(localManifest)) return parseLocalChart(server, chartId);
+        if (Files.isRegularFile(localManifest) || Files.exists(localManifest.getParent().resolve("recovery/previous/project.json")))
+            return parseLocalChart(server, chartId);
         migrateLegacyChart(server, chartId);
         if (Files.isRegularFile(localManifest)) return parseLocalChart(server, chartId);
         Path path = manifestPath(server, chartId);
@@ -1249,6 +1257,14 @@ public final class ChartStorage {
     public static ChartManifest findByDimensionId(MinecraftServer server, String dimensionId) throws IOException {
         if (dimensionId == null || dimensionId.isBlank()) return null;
         Path chartRoot = root(server);
+        Path projects = chartRoot.resolve("projects");
+        if (Files.isDirectory(projects)) try (var entries = Files.list(projects)) {
+            for (var dir : entries.filter(Files::isDirectory).toList()) {
+                String id = dir.getFileName().toString();
+                if (id.matches("[a-zA-Z0-9_-]+") && cn.qingtianxiaoyu.rhythmcmaker.ChartDimensionManager
+                        .stableDimensionId(id).equals(dimensionId)) return find(server, id);
+            }
+        }
         try (var entries = Files.list(chartRoot)) {
             Path chartDirectory = entries.filter(Files::isDirectory)
                     .filter(path -> cn.qingtianxiaoyu.rhythmcmaker.ChartDimensionManager.stableDimensionId(
@@ -1270,7 +1286,7 @@ public final class ChartStorage {
     }
 
     public static java.nio.file.attribute.BasicFileAttributes manifestAttributes(MinecraftServer server, String chartId) throws IOException {
-        return Files.readAttributes(manifestPath(server, chartId), java.nio.file.attribute.BasicFileAttributes.class);
+        return Files.readAttributes(localManifestPath(server, chartId), java.nio.file.attribute.BasicFileAttributes.class);
     }
 
     public static void delete(MinecraftServer server, ChartManifest chart) throws IOException {
@@ -1280,14 +1296,10 @@ public final class ChartStorage {
                 || !chart.id.matches("[a-zA-Z0-9_-]+")) {
             throw new IOException("谱面编号无效");
         }
+        migrateLegacyChart(server, chart.id);
         deleteTree(chartDirectory(server, chart.id));
         Files.deleteIfExists(manifestPath(server, chart.id));
         Files.deleteIfExists(chartDocumentPath(server, chart.id));
-        if (chart.audioFile != null && !chart.audioFile.isBlank()) {
-            Path audioRoot = chartDirectory(server, chart.id).toAbsolutePath().normalize();
-            Path audioPath = audioRoot.resolve(chart.audioFile).normalize();
-            if (audioPath.startsWith(audioRoot)) Files.deleteIfExists(audioPath);
-        }
     }
 
     public static ChartManifest duplicate(MinecraftServer server, ChartManifest source) throws IOException {
@@ -1295,7 +1307,8 @@ public final class ChartStorage {
             throw new IOException("原谱面无效");
         ChartManifest original = find(server, source.id);
         if (original == null) throw new IOException("原谱面不存在");
-        ChartManifest copy = GSON.fromJson(GSON.toJson(original), CHART_TYPE);
+        ChartManifest copy = copy(original);
+        MakerRmcd.clearWorldState(copy);
         copy.id = UUID.randomUUID().toString();
         copy.title = (original.title == null ? "未命名谱面" : original.title) + "-副本";
         copy.playbackStageInitialized = false;
@@ -1309,7 +1322,10 @@ public final class ChartStorage {
         if (!Files.isDirectory(sourceDirectory)) throw new IOException("原谱面文件不完整");
         try (var paths = Files.walk(sourceDirectory)) {
             for (Path path : paths.toList()) {
-                Path target = targetDirectory.resolve(sourceDirectory.relativize(path)).normalize();
+                Path relative = sourceDirectory.relativize(path);
+                if (relative.getNameCount() > 0 && !relative.toString().isEmpty()
+                        && !relative.startsWith("audio") && !relative.startsWith("arenas")) continue;
+                Path target = targetDirectory.resolve(relative).normalize();
                 if (!target.startsWith(targetDirectory.normalize()))
                     throw new IOException("复制路径无效");
                 if (Files.isDirectory(path)) Files.createDirectories(target);
@@ -1337,7 +1353,8 @@ public final class ChartStorage {
     public static Path audioPath(MinecraftServer server, ChartManifest chart) throws IOException {
         if (chart == null || chart.audioFile == null || chart.audioFile.isBlank())
             throw new IOException("audio missing");
-        Path local = chartDirectory(server, chart.id).resolve(chart.audioFile).toAbsolutePath().normalize();
+        if (!chart.audioFile.matches("[a-zA-Z0-9_-]+[.][a-zA-Z0-9]+")) throw new IOException("invalid audio name");
+        Path local = chartDirectoryPath(server, chart.id).resolve("audio").resolve(chart.audioFile).toAbsolutePath().normalize();
         if (Files.isRegularFile(local)) return local;
         Path audioRoot = audioDirectory(server).toAbsolutePath().normalize();
         Path legacy = audioRoot.resolve(chart.audioFile).normalize();
@@ -1345,12 +1362,13 @@ public final class ChartStorage {
         return legacy;
     }
 
-public static Path temporaryDirectory(MinecraftServer server) throws IOException {
+    public static Path temporaryDirectory(MinecraftServer server) throws IOException {
         Path directory = root(server).resolve(TEMP_FOLDER);
         Files.createDirectories(directory);
         return directory;
     }
     public static Path chartDirectoryPath(MinecraftServer server, String chartId) throws IOException {
+        migrateLegacyChart(server, chartId);
         return chartDirectory(server, chartId);
     }
 
@@ -1380,19 +1398,15 @@ public static Path temporaryDirectory(MinecraftServer server) throws IOException
     }
 
     private static Path chartDirectory(MinecraftServer server, String chartId) throws IOException {
-        if (chartId == null || !chartId.matches("[a-zA-Z0-9._-]+")) throw new IOException("谱面目录无效");
-        Path base = root(server).toAbsolutePath().normalize();
+        if (chartId == null || !chartId.matches("[a-zA-Z0-9_-]+")) throw new IOException("谱面目录无效");
+        Path base = root(server).resolve("projects").toAbsolutePath().normalize();
         Path directory = base.resolve(chartId).normalize();
         if (!directory.startsWith(base)) throw new IOException("谱面目录无效");
         return directory;
     }
 
     private static Path localManifestPath(MinecraftServer server, String chartId) throws IOException {
-        return chartDirectory(server, chartId).resolve("manifests.json");
-    }
-
-    private static Path localChartPath(MinecraftServer server, String chartId) throws IOException {
-        return chartDirectory(server, chartId).resolve("chart.rmcc");
+        return chartDirectory(server, chartId).resolve(LocalProject.INDEX);
     }
 
     private static void readManifest(Path path, List<ChartManifest> charts) {
@@ -1421,14 +1435,7 @@ public static Path temporaryDirectory(MinecraftServer server) throws IOException
     }
 
     private static void writeLocalChart(MinecraftServer server, ChartManifest chart) throws IOException {
-        chart = copy(chart);
-        Files.createDirectories(chartDirectory(server, chart.id));
-        writeChartDocument(localChartPath(server, chart.id), chart);
-        writeLocalMetadata(server, chart);
-    }
-
-    private static void writeLocalMetadata(MinecraftServer server, ChartManifest chart) throws IOException {
-        writeJsonAtomically(localManifestPath(server, chart.id), GSON.toJson(metadataOnly(chart)));
+        LocalProject.save(chartDirectory(server, chart.id), chart);
     }
 
     static ChartManifest metadataOnly(ChartManifest source) {
@@ -1533,16 +1540,20 @@ public static Path temporaryDirectory(MinecraftServer server) throws IOException
     }
 
     private static ChartManifest parseLocalChart(MinecraftServer server, String chartId) throws IOException {
-        return readChartDirectory(chartDirectory(server, chartId));
+        var chart = LocalProject.read(chartDirectory(server, chartId));
+        if (!chartId.equals(chart.id)) throw new IOException("工程目录与谱面编号不一致");
+        return chart;
     }
 
     static ChartManifest readChartDirectory(Path directory) throws IOException {
+        if (Files.exists(directory.resolve(LocalProject.INDEX))) return LocalProject.read(directory);
         ChartManifest chart = parseManifest(directory.resolve("manifests.json"));
         JsonObject root =
                 JsonParser.parseString(
                                 Files.readString(
                                         directory.resolve("chart.rmcc"), StandardCharsets.UTF_8))
                         .getAsJsonObject();
+        migrateBeatFields(root);
         if (root.has("meta") && root.get("meta").isJsonObject())
             chart = GSON.fromJson(root.get("meta"), CHART_TYPE);
         if (root.has("tracks") && root.get("tracks").isJsonArray())
@@ -1582,9 +1593,22 @@ public static Path temporaryDirectory(MinecraftServer server) throws IOException
         return chart;
     }
 
-    private static void migrateLegacyChart(MinecraftServer server, String chartId) throws IOException {
+    private static synchronized void migrateLegacyChart(MinecraftServer server, String chartId) throws IOException {
         Path local = chartDirectory(server, chartId);
         if (Files.isRegularFile(localManifestPath(server, chartId))) return;
+        if (Files.exists(local.resolve("recovery/previous/project.json"))) return;
+        Path old = root(server).resolve(chartId);
+        if (Files.isRegularFile(old.resolve("chart.rmcc")) && Files.isRegularFile(old.resolve("manifests.json"))) {
+            Path temp = Files.createTempDirectory(temporaryDirectory(server), ".upgrade-");
+            try {
+                LocalProject.convertCopy(old, temp);
+                Files.createDirectories(local.getParent());
+                Files.move(temp, local, StandardCopyOption.ATOMIC_MOVE);
+                // Keep the original outside the active list, including its .bak files.
+                Files.move(old, local.resolve("recovery/original"), StandardCopyOption.ATOMIC_MOVE);
+            } finally { deleteTree(temp); }
+            return;
+        }
         Path oldManifest = manifestPath(server, chartId), oldChart = chartDocumentPath(server, chartId);
         if (!Files.isRegularFile(oldManifest) || !Files.isRegularFile(oldChart)) return;
         ChartManifest chart = GSON.fromJson(Files.readString(oldManifest, StandardCharsets.UTF_8), CHART_TYPE);
@@ -1606,27 +1630,22 @@ public static Path temporaryDirectory(MinecraftServer server) throws IOException
                 chart.audioFile = "audio." + extensionOf(oldAudio.getFileName().toString());
                 Files.copy(oldAudio, temporary.resolve(chart.audioFile));
             }
-            Files.createDirectories(local);
-            if (chart.audioFile != null && Files.exists(temporary.resolve(chart.audioFile))) Files.move(temporary.resolve(chart.audioFile), local.resolve(chart.audioFile), StandardCopyOption.REPLACE_EXISTING);
-            writeChartDocument(localChartPath(server, chartId), chart);
-            JsonObject migratedDocument = JsonParser.parseString(Files.readString(localChartPath(server, chartId), StandardCharsets.UTF_8)).getAsJsonObject();
-            if (!migratedDocument.has("meta")
-                    || !chartId.equals(
-                            migratedDocument.getAsJsonObject("meta").get("id").getAsString()))
-                throw new IOException("migrated chart document validation failed");
-            if (chart.audioFile != null
-                    && !Files.isRegularFile(
-                            chartDirectory(server, chartId).resolve(chart.audioFile)))
-                throw new IOException("migrated audio validation failed");
+            Files.copy(oldManifest, temporary.resolve("manifests.json"));
+            Files.copy(oldChart, temporary.resolve("chart.rmcc"));
+            var decoded = readChartDirectory(temporary);
+            decoded.audioFile = chart.audioFile;
+            if (!chartId.equals(decoded.id)) throw new IOException("历史谱面编号不一致");
             SceneEditStorage.migrateLegacySceneDirectory(
                     server, chartId, root(server).resolve("scenes").resolve(chartId));
-            writeLocalMetadata(server, chart);
+            LocalProject.upgrade(temporary, decoded);
+            Files.createDirectories(local.getParent());
+            Files.move(temporary, local, StandardCopyOption.ATOMIC_MOVE);
             ChartManifest migrated = parseLocalChart(server, chartId);
             if (migrated == null || !chartId.equals(migrated.id))
                 throw new IOException("migrated chart validation failed");
             Files.deleteIfExists(oldManifest);
             Files.deleteIfExists(oldChart);
-            if (oldAudio != null) Files.deleteIfExists(oldAudio);
+            // Legacy charts may share one audio file. Leave the original available to them.
             deleteDirectoryIfEmpty(oldManifest.getParent());
             deleteDirectoryIfEmpty(oldChart.getParent());
         } finally { deleteTree(temporary); }

@@ -850,3 +850,32 @@
 - 2.4.197 发布构建 gradlew.bat deploy --continue --offline --build-cache --console=plain 成功，4m17s，62 个 Regression 任务通过，2.4.196 → 2.4.197。build.gradle 将本轮测试纳入 check，主源码及现有客户端 Mixin 接入测试模式、输入隔离和播放生命周期，未更改注册标识。
 - 2.4.197 已部署到 PCL 的 Rhythmc 3.0 实例 mods/rhythmc-maker-2.4.197.jar。文件名、元数据、构建与部署 SHA-256 AA4390BCA68A3D26E301292EF24D46E57657BAB5760CB2D12E4B9E34D8348835 一致，18 个嵌套依赖、CRC、测试类隔离、受管理目录差异 0。旧 JAR 已备份，清单保留 10 份。
 - 2.4.197 功能提交 0f65ca8 已推送并核对 origin/main，GitHub Team Compile 53034758361 成功。实机取证截图保留在 .local-workspace/tmp/play197/evidence，已清理隔离测试世界。保留本轮开始前七项工作区改动，未纳入本轮提交。
+
+### 2.4.198 · RMCD 与导出优化（基线 e4b7b40）
+- JDK 25.0.1，Gradle --offline --build-cache compileJava 首次失败，移植 InitialState 时缺双参数校验入口，恢复对应的严格校验。主工程现有七项改动不纳入发布。
+
+RMCD 升级增量校验：补齐 EffectRules 重载后，JDK 25 离线 compileJava testClasses 成功（17s）。尚未验证实际谱面。
+
+导出及备份定向回归初次执行失败，ChartBackupStorage 新的草稿路径正则 Java 转义不足，改为字符组匹配点。
+
+离线 makerProjectRegression chartMenuExportRegression chartBackupRegression --continue 通过（27s），包括原生 ImGui 宽窄页、旧备份、工作区导入。9 份目标谱面已复制至工程外发排除的本机归档并逐文件比对 115 个 SHA-256。
+
+checkLocalRmcd convert（隔离本机副本）通过，9 份谱面的完整 RMCD 序列化前后相同，逐份读取音频与 12 个关联 RMA 包，并进行二进制比对。
+
+实际谱面副本标准档导出回读 7/9 通过，2 个大型谱面在现有 Rhythmc3EffectTiming.validate 被拒绝，需对历史时长字段做仅导出转换。
+
+修正旧 TEXT_DISPLAY_EFFECT / TEXT_DISPLAY_REMOVE 的 duration=0 占位后，9 份原谱副本标准档导出与 Maker 回读通过。最大两份运行特效数从 102193、52768 分别降至 73064、21692，源码侧特效逐条相等。
+
+checkLocalRmcd exportMAX 9/9 极限档导出、回读通过（26s），无档位回退。
+
+rmcdRegression、checkLocalRmcd exportSAFE 通过（26s）。三档共 27 次实际数据导出回读全部通过，新回归覆盖重复音符开关、精确分数、v1 与 v2 导入、旧新备份恢复、损坏回退。
+
+曲尾按官方 BeatMath 扣除 offset，服务端只捕获快照和路径，在 IO 线程打包。用正式导出入口对 9 个项目各跑 3 档并重新导入，同时逐个生成新 ZIP 并还原至隔离目录，checkLocalRmcd all 通过（1m10s）。实例现有 1 个 v1 ZIP 隔离还原到新版后校验成功（30s）。
+
+增加自定义/默认路径、同名防覆盖、负偏移与摘要防覆盖回归。增量编译首次失败在 ImGui 单参数 calcTextSize，改用该绑定实际的静态 ImVec2 输出重载。
+
+扩展 rmcdRegression 增量回归通过（16s）。发布前目录基线 310 项无变动，目标实例日志与现用 JAR 均为 2.4.197。
+
+gradlew.bat --offline --build-cache --console=plain deploy --continue 通过（4m23s，72 个任务，69 执行）。部署任务自动递增 2.4.197 → 2.4.198。文件名、fabric.mod.json、gradle.properties 一致，SHA-256 AD3DA7BFE4110863F204FAF43116D908A068890D3E80748285575EFFAD777AC3。对比 310 项目录集合无差异。9 份迁移副本的原字段递归核查未见已有值改变，仅补全默认值和 null，有一份早期 sceneInitialized 已被原版 Maker 读取器忽略，旧文件逐字节保留。
+
+部署状态 pending replace。旧版 2.4.197 在用，已备份并逐个验证保留的 10 个发布 JAR 与清单。临时脚本 .local-workspace/deployment/replace-2.4.198-20270101-130254.ps1（PID 12876），日志 replace-2.4.198-20270101-130254..log，标记 replace-2.4.198-20270101-130254..marker.json，最多等待 2 小时。PowerShell 更换扩展名时空扩展会保留点，日志与标记实际有连续两个点。三世界副本切换演练验证了 9 份工程、115 个原文件和索引哈希，独立迁移脚本 rmcd-2.4.198-20270101-130254.ps1（PID 23796）只在部署已校验、世界全解锁和全部原件哈希未变时切换，变更冲突则停止。

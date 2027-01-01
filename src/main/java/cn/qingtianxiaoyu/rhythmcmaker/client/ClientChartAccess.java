@@ -492,7 +492,7 @@ public final class ClientChartAccess {
         MinecraftServer server;
         try { server = server(); } catch (IOException exception) { return CompletableFuture.failedFuture(exception); }
         return runOnServerAsync(server, () -> ChartStorage.root(server)).thenCompose(worldRoot -> runBackupIo(() ->
-                ChartBackupStorage.restore(backupDirectory(), entry, worldRoot, percent -> notifyImportProgress(progress, null,
+                ChartBackupStorage.restoreProject(backupDirectory(), entry, worldRoot, percent -> notifyImportProgress(progress, null,
                         percent < 88 ? ChartImportProgress.Stage.READING_CHART : ChartImportProgress.Stage.WRITING_CHART, percent))));
     }
 
@@ -658,11 +658,11 @@ public final class ClientChartAccess {
         }, IMPORT_EXECUTOR);
     }
 
-    record ExportResult(Path folder, boolean ignoredPreviewProperties) {}
+    record ExportResult(Path folder, boolean ignoredPreviewProperties, String changes) {}
 
     static CompletableFuture<ExportResult> exportRhythmc3Async(
-            String chartId, java.util.function.BiConsumer<String, Integer> progress)
-            throws IOException {
+            String chartId, cn.qingtianxiaoyu.rhythmcmaker.chart.compiler.ExportOptions options, Path root,
+            java.util.function.BiConsumer<String, Integer> progress) throws IOException {
         MinecraftServer server = server();
         var clientPlayer = MinecraftClient.getInstance().player;
         if (clientPlayer == null || chartId == null || chartId.isBlank())
@@ -677,18 +677,18 @@ public final class ClientChartAccess {
                                     || RhythmcMaker.isChartImporting(chartId)) {
                                 throw new IOException("谱面正在同步，请稍后导出");
                             }
-                            return exportSnapshot(
+                            return Rhythmc3Exporter.source(server, exportSnapshot(
                                     server,
                                     chartId,
                                     RhythmcMaker.activeChart(player),
-                                    player.getEntityWorld().getRegistryKey());
+                                    player.getEntityWorld().getRegistryKey()));
                         })
                 .thenApplyAsync(
                         snapshot -> {
                             try {
-                                return new ExportResult(
-                                        Rhythmc3Exporter.export(server, snapshot, progress),
-                                        hasRhythmc3ExportWarnings(snapshot));
+                                var changes = new StringBuilder();
+                                Path folder = Rhythmc3Exporter.export(snapshot, progress, options, root, changes::append);
+                                return new ExportResult(folder, hasRhythmc3ExportWarnings(snapshot.snapshot()), changes.toString());
                             } catch (IOException failure) {
                                 throw new java.util.concurrent.CompletionException(failure);
                             }

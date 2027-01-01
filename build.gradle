@@ -780,3 +780,11 @@ tasks.register("editorTimelineControlsRegression", JavaExec) {
     doFirst { workingDir.mkdirs() }
 }
 tasks.named("check") { dependsOn tasks.named("editorTimelineControlsRegression") }
+
+tasks.register("rmcdRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.RmcdRegression"
+}
+tasks.named("check") { dependsOn tasks.named("rmcdRegression") }

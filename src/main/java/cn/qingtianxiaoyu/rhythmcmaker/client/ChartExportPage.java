@@ -4,6 +4,11 @@ import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest;
 import cn.qingtianxiaoyu.rhythmcmaker.client.render.HudEventOverlay;
 
 import imgui.ImGui;
+import imgui.type.ImInt;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.compiler.ExportOptions;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.compiler.GlyphMetrics;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.text.ClickEvent;
@@ -20,7 +25,91 @@ final class ChartExportPage {
             org.slf4j.LoggerFactory.getLogger(ChartExportPage.class);
     private static boolean exportRunning;
 
+    private static final String[] TIERS = {"安全", "标准（推荐）", "极限"};
+    private static final String[] DETAILS = {
+            "整理冗余事件、空轨道和未使用的动画，保留原始精度。",
+            "在安全档基础上，合并等价轨道和可合并的文本展示实体。",
+            "进一步复用轨道、拟合曲线和量化坐标，可能产生细微视觉差异。"
+    };
+    private static final ImInt tier = new ImInt(1);
+    private static final float[] position = {0.01f}, rotation = {0.5f}, scale = {0.5f};
+    private static final int[] opacity = {2};
+    private static boolean deduplicate, choosing, loaded;
+    private static Path root;
+
     private ChartExportPage() {}
+
+    private static Path pathSetting() {
+        return MinecraftClient.getInstance().runDirectory.toPath().resolve("config/rhythmc-maker/export-directory.txt");
+    }
+
+    private static void remember(Path path) {
+        root = path;
+        choosing = false;
+        try {
+            Path file = pathSetting();
+            if (path == null) Files.deleteIfExists(file);
+            else {
+                Files.createDirectories(file.getParent());
+                Files.writeString(file, path.toAbsolutePath().toString());
+            }
+        } catch (IOException failure) { ClientChartAccess.status("无法保存导出路径，本次仍可使用"); }
+    }
+
+    private static void settings() {
+        ImGui.separator();
+        ImGui.text("导出优化");
+        ImGui.setNextItemWidth(-1);
+        ImGui.combo("##optimization", tier, TIERS);
+        ImGui.textWrapped(DETAILS[tier.get()]);
+        if (ImGui.checkbox("移除相同音符", deduplicate)) deduplicate = !deduplicate;
+        ImGui.textWrapped("仅处理游玩谱面，Maker 工程保留全部原始数据。");
+        if (ImGui.collapsingHeader("高级设置")) {
+            if (tier.get() != 2) ImGui.textDisabled("仅在极限档生效");
+            ImGui.beginDisabled(tier.get() != 2);
+            try {
+                var labelSize = new imgui.ImVec2();
+                ImGui.calcTextSize(labelSize, "不透明度误差");
+                ImGui.pushItemWidth(Math.max(1, ImGui.getContentRegionAvailX() - labelSize.x - 16));
+                ImGui.sliderFloat("位置误差", position, .001f, .1f, "%.3f 格");
+                ImGui.sliderFloat("旋转误差", rotation, .1f, 5f, "%.1f°");
+                ImGui.sliderFloat("缩放误差", scale, .1f, 5f, "%.1f%%");
+                ImGui.sliderInt("不透明度误差", opacity, 1, 32, "%d / 255");
+                ImGui.popItemWidth();
+                if (ImGui.button("恢复默认误差")) {
+                    position[0] = .01f;
+                    rotation[0] = scale[0] = .5f;
+                    opacity[0] = 2;
+                }
+            } finally { ImGui.endDisabled(); }
+        }
+        if (!loaded && MinecraftClient.getInstance() != null) {
+            loaded = true;
+            try {
+                if (Files.isRegularFile(pathSetting())) {
+                    Path configured = Path.of(Files.readString(pathSetting()));
+                    if (configured.isAbsolute()) root = configured;
+                }
+            } catch (IOException | java.nio.file.InvalidPathException bad) { LOGGER.warn("Invalid export directory setting", bad); }
+        }
+        ImGui.spacing();
+        ImGui.textWrapped("导出路径：" + (root == null ? "当前工程的 exports 文件夹" : root));
+        if (ImGui.button("选择文件夹") && !choosing) {
+            choosing = true;
+            GenericFileChooser.chooseFolder("选择导出目录", root, ChartExportPage::remember, () -> choosing = false);
+        }
+        if (root != null) {
+            if (ImGui.getContentRegionAvailX() >= 250) ImGui.sameLine();
+            if (ImGui.button("恢复默认路径")) remember(null);
+        }
+        ImGui.spacing();
+    }
+
+    private static ExportOptions options() {
+        return new ExportOptions(ExportOptions.Tier.values()[tier.get()],
+                Math.round(position[0] * 1000) / 1000d, Math.round(rotation[0] * 10) / 10d,
+                Math.round(scale[0] * 10) / 1000d, opacity[0], deduplicate);
+    }
 
     static void render(ChartManifest summary, boolean pendingMetadata) {
         ImGui.text("导出谱面");
@@ -40,8 +129,9 @@ final class ChartExportPage {
         readOnly("偏移值", summary.offsetMillis + " ms");
         readOnly("曲绘 / 3.0 icon", ClientChartAccess.itemName(summary.coverItemId));
         ImGui.spacing();
-        ImGui.beginDisabled(exportRunning || pendingMetadata);
+        ImGui.beginDisabled(exportRunning || pendingMetadata || choosing);
         try {
+            settings();
             String label = exportRunning ? "正在导出…" : pendingMetadata ? "等待谱面信息保存…" : "确认导出";
             if (ImGui.button(
                     label + "##export-confirm",
@@ -68,8 +158,10 @@ final class ChartExportPage {
         overlay.updateTrackedProgress(EXPORT_PROGRESS, "正在导出谱面", "准备导出", 0);
         exportRunning = true;
         try {
+            GlyphMetrics.set(text -> client.submit(() -> client.textRenderer.getWidth(text))
+                    .completeOnTimeout(-1, 2, java.util.concurrent.TimeUnit.SECONDS).join());
             ClientChartAccess.exportRhythmc3Async(
-                            chartId,
+                            chartId, options(), root,
                             (detail, percent) ->
                                     client.execute(
                                             () -> {
@@ -98,6 +190,7 @@ final class ChartExportPage {
                                                             "导出成功",
                                                             "可在聊天栏点击打开导出目录",
                                                             true);
+                                                    if (!result.changes().isBlank()) ClientChartAccess.status(result.changes());
                                                     exportSucceeded(
                                                             result.folder(),
                                                             result.ignoredPreviewProperties());

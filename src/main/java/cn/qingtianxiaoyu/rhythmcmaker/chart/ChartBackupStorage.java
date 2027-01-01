@@ -45,6 +45,8 @@ public final class ChartBackupStorage {
     private static final String SCENE_ID = "[a-zA-Z0-9_-]{1,128}";
     private static final Pattern SCENE_FILE = Pattern.compile("scene/(?:" + SCENE_ID
             + "\\.rma|scene-drafts/" + SCENE_ID + "/(?:draft\\.rma|state\\.json))");
+    private static final Pattern ARENA_FILE = Pattern.compile("arenas/(?:" + SCENE_ID
+            + "[.]rma|drafts/" + SCENE_ID + "/(?:draft[.]rma|state[.]json))");
     private static final DateTimeFormatter FILE_TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd_HH-mm-ss-SSS").withZone(ZoneId.systemDefault());
     private static final DateTimeFormatter DISPLAY_TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault());
 
@@ -67,29 +69,35 @@ public final class ChartBackupStorage {
             throw new IOException("谱面不完整，无法备份");
         }
         String audioFile = audioName(chart.audioFile);
-        Path audio = chartDirectory.resolve(audioFile);
+        boolean modern = Files.isRegularFile(chartDirectory.resolve(LocalProject.INDEX));
+        Path audio = chartDirectory.resolve(modern ? "audio/" + audioFile : audioFile);
         if (!Files.isRegularFile(audio, LinkOption.NOFOLLOW_LINKS) || Files.size(audio) == 0) throw new IOException("谱面歌曲文件缺失");
         Path directory = ensureDirectory(backupDirectory);
         Instant now = Instant.now();
-        Header header = new Header(FORMAT_VERSION, worldName, now.toString());
+        Header header = new Header(modern ? 2 : FORMAT_VERSION, worldName, now.toString());
         Path destination = directory.resolve(filePart(worldName) + "_" + filePart(chart.title) + "_" + FILE_TIME.format(now) + ".zip");
         if (Files.exists(destination, LinkOption.NOFOLLOW_LINKS)) throw new IOException("同一时刻的备份已存在，请重试");
         Path temporary = Files.createTempFile(directory, ".chart-backup-", ".part");
         try {
             long total = 0;
-            int count = 5;
+            int count = modern ? LocalProject.CONTENT.size() + 3 : 5;
             try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(temporary))) {
                 total += writeText(zip, BACKUP_INFO, GSON.toJson(header));
-                total += writeText(zip, MANIFEST, GSON.toJson(ChartStorage.metadataOnly(chart)));
-                total += writeText(zip, CHART, ChartStorage.serializeChartDocument(chart));
-                total += writeText(zip, DRAFT, NoteEditorDraft.serialize(chart));
-                total += writeFile(zip, audioFile, audio, MAX_BYTES - total);
-                Path sceneDirectory = chartDirectory.resolve("scene");
+                if (modern) {
+                    for (var doc : LocalProject.files(chart, 1).entrySet())
+                        total += writeText(zip, doc.getKey(), doc.getValue());
+                } else {
+                    total += writeText(zip, MANIFEST, GSON.toJson(ChartStorage.metadataOnly(chart)));
+                    total += writeText(zip, CHART, ChartStorage.serializeChartDocument(chart));
+                    total += writeText(zip, DRAFT, NoteEditorDraft.serialize(chart));
+                }
+                total += writeFile(zip, modern ? "audio/" + audioFile : audioFile, audio, MAX_BYTES - total);
+                Path sceneDirectory = chartDirectory.resolve(modern ? "arenas" : "scene");
                 if (Files.isDirectory(sceneDirectory, LinkOption.NOFOLLOW_LINKS)) try (var files = Files.walk(sceneDirectory)) {
                     for (var iterator = files.iterator(); iterator.hasNext();) {
                         Path file = iterator.next();
                         String name = chartDirectory.relativize(file).toString().replace('\\', '/');
-                        if (!SCENE_FILE.matcher(name).matches()) continue;
+                        if (!(modern ? ARENA_FILE : SCENE_FILE).matcher(name).matches()) continue;
                         if (++count > MAX_ENTRIES || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException("场景备份文件无效");
                         total += writeFile(zip, name, file, MAX_BYTES - total);
                     }
@@ -135,15 +143,24 @@ public final class ChartBackupStorage {
     }
 
     public static ChartManifest restore(Path backupDirectory, Entry entry, Path worldRoot, IntConsumer progress) throws IOException {
+        return restore(backupDirectory, entry, worldRoot, progress, false);
+    }
+
+    public static ChartManifest restoreProject(Path backupDirectory, Entry entry, Path worldRoot, IntConsumer progress) throws IOException {
+        return restore(backupDirectory, entry, worldRoot, progress, true);
+    }
+
+    private static ChartManifest restore(Path backupDirectory, Entry entry, Path worldRoot, IntConsumer progress, boolean project) throws IOException {
         Path archive = resolveEntry(backupDirectory, entry);
         Path root = worldRoot.toAbsolutePath().normalize();
         String id = UUID.randomUUID().toString();
-        Path destination = root.resolve(id);
+        boolean modern;
         Path staging = null;
         ChartManifest chart;
         try {
             try (ZipFile zip = new ZipFile(archive.toFile())) {
                 requireUnchanged(zip, archive, entry);
+                modern = modern(zip);
                 String audio = audioName(readManifest(zip).audioFile);
                 List<ZipEntry> files = validateEntries(zip, audio);
                 progress.accept(12);
@@ -157,23 +174,23 @@ public final class ChartBackupStorage {
                     Files.createDirectories(target.getParent());
                     extract(zip, file, target, extraction);
                 }
-                chart = validateRestoredChart(staging, audio);
+                chart = validateRestoredChart(staging, audio, modern);
             }
             progress.accept(88);
             chart.id = id;
             chart.title += "-备份副本";
-            chart.dimensionId = null;
-            chart.playbackStageInitialized = false;
-            chart.editorTrackBuiltLength = 0;
-            chart.editorTrackBuiltLaneCount = 0;
-            chart.editorTrackBuiltDivisionsPerBeat = 0;
-            chart.editorTrackBuiltHeight = 0;
-            chart.noteDisplayRevision = 0;
-            chart.noteDisplayCleanupTrackLength = 0;
-            chart.noteDisplayCleanupLaneCount = 0;
-            Files.writeString(staging.resolve(MANIFEST), GSON.toJson(ChartStorage.metadataOnly(chart)));
-            Files.writeString(staging.resolve(CHART), ChartStorage.serializeChartDocument(chart));
-            Files.writeString(staging.resolve(DRAFT), NoteEditorDraft.serialize(chart));
+            MakerRmcd.clearWorldState(chart);
+            Path destination = (modern || project ? ensureDirectory(root.resolve("projects")) : root).resolve(id);
+            if (modern) {
+                for (var doc : LocalProject.files(chart, 1).entrySet()) Files.writeString(staging.resolve(doc.getKey()), doc.getValue());
+                LocalProject.checked(staging);
+            } else if (project) {
+                LocalProject.upgrade(staging, chart);
+            } else {
+                Files.writeString(staging.resolve(MANIFEST), GSON.toJson(ChartStorage.metadataOnly(chart)));
+                Files.writeString(staging.resolve(CHART), ChartStorage.serializeChartDocument(chart));
+                Files.writeString(staging.resolve(DRAFT), NoteEditorDraft.serialize(chart));
+            }
             progress.accept(97);
             if (Files.exists(destination, LinkOption.NOFOLLOW_LINKS)) throw new IOException("目标谱面 ID 已存在");
             Files.move(staging, destination, StandardCopyOption.ATOMIC_MOVE);
@@ -184,20 +201,23 @@ public final class ChartBackupStorage {
         return chart;
     }
 
-    private static ChartManifest validateRestoredChart(Path staging, String audio) throws IOException {
+    private static ChartManifest validateRestoredChart(Path staging, String audio, boolean modern) throws IOException {
         try {
-            var document = JsonParser.parseString(Files.readString(staging.resolve(CHART))).getAsJsonObject();
-            if (!document.has("meta") || !document.get("meta").isJsonObject()) throw new IOException("备份缺少谱面元数据");
-            for (String key : List.of("tracks", "notes", "effects", "speedEvents")) {
-                if (!document.has(key) || !document.get(key).isJsonArray()) throw new IOException("备份缺少谱面数据：" + key);
+            if (!modern) {
+                var document = JsonParser.parseString(Files.readString(staging.resolve(CHART))).getAsJsonObject();
+                if (!document.has("meta") || !document.get("meta").isJsonObject()) throw new IOException("备份缺少谱面元数据");
+                for (String key : List.of("tracks", "notes", "effects", "speedEvents")) {
+                    if (!document.has(key) || !document.get(key).isJsonArray()) throw new IOException("备份缺少谱面数据：" + key);
+                }
             }
-            if (!Files.isRegularFile(staging.resolve(audio)) || Files.size(staging.resolve(audio)) == 0) throw new IOException("歌曲文件为空");
-            ChartManifest chart = ChartStorage.readChartDirectory(staging);
+            Path song = staging.resolve(modern ? "audio/" + audio : audio);
+            if (!Files.isRegularFile(song) || Files.size(song) == 0) throw new IOException("歌曲文件为空");
+            ChartManifest chart = modern ? LocalProject.checked(staging) : ChartStorage.readChartDirectory(staging);
             if (chart.id == null || chart.title == null || chart.title.isBlank() || chart.sceneImportIncomplete
                     || !audio.equals(chart.audioFile) || !Double.isFinite(chart.bpm) || chart.bpm <= 0) {
                 throw new IOException("备份谱面与歌曲信息不一致或不完整");
             }
-            Path scene = staging.resolve("scene");
+            Path scene = staging.resolve(modern ? "arenas" : "scene");
             if (Files.isDirectory(scene)) try (var files = Files.list(scene)) {
                 for (Path file : files.filter(p -> p.getFileName().toString().endsWith(".rma")).toList()) {
                     if (!file.getFileName().toString().equals(ScenePackageStorage.read(file).manifest().id() + ".rma")) {
@@ -205,7 +225,7 @@ public final class ChartBackupStorage {
                     }
                 }
             }
-            Path drafts = scene.resolve("scene-drafts");
+            Path drafts = scene.resolve(modern ? "drafts" : "scene-drafts");
             if (Files.isDirectory(drafts)) try (var files = Files.list(drafts)) {
                 for (Path draft : files.toList()) {
                     String sceneId = draft.getFileName().toString();
@@ -222,7 +242,10 @@ public final class ChartBackupStorage {
 
     private static List<ZipEntry> validateEntries(ZipFile zip, String audio) throws IOException {
         if (zip.size() > MAX_ENTRIES) throw new IOException("备份文件数量超出限制");
-        Set<String> required = Set.of(BACKUP_INFO, MANIFEST, CHART, DRAFT, audio);
+        boolean modern = modern(zip);
+        Set<String> required = new HashSet<>(modern ? Set.of(BACKUP_INFO, LocalProject.INDEX, "audio/" + audio)
+                : Set.of(BACKUP_INFO, MANIFEST, CHART, DRAFT, audio));
+        if (modern) required.addAll(LocalProject.CONTENT);
         Set<String> names = new HashSet<>();
         List<ZipEntry> entries = new ArrayList<>();
         long total = 0;
@@ -230,9 +253,9 @@ public final class ChartBackupStorage {
             ZipEntry item = iterator.nextElement();
             String name = item.getName();
             long size = item.getSize();
-            if (item.isDirectory() || (!required.contains(name) && !SCENE_FILE.matcher(name).matches())
+            if (item.isDirectory() || (!required.contains(name) && !(modern ? ARENA_FILE : SCENE_FILE).matcher(name).matches())
                     || size <= 0 || size > MAX_BYTES - total
-                    || ((CHART.equals(name) || DRAFT.equals(name)) && size > MAX_CHART_BYTES)
+                    || ((CHART.equals(name) || DRAFT.equals(name) || LocalProject.CONTENT.contains(name)) && size > MAX_CHART_BYTES)
                     || !names.add(name.toLowerCase(java.util.Locale.ROOT))) {
                 throw new IOException("备份包含无效、重复或超出限制的文件");
             }
@@ -246,7 +269,7 @@ public final class ChartBackupStorage {
     private static Entry inspect(ZipFile zip, Path file) throws IOException {
         Header header = readMetadata(zip, BACKUP_INFO, Header.class);
         ChartManifest chart = readManifest(zip);
-        if (header == null || header.format() != FORMAT_VERSION || header.worldName() == null || header.worldName().isBlank()
+        if (header == null || (header.format() != FORMAT_VERSION && header.format() != 2) || header.worldName() == null || header.worldName().isBlank()
                 || header.timestamp() == null) throw new IOException("备份版本不受支持或信息不完整");
         try {
             return new Entry(file, header.worldName(), Instant.parse(header.timestamp()), chart.title,
@@ -254,8 +277,15 @@ public final class ChartBackupStorage {
         } catch (java.time.DateTimeException exception) { throw new IOException("备份时间无效", exception); }
     }
 
+    private static boolean modern(ZipFile zip) throws IOException {
+        Header header = readMetadata(zip, BACKUP_INFO, Header.class);
+        if (header == null || (header.format() != 1 && header.format() != 2)) throw new IOException("不支持的备份版本");
+        return header.format() == 2;
+    }
+
     private static ChartManifest readManifest(ZipFile zip) throws IOException {
-        ChartManifest chart = readMetadata(zip, MANIFEST, ChartManifest.class);
+        ChartManifest chart = modern(zip) ? LocalProject.parse(readMetadata(zip, LocalProject.INDEX,
+                com.google.gson.JsonObject.class).toString()).summary() : readMetadata(zip, MANIFEST, ChartManifest.class);
         if (chart == null || chart.title == null || chart.title.isBlank()) throw new IOException("备份缺少曲目信息");
         return chart;
     }
@@ -269,7 +299,9 @@ public final class ChartBackupStorage {
             crc.update(bytes);
             if (bytes.length != item.getSize() || crc.getValue() != item.getCrc()) throw new IOException("备份元数据校验失败");
             String text = new String(bytes, StandardCharsets.UTF_8);
-            return GSON.fromJson(text, type);
+            T value = GSON.fromJson(text, type);
+            if (value == null) throw new IOException("备份元数据为空");
+            return value;
         } catch (JsonParseException | IllegalStateException exception) { throw new IOException("备份元数据不合法", exception); }
     }
 

@@ -151,6 +151,7 @@ Git 只跟踪工程文件。下表同时列出可选的本机资料目录和工�
 |---|---|
 | `src/main/java/cn/qingtianxiaoyu/rhythmcmaker/` | Fabric 主入口和模组级协调代码 |
 | `src/main/java/cn/qingtianxiaoyu/rhythmcmaker/chart/` | 谱面核心包；与 package-private 内部实现紧耦合的类型保留在此 |
+| `src/main/java/cn/qingtianxiaoyu/rhythmcmaker/chart/compiler/` | 从 Charter 0.5.3-beta.2 移植的 RMCC 优化、模拟比对与回读。使用 Maker 的场景引用、药水编号及 Gson 适配 |
 | `src/main/java/cn/qingtianxiaoyu/rhythmcmaker/chart/editing/` | 轨道/音符编辑算法、布局、Hold 规则和编辑快照 |
 | `src/main/java/cn/qingtianxiaoyu/rhythmcmaker/chart/playback/` | 播放坐标、距离、轨道事件通道和淡入淡出逻辑 |
 | `src/main/java/cn/qingtianxiaoyu/rhythmcmaker/client/` | 客户端入口与共享 Screen/UI 协作；包级协作使其暂保留为单包 |

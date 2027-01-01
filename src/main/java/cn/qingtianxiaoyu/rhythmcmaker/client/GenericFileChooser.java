@@ -22,7 +22,11 @@ final class GenericFileChooser {
     }
 
     static void chooseFolder(Path initial, Consumer<Path> selected, Runnable dismissed) {
-        choosePaths("选择 3.0 歌曲文件夹", initial, true, false, files -> selected.accept(files.getFirst()), dismissed);
+        chooseFolder("选择 3.0 歌曲文件夹", initial, selected, dismissed);
+    }
+
+    static void chooseFolder(String title, Path initial, Consumer<Path> selected, Runnable dismissed) {
+        choosePaths(title, initial, true, false, files -> selected.accept(files.getFirst()), dismissed);
     }
 
     static void chooseMany(String filter, Path initial, Consumer<List<Path>> selected, Runnable dismissed) {

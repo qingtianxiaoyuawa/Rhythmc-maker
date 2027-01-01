@@ -5,8 +5,6 @@ import cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneManifest;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.playback.PlaybackDistance;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.playback.TrackEventChannel;
 
-import cn.qingtianxiaoyu.rhythmcmaker.common.chart.Rhythmc3EffectCodec;
-import cn.qingtianxiaoyu.rhythmcmaker.scene.SceneEditStorage;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
@@ -23,6 +21,8 @@ import net.minecraft.util.math.BlockPos;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.compiler.ChartCompiler;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.compiler.ExportOptions;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -45,25 +45,29 @@ public final class Rhythmc3Exporter {
     }
 
     public static Path export(MinecraftServer server, ChartManifest chart, java.util.function.BiConsumer<String, Integer> progress) throws IOException {
+        return export(source(server, chart), progress, ExportOptions.defaults(), null, ignored -> {});
+    }
+
+    /** Capture server-owned paths on the server thread. Only detached data crosses into the IO executor. */
+    public record Source(Path directory, Path audio, ChartManifest snapshot) {}
+
+    public static Source source(MinecraftServer server, ChartManifest chart) throws IOException {
         if (chart == null || chart.id == null || chart.id.isBlank()) throw new IOException("谱面不存在");
+        Path directory = ChartStorage.chartDirectoryPath(server, chart.id);
+        if (Files.exists(ChartStorage.root(server).resolve("scene-editors").resolve(chart.id + ".json")))
+            throw new IOException("不支持旧版场景索引");
+        return new Source(directory, ChartStorage.audioPath(server, chart), chart);
+    }
+
+    public static Path export(Source source, java.util.function.BiConsumer<String, Integer> progress,
+                              ExportOptions options, Path customRoot, java.util.function.Consumer<String> changes) throws IOException {
+        ChartManifest chart = source.snapshot();
         progress.accept("校验谱面与场景引用", 10);
-        if (chart.effects != null) {
-            for (JsonObject effect : chart.effects) {
-                if (effect == null) continue;
-                try {
-                    Rhythmc3EffectCodec.exportEffect(effect);
-                } catch (IllegalArgumentException exception) {
-                    throw new IOException("特效参数校验失败：" + exception.getMessage(), exception);
-                }
-            }
-        }
-        Path exportRoot = ChartStorage.chartDirectoryPath(server, chart.id).resolve("exports").toAbsolutePath().normalize();
+        Path exportRoot = (customRoot == null ? source.directory().resolve("exports")
+                : customRoot).toAbsolutePath().normalize();
+        if (customRoot != null && !Files.isDirectory(exportRoot)) throw new IOException("指定的导出目录不可用");
         String songFolderName = safeExportName(chart.title);
-        java.util.List<SceneEditStorage.Scene> scenes = SceneEditStorage.list(server, chart.id);
         String initialSceneId = chart.initialArena == null ? "" : chart.initialArena.trim();
-        if (!initialSceneId.isBlank() && scenes.stream().noneMatch(scene -> scene.saved && initialSceneId.equals(scene.sceneId))) {
-            throw new IOException("谱面初始场景引用不存在");
-        }
         Files.createDirectories(exportRoot);
         String timestamp = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
         Path folder = uniqueExportFolder(exportRoot, songFolderName + " - " + timestamp);
@@ -73,13 +77,19 @@ public final class Rhythmc3Exporter {
 
         try {
             progress.accept("打包场景文件", 30);
-            var arenas = exportScenes(server, chart, temporary, scenes);
+            var arenas = exportScenes(source.directory().resolve("arenas"), temporary);
+            if (!initialSceneId.isBlank() && arenas.stream().noneMatch(scene -> initialSceneId.equals(scene.id())))
+                throw new IOException("谱面初始场景引用不存在");
             progress.accept("写入谱面和编辑器设置", 55);
-            writePackage(temporary, chart, initialSceneId, arenas);
+            changes.accept(writePackage(temporary, chart, initialSceneId, arenas, options).changes());
             progress.accept("复制歌曲音频", 80);
-            copyAudio(server, temporary, chart);
+            Files.copy(source.audio(), temporary.resolve("audio." + extension(chart.audioFile)));
             progress.accept("校验导出文件", 95);
-            Rhythmc3Files.discover(temporary.resolve(MakerProject.INDEX)).validate();
+            var files = Rhythmc3Files.discover(temporary.resolve(MakerProject.INDEX));
+            files.validate();
+            var settings = MakerProject.read(files.project(), files.difficulty());
+            Path rmcd = temporary.resolve("maker").resolve(difficultyFile(chart.difficulty)).resolve(LocalProject.SOURCE);
+            if (!MakerRmcd.fileHash(rmcd).equals(settings.sourceHash())) throw new IOException("导出工程校验失败");
             Files.move(temporary, folder, StandardCopyOption.ATOMIC_MOVE);
             return folder;
         } catch (IOException | RuntimeException exception) {
@@ -96,22 +106,22 @@ public final class Rhythmc3Exporter {
         return candidate;
     }
 
-    private static List<SceneManifest> exportScenes(MinecraftServer server, ChartManifest chart, Path folder,
-                                                    List<SceneEditStorage.Scene> scenes) throws IOException {
+    private static List<SceneManifest> exportScenes(Path root, Path folder) throws IOException {
+        if (!Files.isDirectory(root)) return List.of();
         var attached = new java.util.ArrayList<SceneManifest>();
-        for (SceneEditStorage.Scene scene : scenes) {
-            if (!scene.saved) continue;
-            String sceneId = scene.sceneId;
-            if (sceneId == null || !sceneId.matches("arena_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}")) throw new IOException("场景缺少合法稳定 ID：" + scene.displayName);
-            Path source = SceneEditStorage.packagePath(server, chart.id, sceneId);
-            if (!Files.isRegularFile(source)) throw new IOException("场景缺少 RMA 包：" + sceneId);
-            var packageSnapshot = cn.qingtianxiaoyu.rhythmcmaker.common.scene.ScenePackageStorage.read(source);
-            if (!packageSnapshot.manifest().id().equals(sceneId)) throw new IOException("场景 RMA ID 不匹配：" + sceneId);
-            var manifest = packageSnapshot.manifest();
-            Path target = folder.resolve(arenaFile(manifest));
-            Files.createDirectories(target.getParent());
-            Files.copy(source, target);
-            attached.add(manifest);
+        try (var entries = Files.list(root)) {
+            for (Path file : entries.sorted().toList()) {
+                String name = file.getFileName().toString();
+                if (name.equals("drafts") || name.equals(".scene-runtime-cache") || name.startsWith(".delete-")) continue;
+                if (!name.matches("arena_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}[.]rma")
+                        || !Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+                    throw new IOException("场景包文件名无效 " + name);
+                Path copy = Files.copy(file, Files.createDirectories(folder.resolve("arenas")).resolve(name));
+                var manifest = cn.qingtianxiaoyu.rhythmcmaker.common.scene.ScenePackageStorage.read(copy).manifest();
+                if (!name.equals(manifest.id() + ".rma")) throw new IOException("场景 RMA ID 不匹配 " + name);
+                Files.move(copy, folder.resolve(arenaFile(manifest)));
+                attached.add(manifest);
+            }
         }
         return List.copyOf(attached);
     }
@@ -122,6 +132,11 @@ public final class Rhythmc3Exporter {
 
     static void writePackage(Path folder, ChartManifest chart, String initialSceneId, List<SceneManifest> scenes)
             throws IOException {
+        writePackage(folder, chart, initialSceneId, scenes, ExportOptions.defaults());
+    }
+
+    static ChartCompiler.Result writePackage(Path folder, ChartManifest chart, String initialSceneId,
+                                             List<SceneManifest> scenes, ExportOptions options) throws IOException {
         var references = ChartStorage.referencedSceneNames(chart);
         for (String id : references) {
             if (id.startsWith("arena_") && scenes.stream().noneMatch(scene -> id.equals(scene.id())))
@@ -129,9 +144,15 @@ public final class Rhythmc3Exporter {
         }
         writeManifest(folder, chart);
         // Keep unreferenced work-in-progress scenes in the project, outside the runtime dependency list.
-        writeChart(folder, chart, initialSceneId, scenes.stream().filter(s -> references.contains(s.id())).toList());
+        var runtime = runtimeDocument(chart, initialSceneId, scenes.stream().filter(s -> references.contains(s.id())).toList());
+        double songEnd = chart.durationSeconds > 0 ? ChartTiming.prepare(chart).secondsToBeat(
+                (Math.round(chart.durationSeconds * 1000) - (double) chart.offsetMillis) / 1000d)
+                : Double.POSITIVE_INFINITY;
+        var result = ChartCompiler.compile(runtime, exportEndBeat(chart), songEnd, options);
+        Files.writeString(folder.resolve(difficultyFile(chart.difficulty) + ".rmcc"), result.json(), StandardCharsets.UTF_8);
         MakerProject.write(folder, difficultyFile(chart.difficulty) + ".rmcc", "audio." + extension(chart.audioFile),
                 scenes.stream().map(Rhythmc3Exporter::arenaFile).toList(), chart, exportEndBeat(chart));
+        return result;
     }
 
     private static String extension(String file) { int index = file == null ? -1 : file.lastIndexOf('.'); return index < 0 ? "mp3" : file.substring(index + 1); }
@@ -149,6 +170,8 @@ public final class Rhythmc3Exporter {
         song.put("player-alias", List.of());
         song.put("albums", List.of());
         song.put("default_locale", "en-us");
+        song.replaceAll((key, value) -> value instanceof String text ? yamlText(text) : value);
+        if (chart.comments != null) song.put("comments", chart.comments.stream().map(Rhythmc3Exporter::yamlText).toList());
         var options = new org.yaml.snakeyaml.DumperOptions();
         options.setDefaultFlowStyle(org.yaml.snakeyaml.DumperOptions.FlowStyle.BLOCK);
         options.setSplitLines(false);
@@ -159,11 +182,16 @@ public final class Rhythmc3Exporter {
         Files.writeString(folder.resolve("manifest.yml"), new org.yaml.snakeyaml.Yaml(options).dump(song));
     }
 
-    static void writeChart(Path folder, ChartManifest chart, String initialArenaId) throws IOException {
-        writeChart(folder, chart, initialArenaId, List.of());
+    private static String yamlText(String text) {
+        return text == null ? "" : text.replace((char) 0x85, ' ').replace((char) 0x2028, ' ').replace((char) 0x2029, ' ');
     }
 
-    private static void writeChart(Path folder, ChartManifest chart, String initialArenaId, List<SceneManifest> scenes)
+    static void writeChart(Path folder, ChartManifest chart, String initialArenaId) throws IOException {
+        Files.writeString(folder.resolve(difficultyFile(chart.difficulty) + ".rmcc"),
+                GSON.toJson(runtimeDocument(chart, initialArenaId, List.of())), StandardCharsets.UTF_8);
+    }
+
+    private static JsonObject runtimeDocument(ChartManifest chart, String initialArenaId, List<SceneManifest> scenes)
             throws IOException {
         double endBeat = exportEndBeat(chart);
         JsonObject root = new JsonObject();
@@ -234,10 +262,13 @@ public final class Rhythmc3Exporter {
         JsonArray effects = new JsonArray();
         var timing = ChartTiming.prepare(chart);
         if (chart.effects != null) for (JsonObject effect : chart.effects)
-            if (effect != null) effects.add(Rhythmc3EffectTiming.write(effect, timing));
+            if (effect != null) try {
+                effects.add(Rhythmc3EffectTiming.write(effect, timing));
+            } catch (IllegalArgumentException invalid) {
+                throw new IOException("特效参数校验失败：" + invalid.getMessage(), invalid);
+            }
         root.add("effects", effects);
-        Path difficultyPath = folder.resolve(difficultyFile(chart.difficulty) + ".rmcc");
-        Files.writeString(difficultyPath, GSON.toJson(root), StandardCharsets.UTF_8);
+        return root;
     }
 
     private static double noteHeightBase(int type) { return type == 2 ? 65.0 : 66.0; }
@@ -368,11 +399,6 @@ public final class Rhythmc3Exporter {
         NbtIo.writeCompressed(root, sceneFolder.resolve("arena.schem"));
     }
 
-    private static void copyAudio(MinecraftServer server, Path folder, ChartManifest chart) throws IOException {
-        Path source = ChartStorage.audioPath(server, chart);
-        Files.copy(source, folder.resolve("audio." + extension(source.getFileName().toString())), StandardCopyOption.REPLACE_EXISTING);
-    }
-
     private static String stateId(BlockState state) {
         StringBuilder value = new StringBuilder(Registries.BLOCK.getId(state.getBlock()).toString());
         Collection<Property<?>> properties = state.getProperties();
@@ -407,7 +433,7 @@ public final class Rhythmc3Exporter {
     private static String difficultyFile(String difficulty) { return switch (difficulty == null ? "" : difficulty) { case "NR" -> "nether"; case "ED" -> "end"; case "VD" -> "void"; default -> "world"; }; }
     private static int difficultyIndex(String difficulty) { return switch (difficulty == null ? "" : difficulty) { case "NR" -> 2; case "ED" -> 3; case "VD" -> 4; default -> 1; }; }
     private static String safeExportName(String name) {
-        String value = blank(name, "untitled").replaceAll("[\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
+        String value = blank(name, "untitled").replace((char) 92, '_').replaceAll("[\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
         value = value.replace("..", "_");
         return value.isBlank() ? "untitled" : value;
     }

@@ -20,14 +20,14 @@ import java.util.Locale;
 public final class MakerProject {
     public static final String INDEX = "maker/project.json";
     private static final String FORMAT = "rhythmc-maker";
-    private static final int VERSION = 1;
+    private static final int VERSION = 2;
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
     private static final List<String> SECTIONS = List.of("workspace", "track-editor", "effect-editor", "effect-studio");
 
     private MakerProject() {}
 
     public record Settings(EditorTrackLayout grid, JsonObject state, JsonObject workspace,
-                           int activeTrack, int nextTrack, JsonObject trackNames) {
+                           int activeTrack, int nextTrack, JsonObject trackNames, String sourceHash) {
         public void restore(ChartManifest chart) {
             EditorTrackLayoutFile.restore(state, chart);
             chart.editorActiveTrack = activeTrack;
@@ -48,6 +48,37 @@ public final class MakerProject {
         Path maker = folder.resolve("maker");
         Path directory = maker.resolve(key);
         Files.createDirectories(directory);
+        var documents = sections(chart, horizon, key);
+        var source = cn.qingtianxiaoyu.rhythmcmaker.chart.MakerRmcd.encode(chart, true);
+        Files.writeString(directory.resolve("chart.rmcd"), source, StandardOpenOption.CREATE_NEW);
+        var index = new JsonObject();
+        index.addProperty("format", FORMAT);
+        index.addProperty("formatVersion", VERSION);
+        index.addProperty("chartId", chart.id);
+        index.addProperty("title", chart.title);
+        index.addProperty("exportedAt", Instant.now().toString());
+        index.addProperty("manifest", "manifest.yml");
+        index.addProperty("audio", audio);
+        index.add("arenas", JSON.toJsonTree(arenas));
+        var entry = new JsonObject();
+        entry.addProperty("chart", difficulty);
+        entry.addProperty("source", "maker/" + key + "/chart.rmcd");
+        entry.addProperty("sha256", cn.qingtianxiaoyu.rhythmcmaker.chart.MakerRmcd.hash(source));
+        var checksums = new JsonObject();
+        for (var item : documents.entrySet()) {
+            String file = item.getKey() + ".json";
+            entry.addProperty(item.getKey(), "maker/" + key + "/" + file);
+            Files.writeString(directory.resolve(file), item.getValue(), StandardOpenOption.CREATE_NEW);
+            checksums.addProperty(item.getKey(), cn.qingtianxiaoyu.rhythmcmaker.chart.MakerRmcd.hash(item.getValue()));
+        }
+        entry.add("sections", checksums);
+        var difficulties = new JsonObject();
+        difficulties.add(key, entry);
+        index.add("difficulties", difficulties);
+        writeJson(folder.resolve(INDEX), index);
+    }
+
+    public static java.util.Map<String,String> sections(ChartManifest chart, double horizon, String key) {
         var state = EditorTrackLayoutFile.encode(chart, horizon);
         var workspace = new JsonObject();
         workspace.add("trackWidth", state.remove("laneCount"));
@@ -69,32 +100,16 @@ public final class MakerProject {
         move(classic, "groups", studio);
         if (classic.has("second")) studio.add("layout", classic.remove("second"));
 
-        var index = new JsonObject();
-        index.addProperty("format", FORMAT);
-        index.addProperty("formatVersion", VERSION);
-        index.addProperty("chartId", chart.id);
-        index.addProperty("title", chart.title);
-        index.addProperty("exportedAt", Instant.now().toString());
-        index.addProperty("manifest", "manifest.yml");
-        index.addProperty("audio", audio);
-        index.add("arenas", JSON.toJsonTree(arenas));
-        var entry = new JsonObject();
-        entry.addProperty("chart", difficulty);
+        var files = new java.util.LinkedHashMap<String,String>();
         var sections = List.of(workspace, state, classic, studio);
         for (int i = 0; i < SECTIONS.size(); i++) {
-            String section = SECTIONS.get(i);
-            String name = section + ".json";
-            entry.addProperty(section, "maker/" + key + "/" + name);
             var document = sections.get(i);
-            document.addProperty("section", section);
+            document.addProperty("section", SECTIONS.get(i));
             document.addProperty("difficulty", key);
             document.addProperty("formatVersion", VERSION);
-            writeJson(directory.resolve(name), document);
+            files.put(SECTIONS.get(i), JSON.toJson(document) + "\n");
         }
-        var difficulties = new JsonObject();
-        difficulties.add(key, entry);
-        index.add("difficulties", difficulties);
-        writeJson(folder.resolve(INDEX), index);
+        return files;
     }
 
     private static void writeJson(Path path, JsonObject document) throws IOException {
@@ -119,7 +134,7 @@ public final class MakerProject {
             throw new IOException("缺少 Maker 文件 " + file.getFileName());
         try (var reader = Files.newBufferedReader(file)) {
             var data = JsonParser.parseReader(reader).getAsJsonObject();
-            if (!data.has("formatVersion") || !Integer.toString(VERSION).equals(data.get("formatVersion").toString()))
+            if (!data.has("formatVersion") || !List.of("1", "2").contains(data.get("formatVersion").toString()))
                 throw new IOException("不支持的 Maker 文件版本 " + file.getFileName());
             return data;
         } catch (RuntimeException malformed) {
@@ -159,6 +174,16 @@ public final class MakerProject {
             var entry = index.getAsJsonObject("difficulties").getAsJsonObject(key);
             if (entry == null || !difficulty.getFileName().toString().equalsIgnoreCase(text(entry,"chart","")))
                 throw new IOException("Maker 项目与所选难度不匹配");
+            String hash = null;
+            if (index.get("formatVersion").getAsInt() == VERSION) {
+                hash = text(entry, "sha256", "");
+                if (!("maker/" + key + "/chart.rmcd").equals(text(entry, "source", ""))
+                        || !hash.matches("[0-9a-f]{64}") || !entry.has("sections")
+                        || !Files.isRegularFile(directory.resolve("chart.rmcd"), LinkOption.NOFOLLOW_LINKS))
+                    throw new IOException("缺少或无效的 Maker RMCD 工程");
+            } else if (entry.has("source") || entry.has("sections")) {
+                throw new IOException("Maker 索引版本不匹配");
+            }
             var workspace = section(directory, entry, "workspace");
             int width = workspace.get("trackWidth").getAsBigDecimal().intValueExact();
             int height = workspace.get("trackHeight").getAsBigDecimal().intValueExact();
@@ -201,7 +226,7 @@ public final class MakerProject {
                 JSON.fromJson(classic, EffectEditorLayout.class);
                 state.add("effectEditors", classic);
             }
-            return new Settings(EditorTrackLayout.of(width, divisions, height), state, workspace, active, next, names);
+            return new Settings(EditorTrackLayout.of(width, divisions, height), state, workspace, active, next, names, hash);
         } catch (RuntimeException invalid) {
             throw new IOException("Maker 编辑器配置无效，请检查 " + key + " 难度", invalid);
         }
@@ -214,6 +239,11 @@ public final class MakerProject {
         if (!("maker/" + key + "/" + file).equals(text(entry, name, "")))
             throw new IOException("Maker 项目索引中的文件路径不匹配 " + file);
         var document = readJson(directory.resolve(file));
+        if (document.get("formatVersion").getAsInt() != (entry.has("sections") ? VERSION : 1))
+            throw new IOException("编辑器文件版本与索引不匹配 " + file);
+        if (entry.has("sections") && !cn.qingtianxiaoyu.rhythmcmaker.chart.MakerRmcd.hash(Files.readString(directory.resolve(file)))
+                .equals(text(entry.getAsJsonObject("sections"), name, "")))
+            throw new IOException("编辑器文件校验失败 " + file);
         if (!name.equals(text(document,"section","")) || !key.equals(text(document,"difficulty","")))
             throw new IOException("编辑器类型或难度不匹配 " + file);
         document.remove("formatVersion");

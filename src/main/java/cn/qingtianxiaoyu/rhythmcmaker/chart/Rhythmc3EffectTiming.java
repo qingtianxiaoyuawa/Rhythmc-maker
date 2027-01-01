@@ -41,6 +41,10 @@ final class Rhythmc3EffectTiming {
         }
         if (type.equals("WEATHER") && p.has("weather") && "RAIN".equals(p.get("weather").getAsString()))
             p.addProperty("weather", "DOWNFALL");
+        // Older Maker display operations carried a zero millisecond placeholder.
+        // These instantaneous events have no duration field in the runtime schema.
+        if ((type.equals("TEXT_DISPLAY_EFFECT") || type.equals("TEXT_DISPLAY_REMOVE"))
+                && p.has("duration") && p.get("duration").getAsDouble() == 0) p.remove("duration");
         validate(type, p);
         return result;
     }

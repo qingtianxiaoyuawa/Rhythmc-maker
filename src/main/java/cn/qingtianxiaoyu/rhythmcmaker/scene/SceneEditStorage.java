@@ -38,7 +38,7 @@ public final class SceneEditStorage {
             for (Path file : entries.toList()) {
                 String name = file.getFileName().toString();
                 if (name.endsWith(".rma") && Files.isRegularFile(file)) packages.add(file);
-                else if (name.equals(".scene-runtime-cache") || name.equals("scene-drafts") || name.startsWith(".delete-")) continue;
+                else if (name.equals(".scene-runtime-cache") || name.equals("drafts") || name.startsWith(".delete-")) continue;
                 else throw legacy("旧版场景文件", file);
             }
         }
@@ -50,7 +50,7 @@ public final class SceneEditStorage {
             var restored = RESTORED_DRAFTS.getOrDefault(root, Map.of()).get(pack.manifest().id());
             Scene scene = fromManifest(restored == null ? pack.manifest() : restored.manifest(), scenes.size() + 1);
             scene.previewPresent = pack.preview() != null;
-            var draft = ScenePackageStorage.readDraftState(root.resolve("scene-drafts"), scene.sceneId);
+            var draft = ScenePackageStorage.readDraftState(root.resolve("drafts"), scene.sceneId);
             scene.draftRecoveryRequired = restored == null && draft != null && draft.requiresRecovery(pack.manifest().structureHash());
             scenes.add(scene);
         }
@@ -80,7 +80,7 @@ public final class SceneEditStorage {
                 var base = restored.manifest();
                 var requested = new SceneManifest("rma", 2, base.id(), base.revision(), scene.displayName, scene.icon, false, base.size(), base.anchor(), SceneStageCoordinates.toOfficial(scene.stage), updatePalette(base.colors(), scene.colors, restored.structure()), base.structureHash(), base.createdAt(), java.time.Instant.now().toString(), scene.author, scene.description, scene.contributors, base.derivedFromName(), scene.playerVisible);
                 var saved = ScenePackageStorage.saveAtomic(file, requested, restored.structure(), restored.preview(), restored.license());
-                deleteTree(root.resolve("scene-drafts").resolve(scene.sceneId));
+                deleteTree(root.resolve("drafts").resolve(scene.sceneId));
                 restoredDrafts.remove(scene.sceneId);
                 scene.manifest = saved.manifest();
                 scene.saved = true;
@@ -133,7 +133,7 @@ public final class SceneEditStorage {
 
     public static void deleteSceneFiles(MinecraftServer server, String chartId, Scene scene) throws IOException {
         Path root = localRoot(server, chartId);
-        Path file = packagePath(root, scene.sceneId), draft = root.resolve("scene-drafts").resolve(scene.sceneId), cache = root.resolve(".scene-runtime-cache").resolve(scene.sceneId + ".schem");
+        Path file = packagePath(root, scene.sceneId), draft = root.resolve("drafts").resolve(scene.sceneId), cache = root.resolve(".scene-runtime-cache").resolve(scene.sceneId + ".schem");
         Path backup = root.resolve(".delete-" + scene.sceneId + "-" + UUID.randomUUID());
         Files.createDirectories(backup);
         try {
@@ -305,22 +305,22 @@ public final class SceneEditStorage {
     public static void writeDraft(MinecraftServer server, String chartId, String id) throws IOException {
         Path root = localRoot(server, chartId);
         var snapshot = ScenePackageStorage.read(packagePath(root, id));
-        ScenePackageStorage.writeDraft(root.resolve("scene-drafts"), snapshot, snapshot.manifest().structureHash());
+        ScenePackageStorage.writeDraft(root.resolve("drafts"), snapshot, snapshot.manifest().structureHash());
     }
 
     public static ScenePackageStorage.DraftState draftState(MinecraftServer server, String chartId, String id) throws IOException {
         Path root = localRoot(server, chartId);
-        var state = ScenePackageStorage.readDraftState(root.resolve("scene-drafts"), id);
+        var state = ScenePackageStorage.readDraftState(root.resolve("drafts"), id);
         if (state == null) return null;
         var formal = ScenePackageStorage.read(packagePath(root, id));
-        var draft = ScenePackageStorage.readDraft(root.resolve("scene-drafts"), id);
+        var draft = ScenePackageStorage.readDraft(root.resolve("drafts"), id);
         if (!draft.manifest().structureHash().equals(state.draftStructureHash())) throw new IOException("草稿状态与 RMA 草稿哈希不匹配");
         return new ScenePackageStorage.DraftState(formal.manifest().structureHash(), state.draftStructureHash(), state.updatedAt());
     }
 
     public static void restoreDraft(MinecraftServer server, String chartId, String id) throws IOException {
         Path root = localRoot(server, chartId);
-        var draft = ScenePackageStorage.readDraft(root.resolve("scene-drafts"), id);
+        var draft = ScenePackageStorage.readDraft(root.resolve("drafts"), id);
         RESTORED_DRAFTS.computeIfAbsent(root, ignored -> new ConcurrentHashMap<>()).put(id, draft);
     }
 
@@ -328,7 +328,7 @@ public final class SceneEditStorage {
         Path root = localRoot(server, chartId);
         Map<String, ScenePackageStorage.PackageSnapshot> restored = RESTORED_DRAFTS.get(root);
         if (restored != null) restored.remove(id);
-        deleteTree(root.resolve("scene-drafts").resolve(id));
+        deleteTree(root.resolve("drafts").resolve(id));
     }
 
     public static void migrateLegacySceneDirectory(MinecraftServer server, String chartId, Path oldRoot) throws IOException {
@@ -350,7 +350,7 @@ public final class SceneEditStorage {
         scene.colors = saved.manifest().colors();
         Map<String, ScenePackageStorage.PackageSnapshot> restored = RESTORED_DRAFTS.get(root);
         if (restored != null) restored.remove(scene.sceneId);
-        deleteTree(root.resolve("scene-drafts").resolve(scene.sceneId));
+        deleteTree(root.resolve("drafts").resolve(scene.sceneId));
         PENDING.computeIfPresent(root, (key, list) -> list.stream().filter(value -> !scene.sceneId.equals(value.sceneId)).toList());
     }
 
@@ -421,7 +421,7 @@ public final class SceneEditStorage {
 
     private static Path localRoot(MinecraftServer server, String chartId) throws IOException {
         validateChartId(chartId);
-        return server.getSavePath(WorldSavePath.ROOT).resolve("rhythmc maker").resolve(chartId).resolve("scene").toAbsolutePath().normalize();
+        return cn.qingtianxiaoyu.rhythmcmaker.chart.ChartStorage.chartDirectoryPath(server, chartId).resolve("arenas");
     }
     private static Path indexPath(MinecraftServer server, String chartId) throws IOException {
         validateChartId(chartId);
