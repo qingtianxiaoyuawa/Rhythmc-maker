@@ -24,8 +24,9 @@ public final class Personalization {
     public static int sound(){return prefs.sound;}
     public static int pitchStep(){return prefs.pitch;}
     public static float pitch(){return prefs.pitch/20f;}
-    public static List<SoundEvent> layers(){
-        return switch(prefs.sound) {
+    public static List<SoundEvent> layers(){return layers(prefs.sound);}
+    public static List<SoundEvent> layers(int sound){
+        return switch(sound) {
             case 1 -> List.of(SoundEvents.BLOCK_NOTE_BLOCK_BASEDRUM.value(),SoundEvents.BLOCK_NOTE_BLOCK_BASS.value());
             case 2 -> List.of(SoundEvents.BLOCK_NOTE_BLOCK_HARP.value());
             case 3 -> List.of(SoundEvents.BLOCK_NOTE_BLOCK_XYLOPHONE.value());

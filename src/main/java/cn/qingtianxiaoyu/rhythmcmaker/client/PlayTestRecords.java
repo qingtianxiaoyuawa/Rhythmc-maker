@@ -14,14 +14,13 @@ import java.time.format.DateTimeFormatter;
 final class PlayTestRecords {
     static final Gson JSON=new Gson();
     static final class Options {
-        int speed=10,skin,particles=2,indicator,bar,volume=10,sound=5,instrument,tone=5,octave,level=10;
-        boolean pointer=true,sharp,basic;
+        int speed=10,skin,particles=2,indicator,bar,volume=10,sound=5;
+        boolean pointer=true,basic;
         int[] lines={1,2,3,0,4};
         void validate(){
             speed=Math.clamp(speed,1,50);skin=Math.clamp(skin,0,1);particles=Math.clamp(particles,0,3);
             indicator=Math.clamp(indicator,0,2);bar=Math.clamp(bar,0,5);volume=Math.clamp(volume,0,10);
-            sound=Math.clamp(sound,0,6);instrument=Math.clamp(instrument,0,7);tone=Math.clamp(tone,0,6);
-            octave=Math.clamp(octave,0,2);level=Math.clamp(level,0,10);
+            if(sound<0 || sound>5)sound=5;
             if(lines==null||lines.length!=5)lines=new Options().lines;
             for(int i=0;i<5;i++)lines[i]=Math.clamp(lines[i],0,4);
         }

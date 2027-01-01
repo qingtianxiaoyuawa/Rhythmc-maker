@@ -28,7 +28,7 @@ final class ChartExportPage {
     private static final String[] TIERS = {"安全", "标准（推荐）", "极限"};
     private static final String[] DETAILS = {
             "整理冗余事件、空轨道和未使用的动画，保留原始精度。",
-            "在安全档基础上，合并等价轨道和可合并的文本展示实体。",
+            "在安全档基础上合并等价轨道和兼容的文本展示实体。",
             "进一步复用轨道、拟合曲线和量化坐标，可能产生细微视觉差异。"
     };
     private static final ImInt tier = new ImInt(1);
@@ -58,13 +58,16 @@ final class ChartExportPage {
 
     private static void settings() {
         ImGui.separator();
+        ImGui.spacing();
         ImGui.text("导出优化");
         ImGui.setNextItemWidth(-1);
         ImGui.combo("##optimization", tier, TIERS);
         ImGui.textWrapped(DETAILS[tier.get()]);
+        ImGui.spacing();
         if (ImGui.checkbox("移除相同音符", deduplicate)) deduplicate = !deduplicate;
         ImGui.textWrapped("仅处理游玩谱面，Maker 工程保留全部原始数据。");
-        if (ImGui.collapsingHeader("高级设置")) {
+        ImGui.spacing();
+        if (ImGui.treeNode("高级设置")) {
             if (tier.get() != 2) ImGui.textDisabled("仅在极限档生效");
             ImGui.beginDisabled(tier.get() != 2);
             try {
@@ -81,7 +84,7 @@ final class ChartExportPage {
                     rotation[0] = scale[0] = .5f;
                     opacity[0] = 2;
                 }
-            } finally { ImGui.endDisabled(); }
+            } finally { ImGui.endDisabled(); ImGui.treePop(); }
         }
         if (!loaded && MinecraftClient.getInstance() != null) {
             loaded = true;
@@ -93,7 +96,10 @@ final class ChartExportPage {
             } catch (IOException | java.nio.file.InvalidPathException bad) { LOGGER.warn("Invalid export directory setting", bad); }
         }
         ImGui.spacing();
-        ImGui.textWrapped("导出路径：" + (root == null ? "当前工程的 exports 文件夹" : root));
+        ImGui.separator();
+        ImGui.spacing();
+        ImGui.text("导出路径");
+        ImGui.textWrapped(root == null ? "当前工程的 exports 文件夹" : root.toString());
         if (ImGui.button("选择文件夹") && !choosing) {
             choosing = true;
             GenericFileChooser.chooseFolder("选择导出目录", root, ChartExportPage::remember, () -> choosing = false);
@@ -118,7 +124,26 @@ final class ChartExportPage {
             ImGui.textColored(1.0f, 0.35f, 0.35f, 1.0f, "当前没有可导出的谱面");
             return;
         }
-        ImGui.textWrapped("确认下列谱面信息。导出完成后，可在聊天栏点击打开导出目录。");
+        ImGui.textWrapped("导出完成后，可在聊天栏打开导出目录。");
+        ImGui.spacing();
+        boolean wide = ImGui.getContentRegionAvailX() >= ImGui.getFontSize() * 34;
+        if (wide && ImGui.beginTable("##export-layout", 2, imgui.flag.ImGuiTableFlags.PadOuterX)) {
+            try {
+                ImGui.tableNextColumn();
+                summaryFields(summary);
+                ImGui.tableNextColumn();
+                exportControls(summary, pendingMetadata);
+            } finally { ImGui.endTable(); }
+        } else {
+            if (ImGui.treeNode("谱面信息")) {
+                try { summaryFields(summary); } finally { ImGui.treePop(); }
+            }
+            exportControls(summary, pendingMetadata);
+        }
+    }
+
+    private static void summaryFields(ChartManifest summary) {
+        ImGui.separator();
         ImGui.spacing();
         readOnly("曲名", summary.title);
         readOnly("曲师", summary.artist);
@@ -129,9 +154,13 @@ final class ChartExportPage {
         readOnly("偏移值", summary.offsetMillis + " ms");
         readOnly("曲绘 / 3.0 icon", ClientChartAccess.itemName(summary.coverItemId));
         ImGui.spacing();
+    }
+
+    private static void exportControls(ChartManifest summary, boolean pendingMetadata) {
         ImGui.beginDisabled(exportRunning || pendingMetadata || choosing);
         try {
             settings();
+            ImGui.spacing();
             String label = exportRunning ? "正在导出…" : pendingMetadata ? "等待谱面信息保存…" : "确认导出";
             if (ImGui.button(
                     label + "##export-confirm",
@@ -143,7 +172,9 @@ final class ChartExportPage {
     }
 
     private static void readOnly(String label, String value) {
-        ImGui.textWrapped(label + "：" + (value == null || value.isBlank() ? "未设置" : value));
+        ImGui.textDisabled(label);
+        ImGui.textWrapped(value == null || value.isBlank() ? "未设置" : value);
+        ImGui.spacing();
     }
 
     private static void runExport(String chartId) {

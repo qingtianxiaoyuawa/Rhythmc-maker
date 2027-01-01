@@ -2,6 +2,7 @@ package cn.qingtianxiaoyu.rhythmcmaker.client.render;
 
 import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest;
 import cn.qingtianxiaoyu.rhythmcmaker.client.RhythmcMakerClient;
+import cn.qingtianxiaoyu.rhythmcmaker.client.StageFlight;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.EffectTypeDefinition;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.EffectTypeRegistry;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.animation.EffectAnimationEvaluator;
@@ -90,6 +91,7 @@ public final class EffectEditorImGuiView {
     }
     private final StudioLibrary studioLibrary=new StudioLibrary();
     public boolean escapePressed(boolean consumed){
+        if (captionEdit!=null){dismissCaption=true;escapeHeld=true;return true;}
         if (spatial.active()) { spatial.finish(spatialHistory,true); escapeHeld=true; return true; }
         if(!second)return consumed || escapeHeld;
         if(escapeHeld)return true;
@@ -333,6 +335,7 @@ public final class EffectEditorImGuiView {
         drawToolbar(width);
         drawDockspace(width, height);
         drawSpatial(client);
+        captionDialog();
         if(!help.active())handleCameraDrag();
         if (chart == null) {
             drawEmptyState(width, height);
@@ -384,6 +387,7 @@ public final class EffectEditorImGuiView {
             parameterEditHistoryArmed=false;
         }
         public void changed() {
+            lastCaption=lastCaptionOwner=null;
             moved=true;
             cachedTimelineRows=null;
             modified();
@@ -417,9 +421,10 @@ public final class EffectEditorImGuiView {
     public void routeSpatialInput() { spatial.routeInput(); }
 
     private void drawSpatial(MinecraftClient client) {
-        var origin=cn.qingtianxiaoyu.rhythmcmaker.client.StageFlight.stageOrigin();
+        var origin=StageFlight.stageOrigin();
         if (client==null || !RhythmcMakerClient.isEditorStageView() || origin==null || viewport.height()<120
-                || viewport.width()<180 || selectedEvent()==null) {
+                || viewport.width()<180 || chart==null) {
+            emptyPress=false;
             spatial.finish(spatialHistory,true);
             return;
         }
@@ -427,28 +432,134 @@ public final class EffectEditorImGuiView {
                 client.isWindowFocused(),RhythmcMakerClient.isEffectEditorPlaybackRequested(),localFrame());
     }
 
+    private boolean emptyPress,dismissCaption;
+    private StageSelection.Pick captionEdit;
+    private JsonObject lastCaption, lastCaptionOwner;
+    private imgui.type.ImString captionBuffer;
+    private static final String EDIT_CAPTION="编辑文字##stage-caption";
+
+    private void captionDialog(){
+        if(captionEdit==null)return;
+        if(!ImGui.beginPopupModal(EDIT_CAPTION,ImGuiWindowFlags.AlwaysAutoResize)){
+            captionEdit=null;return;
+        }
+        try{
+            var pick=captionEdit;
+            ImGui.textDisabled(pick.currentKey()!=null?"当前文字关键帧":"图层初始文字");
+            if(ImGui.isWindowAppearing())ImGui.setKeyboardFocusHere();
+            ImGui.inputTextMultiline("##caption",captionBuffer,Math.min(460,ImGui.getIO().getDisplaySizeX()*.7f),
+                    ImGui.getTextLineHeightWithSpacing()*5);
+            boolean apply=ImGui.button("确定",96,0);
+            ImGui.sameLine();
+            if(ImGui.button("取消",96,0)||dismissCaption||apply){
+                if(apply && !dismissCaption && selectedIndex==pick.index() && !protectedSelection()
+                        && !pick.value().equals(captionBuffer.get())){
+                    var before=snapshot();
+                    try{
+                        pick.write(captionBuffer.get());
+                        if(second){
+                            var outer=parents.isEmpty()?selectedEvent():root(false).edits.get(parents.getLast().index);
+                            EffectClips.compile(chart,outer);
+                        }
+                        rememberForUndo(before);
+                        parameterEditor.refresh(pick.leaf());
+                        compoundPanel.refresh(pick.leaf());
+                        cachedTimelineRows=null;
+                        modified();
+                    }catch(RuntimeException invalid){
+                        restoreSnapshot(before);
+                        showDeletionNotice("文字修改已撤销 · "+invalid.getMessage());
+                    }
+                }
+                ImGui.closeCurrentPopup();captionEdit=null;dismissCaption=false;
+            }
+        }finally{ImGui.endPopup();}
+    }
+
+    private boolean stageVisible(int index,double beat){
+        if(index<0 || index>=workingEffects.size() || !StageSelection.active(workingEffects.get(index),beat))return false;
+        String row=layoutModel.position(index).trackId;
+        return !muted.contains(row) && (solo.isEmpty() || solo.contains(row));
+    }
+
     private void drawSpatialView(SpatialProjection camera,org.joml.Vector3d origin,boolean focus,boolean playing,double beat) {
-        var event=selectedEvent();
-        if (!focus || event==null || inputLocked || blocksStageShortcut() || timelineDragSnapshot!=null
-                || selectedIndices.size()>1 || viewport.width()<180 || viewport.height()<120
-                || studioLibrary.dragging() || pendingScope!=null) {
+        if (!focus || inputLocked || blocksStageShortcut() || timelineDragSnapshot!=null
+                || viewport.width()<180 || viewport.height()<120 || studioLibrary.dragging() || pendingScope!=null) {
+            emptyPress=false;
             spatial.finish(spatialHistory,true);
             return;
         }
-        try {
-            String blocked=playing?"暂停后可拖动":protectedSelection()?"轨道已锁定":
-                    parameterEditor.pendingInput(event)?"请先完成参数输入":"";
-            spatial.advance(viewport,camera,origin,event,clipInspector,beat,!blocked.isEmpty(),spatialHistory);
-            var target=SpatialTarget.read(selectedEvent(),beat,inherit ? parents.stream().map(Parent::clip).toList() : List.of(),clipInspector);
-            if (target==null) { spatial.finish(spatialHistory,true); return; }
-            spatial.draw(viewport,camera,origin,target,blocked,spatialHistory,this::showDeletionNotice);
-        } catch (RuntimeException invalid) {
-            // A partial JSON edit can temporarily lack one or more coordinates.
-            if (spatial.active()) {
+        if(emptyPress){
+            if(StageFlight.turning() || ImGui.isMouseDragging(0,4) && !StageFlight.captured())emptyPress=false;
+            if(ImGui.isMouseReleased(0)){
+                if(emptyPress){clearEffectSelection();cachedTimelineRows=null;}
+                emptyPress=false;
+            }
+        }
+        var event=selectedEvent();
+        var window=visibleWindow();
+        if(beat<window.start() || beat>=window.start()+window.length()){
+            spatial.finish(spatialHistory,true);return;
+        }
+        var chain=inherit ? parents.stream().map(Parent::clip).toList() : List.<JsonObject>of();
+        boolean visible=stageVisible(selectedIndex,beat);
+        boolean single=visible && selectedIndices.size()<=1;
+        String blocked=playing?"暂停后可拖动":protectedSelection()?"轨道已锁定":
+                event!=null && parameterEditor.pendingInput(event)?"请先完成参数输入":"";
+        if(single)spatial.advance(viewport,camera,origin,event,clipInspector,beat,!blocked.isEmpty(),spatialHistory);
+        else spatial.finish(spatialHistory,true);
+        float x=ImGui.getMousePosX(),y=ImGui.getMousePosY();
+        boolean click=ImGui.isMouseClicked(0) && viewport.contains(x,y) && !viewport.pointerClaimed()
+                && !StageFlight.captured() && !ImGui.getIO().getWantCaptureMouse() && !ImGui.getIO().getWantTextInput()
+                && !ImGui.isAnyItemActive() && !(x>=viewport.right()-153 && y<=viewport.top()+44);
+        var scene=new StageSelection(camera,origin,click?new org.joml.Vector2d(x,y):null,spatial.active());
+        var draw=ImGui.getBackgroundDrawList();
+        draw.pushClipRect(viewport.right()-viewport.width(),viewport.top(),viewport.right(),viewport.top()+viewport.height(),true);
+        try{
+            if(click){
+                for(int i=workingEffects.size()-1;i>=0;i--)if(stageVisible(i,beat)){
+                    try{scene.visit(i,workingEffects.get(i),beat,chain,selectedIndices.contains(i),false);}
+                    catch(RuntimeException incomplete){ /* Other valid layers remain selectable. */ }
+                }
+            }else{
+                for(int i:selectedIndices)if(stageVisible(i,beat))scene.visit(i,workingEffects.get(i),beat,chain,true,false);
+            }
+            var pick=scene.nearest();
+            boolean edit=click && pick!=null && pick.text() && ImGui.isMouseDoubleClicked(0)
+                    && lastCaption==pick.leaf() && lastCaptionOwner==workingEffects.get(pick.index());
+            if(click){
+                lastCaption=pick!=null && pick.text()?pick.leaf():null;
+                lastCaptionOwner=lastCaption==null?null:workingEffects.get(pick.index());
+            }
+            if(single && !edit){
+                var target=SpatialTarget.read(selectedEvent(),beat,chain,clipInspector);
+                if(target!=null)spatial.draw(viewport,camera,origin,target,blocked,playing,spatialHistory);
+                else spatial.finish(spatialHistory,true);
+            }
+            if(!click || viewport.pointerClaimed())return;
+            if(pick==null){
+                emptyPress=true; // Flight can still capture this press. Clear only on a stationary release.
+                return;
+            }
+            viewport.claimPointer();
+            select(pick.index());
+            spatial.selectPoint(selectedEvent(),pick.point());
+            if(edit){
+                if(playing || pick.locked() || protectedSelection() || parameterEditor.pendingInput(pick.leaf())){
+                    showDeletionNotice(playing?"暂停后可编辑文字":pick.locked()||protectedSelection()?"轨道已锁定":"请先完成参数输入");
+                    return;
+                }
+                captionEdit=pick;dismissCaption=false;
+                String value=pick.value();
+                captionBuffer=new imgui.type.ImString(value,Math.max(8192,value.length()*4+2048));
+                ImGui.openPopup(EDIT_CAPTION);
+            }
+        }catch(RuntimeException invalid){
+            if(spatial.active()){
                 spatial.finish(spatialHistory,true);
                 showDeletionNotice("已取消拖动，请检查变换参数");
             }
-        }
+        }finally{draw.popClipRect();}
     }
 
     private void handleCameraDrag() {
@@ -623,6 +734,7 @@ public final class EffectEditorImGuiView {
     }
     private void scopeChanged(){
         stageRevision++;clearGesture();
+        lastCaption=lastCaptionOwner=null;
         contextTrackId=null;contextProperty=null;contextKeyEvent=-1;
         overlappingContext.clear();compoundPanel.cancelRename();
         createRequested=durationRequest=savePresetRequest=rippleRequest=false;
@@ -1474,8 +1586,17 @@ public final class EffectEditorImGuiView {
                 draw.addLine(x-3,y+i*3,x+7,y-i*5,color,1.5f);
             }
         }
-        if(ImGui.isItemHovered())ImGui.setTooltip(snap?(magnet?"磁吸已开启":"磁吸已关闭")+" · M 切换 / Alt 自由裁边":"剪辑与更多 · Ctrl+B 分割 / Ctrl+G 编组");
+        if(ImGui.isItemHovered())ImGui.setTooltip(snap?(magnet?"磁吸已开启":"磁吸已关闭")+" · M 切换 / Alt 自由裁边":"剪辑与更多 · 时间轴导航与吸附");
         return hit;
+    }
+
+    private void seekAdjacentStart(boolean next){
+        double best=next?Double.POSITIVE_INFINITY:Double.NEGATIVE_INFINITY;
+        for(var event:workingEffects){
+            double at=StudioEdit.start(event);
+            if(next?at>playhead[0]+1e-5 && at<best:at<playhead[0]-1e-5 && at>best)best=at;
+        }
+        if(Double.isFinite(best))seekExact(best,timelineMaxBeat());
     }
 
     private void studioToolbar(String position){
@@ -1507,16 +1628,14 @@ public final class EffectEditorImGuiView {
             if(!pitch)pitchControl();
             if(ImGui.menuItem(quantize?"关闭分拍吸附":"开启分拍吸附"))quantize=!quantize;
             ImGui.separator();
-            if(ImGui.menuItem("播放头分割    Ctrl+B"))split(false);
-            if(ImGui.menuItem("切分所选    Ctrl+Shift+B"))split(true);
-            if(ImGui.menuItem("合并相邻片段"))join();
-            if(ImGui.menuItem("快速复制    Ctrl+D"))duplicate(Double.NaN);
-            if(ImGui.menuItem(DURATION+"…","",false,!protectedSelection()
-                    &&StudioEdit.range(workingEffects,selectedIndices).length()>0))durationRequest=true;
-            if(ImGui.menuItem("组合    Ctrl+G"))group(false);
-            createCompoundItem();
-            if(ImGui.menuItem("取消组合    Ctrl+Shift+G"))group(true);
-            if(ImGui.menuItem("波纹删除    Shift+Del"))rippleRequest=true;
+            if(ImGui.menuItem("居中显示播放头")){
+                double span=timelineZoomMax-timelineZoomMin;
+                timelineZoomMin=Math.clamp(playhead[0]/Math.max(1e-6,timelineMaxBeat())-.5*span,0,Math.max(0,1-span));
+                timelineZoomMax=timelineZoomMin+span;
+            }
+            if(ImGui.menuItem("显示完整时间轴")){timelineZoomMin=0;timelineZoomMax=1;}
+            if(ImGui.menuItem("上一个事件起点"))seekAdjacentStart(false);
+            if(ImGui.menuItem("下一个事件起点"))seekAdjacentStart(true);
             ImGui.endPopup();
         }
         durationDialog();

@@ -14,6 +14,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class NoteDisplayRendererMixin {
     @Inject(method = "updateRenderState(Lnet/minecraft/entity/decoration/DisplayEntity;Lnet/minecraft/client/render/entity/state/DisplayEntityRenderState;F)V", at = @At("TAIL"))
     private void rhythmcMaker$previewDrag(DisplayEntity entity, DisplayEntityRenderState state, float tickProgress, CallbackInfo callback) {
+        if (state instanceof net.minecraft.client.render.entity.state.TextDisplayEntityRenderState caption
+                && cn.qingtianxiaoyu.rhythmcmaker.client.RhythmcMakerClient.isEditorStageView())
+            cn.qingtianxiaoyu.rhythmcmaker.client.render.StageFrame.caption(entity.getId(),caption);
+        if (entity instanceof DisplayEntity.BlockDisplayEntity
+                && cn.qingtianxiaoyu.rhythmcmaker.client.PlayTestClient.hideDodge(entity.getId()))
+            state.displayRenderState=null;
         if (MinecraftClient.getInstance().currentScreen instanceof NoteEditScreen screen) screen.applyDragPreview(entity, state);
     }
 }

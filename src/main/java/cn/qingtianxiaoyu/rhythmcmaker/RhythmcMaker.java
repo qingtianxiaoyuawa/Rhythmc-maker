@@ -6219,6 +6219,9 @@ private static void showSceneBoundary(MinecraftServer server) {
 
     /** Immutable integrated-client HUD sample. Fade time uses the playhead, never the GUI tick counter. */
     public record StageTitle(UUID owner,Text title,Text subtitle,double start,int fadeIn,int stay,int fadeOut){}
+    // The integrated client only receives identifiers. Never share server entities or their render data.
+    private static final Map<Integer,String> stageCaptionIds=new java.util.concurrent.ConcurrentHashMap<>();
+    public static String stageCaptionId(int entityId){return stageCaptionIds.get(entityId);}
     private static volatile StageTitle stageTitle;
     public static StageTitle stageTitle(UUID player){
         var value=stageTitle;
@@ -7366,6 +7369,7 @@ private static void showSceneBoundary(MinecraftServer server) {
                     firstFrame ? null : entity.lastPose, track, noteHorizon());
         }
         private void clearTextDisplays() {
+            if(editorReturnPreview!=null)textDisplays.values().forEach(d->stageCaptionIds.remove(d.getId()));
             for (DisplayEntity.TextDisplayEntity display : textDisplays.values()) display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED);
             textDisplays.clear();
             textDisplayPool.forEach(display -> display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED));
@@ -7533,6 +7537,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             display.setDisplayFlags((byte)0);
             display.setTeleportDuration(0);
             textDisplays.put(id, display);
+            if(editorReturnPreview!=null)stageCaptionIds.put(display.getId(),id);
             return display;
         }
         private PlaybackTextDisplayEntity createTextDisplay(double[] initialPosition) {
@@ -7549,6 +7554,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             return display;
         }
         private void releaseTextDisplay(PlaybackTextDisplayEntity display) {
+            stageCaptionIds.remove(display.getId());
             display.setInvisible(true);
             display.setText(Text.empty());
             display.setTextOpacity((byte) 0);
@@ -7740,6 +7746,11 @@ private static void showSceneBoundary(MinecraftServer server) {
             display.setNoGravity(true);
             display.setInvulnerable(true);
             display.setInvisible(true);
+            // Keep the old dodge hidden until this pooled display is assigned another note.
+            if(trial!=null){
+                if(note.type==3)trial.dodgeDisplays.put(display.getId(),note.id);
+                else trial.dodgeDisplays.remove(display.getId());
+            }
             display.setBlockState(trial!=null && trial.setup.glass() ? (switch(note.type){
                 case 1->Blocks.GLASS;case 2->Blocks.LIGHT_BLUE_STAINED_GLASS;
                 case 3->Blocks.RED_STAINED_GLASS;default->Blocks.LIGHT_GRAY_STAINED_GLASS;

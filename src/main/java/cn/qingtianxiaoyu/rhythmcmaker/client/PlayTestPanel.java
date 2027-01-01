@@ -22,7 +22,7 @@ final class PlayTestPanel extends Screen {
     private enum Page { SETTINGS,HISTORY,RESULT,DETAIL,PAUSE }
     private static final String[] MODES={"手动游玩","Auto Play"};
     private static final String[] ROWS={"留空","连击","准度","判定统计","完成进度"};
-    private static final String[] SOUND={"经典","底鼓＋低音","竖琴","木琴","钟","官方默认","自定义"};
+    private static final String[] SOUND={"经典","底鼓＋低音","竖琴","木琴","钟","官方默认"};
     private static final String[] TABS={"游玩设置","显示与反馈","判定音","单人计分板"};
     private final Screen parent;
     private final PlayTestRecords book;
@@ -198,13 +198,7 @@ final class PlayTestPanel extends Screen {
                 case 2->{
                     o.sound=select("判定音",o.sound,SOUND);
                     o.volume=slider("反馈音量",o.volume,0,10,o.volume*10+"%%");
-                    if(o.sound==6){
-                        o.instrument=select("乐器",o.instrument,"底鼓","低音","竖琴","木琴","钟","长笛","电子琴","军鼓");
-                        o.tone=select("音高",o.tone,"C","D","E","F","G","A","B");
-                        o.octave=select("八度",o.octave,"0","1","2");
-                        if(ImGui.checkbox("升调",o.sharp))o.sharp=!o.sharp;
-                        o.level=slider("音量",o.level,0,10,o.level*10+"%%");
-                    }
+                    ImGui.textWrapped("TAP、LOOK 使用所选判定音。HOLD 组首按下，三颗及以上的组尾松开。");
                     if(ImGui.button("试听判定音",-1,30))PlayTestClient.sound(o);
                 }
                 case 3->{

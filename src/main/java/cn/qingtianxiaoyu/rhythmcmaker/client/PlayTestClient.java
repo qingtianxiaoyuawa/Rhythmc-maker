@@ -8,6 +8,10 @@ import cn.qingtianxiaoyu.rhythmcmaker.common.chart.TrackEditorPackets;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.particle.ParticleTypes;
+import net.minecraft.particle.DustColorTransitionParticleEffect;
+import net.minecraft.particle.ItemStackParticleEffect;
+import net.minecraft.item.Items;
+import net.minecraft.item.ItemStack;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.util.Hand;
 import net.minecraft.util.math.Vec3d;
@@ -61,6 +65,12 @@ public final class PlayTestClient {
         game.notes.forEach(n->notes.put(n.id,n));
     }
     public static boolean active(){return current!=null;}
+    public static boolean hideDodge(int entityId){
+        var s=current;
+        if(s==null)return false;
+        var id=s.link.dodgeDisplays.get(entityId);
+        return id!=null && s.link.judged.contains(id);
+    }
     public static boolean auto(){return active()&&current.link.setup.auto();}
     public static boolean pause(){
         if(!active())return false;
@@ -163,7 +173,7 @@ public final class PlayTestClient {
         if(!s.running)return;
         s.link.seconds=seconds;
         var view=view();
-        if(auto() && s.game.dueTap(seconds) && s.game.click(view,seconds)!=null)MC.player.swingHand(Hand.MAIN_HAND);
+        if(auto() && s.game.autoClicks(view,seconds)>0)MC.player.swingHand(Hand.MAIN_HAND);
         s.game.update(view,seconds);
         s.emit(view,seconds);
         if(s.game.hits.size()==s.game.total() && seconds>=s.game.end && audio.isAtEnd())s.stop(false,true,null);
@@ -176,30 +186,47 @@ public final class PlayTestClient {
             var pt=game.pointer(view,time);
             if(pt!=null)MC.world.addParticleClient(ParticleTypes.END_ROD,pt.x,pt.y,pt.z,0,0,0);
         }
-        boolean sounded=false;
         while(emitted<game.hits.size()){
             var hit=game.hits.get(emitted++);
             feedback=System.nanoTime();
-            if(hit.result()==PlayTest.MISS)continue;
-            if(!sounded && hit.type()!=3){sound(opt);sounded=true;}
-            if(opt.particles>0){
-                var pt=game.target(notes.get(hit.id()),time).point();
-                for(int i=0;i<opt.particles*3;i++)
-                    MC.world.addParticleClient(ParticleTypes.CRIT,pt.x,pt.y,pt.z,Math.random()-.5,Math.random()-.5,Math.random()-.5);
+            switch(game.cue(hit)){
+                case NOTE -> sound(opt);
+                case PRESS -> MC.player.playSound(SoundEvents.BLOCK_STONE_PRESSURE_PLATE_CLICK_ON,opt.volume*.1f,1);
+                case RELEASE -> MC.player.playSound(SoundEvents.BLOCK_STONE_PRESSURE_PLATE_CLICK_OFF,opt.volume*.1f,1);
+                case NONE -> {}
             }
+            if(hit.result()!=PlayTest.MISS && hit.type()!=3 && opt.particles>0)
+                particles(hit,game.particlePoint(notes.get(hit.id()),time),opt.particles);
+        }
+    }
+    private void particles(PlayTest.Hit hit,Vector3d at,int quality){
+        int count=switch(quality){case 1->5;case 2->25;default->50;};
+        boolean glass=link.setup.glass();
+        var item=switch(hit.type()){
+            case 1 -> glass?Items.GLASS:Items.OBSERVER;
+            case 2 -> glass?Items.LIGHT_BLUE_STAINED_GLASS:Items.DIAMOND_BLOCK;
+            default -> glass?Items.LIGHT_GRAY_STAINED_GLASS:Items.TNT;
+        };
+        int color=hit.type()==2?0x00ffff:switch(hit.result()){
+            case PlayTest.FAST -> 0x0000ff;
+            case PlayTest.LATE -> 0x008000;
+            default -> 0xffa500;
+        };
+        var debris=new ItemStackParticleEffect(ParticleTypes.ITEM,new ItemStack(item));
+        var dust=new DustColorTransitionParticleEffect(color,color,.5f);
+        var rng=MC.world.random;
+        for(int i=0;i<count;i++){
+            MC.world.addParticleClient(debris,at.x+rng.nextGaussian()*.2,at.y+rng.nextGaussian()*.2,at.z+rng.nextGaussian()*.2,
+                    rng.nextGaussian()*.1,rng.nextGaussian()*.1,rng.nextGaussian()*.1);
+            if(i%4==0)MC.world.addParticleClient(dust,at.x+rng.nextGaussian()*.1,at.y+rng.nextGaussian()*.1,
+                    at.z+rng.nextGaussian()*.1,0,0,0);
         }
     }
     static void sound(Options o){
         if(MC.player==null||o.volume==0)return;
-        var instruments=List.of(SoundEvents.BLOCK_NOTE_BLOCK_BASEDRUM,SoundEvents.BLOCK_NOTE_BLOCK_BASS,
-                SoundEvents.BLOCK_NOTE_BLOCK_HARP,SoundEvents.BLOCK_NOTE_BLOCK_XYLOPHONE,SoundEvents.BLOCK_NOTE_BLOCK_BELL,
-                SoundEvents.BLOCK_NOTE_BLOCK_FLUTE,SoundEvents.BLOCK_NOTE_BLOCK_PLING,SoundEvents.BLOCK_NOTE_BLOCK_SNARE);
-        int index=o.sound==6?o.instrument:o.sound>=2&&o.sound<=4?o.sound:0;
-        int key=new int[]{0,2,4,5,7,9,11}[o.tone]+(o.sharp?1:0);
-        float pitch=o.sound==6?(float)Math.pow(2,(key+o.octave*12-18)/12.0):o.sound==5?.595f:.5f;
-        float volume=o.volume*.1f*(o.sound==6?o.level*.1f:1);
-        MC.player.playSound(instruments.get(index).value(),volume,pitch);
-        if(o.sound==1)MC.player.playSound(instruments.get(1).value(),volume,pitch);
+        float pitch=o.sound==5?.595f:.5f;
+        for(var layer:cn.qingtianxiaoyu.rhythmcmaker.Personalization.layers(o.sound))
+            MC.player.playSound(layer,o.volume*.1f,pitch);
     }
     private void stop(boolean retry,boolean finished,String error){
         if(ending)return;

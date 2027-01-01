@@ -20,6 +20,7 @@ public final class PlayTest {
         public final String chart;
         public final double start;
         public final Set<String> judged=ConcurrentHashMap.newKeySet();
+        public final Map<Integer,String> dodgeDisplays=new ConcurrentHashMap<>();
         public volatile Point center;
         public volatile boolean ready,closed,playing;
         public volatile double seconds;
@@ -56,7 +57,7 @@ public final class PlayTest {
         }
         Vector3d safePoint(Vector3d eye,Vector3d preferred){
             var q=intersection(new View(eye,eye,preferred));
-            if(q==null)return point;
+            if(q==null)return new Vector3d(point);
             q.sub(point);
             return new Vector3d(point).fma(Math.clamp(q.dot(right),-.65*w,.65*w),right)
                     .fma(Math.clamp(q.dot(up),-.65*h,.65*h),up);
@@ -72,8 +73,36 @@ public final class PlayTest {
     public final double end;
     private final double[] times;
     private int first;
+    public enum Cue { NONE, NOTE, PRESS, RELEASE }
+    private record HoldKey(int track,int group) {}
+    private final Map<String,Cue> boundaries=new HashMap<>();
+
+    public Cue cue(Hit hit){
+        if(hit.result==MISS || hit.type==3)return Cue.NONE;
+        return hit.type==2?boundaries.getOrDefault(hit.id,Cue.NONE):Cue.NOTE;
+    }
+    // Classify the complete chart before trimming practice starts to avoid a false head.
+    private void prepareHolds(ChartManifest chart){
+        var groups=new HashMap<HoldKey,List<Note>>();
+        for(var n:chart.notes){
+            if(n==null || n.type!=2 || n.holdGroup<0 || n.visualOnly || n.id==null || !Double.isFinite(n.beat))continue;
+            groups.computeIfAbsent(new HoldKey(n.trackId,n.holdGroup),k->new ArrayList<>()).add(n);
+        }
+        for(var group:groups.values()){
+            group.sort(Comparator.comparingDouble(n->n.beat));
+            boundaries.put(group.getFirst().id,Cue.PRESS);
+            if(group.size()>=3)boundaries.put(group.getLast().id,Cue.RELEASE);
+        }
+    }
+    public Vector3d particlePoint(Note n,double seconds){
+        double beat=score.beatAt(seconds);
+        var pose=NotePlaybackPose.sample(n,score.track(n.trackId).poseAt(beat),score.entrance(n,beat),
+                score.travel(n.trackId,beat,n.beat));
+        return world(link.center,pose.offset(),.5);
+    }
     public PlayTest(ChartManifest chart,Link link){
         this.link=link;
+        prepareHolds(chart);
         score=new PlaybackScore(chart,link.setup.speed);
         notes=chart.notes.stream().filter(n->n!=null && !n.visualOnly && n.type>=0 && n.type<4 && n.id!=null
                 && Double.isFinite(n.beat) && (link.setup.origin==0 || score.secondsAt(n.beat)>=link.start-1e-6))
@@ -167,6 +196,19 @@ public final class PlayTest {
         }
         return null;
     }
+    public int autoClicks(View view,double now){
+        if(!link.setup.auto)return 0;
+        int count=0;
+        for(int i=first;i<notes.size() && times[i]<=now+1e-8 && count<16;i++){
+            var n=notes.get(i);
+            if(n.type!=0 || link.judged.contains(n.id) || now-times[i]>WINDOW+1e-8)continue;
+            if(target(n,now).contains(view)){
+                hit(i,tapGrade(Math.round((now-times[i])*1000)),now,"");
+                count++;
+            }
+        }
+        return count;
+    }
     public boolean dueTap(double now){
         for(int i=first;i<notes.size() && times[i]<=now+1e-8;i++)
             if(notes.get(i).type==0 && !link.judged.contains(notes.get(i).id))return true;
@@ -196,6 +238,7 @@ public final class PlayTest {
     private Vector3d from,velocity=new Vector3d(),tangent=new Vector3d();
     private double previousTime=-100, lastAim=-100;
     public Vector3d steer(View view,double now){
+        if(now<=previousTime)return new Vector3d(view.aim);
         var groups=new ArrayList<Group>();
         for(int i=first;i<notes.size() && times[i]<=now+2*link.setup.rate && groups.size()<24;i++){
             var n=notes.get(i);
@@ -215,11 +258,12 @@ public final class PlayTest {
         }
         double dt=Math.clamp(now-previousTime,0,.05*link.setup.rate);
         previousTime=now;
-        Vector3d desired;
+        Vector3d desired=null;
         int next=-1;
         double due=now+.5*link.setup.rate;
         if(!groups.isEmpty() && groups.getFirst().time-now<=.55*link.setup.rate){
             double[] cost=null;Choice best=null;
+            Vector3d[] exits=new Vector3d[groups.getFirst().choices.size()];
             for(int g=groups.size()-1;g>=0;g--){
                 var list=groups.get(g).choices;
                 double[] layer=new double[list.size()];
@@ -229,7 +273,14 @@ public final class PlayTest {
                     if(cost!=null){
                         min=Double.POSITIVE_INFINITY;
                         var following=groups.get(g+1).choices;
-                        for(int j=0;j<cost.length;j++)min=Math.min(min,cost[j]+a.ray.angle(following.get(j).ray));
+                        for(int j=0;j<cost.length;j++){
+                            var ray=following.get(j).ray;
+                            double path=cost[j]+a.ray.angle(ray);
+                            if(path<min){
+                                min=path;
+                                if(g==0)exits[k]=ray;
+                            }
+                        }
                     }
                     layer[k]=min-.015*Math.min(2,a.box.w*a.box.h)+(g==0?a.ray.angle(view.aim):0);
                 }
@@ -237,15 +288,23 @@ public final class PlayTest {
                 if(g==0){
                     int pick=0;
                     for(int k=1;k<cost.length;k++)if(cost[k]<cost[pick])pick=k;
+                    // Keep a chosen simultaneous LOOK stable as the view moves.
+                    for(int k=0;k<list.size();k++)if(list.get(k).index==goal){pick=k;break;}
                     best=list.get(pick);
+                    desired=exits[pick];
                 }
             }
             next=best.index;lastAim=now;focusTrack=notes.get(next).trackId;
             due=times[next];
-            var preferred=groups.size()>1?groups.get(1).choices.getFirst().ray:view.aim;
-            desired=best.box.safePoint(view.eye,preferred).sub(view.eye).normalize();
+            var preferred=desired==null?best.ray:desired;
+            desired=best.box.safePoint(view.eye,preferred).sub(view.eye);
+            if(desired.lengthSquared()<1e-10)return new Vector3d(view.aim);
+            desired.normalize();
         }else{
-            if(now-lastAim<.35*link.setup.rate && goal>=0)return new Vector3d(view.aim);
+            if(now-lastAim<.35*link.setup.rate && goal>=0){
+                velocity.zero();
+                return new Vector3d(view.aim);
+            }
             var track=score.track(focusTrack).poseAt(score.beatAt(now));
             desired=world(link.center,track.noteOffset(0,0,0,0),.5).sub(view.eye);
             if(desired.lengthSquared()<1e-9)return new Vector3d(view.aim);

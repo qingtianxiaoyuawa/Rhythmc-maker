@@ -4,11 +4,9 @@ import cn.qingtianxiaoyu.rhythmcmaker.client.StageFlight;
 import com.google.gson.JsonObject;
 import imgui.ImDrawList;
 import imgui.ImGui;
-import net.minecraft.util.math.Vec3d;
 import org.joml.Vector2d;
 import org.joml.Vector3d;
 import java.util.Locale;
-import java.util.function.Consumer;
 import static cn.qingtianxiaoyu.rhythmcmaker.client.render.SpatialTarget.Tool.*;
 
 /** Only painted over the cropped B preview. No entities, world writes or extra render passes. */
@@ -40,6 +38,10 @@ final class SpatialGizmo {
     }
     boolean active() { return drag!=null; }
     void restored(JsonObject event) { owner=event; }
+    void selectPoint(JsonObject event,int point){
+        if(owner!=event)tool=MOVE;
+        owner=event;index=Math.max(0,point);
+    }
     void finish(History history, boolean cancel) {
         if (drag==null) return;
         drag=null;
@@ -146,7 +148,7 @@ final class SpatialGizmo {
     }
 
     void draw(EffectPreviewViewport view, SpatialProjection camera, Vector3d origin, SpatialTarget t,
-              String blocked, History history, Consumer<String> notice) {
+              String blocked, boolean playing, History history) {
         if (owner!=t.event) {
             if (active()) { finish(history,true); return; }
             owner=t.event; index=0; tool=MOVE;
@@ -167,6 +169,8 @@ final class SpatialGizmo {
         draw.pushClipRect(left,view.top(),view.right(),bottom,true);
         try {
             var world=t.world(origin,index);
+            var caption=active()?null:t.caption();
+            if(caption!=null)world.set(caption.x,caption.y,caption.z);
             var center=camera.project(world);
             boolean visible=center!=null && view.contains((float)center.x,(float)center.y);
             boolean click=over && !consumeRight && ImGui.isMouseClicked(0) && drag==null;
@@ -180,7 +184,7 @@ final class SpatialGizmo {
                 if (positions!=null && !positions.add(p)) continue;
                 var screen=n==index ? center : camera.project(p);
                 if (screen==null || !view.contains((float)screen.x,(float)screen.y)) continue;
-                if (t.field.equals("locations") || t.field.equals("location"))
+                if (t.marker())
                     cube(draw,camera,p,n==index?GOLD:0xccfff3cb);
                 if (t.points.size()>1) {
                     int col=n==index?GOLD:WHITE;
@@ -196,11 +200,12 @@ final class SpatialGizmo {
                 }
             }
             Handle handle=null;
-            if (visible && blocked.isEmpty() && !StageFlight.captured()) {
+            if (visible && (blocked.isEmpty() || playing) && !t.following) {
                 double radius=Math.clamp(Math.min(view.width(),view.height())*.21,26,65);
-                handle=handles(draw,camera,t,world,center,mouse,radius,over);
+                handle=handles(draw,camera,t,world,center,mouse,radius,over && blocked.isEmpty());
+                if(!blocked.isEmpty())handle=null;
             }
-            if (StageFlight.captured()) return;
+
             float x=left+8, y=bottom-36;
             // Bottom strip avoids the stage camera controls in the top right.
             float w=Math.min(51,(view.width()-24)/4);
@@ -213,12 +218,6 @@ final class SpatialGizmo {
                     }
                 }
                 x+=w+2;
-            }
-            if (button(draw,mouse,x,y,w,"对准",false,over)) {
-                if (click) view.claimPointer();
-                if (click && !StageFlight.framePoint(new Vec3d(world.x,world.y,world.z)))
-                    notice.accept("目标超出预览相机范围，请在参数面板调整位置");
-                if (drag==null) ImGui.setTooltip("以选中点为中心取景，并停止相机跟随");
             }
             if (t.points.size()>1) {
                 float px=left+8,py=view.top()+(view.width()<300?48:8);
@@ -235,7 +234,7 @@ final class SpatialGizmo {
                 badge(draw,left+8,y-26,String.format(Locale.ROOT,tool==ROTATE?
                         "X %.0f°   Y %.0f°   Z %.0f°":"X %.3f   Y %.3f   Z %.3f",n.x,n.y,n.z),WHITE);
             } else if (!blocked.isEmpty() || !visible || t.keyed) {
-                badge(draw,left+8,y-26,!blocked.isEmpty()?blocked:!visible?"画面外 · 点击对准":t.label(tool),GOLD);
+                badge(draw,left+8,y-26,!blocked.isEmpty()?blocked:!visible?"目标在画面外":t.label(tool),GOLD);
             }
             if (!over || view.pointerClaimed()) return;
             if (hit>=0 && hit!=index && (handle==null || handle.axis!=3)) {
@@ -273,7 +272,7 @@ final class SpatialGizmo {
     private static void cube(ImDrawList d,SpatialProjection camera,Vector3d p,int color) {
         var v=new Vector2d[8];
         for (int i=0;i<8;i++) {
-            v[i]=camera.project(new Vector3d(p).add((i&1)==0?-.5:.5,(i&2)==0?-.5:.5,(i&4)==0?-.5:.5));
+            v[i]=camera.project(new Vector3d(p).add((i&1)==0?-.14:.14,(i&2)==0?-.14:.14,(i&4)==0?-.14:.14));
             for (int bit=1;bit<=4;bit*=2) if ((i&bit)!=0 && v[i]!=null && v[i-bit]!=null)
                 line(d,v[i],v[i-bit],color,1.6f);
         }
@@ -318,16 +317,20 @@ final class SpatialGizmo {
                 }
                 continue;
             }
-            var dir=cam.axisDirection(world,axis);
-            var end=new Vector2d(center).fma(radius,dir);
+            var arrow=cam.arrow(world,axis);
+            double extent=radius*arrow.length();
+            if(extent<1)continue;
+            var end=new Vector2d(center).fma(radius,arrow);
+            var dir=arrow.normalize();
             double dist=distance(mouse,center,end);
             if (dist<8 && (nearest==null || dist<nearest.distance)) nearest=new Handle(i,dir,axis,dist,null);
             int col=(drag!=null?drag.handle.axis==i:over&&dist<8)?GOLD:RGB[i];
             line(d,center,end,col,3);
             float x=(float)end.x,y=(float)end.y,dx=(float)dir.x,dy=(float)dir.y;
+            if(extent<12)continue;
             if (tool==MOVE) d.addTriangleFilled(x+dx*6,y+dy*6,x-dx*6-dy*5,y-dy*6+dx*5,x-dx*6+dy*5,y-dy*6-dx*5,col);
             else d.addRectFilled(x-5,y-5,x+5,y+5,col,1);
-            d.addText(x+dx*15-5,y+dy*15-8,col,"XYZ".substring(i,i+1));
+            if(extent>22)d.addText(x+dx*15-5,y+dy*15-8,col,"XYZ".substring(i,i+1));
         }
         if (tool!=ROTATE && t.allows(tool,0) && t.allows(tool,1) && t.allows(tool,2)) {
             boolean hot=center.distance(mouse)<=9;

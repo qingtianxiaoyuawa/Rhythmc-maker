@@ -965,3 +965,18 @@ gradlew.bat --offline --build-cache --console=plain deploy --continue 通过（4
 - 大厅自检 · `gradlew.bat --offline --build-cache --console=plain deploy --continue` 7 分 4 秒通过。deploy 自动递增 2.4.203 → 2.4.204，67 项回归及 verifyMakerDistribution 通过，JAR 未包含测试探针。
 
 - 大厅自检 · 已备份 2.4.203 并更新十版清单。Rhythmc 3.0/mods/rhythmc-maker-2.4.204.jar 与构建产物版本一致，SHA-256 66925043141330814D4BD782DB9E1ABBDC8F49C0A8512702C34FD52D2EF9B744。312 项受管目录在最终构建前后一致。实机使用独立的开发客户端，未启动 PCL 目标实例。提交和推送结果随本机任务状态一并记录。
+
+### 2.4.205 · 正式预览选取与实机游玩反馈
+- 基线 5c7b69e（2.4.204），对应反馈中的导出与特效 2.0 界面。JDK 25.0.1，首次 gradlew.bat --offline --build-cache --console=plain spatialRegression spatialConflictRegression playTestRegression previewBoundaryRegression --continue 编译通过，1m37s，后三项通过，复合片段切层后拖动 inverse parent transform 断言失败。收紧双击识别，切层、拖动清除上一文字记录，待定向复测。
+
+- 预览复核 · gradlew.bat --offline --build-cache --console=plain spatialRegression stageInteractionRegression --continue，54s 成功。原复合片段逆变换拖动已恢复。新增回归覆盖矩阵投影、端视轴连续性、文字和烟花时间边界、文字选取与双击、空白释放、摄像机菜单连帧、HOLD 和 DODGE 反馈、同拍 TAP。
+
+- 预览复核 · gradlew.bat --offline --build-cache --console=plain stageInteractionRegression playTestRegression --continue，1m04s 成功。Windows 原生 ImGui 验证 340/760 宽导出页均产生绘制数据、文字弹窗 Esc 关闭，复用 Personalization 的整套音色。准备 deploy，gradle.properties 2.4.204 → 候选 2.4.205。
+
+- 预览复核 · 本地临时只读页面探针 gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/stage205.gradle stage205Capture，1m26s 成功。使用隐藏 GLFW 窗口、实际字体、ImGui GL3 提交与 glReadPixels 回读导出页面。
+
+- 预览复核 · gradlew.bat --offline --build-cache --console=plain deploy --continue，10m39s 成功，执行 build、check、verifyMakerDistribution，补丁自动递增至 2.4.205。回读发现两栏说明末尾标点换行，复核 StudioEdit.resize 发现裁剪后隐藏文字键不应参与当前文字编辑。交付前只做对应增量重打包和复测。
+
+- 预览复核 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/stage205.gradle stageInteractionRegression chartMenuExportRegression stage205Capture remapSourcesJar verifyMakerDistribution --continue，2m14s 成功，未重复递增版本。全量阶段共 68 个不同的 Regression 任务，增量阶段验证裁剪文字保留隐藏键、宽窄导出布局及最终 JAR。
+
+- 预览复核 · 对照 RhythMC-Reborn 的 JudgeManager、Level、SoundGuidance、ItemParticleGuidance、DustParticleGuidance 和 1.21.11 Yarn 的 GameRenderer、DisplayEntityRenderer 实际调用。投影使用当帧矩阵，点选与文字边框共用渲染尺寸。离屏回读已核对高级设置展开及两种宽度的标准档。受管目录 312 项无变化。目标 Rhythmc 3.0 运行中仍加载 2.4.204，旧包已备份，build/libs/rhythmc-maker-2.4.205.jar SHA-256 6344420A4C209DBDEA064EA5BD08F4FC9CE8D36A39DBBC28227BADDB8DDFF876。待替换脚本 tools/deployment/replace-2.4.205-20270101-234909.ps1（同名 .marker.json 与 .log，PID 34340，最长 7200 秒）。未在游戏内验收。

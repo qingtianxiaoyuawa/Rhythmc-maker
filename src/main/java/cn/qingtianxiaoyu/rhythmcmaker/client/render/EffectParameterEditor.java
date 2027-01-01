@@ -175,6 +175,8 @@ public final class EffectParameterEditor {
         return List.copyOf(errors);
     }
 
+    void refresh(JsonObject event) { forms.remove(event); }
+
     boolean pendingInput(JsonObject event) {
         var form = forms.get(event);
         return form != null && (form.rawPending || !form.rawError.isEmpty()

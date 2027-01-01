@@ -30,10 +30,12 @@ public final class StageFlight {
 
     public static void resetToggle(){EditorStageCamera.release(GLFW.GLFW_KEY_B);}
     public static boolean captured() { return window != 0; }
+    private static boolean moved;
+    public static boolean turning(){return captured()&&moved;}
 
     private static void reset() { offset.zero(); yaw = pitch = 0; cached = null; path = null; }
     static void close() {
-        release(); reset(); cameraBase = null;
+        release(); reset(); optionsOpen=false;
         follow = speed = 0; translate = rotate = true; speedUntil = 0;
     }
 
@@ -81,15 +83,16 @@ public final class StageFlight {
         var mc = MinecraftClient.getInstance();
         var io = ImGui.getIO();
         long handle = mc.getWindow().getHandle();
-        if (locked || !mc.isWindowFocused() || view.width() < 50 || view.height() < 30 || mc.player == null) {
+        if ((locked && !optionsOpen) || !mc.isWindowFocused() || view.width() < 50 || view.height() < 30 || mc.player == null) {
             release(); return;
         }
         if (captured() && GLFW.glfwGetMouseButton(window,0) != GLFW.GLFW_PRESS) release();
         if (!captured()) {
             boolean over = view.contains(ImGui.getMousePosX(),ImGui.getMousePosY());
             boolean toolbar = toolbar(view);
-            if (!view.pointerClaimed() && !toolbar && over && !io.getWantCaptureMouse() && !io.getWantTextInput()
+            if (!locked && !view.pointerClaimed() && !toolbar && over && !io.getWantCaptureMouse() && !io.getWantTextInput()
                     && ImGui.isMouseClicked(0) && !ImGui.isAnyItemActive()) {
+                moved=false;
                 window = handle;
                 restoreCursorBackend = !io.hasConfigFlags(ImGuiConfigFlags.NoMouseCursorChange);
                 io.addConfigFlags(ImGuiConfigFlags.NoMouseCursorChange);
@@ -101,6 +104,7 @@ public final class StageFlight {
         }
         if (captured()) {
             GLFW.glfwGetCursorPos(window,mx,my);
+            moved|=Math.hypot(mx[0]-startX,my[0]-startY)>3;
             yaw += (float)((mx[0]-lastX)*.15); pitch = Math.clamp(pitch+(float)((my[0]-lastY)*.15),-90,90);
             lastX = mx[0]; lastY = my[0];
             float forward = down(GLFW.GLFW_KEY_W)-down(GLFW.GLFW_KEY_S);
@@ -110,6 +114,7 @@ public final class StageFlight {
             var v = new Vector3f((float)(-Math.sin(a)*Math.cos(b)*forward-Math.cos(a)*side),
                     (float)(up-Math.sin(b)*forward),(float)(Math.cos(a)*Math.cos(b)*forward-Math.sin(a)*side));
             if (v.lengthSquared()>0) {
+                moved=true;
                 float step = Math.min(.05f,io.getDeltaTime()) * 6 * (1<<speed) * (io.getKeyCtrl()?2:1);
                 offset.add(v.normalize(step));
                 if (offset.lengthSquared()>64*64) offset.normalize(64);
@@ -172,7 +177,8 @@ public final class StageFlight {
                     if(click)ImGui.openPopup("##stage-options");
                 }
             }
-            if(ImGui.beginPopup("##stage-options")) {
+            optionsOpen=ImGui.beginPopup("##stage-options");
+            if(optionsOpen) {
                 inside=true;
                 ImGui.text("摄像机设置"); ImGui.separator();
                 ImGui.setNextItemWidth(170);
@@ -196,30 +202,11 @@ public final class StageFlight {
         return inside;
     }
 
-    private static Vec3d cameraBase;
-    private static float baseYaw, basePitch;
+    private static boolean optionsOpen;
     public static Vec3d stageOrigin() { return EditorStageCamera.active() ? EditorStageCamera.origin : null; }
-
-    /** Frame the selection using only the preview camera. The player's position is unchanged. */
-    public static boolean framePoint(Vec3d target) {
-        if (cameraBase == null || stageOrigin() == null || captured()) return false;
-        var delta = target.add(3, 2, 6).subtract(cameraBase);
-        if (delta.lengthSquared() > 64*64) return false;
-        var world = MinecraftClient.getInstance().world;
-        var pos = cameraBase.add(delta);
-        if (world == null || !world.getChunkManager().isChunkLoaded(
-                Math.floorDiv((int)Math.floor(pos.x),16),Math.floorDiv((int)Math.floor(pos.z),16))) return false;
-        follow = -1;
-        reset();
-        offset.set((float)delta.x, (float)delta.y, (float)delta.z);
-        yaw = (float)Math.toDegrees(Math.atan2(3, -6)) - baseYaw;
-        pitch = (float)Math.toDegrees(Math.atan2(2, Math.hypot(3,6))) - basePitch;
-        return true;
-    }
 
     public record Pose(Vec3d position, float yaw, float pitch, Quaternionf rotation) {}
     public static Pose pose(Vec3d origin,float heading,float tilt) {
-        cameraBase = origin; baseYaw = heading; basePitch = tilt;
         var p = path == null ? null : path.poseAt(RhythmcMakerClient.editorPreviewFrameBeat());
         var q = new Quaternionf();
         if (p != null && rotate) {

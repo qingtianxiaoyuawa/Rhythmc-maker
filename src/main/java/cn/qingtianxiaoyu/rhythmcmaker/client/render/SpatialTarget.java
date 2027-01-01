@@ -50,7 +50,7 @@ final class SpatialTarget {
     private SpatialTarget(JsonObject d, String field, double beat, List<JsonObject> parents, ClipInspector inspector) {
         this.field = field;
         event = d;
-        focused = inspector.focused(d);
+        focused = inspector!=null && inspector.focused(d);
         selection = focused ? List.copyOf(inspector.selection()) : List.of();
         multipleTimes = selection.stream().anyMatch(k -> !ClipInspector.same(inspector.at(),k.get("at").getAsDouble()));
         keyed = d.has("frames") && d.has("span") && !field.equals("locations");
@@ -105,6 +105,13 @@ final class SpatialTarget {
     boolean matches(ClipInspector inspector,double beat) {
         return focused==inspector.focused(event) && ClipInspector.same(at,localTime(inspector,beat))
                 && (!focused || inspector.selection().size()==selection.size() && inspector.selection().containsAll(selection));
+    }
+
+    boolean marker(){return field.equals("locations") || CODEC.type(event).equals("TEXT_DISPLAY_EFFECT");}
+    net.minecraft.client.render.entity.state.TextDisplayEntityRenderState caption(){
+        if(marker() || TextCompound.is(event))return null;
+        var id=CODEC.read(event,"id");
+        return id==null?null:StageFrame.caption(id.getAsString());
     }
 
     Vector3d world(Vector3d origin, int index) {
