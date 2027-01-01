@@ -14,7 +14,7 @@ public final class EffectParameterSchema {
 
     private EffectParameterSchema() {
         add("HOLOGRAM", "全息文字", true,
-                vector("location", "位置偏移 [x,y,z]（格）", "[0,1.5,0]", "相对当前场景判定中心的偏移，可在 B 预览中拖动。"),
+                vector("location", "位置偏移 [x,y,z]（格）", "[0,1.5,0]", "相对当前场景判定中心的偏移。"),
                 field("contents", "文字内容（每行一条）", STRING_LIST, "[\"全息文字\"]", "保存为字符串数组，每个条目可包含多行文字。"),
                 field("id", "全息文字 ID", TEXT, "\"H00001\"", "必须填写唯一的全息文字 ID；删除时需使用同一 ID。"), duration());
         add("REMOVE_HOLOGRAM", "移除全息文字", true, id("hologram-1"));
@@ -25,7 +25,7 @@ public final class EffectParameterSchema {
                 number("stay", "停留时间（毫秒）", INTEGER, "2000", 0, Integer.MAX_VALUE),
                 number("fadeOut", "淡出时间（毫秒）", INTEGER, "500", 0, Integer.MAX_VALUE));
         add("FIREWORK", "烟花", true,
-                field("locations", "发射位置列表 [x,y,z]（格）", VECTOR_LIST, "[[0,2,0]]", "每行一个相对判定中心的发射点，可在 B 预览中单独拖动。"),
+                field("locations", "发射位置列表 [x,y,z]（格）", VECTOR_LIST, "[[0,2,0]]", "每行一个相对判定中心的发射点。"),
                 field("colors", "初始颜色列表 [r,g,b]", RGB_LIST, "[[255,255,255]]", "Reborn 官方 RGB 颜色；每个分量必须是 0–255 的整数，不使用透明度或十六进制。"),
                 field("fadeColors", "渐变颜色列表 [r,g,b]", RGB_LIST, "[]", "Reborn 官方 RGB 颜色；允许空列表，不使用透明度或十六进制。"),
                 enumeration("type", "烟花形状", "BALL", List.of("BALL", "LARGE_BALL", "STAR", "BURST", "CREEPER")),
@@ -49,7 +49,7 @@ public final class EffectParameterSchema {
                 field("color", "判定框颜色", FRAME_COLOR, "\"border\"", "按当前场景的调色板立即换色；默认色恢复边框材质。"));
         add("MESSAGE", "聊天消息", true, field("contents", "消息内容", STRING_LIST, "[\"消息\"]", "每行发送一条消息。"));
         add("TEXT_DISPLAY", "文本展示实体", true,
-                vector("position", "位置偏移 [x,y,z]（格）", "[0,1.5,0]", "相对当前场景判定中心的偏移，可在 B 预览中拖动。"),
+                vector("position", "位置偏移 [x,y,z]（格）", "[0,1.5,0]", "相对当前场景判定中心的偏移。"),
                 vector("rotation", "旋转 [x,y,z]（角度）", "[0,0,0]", ""),
                 vector("scale", "缩放 [x,y,z]", "[1,1,1]", "每个坐标轴独立缩放。"),
                 field("text", "文本", MULTILINE_TEXT, "\"文本\"", ""), id("text-display-1"));

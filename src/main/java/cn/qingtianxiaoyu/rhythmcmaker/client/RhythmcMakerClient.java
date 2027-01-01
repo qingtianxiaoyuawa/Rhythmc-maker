@@ -189,6 +189,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         ClientSendMessageEvents.ALLOW_COMMAND.register(command -> command.equals("rhythmc_effect_preview_close") || !CHART_ENTRY_TRANSFER.isLoading() && !TrackEditorClient.busy());
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             EditorStageCamera.clear();
+            PlayTestClient.clearLocation();
             CHART_ENTRY_TRANSFER.disconnect();
             TrackEditorClient.clear();
             canUndoTrackSnap = false;
@@ -223,7 +224,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             if (item == RhythmcMaker.START_CHART_ITEM) client.setScreen(new StartChartWorkspaceScreen());
             else if (RhythmcMaker.isAboutMenuItem(item)) client.setScreen(new AboutScreen());
             else if (item == RhythmcMaker.SETTINGS_ITEM) client.setScreen(new SettingsScreen());
-            else if (item == RhythmcMaker.CHART_MENU_ITEM) client.setScreen(new ChartMenuScreen());
+            else if (item == RhythmcMaker.CHART_MENU_ITEM) client.setScreen(PlayTestClient.chartMenu(confirmedEditorChartId()));
             else if (item == RhythmcMaker.MORE_SETTINGS_ITEM) sendCommand(client, "rhythmc_more_options");
             else if (item == RhythmcMaker.MORE_OPTIONS_RETURN_ITEM) sendCommand(client, "rhythmc_more_return");
             else if (item == RhythmcMaker.SCENE_EDITOR_ITEM) client.setScreen(new SceneEditScreen());
@@ -683,6 +684,10 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     public static double editorPreviewFrameBeat() { return isEditorStageView() ? effectEditorCurrentBeat() : editorPreviewFrameBeat; }
 
     public static boolean isEditorStageView() { return EditorStageCamera.active(); }
+    public static boolean isStudioStageView() {
+        return isEditorStageView() && MinecraftClient.getInstance().currentScreen instanceof EffectTrackScreen editor
+                && editor.secondVersion();
+    }
     public static double editorStageSeconds() {
         if (stageAudioRunning()) return currentPlaybackSongTime();
         var chart = ClientChartAccess.resolveActiveChart();

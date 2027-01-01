@@ -28,6 +28,8 @@ final class PlayTestPanel extends Screen {
     private final PlayTestRecords book;
     private Page page,previous;
     private Result selected;
+    private float resumeScroll=-1;
+    private int resumeRow=-1;
     private final ImInt filter=new ImInt(),scope=new ImInt(),sort=new ImInt();
     private int tab;
     private Options draft;
@@ -279,7 +281,7 @@ final class PlayTestPanel extends Screen {
             for(var r:rows){
                 ImGui.pushID(i++);
                 if(ImGui.selectable(r.date()+"     "+percent(r.acc())+"   "+PlayTest.rank(r.acc())+"    "+r.mode()
-                        +(r==best?"    ★ 个人最佳":""),r==best)){previous=page;selected=r;page=Page.DETAIL;}
+                        +(r==best?"    ★ 个人最佳":""),r==best)){previous=page;selected=r;resumeRow=-1;resumeScroll=0;page=Page.DETAIL;}
                 ImGui.textDisabled("最高连击 "+r.maxCombo()+"     "+r.clear()+"    "+r.setup().rate()+"×    "+(r.version().equals(book.version)?"当前版本":"历史版本"));
                 ImGui.separator();ImGui.popID();
             }
@@ -326,6 +328,7 @@ final class PlayTestPanel extends Screen {
         }
         ImGui.separator();accent("判定偏差   ·   点击定位至制谱器");
         if(ImGui.beginChild("issues",0,0,true)){
+            if(resumeScroll>=0){ImGui.setScrollY(resumeScroll);resumeScroll=-1;}
             if(r.issues().isEmpty())ImGui.textDisabled("全部命中 CRIT");
             float pitch=ImGui.getTextLineHeightWithSpacing();
             float top=ImGui.getCursorPosY();
@@ -337,7 +340,10 @@ final class PlayTestPanel extends Screen {
                 var hit=r.issues().get(i);
                 String desc=String.format(Locale.ROOT,"Beat %.3f    %s    Track %d    %s    %+d ms   %s",hit.beat()+1,
                         PlayTest.TYPES[hit.type()],hit.track(),PlayTest.LABEL[hit.result()],hit.delta(),hit.reason());
-                if(ImGui.selectable(desc+"##row"+i))PlayTestClient.locate(book,hit);
+                if(ImGui.selectable(desc+"##row"+i,i==resumeRow) && PlayTestClient.locate(this,book,hit)){
+                    resumeScroll=ImGui.getScrollY();
+                    resumeRow=i;
+                }
             }
             if(end<size)ImGui.dummy(1,(size-end)*pitch);
         }

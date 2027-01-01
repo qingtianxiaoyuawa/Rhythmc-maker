@@ -5829,23 +5829,23 @@ private static void showSceneBoundary(MinecraftServer server) {
         }
     }
     /** Local playtest requests are marshalled onto the integrated server thread. */
-    public static void locatePlayTestNote(MinecraftServer server, UUID owner, String chartId, PlayTest.Hit hit) {
+    public static boolean locatePlayTestNote(MinecraftServer server, UUID owner, String chartId, PlayTest.Hit hit) {
         if(!server.isOnThread())throw new IllegalStateException("server thread required");
         var player=server.getPlayerManager().getPlayer(owner);
         if(player==null || !server.isHost(player.getPlayerConfigEntry()) || !chartId.equals(ACTIVE_CHARTS.get(owner))
                 || !(player.getEntityWorld() instanceof ServerWorld world) || !isEditorWorld(world)
-                || hasPlaybackSession(owner) || ACTIVE_SCENE_EDITORS.containsKey(owner) || trackSwitchBusy(player))return;
+                || hasPlaybackSession(owner) || ACTIVE_SCENE_EDITORS.containsKey(owner) || trackSwitchBusy(player))return false;
         var chart=loadActiveChart(player,server);
-        if(chart==null || activeNoteTrack(chart)!=hit.track())return;
+        if(chart==null || activeNoteTrack(chart)!=hit.track())return false;
         for(var note:chart.notes)if(hit.matches(note)){
             double x=player.getX(), y=player.getY();
             double z=PlaybackCoordinates.editorWorldZAtBeat(chart,note.beat)+3.5;
             double dx=note.x+.5-x, dy=note.y+.5-player.getEyeY();
             float yaw=(float)Math.toDegrees(Math.atan2(-dx,-3.5));
             float pitch=(float)-Math.toDegrees(Math.atan2(dy,Math.hypot(dx,3.5)));
-            player.teleport(world,x,y,z,Set.of(),yaw,pitch,false);
-            return;
+            return player.teleport(world,x,y,z,Set.of(),yaw,pitch,false);
         }
+        return false;
     }
 
     public static void beginPlayTest(MinecraftServer server, UUID owner, PlayTest.Link link) {
@@ -6362,6 +6362,8 @@ private static void showSceneBoundary(MinecraftServer server) {
         private final Map<String, java.util.List<DisplayEntity.BlockDisplayEntity>> holdDisplays = new java.util.HashMap<>();
         private final Map<String, PlaybackTextDisplayEntity> textDisplays = new java.util.HashMap<>();
         private final java.util.ArrayDeque<PlaybackTextDisplayEntity> textDisplayPool;
+        private final Map<String, CaptionSeed> pendingCaptions = new java.util.HashMap<>();
+        private static final int MAX_IDLE_CAPTIONS = 64;
         private final Map<String, double[]> textDisplayAnchors = new java.util.HashMap<>();
         private final Map<String, double[]> textDisplayLastPoses = new java.util.HashMap<>();
         private final Map<Integer, TrackPlayback.PoseBuffer> textDisplayPoseBuffers = new java.util.HashMap<>();
@@ -6587,7 +6589,7 @@ private static void showSceneBoundary(MinecraftServer server) {
                     }
                     case "TEXT" -> {
                         textDisplays.values().forEach(this::releaseTextDisplay);
-                        textDisplays.clear(); textDisplayAnchors.clear(); textDisplayTracks.clear();
+                        textDisplays.clear(); pendingCaptions.clear(); textDisplayAnchors.clear(); textDisplayTracks.clear();
                         textDisplayLastPoses.clear(); textDisplaySyncUntilSeconds.clear(); textDisplayExpiresAtSeconds.clear();
                         initializeTextDisplays(seconds);
                         updateTextDisplays(seconds,seconds,true);
@@ -7374,6 +7376,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             textDisplays.clear();
             textDisplayPool.forEach(display -> display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED));
             textDisplayPool.clear();
+            pendingCaptions.clear();
             textDisplayAnchors.clear();
             textDisplayLastPoses.clear();
             textDisplayTracks.clear();
@@ -7382,22 +7385,18 @@ private static void showSceneBoundary(MinecraftServer server) {
         }
         private void updateTextDisplays(double songTime, double displaySeconds, boolean updatePoses) {
             double beat = score.beatAt(displaySeconds);
+            for (var it = textDisplayExpiresAtSeconds.entrySet().iterator(); it.hasNext();) {
+                var expiry = it.next();
+                if (songTime >= expiry.getValue()) {
+                    it.remove();
+                    removeCaption(expiry.getKey());
+                }
+            }
             long poseUpdateId = ++textDisplayPoseUpdateId;
             for (var iterator = textDisplays.entrySet().iterator(); iterator.hasNext();) {
                 var entry = iterator.next();
                 String id = entry.getKey();
                 PlaybackTextDisplayEntity display = entry.getValue();
-                Double expires = textDisplayExpiresAtSeconds.get(id);
-                if (expires != null && songTime >= expires) {
-                    iterator.remove();
-                    releaseTextDisplay(display);
-                    textDisplayAnchors.remove(id);
-                    textDisplayLastPoses.remove(id);
-                    textDisplayTracks.remove(id);
-                    textDisplayExpiresAtSeconds.remove(id);
-                    textDisplaySyncUntilSeconds.remove(id);
-                    continue;
-                }
                 Double syncUntil = textDisplaySyncUntilSeconds.get(id);
                 if (syncUntil != null && songTime >= syncUntil) {
                     textDisplaySyncUntilSeconds.remove(id);
@@ -7431,19 +7430,84 @@ private static void showSceneBoundary(MinecraftServer server) {
         private double textEffectEnd(JsonObject effect, double startSeconds) {
             return score.endSeconds(startSeconds, effectDouble(effect, "durationBeats", 0), effectDouble(effect, "duration", 0));
         }
+        // Legacy charts often create an empty anchor, style it, then write the first glyph.
+        // Keep the latest value of each channel without spawning an invisible world entity.
+        private static final class CaptionSeed {
+            private JsonObject pose;
+            private int width = 200, background;
+            private byte opacity = (byte) 255;
+            private boolean shadow, glow;
+
+            CaptionSeed(JsonObject base) {
+                pose = base;
+                if (base == null) return;
+                width = Math.clamp(effectInt(base, "lineWidth", 200), 1, 4096);
+                background = textDisplayBackground(base);
+                opacity = textDisplayOpacity(base, "opacity", effectInt(base, "targetOpacity", 255));
+                shadow = effectBoolean(base, "shadowed", false);
+                glow = effectBoolean(base, "glowing", false);
+            }
+
+            void accept(String channel, JsonObject effect) {
+                switch (channel) {
+                    case "BACKGROUND_COLOR" -> background = textDisplayBackground(effect);
+                    case "OPACITY" -> opacity = textDisplayOpacity(effect, "targetOpacity", effectInt(effect, "opacity", 255));
+                    case "SHADOW" -> shadow = effectBoolean(effect, "shadowed", true);
+                    case "GLOWING" -> glow = effectBoolean(effect, "glowing", true);
+                    case "LINEAR_TRANSFORMATION" -> pose = effect;
+                }
+            }
+
+            void write(DisplayEntity.TextDisplayEntity display, String value, JsonObject text) {
+                display.setLineWidth(width);
+                display.setTextOpacity(opacity);
+                display.setBackground(background);
+                setTextDisplayShadow(display, shadow);
+                display.setBillboardMode(DisplayEntity.BillboardMode.FIXED);
+                writeGlyphs(display, value, text);
+            }
+        }
+
+        private static void writeGlyphs(DisplayEntity.TextDisplayEntity display, String value, JsonObject text) {
+            display.setText(coloredText(value, textDisplayColor(text)));
+            display.setInvisible(value.isBlank() || display.getTextOpacity() == 0);
+        }
+
+        private void removeCaption(String id) {
+            PlaybackTextDisplayEntity display = textDisplays.remove(id);
+            if (display != null) releaseTextDisplay(display);
+            pendingCaptions.remove(id);
+            textDisplayAnchors.remove(id);
+            textDisplayLastPoses.remove(id);
+            textDisplayTracks.remove(id);
+            textDisplaySyncUntilSeconds.remove(id);
+            textDisplayExpiresAtSeconds.remove(id);
+        }
+
+        private void showCaption(String id, CaptionSeed seed, JsonObject text, String value, boolean bootstrap) {
+            double[] position = textDisplayAnchors.computeIfAbsent(id, ignored -> new double[]{0, 1.5, 0});
+            double[] rotation = effectVector(seed.pose, "rotation", new double[]{0, 0, 0});
+            double[] scale = effectVector(seed.pose, "scale", new double[]{1, 1, 1});
+            PlaybackTextDisplayEntity display = textDisplays.get(id);
+            if (display == null || display.isRemoved()) display = acquireTextDisplay(id, position);
+            ensureEffectPreviewDisplayRange(display);
+            seed.write(display, value, text);
+            display.setGlowing(seed.glow);
+            display.resetTick = world.getServer().getTicks();
+            setTextDisplayTransform(judgeCenter, display, position, rotation, scale);
+            textDisplayLastPoses.put(id, new double[]{position[0], position[1], position[2], rotation[0], rotation[1], rotation[2], scale[0], scale[1], scale[2]});
+            smoothText(display, bootstrap ? 0 : 1);
+        }
+
         private void applyTextEffect(JsonObject effect, boolean bootstrap, double effectTime, double targetTime, String id) {
             String type = effectType(effect);
             try {
                 if (type.equals("TEXT_DISPLAY_REMOVE") || type.equals("REMOVE_HOLOGRAM")) {
-                    PlaybackTextDisplayEntity display = textDisplays.remove(id);
-                    if (display != null) releaseTextDisplay(display);
-                    textDisplayAnchors.remove(id);
-                    textDisplayLastPoses.remove(id);
-                    textDisplayTracks.remove(id);
-                    textDisplayExpiresAtSeconds.remove(id);
-                    textDisplaySyncUntilSeconds.remove(id);
+                    removeCaption(id);
                     return;
                 }
+                if (textDisplayExpiresAtSeconds.getOrDefault(id, Double.POSITIVE_INFINITY) <= effectTime)
+                    removeCaption(id);
                 if (type.equals("TEXT_DISPLAY_EFFECT")) {
                     applyTextDisplayTransformation(id, effect, bootstrap, effectTime, targetTime);
                     return;
@@ -7467,56 +7531,24 @@ private static void showSceneBoundary(MinecraftServer server) {
                 }
                 String value = TextDisplayBootstrap.displayText(effect);
                 double expiresAt = textEffectEnd(effect, effectTime);
-                String positionKey = type.equals("HOLOGRAM") ? "location" : "position";
-                double[] position = relativeTextDisplayPosition(effect, positionKey);
-                textDisplayAnchors.put(id, position.clone());
                 if (expiresAt <= targetTime) {
-                    PlaybackTextDisplayEntity display = textDisplays.remove(id);
-                    if (display != null) releaseTextDisplay(display);
-                    textDisplayAnchors.remove(id);
-                    textDisplayLastPoses.remove(id);
-                    textDisplayTracks.remove(id);
-                    textDisplayExpiresAtSeconds.remove(id);
-                    textDisplaySyncUntilSeconds.remove(id);
+                    removeCaption(id);
                     return;
                 }
-                if (value.isBlank()) {
-                    PlaybackTextDisplayEntity display = textDisplays.remove(id);
-                    if (display != null) releaseTextDisplay(display);
-                    textDisplayLastPoses.remove(id);
-                    textDisplayTracks.remove(id);
-                    textDisplayExpiresAtSeconds.remove(id);
-                    textDisplaySyncUntilSeconds.remove(id);
-                    return;
-                }
-                double[] rotation = effectVector(effect, "rotation", new double[]{0.0, 0.0, 0.0});
-                double[] scale = effectVector(effect, "scale", new double[]{1.0, 1.0, 1.0});
-                PlaybackTextDisplayEntity display = textDisplays.get(id);
-                if (display == null || display.isRemoved()) display = acquireTextDisplay(id, position);
-                ensureEffectPreviewDisplayRange(display);
-                display.setText(coloredText(value, textDisplayColor(effect)));
-                display.setLineWidth(Math.max(1, Math.min(4096, effectInt(effect, "lineWidth", 200))));
-                display.setTextOpacity(textDisplayOpacity(effect, "opacity", 255));
-                display.resetTick = world.getServer().getTicks();
-                display.setBackground(textDisplayBackground(effect));
-                display.setInvisible(display.getTextOpacity() == 0);
-                display.setBillboardMode(DisplayEntity.BillboardMode.FIXED);
-                setTextDisplayTransform(judgeCenter, display, position, rotation, scale);
-                textDisplayLastPoses.put(id, new double[]{position[0], position[1], position[2], rotation[0], rotation[1], rotation[2], scale[0], scale[1], scale[2]});
-                setTextDisplayShadow(display, effectBoolean(effect, "shadowed", false));
-                display.setGlowing(effectBoolean(effect, "glowing", false));
+                if (value.isBlank()) removeCaption(id);
+                String positionKey = type.equals("HOLOGRAM") ? "location" : "position";
+                textDisplayAnchors.put(id, relativeTextDisplayPosition(effect, positionKey));
                 if (Double.isFinite(expiresAt)) textDisplayExpiresAtSeconds.put(id, expiresAt);
                 else textDisplayExpiresAtSeconds.remove(id);
-                smoothText(display,bootstrap ? 0 : 1);
+                CaptionSeed seed = new CaptionSeed(effect);
+                if (value.isBlank()) pendingCaptions.put(id, seed);
+                else {
+                    pendingCaptions.remove(id);
+                    showCaption(id, seed, effect, value, bootstrap);
+                }
             } catch (RuntimeException exception) {
                 LOGGER.error("Failed to apply RhythMC text or hologram effect: type={}, id={}, beat={}", type, id, effectDouble(effect, "beat", -1.0), exception);
-                PlaybackTextDisplayEntity display = textDisplays.remove(id);
-                if (display != null) releaseTextDisplay(display);
-                textDisplayAnchors.remove(id);
-                textDisplayLastPoses.remove(id);
-                textDisplayTracks.remove(id);
-                textDisplayExpiresAtSeconds.remove(id);
-                textDisplaySyncUntilSeconds.remove(id);
+                removeCaption(id);
             }
         }
         private PlaybackTextDisplayEntity acquireTextDisplay(String id, double[] initialPosition) {
@@ -7555,6 +7587,11 @@ private static void showSceneBoundary(MinecraftServer server) {
         }
         private void releaseTextDisplay(PlaybackTextDisplayEntity display) {
             stageCaptionIds.remove(display.getId());
+            if (display.isRemoved()) return;
+            if (textDisplayPool.size() >= MAX_IDLE_CAPTIONS) {
+                display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED);
+                return;
+            }
             display.setInvisible(true);
             display.setText(Text.empty());
             display.setTextOpacity((byte) 0);
@@ -7584,29 +7621,33 @@ private static void showSceneBoundary(MinecraftServer server) {
         }
         private void applyTextDisplayTransformation(String id, JsonObject effect, boolean bootstrap, double effectTime, double targetTime) {
             PlaybackTextDisplayEntity display = textDisplays.get(id);
-            boolean created = display == null || display.isRemoved();
-            if (created) display = acquireTextDisplay(id, textDisplayAnchors.getOrDefault(id, new double[]{0.0, 1.5, 0.0}));
             String transformation = effectString(effect, "type", "").toUpperCase(java.util.Locale.ROOT);
+            if (display == null || display.isRemoved()) {
+                CaptionSeed seed = pendingCaptions.computeIfAbsent(id, ignored -> new CaptionSeed(null));
+                if ("TEXT".equals(transformation)) {
+                    String value = TextDisplayBootstrap.displayText(effect);
+                    if (!value.isBlank()) {
+                        pendingCaptions.remove(id);
+                        showCaption(id, seed, effect, value, bootstrap);
+                    }
+                } else {
+                    seed.accept(transformation, effect);
+                    if ("LINEAR_TRANSFORMATION".equals(transformation))
+                        textDisplayAnchors.put(id, effectVector(effect, "position", new double[]{0, 1.5, 0}));
+                }
+                return;
+            }
             switch (transformation) {
                 case "TEXT" -> {
-                    String value = effectString(effect, "text", effectString(effect, "content", ""));
-                    display.setText(coloredText(value, textDisplayColor(effect)));
-                    if (created) display.setTextOpacity((byte) 255);
-                    display.setInvisible(value.isBlank() || display.getTextOpacity() == 0);
-                    display.setDisplayWidth(value.isBlank() ? 0.1f : 4.0f);
-                    display.setDisplayHeight(value.isBlank() ? 0.1f : 4.0f);
-                    if (created) {
-                        double[] anchor = textDisplayAnchors.get(id);
-                        if (anchor != null) setTextDisplayPose(judgeCenter, display, anchor, new double[]{0.0, 0.0, 0.0}, new double[]{1.0, 1.0, 1.0});
-                    }
+                    writeGlyphs(display, TextDisplayBootstrap.displayText(effect), effect);
                     smoothText(display,bootstrap ? 0 : 1);
                 }
                 case "SHADOW" -> setTextDisplayShadow(display, effectBoolean(effect, "shadowed", true));
                 case "OPACITY" -> {
-                    byte opacity = textDisplayOpacity(effect, "targetOpacity", 255);
+                    byte opacity = textDisplayOpacity(effect, "targetOpacity", effectInt(effect, "opacity", 255));
                     smoothText(display,bootstrap?0:1);
                     display.setTextOpacity(opacity);
-                    display.setInvisible(opacity == 0);
+                    display.setInvisible(opacity == 0 || display.getText().getString().isBlank());
                 }
                 case "BACKGROUND_COLOR" -> { smoothText(display,bootstrap?0:1);display.setBackground(textDisplayBackground(effect)); }
                 case "GLOWING" -> display.setGlowing(effectBoolean(effect, "glowing", true));
@@ -7623,11 +7664,6 @@ private static void showSceneBoundary(MinecraftServer server) {
                 }
                 default -> LOGGER.warn("Unknown RhythMC text display transformation '{}'", transformation);
             }
-            if (display.getText().getString().isBlank()) {
-                String value = effectString(effect, "text", effectString(effect, "content", ""));
-                if (!value.isBlank()) display.setText(coloredText(value, textDisplayColor(effect)));
-            }
-            if (display.getTextOpacity() != 0 && !display.getText().getString().isBlank()) display.setInvisible(false);
         }
         private void applyArena(JsonObject effect) {
             String arena = effectString(effect, "arena", "").trim();

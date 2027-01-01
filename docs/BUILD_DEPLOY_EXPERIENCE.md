@@ -980,3 +980,20 @@ gradlew.bat --offline --build-cache --console=plain deploy --continue 通过（4
 - 预览复核 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/stage205.gradle stageInteractionRegression chartMenuExportRegression stage205Capture remapSourcesJar verifyMakerDistribution --continue，2m14s 成功，未重复递增版本。全量阶段共 68 个不同的 Regression 任务，增量阶段验证裁剪文字保留隐藏键、宽窄导出布局及最终 JAR。
 
 - 预览复核 · 对照 RhythMC-Reborn 的 JudgeManager、Level、SoundGuidance、ItemParticleGuidance、DustParticleGuidance 和 1.21.11 Yarn 的 GameRenderer、DisplayEntityRenderer 实际调用。投影使用当帧矩阵，点选与文字边框共用渲染尺寸。离屏回读已核对高级设置展开及两种宽度的标准档。受管目录 312 项无变化。目标 Rhythmc 3.0 运行中仍加载 2.4.204，旧包已备份，build/libs/rhythmc-maker-2.4.205.jar SHA-256 6344420A4C209DBDEA064EA5BD08F4FC9CE8D36A39DBBC28227BADDB8DDFF876。待替换脚本 tools/deployment/replace-2.4.205-20270101-234909.ps1（同名 .marker.json 与 .log，PID 34340，最长 7200 秒）。未在游戏内验收。
+
+### 2.4.206 · 旧版特效隔离、文字生命周期与成绩定位返回
+- 206专项 · 基线 ef947a7（2.4.205），按现有两个版本的正式预览与成绩详情处理。复验上一轮替换 done，目标版本和 SHA-256 正确，205 已生效，清除已核验的临时标记。JDK 25.0.1，gradlew.bat --offline --build-cache --console=plain captionLifecycleRegression textDisplayPlaybackRegression stageInteractionRegression playTestRegression --continue，编译及原三项通过，新增测试失败，原因是测试读取外部 effectType，导入后实际为 eventType。已校正测试读取。
+
+- 206专项 · captionLifecycleRegression 第二轮测试失败。离线实体没有 World，原版 setGlowing 调用 isGlowing 需要世界。测试替身隔离发光标记，实际正文、透明度、背景与隐藏标记继续使用原版实体。
+
+- 206专项 · 第三轮 compileTestJava 拒绝覆盖 final setGlowing。将需世界的发光状态保留在正式场景初始化处，离线测试只执行文字样式写入，移除测试替身。
+
+- 206专项 · 第四轮实体字形通过，过期用例错误地把同拍独立 TEXT 也当作过期对象。保留已有同拍重建语义，过期检查改在最后一次写字后、移除前。
+
+- 206专项 · 第五轮真实 JSON 只读导入 52772 项，文字样式写入 31076 次、峰值 1331、末尾存活 0。独立菜单测试创建 Screen 需要客户端 textRenderer，改为测试实际消费的返回记录。
+
+- 206专项 · gradlew.bat --offline --build-cache --console=plain captionLifecycleRegression 第六轮 23s 成功。Knot 测试确认旧版不会走空间输入/绘制、成绩返回限当前谱面且只消费一次、同拍与过期、透明背景和显式隐藏、复用还原。原谱只读输入，7160 创建、31076 写字、7160 移除，峰值 1331，末尾 0。候选 2.4.205 → 2.4.206。
+
+- 206专项 · gradlew.bat --offline --build-cache --console=plain deploy --continue，8m16s 成功，69 项 Regression，check/build/deploy 通过，版本 2.4.206。构建仅新增生命周期专项任务并挂入 check。
+
+- 206专项 · 受管目录 312 项无变化，关键方法无重复，verifyMakerDistribution 通过。build/libs/rhythmc-maker-2.4.206.jar SHA-256 0FDE13ABC1335A69E640C460D00C2C29423AB978CBE08F0523B58264DEC9A655，备份 205 并核对 10 份清单。Rhythmc 3.0/mods 目标占用，日志加载 2.4.205，pending replace。tools/deployment/replace-2.4.206-20270102-001906.ps1（同名 .marker.json 与 .log），已验证脚本、源包、备份及进程 36748，最长等待 7200 秒。未在游戏内验收经典预览、原谱播放或偏差定位。

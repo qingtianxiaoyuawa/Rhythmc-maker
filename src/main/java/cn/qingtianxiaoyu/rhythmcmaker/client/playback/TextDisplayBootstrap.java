@@ -35,12 +35,8 @@ public final class TextDisplayBootstrap {
                 expires.remove(id);
             }
             if (kind == TextDisplayEventFold.Kind.DISPLAY) {
-                if (displayText(effect).isBlank()) {
-                    kind = TextDisplayEventFold.Kind.BLANK_DISPLAY;
-                    expires.remove(id);
-                } else {
-                    expires.put(id, endAt.applyAsDouble(effect, effectTime));
-                }
+                if (displayText(effect).isBlank()) kind = TextDisplayEventFold.Kind.BLANK_DISPLAY;
+                expires.put(id, endAt.applyAsDouble(effect, effectTime));
             } else if (kind == TextDisplayEventFold.Kind.REMOVE) {
                 expires.remove(id);
             }

@@ -35,6 +35,25 @@ public final class PlayTestClient {
     private static String locationChart;
     private static long deadline,highlighted;
     private static boolean switched;
+    private record DetailReturn(String chartId, PlayTestPanel panel) {}
+    private static DetailReturn pendingDetail,returnDetail;
+    private static int locationRequest;
+
+    static void clearLocation(){
+        locationRequest++;
+        locating=null;mark=null;pendingDetail=null;returnDetail=null;locationChart=null;
+    }
+
+    private static DetailReturn consumeDetail(String chartId){
+        var detail=returnDetail;
+        returnDetail=null;
+        return detail!=null && detail.chartId().equals(chartId) ? detail : null;
+    }
+
+    static net.minecraft.client.gui.screen.Screen chartMenu(String chartId){
+        var detail=consumeDetail(chartId);
+        return detail==null ? new ChartMenuScreen() : detail.panel();
+    }
 
     static void start(PlayTestRecords book,PlayTest.Setup setup){
         if(active() || MC.player==null || MC.getServer()==null)return;
@@ -44,7 +63,7 @@ public final class PlayTestClient {
         var trial=new PlayTestClient(book,setup);
         if(trial.game.total()==0){ClientChartAccess.status("此范围没有可判定的音符");return;}
         current=trial;
-        locating=null;
+        clearLocation();
         MC.setScreen(null);
         if(audio==null)audio=new InternalAudioEngine();
         audio.open(book.audio,trial.link.start,setup.rate(),ClientChartAccess.config().musicVolumeMultiplier,false)
@@ -255,19 +274,25 @@ public final class PlayTestClient {
         if(audio!=null)audio.close();
         PlayTestRecords.flush();
     }
-    static void locate(PlayTestRecords book,PlayTest.Hit hit){
+    static boolean locate(PlayTestPanel panel,PlayTestRecords book,PlayTest.Hit hit){
         var updated=RhythmcMaker.activeChartSnapshot(MC.getServer(),book.chart.id);
         if(updated==null || updated.notes.stream().noneMatch(hit::matches)){
-            ClientChartAccess.status("该音符已被修改或删除");return;
+            ClientChartAccess.status("该音符已被修改或删除");return false;
         }
+        clearLocation();
+        pendingDetail=new DetailReturn(book.chart.id,panel);
         locating=hit;locationChart=book.chart.id;switched=false;
         deadline=System.nanoTime()+30_000_000_000L;
         MC.setScreen(null);
+        return true;
     }
     private static void locateTick(){
+        if(locationChart==null)return;
+        if(MC.player==null || MC.getServer()==null || !locationChart.equals(RhythmcMakerClient.confirmedEditorChartId())){
+            clearLocation();return;
+        }
         if(locating==null)return;
-        if(MC.player==null || MC.getServer()==null || !locationChart.equals(RhythmcMakerClient.confirmedEditorChartId())
-                || System.nanoTime()>deadline){locating=null;return;}
+        if(System.nanoTime()>deadline){clearLocation();return;}
         var state=TrackEditorClient.state;
         if(state==null || TrackEditorClient.busy())return;
         if(state.active()!=locating.track()){
@@ -276,14 +301,25 @@ public final class PlayTestClient {
         }
         var chart=RhythmcMaker.activeChartSnapshot(MC.getServer(),locationChart);
         var hit=locating;locating=null;
+        var detail=pendingDetail;pendingDetail=null;
         if(chart==null)return;
         for(var n:chart.notes)if(hit.matches(n)){
             var server=MC.getServer();
             var owner=MC.player.getUuid();
             String chartId=locationChart;
-            server.execute(()->RhythmcMaker.locatePlayTestNote(server,owner,chartId,hit));
-            highlighted=System.nanoTime()+4_000_000_000L;
-            mark=n;return;
+            int request=locationRequest;
+            server.execute(()->{
+                boolean moved=RhythmcMaker.locatePlayTestNote(server,owner,chartId,hit);
+                MC.execute(()->{
+                    if(request!=locationRequest || server!=MC.getServer() || MC.player==null
+                            || !owner.equals(MC.player.getUuid()) || !chartId.equals(RhythmcMakerClient.confirmedEditorChartId()))return;
+                    if(!moved){ClientChartAccess.status("定位失败，请检查轨道和音符");return;}
+                    returnDetail=detail;
+                    highlighted=System.nanoTime()+4_000_000_000L;
+                    mark=n;
+                });
+            });
+            return;
         }
     }
     private static ChartManifest.Note mark;

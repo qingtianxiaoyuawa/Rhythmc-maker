@@ -334,8 +334,10 @@ public final class EffectEditorImGuiView {
         ImGuiRuntime.pushEditorStyle();
         drawToolbar(width);
         drawDockspace(width, height);
-        drawSpatial(client);
-        captionDialog();
+        if(second){
+            drawSpatial(client);
+            captionDialog();
+        }
         if(!help.active())handleCameraDrag();
         if (chart == null) {
             drawEmptyState(width, height);
@@ -418,7 +420,7 @@ public final class EffectEditorImGuiView {
 
     public boolean draggingSpatial() { return spatial.active(); }
 
-    public void routeSpatialInput() { spatial.routeInput(); }
+    public void routeSpatialInput() { if(second)spatial.routeInput(); }
 
     private void drawSpatial(MinecraftClient client) {
         var origin=StageFlight.stageOrigin();
@@ -483,7 +485,7 @@ public final class EffectEditorImGuiView {
     }
 
     private void drawSpatialView(SpatialProjection camera,org.joml.Vector3d origin,boolean focus,boolean playing,double beat) {
-        if (!focus || inputLocked || blocksStageShortcut() || timelineDragSnapshot!=null
+        if (!second || !focus || inputLocked || blocksStageShortcut() || timelineDragSnapshot!=null
                 || viewport.width()<180 || viewport.height()<120 || studioLibrary.dragging() || pendingScope!=null) {
             emptyPress=false;
             spatial.finish(spatialHistory,true);

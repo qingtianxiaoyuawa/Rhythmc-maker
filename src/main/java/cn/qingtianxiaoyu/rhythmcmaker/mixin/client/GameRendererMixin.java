@@ -21,7 +21,7 @@ abstract class GameRendererMixin {
     @org.spongepowered.asm.mixin.injection.ModifyArgs(method = "renderWorld", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/render/WorldRenderer;render(Lnet/minecraft/client/util/memory/ObjectAllocator;Lnet/minecraft/client/render/RenderTickCounter;ZLnet/minecraft/client/render/Camera;Lorg/joml/Matrix4f;Lorg/joml/Matrix4f;Lorg/joml/Matrix4f;Lcom/mojang/blaze3d/buffers/GpuBufferSlice;Lorg/joml/Vector4f;Z)V"))
     private void rhythmcMaker$stageProjection(org.spongepowered.asm.mixin.injection.invoke.arg.Args args) {
-        if (RhythmcMakerClient.isEditorStageView())
+        if (RhythmcMakerClient.isStudioStageView())
             cn.qingtianxiaoyu.rhythmcmaker.client.render.StageFrame.camera(args.get(3), args.get(4), args.get(5));
     }
 
