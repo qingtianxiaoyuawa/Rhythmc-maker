@@ -7,9 +7,18 @@ public final class EffectAnimationEasing {
 
     public static double apply(double progress, int easingId) {
         double value = Double.isFinite(progress) ? Math.max(0.0, Math.min(1.0, progress)) : 0.0;
-        return switch (Math.max(0, Math.min(33, easingId))) {
-            case 1 -> 1 - Math.cos(value * Math.PI) / 2;
-            case 2 -> Math.sin(value * Math.PI) / 2;
+        return curve(value, easingId, false);
+    }
+
+    /** Tracks retain their own sine endpoints, step origin and IEEE clamp behavior. */
+    public static double track(double progress, int easingId) {
+        return curve(Math.max(0.0, Math.min(1.0, progress)), easingId, true);
+    }
+
+    private static double curve(double value, int easingId, boolean track) {
+        return switch (normalizeId(easingId)) {
+            case 1 -> track ? (1 - Math.cos(value * Math.PI / 2)) : 1 - Math.cos(value * Math.PI) / 2;
+            case 2 -> track ? (Math.sin(value * Math.PI / 2)) : Math.sin(value * Math.PI) / 2;
             case 3 -> -(Math.cos(Math.PI * value) - 1) / 2;
             case 4 -> value * value;
             case 5 -> 1 - Math.pow(1 - value, 2);
@@ -39,7 +48,7 @@ public final class EffectAnimationEasing {
             case 29 -> bounce(value);
             case 30 -> value < 0.5 ? (1 - bounce(1 - 2 * value)) / 2 : (1 + bounce(2 * value - 1)) / 2;
             case 31 -> 0;
-            case 32 -> 1;
+            case 32 -> track ? (value <= 0 ? 0 : 1) : 1;
             case 33 -> value < 0.5 ? 0 : 1;
             default -> value;
         };

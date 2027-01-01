@@ -293,7 +293,7 @@ final class StartChartWorkspaceScreen extends Screen {
         boolean clicked = ImGui.invisibleButton("##chart-row-" + id, rowWidth, rowHeight) && !busy;
         PanelBackdrop.card(currentDrawContext, rowX, rowY, rowWidth, rowHeight, active || clicked ? 0xDF1D4161 : 0xC0202B3B);
         ImGuiRuntime.libraryCard(rowX, rowY, rowWidth, rowHeight, active || clicked);
-        if (currentDrawContext != null) drawCoverItem(coverId, rowX + 5, rowY + 8, 48.0f);
+        ItemPickerScreen.drawCover(currentDrawContext, coverId, rowX + 5, rowY + 8, 48.0f);
         float textWidth = Math.max(1.0f, rowWidth - 62.0f);
         ImGui.setCursorPos(cursorX + 58.0f, cursorY + 5.0f);
         ImGui.text(clipText(safe(song, "未命名"), textWidth));
@@ -383,33 +383,12 @@ final class StartChartWorkspaceScreen extends Screen {
         ImGui.invisibleButton(id, size, size);
         if (currentDrawContext == null) return;
         float itemSize = Math.min(96.0f, Math.max(48.0f, size - 16.0f));
-        drawCoverItem(itemId, x + (size - itemSize) * .5f, y + (size - itemSize) * .5f, itemSize);
+        ItemPickerScreen.drawCover(currentDrawContext, itemId, x + (size - itemSize) * .5f, y + (size - itemSize) * .5f, itemSize);
     }
 
     private String clipText(String value, float availableWidth) {
-        ImGui.calcTextSize(measuredTextSize, value);
-        if (measuredTextSize.x <= availableWidth) return value;
-        int end = value.length();
-        while (end > 0) {
-            end = value.offsetByCodePoints(end, -1);
-            String clipped = value.substring(0, end) + "…";
-            ImGui.calcTextSize(measuredTextSize, clipped);
-            if (measuredTextSize.x <= availableWidth) return clipped;
-        }
-        return "…";
+        return ImGuiRuntime.fitLabel(measuredTextSize, value, availableWidth, "…", true);
     }
-
-    private void drawCoverItem(String itemId, float screenX, float screenY, float screenSize) {
-        if (currentDrawContext == null) return;
-        float scale = (float) MinecraftClient.getInstance().getWindow().getScaleFactor();
-        var matrices = currentDrawContext.getMatrices();
-        matrices.pushMatrix();
-        matrices.translate(screenX / scale, screenY / scale);
-        matrices.scale(screenSize / scale / 16.0f, screenSize / scale / 16.0f);
-        currentDrawContext.drawItem(ClientChartAccess.coverStack(itemId), 0, 0);
-        matrices.popMatrix();
-    }
-
 
     private void renderImportType() {
         ImGui.beginDisabled(busy);

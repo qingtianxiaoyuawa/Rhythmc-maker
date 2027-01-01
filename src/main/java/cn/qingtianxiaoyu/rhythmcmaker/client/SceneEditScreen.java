@@ -30,6 +30,7 @@ final class SceneEditScreen extends Screen {
     private static final String[] ROLE_IDS = {"build", "design", "detail", "other"};
     private List<SceneEditStorage.Scene> scenes;
     private SceneEditStorage.Scene selected;
+    private ScenePreviewCapture previews;
     private boolean editing;
     private boolean creatingNewScene;
     private boolean actionInProgress;
@@ -58,11 +59,13 @@ final class SceneEditScreen extends Screen {
 
     private void load() {
         if (loading) return;
+        if (previews != null) previews.close();
+        try { previews = new ScenePreviewCapture(ClientSceneAccess.previewRoot()); }
+        catch (IOException ex) { feedback = "读取场景失败：" + ex.getMessage(); return; }
         loading = true;
         ClientSceneAccess.listAsync(values -> {
             scenes = values;
             loading = false;
-            for (SceneEditStorage.Scene scene : values) ScenePreviewCapture.request(scene.sceneId);
             if (selected != null) selected = scenes.stream().filter(scene -> scene.sceneId.equals(selected.sceneId)).findFirst().orElse(null);
         }, error -> { feedback = "读取场景失败：" + error; loading = false; });
     }
@@ -103,6 +106,7 @@ final class SceneEditScreen extends Screen {
 
     @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
         MinecraftClient client = MinecraftClient.getInstance();
+        if (previews != null && !editing && !sceneCreationActive) previews.drawBatch();
         currentDrawContext = context;
         if (!ImGuiRuntime.beginFrame(client)) { currentDrawContext = null; return; }
         try {
@@ -122,6 +126,7 @@ final class SceneEditScreen extends Screen {
             ImGui.setNextWindowSize(width, height, ImGuiCond.Appearing);
             ImGui.setNextWindowSizeConstraints(Math.min(460, width), Math.min(320, height), Math.max(1, displayWidth - 8), Math.max(1, displayHeight - 8));
             if (ImGui.begin("场景编辑器##scene-manager", ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoBackground)) {
+                ImGuiRuntime.keepFloatingWindowVisible(displayWidth, displayHeight);
                 PanelBackdrop.window(currentDrawContext, false);
                 ImGui.pushStyleColor(ImGuiCol.Text, 0xFFFFFFFF);
                 try {
@@ -132,6 +137,12 @@ final class SceneEditScreen extends Screen {
             }
             ImGui.end();
         } finally { currentDrawContext = null; ImGuiRuntime.endFrame(); }
+    }
+
+    @Override public void removed() {
+        if (previews != null) previews.close();
+        ImGuiRuntime.discardPendingDrawData();
+        ImGuiRuntime.saveWindowSettings();
     }
 
     @Override public void tick() {
@@ -177,12 +188,14 @@ final class SceneEditScreen extends Screen {
             if (toolbarVisible) {
                 float buttonGap = ImGui.getStyle().getItemSpacingX();
                 float buttonWidth = Math.max(110.0f, (ImGui.getContentRegionAvailX() - buttonGap * 2.0f) / 3.0f);
+                ImGui.beginDisabled(actionInProgress);
                 if (ImGui.button("新建场景##scene-new", buttonWidth, 32)) beginNewSceneDraft();
                 ImGui.sameLine();
                 if (ImGui.button("从本地导入##scene-import", buttonWidth, 32)) GenericFileChooser.choose("RMA 场景包|*.rma", this::importScene);
                 ImGui.sameLine();
                 ImGui.beginDisabled();
                 ImGui.button("从云端导入##scene-cloud", buttonWidth, 32);
+                ImGui.endDisabled();
                 ImGui.endDisabled();
             }
             ImGui.endChild();
@@ -199,7 +212,7 @@ final class SceneEditScreen extends Screen {
             renderSceneInformation();
         }
         ImGui.endChild();
-        if (confirmCopy && selected != null) confirm("复制场景", "将创建“" + selected.displayName + "-副本”。", () -> {
+        if (confirmCopy && selected != null) confirm("复制场景", "将复制“" + selected.displayName + "”及场景设置，重名时自动编号。", () -> {
             SceneEditStorage.Scene source = selected;
             confirmCopy = false;
             actionInProgress = true;
@@ -218,7 +231,7 @@ final class SceneEditScreen extends Screen {
             confirmDelete = false;
             actionInProgress = true;
             feedback = "正在删除场景…";
-            ClientSceneAccess.deleteAsync(deleting.index, message -> {
+            ClientSceneAccess.deleteAsync(deleting.index, deleting.sceneId, message -> {
                 HudEventOverlay.getInstance().showToast("删除场景", message);
                 actionInProgress = false;
                 selected = null;
@@ -257,7 +270,15 @@ final class SceneEditScreen extends Screen {
                     (int) ((clipY + ImGui.getWindowSizeY()) / scale));
         }
         try {
-        for (SceneEditStorage.Scene scene : scenes) {
+            imgui.ImGuiListClipper.forEach(scenes.size(), sceneRow);
+        } finally {
+            if (currentDrawContext != null) currentDrawContext.disableScissor();
+        }
+    }
+
+    private final imgui.callback.ImListClipperCallback sceneRow = new imgui.callback.ImListClipperCallback() {
+        @Override public void accept(int index) {
+            var scene = scenes.get(index);
             ImGui.pushID(scene.sceneId);
             boolean active = selected != null && selected.sceneId.equals(scene.sceneId);
             float rowWidth = Math.max(1.0f, ImGui.getContentRegionAvailX());
@@ -272,7 +293,7 @@ final class SceneEditScreen extends Screen {
             float thumbHeight = thumbWidth * 9.0f / 16.0f;
             float thumbX = rowX + 10.0f, thumbY = rowY + (rowHeight - thumbHeight) * .5f;
             PanelBackdrop.card(currentDrawContext, thumbX, thumbY, thumbWidth, thumbHeight, 0xD0242C36);
-            int previewTexture = ScenePreviewTextures.texture(scene.sceneId);
+            int previewTexture = previews == null ? 0 : previews.texture(scene);
             if (previewTexture != 0) draw.addImageRounded(previewTexture, thumbX, thumbY, thumbX + thumbWidth, thumbY + thumbHeight,
                     0, 0, 1, 1, 0xFFFFFFFF, ImGuiRuntime.PANEL_RADIUS);
             else draw.addText(thumbX + 10.0f, thumbY + thumbHeight * .5f - 6.0f, 0xFFFFFFFF, "缩略图");
@@ -281,7 +302,7 @@ final class SceneEditScreen extends Screen {
             float iconX = rowX + rowWidth - iconSize - 12.0f;
             float iconY = rowY + (rowHeight - iconSize) * .5f;
             PanelBackdrop.card(currentDrawContext, iconX - 5.0f, iconY - 5.0f, iconSize + 10.0f, iconSize + 10.0f, 0xD0242C36);
-            drawCoverItem(scene.icon, iconX, iconY, iconSize);
+            ItemPickerScreen.drawCover(currentDrawContext, scene.icon, iconX, iconY, iconSize);
 
             float statusX = iconX - 114.0f;
             float textX = thumbX + thumbWidth + 12.0f;
@@ -293,10 +314,7 @@ final class SceneEditScreen extends Screen {
             ImGui.setCursorPos(cursorX, cursorY + rowHeight + ImGui.getStyle().getItemSpacingY());
             ImGui.popID();
         }
-        } finally {
-            if (currentDrawContext != null) currentDrawContext.disableScissor();
-        }
-    }
+    };
 
     private boolean locallyModified(SceneEditStorage.Scene scene) {
         return !scene.saved || scene.draftRecoveryRequired || scene == selected && editing && dirty;
@@ -323,7 +341,7 @@ final class SceneEditScreen extends Screen {
         ImGui.invisibleButton("##scene-info-preview", panelWidth, previewHeight);
         var draw = ImGui.getWindowDrawList();
         draw.addRectFilled(previewX, previewY, previewX + panelWidth, previewY + previewHeight, 0xD0242C36, ImGuiRuntime.PANEL_RADIUS);
-        int previewTexture = ScenePreviewTextures.texture(selected.sceneId);
+        int previewTexture = previews == null ? 0 : previews.texture(selected);
         if (previewTexture != 0) draw.addImageRounded(previewTexture, previewX, previewY, previewX + panelWidth, previewY + previewHeight,
                 0, 0, 1, 1, 0xFFFFFFFF, ImGuiRuntime.PANEL_RADIUS);
         else draw.addText(previewX + 12.0f, previewY + previewHeight * .5f - 6.0f, 0xFFFFFFFF, "缩略图");
@@ -349,7 +367,6 @@ final class SceneEditScreen extends Screen {
             if (!canOperate) ImGui.beginDisabled();
             if (ImGui.button("编辑场景##scene-build", -1, 30) && canOperate) {
                 SceneEditorGuides.activate(selected, ClientChartAccess.resolveActiveChart());
-                ScenePreviewCapture.invalidate(selected.sceneId);
                 ClientSceneAccess.teleport(selected.index);
                 MinecraftClient.getInstance().setScreen(null);
             }
@@ -602,8 +619,17 @@ final class SceneEditScreen extends Screen {
     }
 
     private void importScene(Path source) {
-        feedback = "正在导入…";
-        ClientSceneAccess.importAsync(source, message -> { feedback = message; load(); }, error -> feedback = "导入失败：" + error);
+        if (actionInProgress || source == null) return;
+        feedback = "正在导入并搭建场景…";
+        actionInProgress = true;
+        ClientSceneAccess.importAsync(source, message -> {
+            actionInProgress = false;
+            feedback = message;
+            load();
+        }, error -> {
+            actionInProgress = false;
+            feedback = "导入失败：" + error;
+        });
     }
 
     private void exportScene(String id, Path target) {
@@ -634,29 +660,7 @@ final class SceneEditScreen extends Screen {
     }
 
     private String clipText(String value, float availableWidth) {
-        String text = safe(value);
-        ImGui.calcTextSize(measuredTextSize, text);
-        if (measuredTextSize.x <= availableWidth) return text;
-        int end = text.length();
-        while (end > 0) {
-            end = text.offsetByCodePoints(end, -1);
-            String clipped = text.substring(0, end) + "…";
-            ImGui.calcTextSize(measuredTextSize, clipped);
-            if (measuredTextSize.x <= availableWidth) return clipped;
-        }
-        return "…";
-    }
-
-
-    private void drawCoverItem(String itemId, float screenX, float screenY, float screenSize) {
-        if (currentDrawContext == null) return;
-        float scale = (float) MinecraftClient.getInstance().getWindow().getScaleFactor();
-        var matrices = currentDrawContext.getMatrices();
-        matrices.pushMatrix();
-        matrices.translate(screenX / scale, screenY / scale);
-        matrices.scale(screenSize / scale / 16.0f, screenSize / scale / 16.0f);
-        currentDrawContext.drawItem(ClientChartAccess.coverStack(itemId), 0, 0);
-        matrices.popMatrix();
+        return ImGuiRuntime.fitLabel(measuredTextSize, safe(value), availableWidth, "…", true);
     }
 
     private static String sceneSize(SceneEditStorage.Scene scene) {

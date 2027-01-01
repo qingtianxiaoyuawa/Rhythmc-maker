@@ -1008,3 +1008,236 @@ gradlew.bat --offline --build-cache --console=plain deploy --continue 通过（4
 - 207专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/stage207.gradle stage207Capture，21s 成功。Knot + 隐藏 GLFW 窗口，通过 ImGuiRuntime.endFrame 和 renderPendingDrawData 绘制及回读文字弹窗，验证勾选切换。
 
 - 207专项 · Charter V2 的 Level、HitSoundManager 和 Reborn 的 Level、SoundGuidance 均跳过无组号 HOLD，Maker 实机测试按普通单点命中补 PRESS，组规则不变。Reborn JudgeManager、NoteObject 和 DustParticleGuidance/ItemParticleGuidance 对照，按判定帧渲染 DODGE；PaperMC/Paper main 的 org/bukkit/Color.java 核实橙、蓝、绿、青 RGB。312 项受管目录不变，verifyMakerDistribution 通过。Rhythmc 3.0/mods 已部署唯一 Maker 2.4.207，SHA-256 7CA06E1C79DF8E3DBE0D7A44530A88A3C7AEAC7C22E28C7AD28BF270C494DBBE，备份 206 且清单 10 份。未启动新版本实机确认声音、移动、文字双击。
+
+### 2.4.208 · Auto Play 镜头与自定义画面
+- 208专项 · 基线 2a7ca66（2.4.207）。原有七项本地改动保留，312 个受管目录。工作台专用 MCP 未连接，使用本地 Fabric 1.21.11 Yarn build.6、JDK 25.0.1 javap 核对 MinecraftClient 在 tick、Mouse.tick 后调用 GameRenderer.render，调整试打采样。
+
+- 208专项 · gradlew.bat --offline --build-cache --console=plain autoAimRegression playTestRegression captionJudgementRegression --continue，41s 成功。首轮连续直线 3.927–4.037 格/秒，移动眼位 30/60/144/240 fps × 0.5/1/1.5/2 倍速共 768 个 CRIT；相邻、分离、多种音符和停顿回正通过。
+
+- 208专项 · `sharedSettingsRegression playTestRegression noteDistanceRegression --continue` 40s 通过。按版本实例根 `rhythmc maker` 统一设置，最新版可用旧设置首启迁入，100 次换世界及坏文件和预设删除后再启动测试通过。登记新增测试包 config 后目录 313。
+
+- 208专项 · `pictureRegression compoundRegression compoundOperationsRegression --continue` 1m22s 通过。Yarn 1.21.11 TextDisplayEntityRenderer 与内置 font/include/space.json 确认原版背景宽度和锚点，Reborn GpTextDisplay、ColorUtils 确认 XYZ 和颜色。合成 8 个对象展开 127 个展示实体、383 条官方事件，RMCD 往返、动画、裁剪、跨版本隔离与嵌套保护通过。
+
+- 208专项 · `compileTestJava --continue` 16s 通过。接入 2.0 画布输入、分类、选取、预设、粘贴、撤销与图层管理。
+
+- 208专项 · 隔离 GLFW 隐藏窗口 `-I .local-workspace/tmp/stage208.gradle stage208Capture` 24s 通过。实际 ImGui 输入和 OpenGL 回读，绘制、确认弹窗、提交 6 个对象 149 个实体、重开和无修改取消正常。
+
+- 208专项 · `testClasses stage208Capture pictureRegression --continue` 36s 通过。默认文字按落点背景选对比色，用户明确选色优先；合并填充边缘取消额外 AA；提高条带采样密度，等宽高菱形只需 1 个面。
+
+- 208专项 · `compileTestJava` 11s 通过。按 Yarn 1.21.11 的 TextRenderer.GlyphDrawer / VertexConsumer 生成字形四角，OpenGL 4.3 内复制当前页面，RED8 按强度映射透明度。关闭后的下一帧或 Screen 释放时清理。
+
+- 208专项 · 首次隔离 runClient 的临时测试模组编译成功，GLFW 隐藏窗口启动，单人世界未打开。Loom 实际游戏根目录取默认 run，未按任务 workingDir 加载沙箱存档，测试探针超时不能算通过。追加 --gameDir 与路径断言后再测。
+
+- 208专项 · QA b 使用 --gameDir 进入独立世界，运行 1m20。读取另一世界较新的 12 分拍，3.997s 进入 30 音符测试谱，29 个特效读回一个画面，自动模式 CRIT 30/30，成绩 1 条，退出后画面实体归零。实拍发现空白载体在当前字体出现白色方框，预览走了模糊回退路径，继续修正。
+
+- 208专项 · QA c 1m17，真实玩家横向位移 30/30 CRIT、成绩持久化、9 个画面实体按时清零。格式重置包裹空格消除了白字形。截图与运行时字宽显示两个空格为 5px 而非原版 8px，边框因此不闭合。GL 4.3 能力为 false，图集 RED8 256×256。计划使用无字形的背景与核心 3.2 兼容路径。
+
+- 208专项 · QA d 1m14，3.3 上成功镜像 5 页实际字形，GL 错误为 0，文字清晰。仅颜色重置会被渲染成零行，导致背景高度为零。对照 1.21.11+build.6 的 TextDisplayEntityRenderer 字节码，验证改用两行零宽的 1×20 背景。移动 CRIT 30/30。
+
+- 208专项 · QA e 1m14，格式重置包裹换行实测两行。1×20 背景播放截图中矩形边框闭合、无白色乱码，图集 5 页、GL 0、移动自动判定 30/30，退出清零。判定框外的线条受场地照明和墙体遮挡，继续检查。
+
+- 208专项 · testClasses、临时 stage208Capture、pictureRegression、captionLifecycleRegression、stageInteractionRegression 1m13 通过。新增 PictureTrack 仅在播放/RMCC 合成轨道矩阵，验证变更轨道后能重算且不破坏 RMCD 分组。独立画面锚点、选择和工具切换已编译。
+
+- 208专项 · QA f 隔离 runClient 1m11，2.619s 进谱。轨道平移与画面 9 个实体同播、玩家横移，30/30 CRIT、成绩写入且清场后实体 0、GL 0。确认边框闭合且线条恢复同场照明。参照 examples/RhythMC-Reborn 的 GpTextDisplay、TextDisplaySyncTrackEffect，将新画面的定位与相对变换分离，保持旧事件语义。
+
+- 208专项 · autoAimRegression playTestRegression captionJudgementRegression 29s 通过。旋转几何中心、反向开场、倾斜轨道水平回正、分离 TAP 点击中心、零准度、同拍 20,000 LOOK 共 139ms，移动眼位 768/768 CRIT，匀速段 3.927–4.037 格/s。
+
+- 208专项 · 初版全量回归 `gradlew.bat --offline --build-cache --console=plain check -x verifyMakerDistribution --continue` 成功 7m27s，73 个 Regression 任务通过。版本暂为 2.4.207，发行包校验留到唯一一次 deploy。后续代码性能与数据路径改动单独复验。
+
+- 208专项 · `gradlew.bat --offline --build-cache --console=plain rmcdRegression chartBackupRegression noteEditingRegression trackEditingRegression effectClipsRegression instantNoteWorkspaceRegression captionLifecycleRegression playTestRegression --continue` 成功 59s。全量快照合并、RMCD 流式校验读写、按修订排序的写入和静态字幕快速路径已通过这 8 项原有回归。
+
+- 208专项 · `scoreFingerprintRegression noteEditingPerformanceRegression --continue` 离线增量成功 12s。历史成绩指纹逐字节兼容，3000 音符在当前线程分配量 19,700,056 → 4,283,144 字节，192 MiB 堆三次 12 万音符指纹耗时总计 1552ms，最后一个音符改变可区分。
+
+- 208专项 · `projectIntegrityRegression --continue` 离线成功 15s。256 MiB 堆，10 万音符 33,538,827 字节，快照 17.3ms / 写盘 812.2ms / 读取 803.6ms。80 个交错修订、同 ID 双世界、删后迟到写、6 种文件损坏/缺失、两代同时损坏时拒写、错误拍分和尾随字节都通过。
+
+- 208专项 · 第六轮隔离 Minecraft `-I .local-workspace/tmp/pictureqa208/qa.gradle runClient -PqaRun=g` 成功 1m21s。真实服务器连存 24 次后再改元数据，回读标题、BPM、30 音符与 47 事件正确，进谱 2859ms；暂停时间冻结、移动 Auto 30/30 CRIT、记录 1，9 实体归零、GL 0、中文路径 imgui.ini 已成功写出 930 字节。发现恢复倒计时按开场逻辑回看前一秒，继续修。
+
+- 208专项 · 隔离 Minecraft 第七轮 `runClient -PqaRun=h` 成功 1m22s，读取上次写出的 ImGui 布局 930 字节。78 个实体包括离线固化字体、三角形和椭圆，进谱 3106ms，24+1 连存回读 392 事件，热栏 5 重开无半局成绩，暂停恢复倒计时视角漂移 0.0°，30/30 CRIT，1 条成绩、结束 0 展示、GL 0。
+
+- 208专项 · `pictureRegression autoAimRegression playTestRegression rmcdRegression --continue` 19s 中画面新增导出检查失败，探针用内部 `eventType` 读官方 RMCC 的 `effectType`，已核对 RmccWriter。其余三项通过，含 768/768 CRIT，不发布本次中间结果。
+
+- 208专项 · 补跑 `pictureRegression --continue` 12s 失败于检查探针逐条读初始颜色。官方 Reborn `EffectFactory.createTextDisplayEffect` 读取创建变换与文本，颜色由紧随的 `TEXT_DISPLAY_EFFECT/BACKGROUND_COLOR` 设置。将校验改为按同一显示 ID 跟踪创建、样式、运动和移除全周期。
+
+- 208专项 · `pictureRegression rmcdRegression chartImportRegression --continue` 离线成功 20s。三档均实写 RMCC 3 个显示、104 事件并回读，RMCD 画布与跟随完整，压缩 RMCC 可读且拒绝截断帧。针对 Reborn EffectFactory 未实现 FRAME 子类型及透明底需单独设置，自定义画面免于合并、删首帧背景、缩短 ID。另测 768/769 展示、16384 采样点、1 万轨道键分配成 1628 个事件、5000 分离草稿按槽位复排。
+
+- 208专项 · `regionEditorRegression regionPlacementRegression regionBatchRegression regionGenerationRegression regionPlacementRulesRegression sceneBuildingRegression regionPatternRegression compoundRegression compoundOperationsRegression --continue` 九项 1m04s 通过，覆盖分组、越界、批量、生成及场景和复合片段操作。
+
+- 208专项 · 隔离 `runClient -PqaRun=i -PqaMods` 2m30s 结束，加载实例 16 个前置/第三方及开发中的 Maker。1440×810 设置、大厅列表、谱面菜单五页、轨道、R、特效 1/2、B 和画布均渲染，进谱 2674ms、重开横移 30/30 CRIT、暂停 0 漂移、78 展示回收。探针先走了重开分支，退出标签未作验收。Loom 开发时动态重映射出现 Lattice overwrite 和 CustomSkinLoader 资源方法递归，需用正式 intermediary 环境复核，离线更新请求拒绝不作产品问题。
+
+- 208专项 · 非发布 `qaProdJar verifyMakerDistribution --continue` 25s 通过。隔离探针单独 remap，测试辅助类和 Mixin 不进入 Maker。使用当前未递增的开发验证包，正式版本由 deploy 唯一递增。
+
+- 208专项 · 正式命名空间隔离 MC `leavej` 使用实例 1.21.11 / Loader 0.19.5、68 个游戏与库文件及 16 个配套 Mod、候选 Maker 和独立测试探针。1280×720 进谱 1700ms，24+1 保存、B、R，9 格退出无成绩且槽位恢复，78 显示归零、GL 0，进程 0。未复现开发重映射异常。新增 `regionScaleRegression` 首次 10s 在 nested HOLD interval 正确复现同列短 HOLD 遮蔽长区间的问题，10 万音符 400 次框选分配 9760 字节。
+
+- 208专项 · `regionScaleRegression holdPlaybackRegression regionBatchRegression regionGenerationRegression regionPlacementRulesRegression noteEditingRegression --continue` 18s 通过。HOLD 区间按列维护并集，区域补帧上限在分配期间检查。160 MiB 堆覆盖 10 万音符 400 次动态框选 791.7ms / 9760 B 分配、属性/复制/删除/撤销、重叠 HOLD 以及 6 万拍超限原子拒绝。
+
+- 208专项 · `qaProdJar verifyMakerDistribution --continue` 21s 通过。复核补帧限制修复后的包，测试用两世界只复制空白实验世界 level.dat，未带入任何项目。
+
+- 208专项 · 实例同版独立 Fabric 三轮 `setk / getl / backm` 1440×810 → 1050×600 → 1920×1080。甲写每拍 16、43 格、1.2 倍、音乐和判定音量、打击套装与音高、侧栏、音符和特效预设。乙、甲重启后读回全部匹配，乙查不到甲的谱面、甲仍能回读先前 30 音符且查不到乙的谱面。进谱 3154/1455/2340ms，都经 24+1 连存、重开、暂停、横移，均 CRIT 30/30、GL 0、无残留，进程退出 0。
+
+- 208专项 · `testClasses stage208Capture editorRefinementRegression trackEditingRegression trackPresentationRegression effectClipsRegression pictureRegression regionScaleRegression --continue` 1m11s 通过。基线 2a7ca66 轨道/特效缓动含编号 1/2/32 的原差异、NaN、无穷和越界，80180 次精确比对全同。1246 条 ImGui 前缀测量等价。画笔/图形/文本、Ctrl+D/Z/Shift+Z、删除、Ctrl+S、再打开六项对象 154 展示。
+
+- 208专项 · `testClasses stage208Capture qaProdJar verifyMakerDistribution settingsHelpRegression --continue` 45s 通过。浮动 ImGui 单标签被自动放入 dock，普通 size constraint 并不限制其外框。仅收回超出屏幕的独立节点，1280×800 切换 760×420 实测 (8,8) 744×404，真正的时间轴 dockspace 不动。
+
+- 208专项 · 正式 Fabric 隔离 `smalln / smallo` 都返回 0，实机 960×540 与 1280×720 分别进谱 1842/1596ms，设置/声音/显示/帮助、列表、导出、B 舞台读图、完整播放无越界，均 30/30 CRIT。早先 getl 新世界首次加载的轨道、手和画面整体偏暗，本次未复现，进一步采集实际动态维度而非对外伪装维度的两端光照。
+
+- 208专项 · `qaProdJar verifyMakerDistribution projectIntegrityRegression effectClipsRegression compoundRegression compoundOperationsRegression pictureRegression --continue` 1m24s 通过。十万音符快照、写、读 20.2/883.2/804.8ms，80 次交错保存、6 种中断、复合片段及画面导出通过，下一步实机注入磁盘提交失败。
+
+- 208专项 · `game208.py editp 1440 810 third` / `wideq 1152 648 fourth` 在两个全新隔离世界的正式映射客户端通过，16 个第三方模组。临时占用项目索引使提交失败，UI 仍 dirty，解除后重试回读图形 X +0.25，1.0 无画面；两轮 24+1 连存、重开、暂停恢复、横移 30/30 CRIT、78→0 展示，GL 0。服务器和客户端播放点天光14、方块光11，未复现先前一次初次进图发黑。
+
+- 208专项 · `scoreFingerprintRegression playTestRegression autoAimRegression verifyMakerDistribution --continue` 35s 通过。192MiB 下 12 万条偏差流式写回读 1072ms、12 万音符指纹三次 1719ms，损坏与溢出记录跳过，平分取最早、最高连击独立。ImGui 1.86.1 本地 javap 确认列表裁剪回调签名，改为仅筛选变更时重排、只绘可见行，谱面音符数与最佳数据不再逐帧全扫。
+
+- 208专项 · `qaProdJar verifyMakerDistribution --continue` 7s 通过。本机隔离测试增加 256 个图层、768 个展示、1 万行历史切换及重复编号拦截，不加入生产 JAR。
+
+- 208专项 · `game208.py heavyR 1280 720 third` 和 `heavystaticS 1024 600 fourth` 均以 2720MiB 堆通过，实机静态/跟随轨道的 256 图形与 768 展示均出现，采样 75–89 FPS，重开暂停横移各 30/30 CRIT、恢复偏差 0、GL 0、退出 0 残留。重复 ID 启动被阻止。合成 1 万条历史当前版本 8888、全部版本 Auto 5000、最高连击 919，画面及两个筛选截图已检查。
+
+- 208专项 · `chartMenuExportRegression projectIntegrityRegression noteEditingPerformanceRegression noteEditingRegression verifyMakerDistribution --continue` 59s，首项失败。菜单兼容快照改用 applyMetadata 时漏拷 ID（可编辑字段不包含 ID），ChartDimensionManager.key 正确拒绝。其余通过，10 万音符+1.5 万组的 100 次打开 6.35ms。复用完整的菜单元数据构造替代两处维护。
+
+- 208专项 · `chartMenuExportRegression projectIntegrityRegression noteEditingPerformanceRegression verifyMakerDistribution --continue` 48s 通过。兼容菜单复用同一元数据副本，实例化只读缓存不绑定写盘目录，首次保存由服务端解析。10 万音符 + 1.5 万组时 100 次取单音符 6.8ms，导出使用完整谱面。
+
+- 208专项 · `projectIntegrityRegression chartBackupRegression rmcdRegression chartMenuExportRegression makerProjectRegression scoreFingerprintRegression --continue` 57s 全通过。10 万音符缺失主索引，从完整上一代恢复、流式写 ZIP、解包副本校验共 4485.6ms，ZIP 1,123,316B，截断不发布、不动成功副本。摘要与单音符临时快照禁止作为完整缓存、备份和存档来源，瞬态标记不改变格式。
+
+- 208专项 · `autoAimRegression playTestRegression captionJudgementRegression --continue` 24s 通过。大叠押改在线去重、保留最多 64 个不同几何选项，HOLD/DODGE 长序列只由轨道光标追踪方位。10 万 LOOK 同拍 106ms 全判，502 个分离位置取末尾相邻组、2500 个纯 HOLD 水平朝向、移动 768/768 CRIT、连续路径 3.927–4.037 格/s。
+
+- 208专项 · `sharedSettingsRegression settingsHelpRegression personalizationRegression regionPatternRegression editorStageViewRegression noteDistanceRegression verifyMakerDistribution --continue` 1m15s，新增并发测试暴露 Windows 同文件并行 ATOMIC_MOVE 被拒，其他通过。保留临时文件分开写，串行化针对共享设置的最后一次检查和替换。
+
+- 208专项 · `sharedSettingsRegression verifyMakerDistribution --continue` 24s 通过。60 次多线程提交同路径、100 次切换、损坏源保留、空与半成品拒绝。单项设置基于最近成功版本修改，落盘失败不发布 UI 草稿，避免大厅文字 UTF-16 截断 emoji。
+
+- 208专项 · `scenePackageRegression judgeFrameColorRegression sceneVolumeRegression --continue`，编译成功，前两项通过，新场景压力回归在 21s 因截断 NBT 触发原生崩溃报告路径而失败。将读取异常统一转为含原始原因的 IOException，确保损坏的文件不会中止整个列表或保存流程。
+
+- 208专项 · `sceneVolumeRegression scenePackageRegression judgeFrameColorRegression --continue`，BUILD SUCCESSFUL in 15s。384 MiB 堆内 256³ 稀疏与密集结构、16,384 帧坐标上限、跨字节 Palette、截断文件和旧包保留等用时 3213ms。列表核验复用完整 VarInt 解码检查，无须分配整个 int 方块数组。
+
+- 208专项 · `qaProdJar verifyMakerDistribution --continue`（独立初始化脚本），BUILD SUCCESSFUL in 20s。测试模组新增实例设置交错编辑与文件占用模拟，不进正式包。
+
+- 208专项 · `game208.py prefsT 1440 810 third`，隔离 Fabric 正式映射实机。交错改播放方式、距离和声音，锁定 settings.json 后拒写且内存原件完整，解锁重试、回读和恢复原值通过。进入 1544ms，30/30 CRIT，展示 78→0，GL 0，正常退出。
+
+- 208专项 · `scenePackageRegression sceneVolumeRegression chartMenuExportRegression projectIntegrityRegression chartEntryHandshakeRegression --continue`，BUILD SUCCESSFUL in 50s。新增同次读取版本与内容一致、跨维度拒读、缺失集合无伪造值等验证。10 万音符快照/存/读 22.2/850.4/685.4ms，压缩恢复 3818ms。
+
+- 208专项 · `qaProdJar verifyMakerDistribution --continue`，BUILD SUCCESSFUL in 25s。加入场景坐标判定、重置与退出读取探针，正式渲染由客户端 SceneEditorGuides 负责，清除了无调用的旧粒子代码。
+
+- 208专项 · `game208.py sceneU 1440 810 third` 完成创建、保留旧包和重置至同 ID 第 2 版，搭建入口验证超时（进程正常退出，未出现 PASS，试验判失败）。补充客户端发送时机与服务端队列、坐标、快捷栏取证，后两例按顺序停止未运行。
+
+- 208专项 · `qaProdJar`，BUILD SUCCESSFUL in 7s，调整隔离场景观测探针。
+
+- 208专项 · `game208.py sceneX 1440 810 third`，尚未进世界时原生退出 0xC0000409。隔离实例 latest.log 留下了 Flashback `imgui.moulberry90.ImFontAtlas.nBuild → ReplayUI.initFonts` 的字形范围断言，Windows 应用事件 1000 记录 OpenAL.dll。没有本轮 hs_err 或 MC 崩溃报告，不能断定唯一根因，保留原模组集再次实测。
+
+- 208专项 · `game208.py sceneY 1440 810 third` 原生异常未复现，场景测试时发送进入命令正值重置，服务端无等待请求。核对 `ClientPlayNetworkHandlerMixin` 确认为忙碌拦截，调整探针等场景重置完成，不绕过交互门禁。原文件正确更新到修订 2。
+
+- 208专项 · `qaProdJar verifyMakerDistribution --continue`，BUILD SUCCESSFUL in 25s。限量预读场景接下来的 48 列，复用自动到期的区块票。探针等待正常交互可用。
+
+- 208专项 · `game208.py sceneZ 1440 810 third`，实机重置 1883ms，六面内外 12 个哨兵和点击边界校验通过。玩家落在 X=600.5，快捷栏 1/9、R 切换、显式保存回轨道、再编辑后直接退出，保存至修订 4，重新读盘绿宝石块与钻石块在位，缓存清空。
+
+- 208专项 · `game208.py scenequeueAA 1152 648 fourth` 实机通过。重置 2152ms，保存中检测到队列忙后立即退出，关服重新读盘修订 4，无重复保存，最后添加的标记、快捷栏与边界都正确。
+
+- 208专项 · `game208.py scenefullAB 1440 810 third`，实机按六面极限坐标保存 256×256×256，关闭后逐址读盘通过。三个新进程场景测试均退出 0，17s 级关服墙钟包含 MC 多维度写区块，非纯保存耗时。
+
+- 208专项 · `qaProdJar verifyMakerDistribution sceneVolumeRegression scenePackageRegression sceneBuildingRegression --continue`，BUILD SUCCESSFUL in 38s。场景预览按实例世界、谱面、场景和结构哈希分开，只处理可见项，已有 PNG 直接复用。满尺寸位图寻址、保存后失效写、已有图保护及删除后迟到写通过（384 MiB 堆，3928ms）。
+
+- 208专项 · `-I .local-workspace/tmp/pictureqa208/qa.gradle qaProdJar` 7s 通过。隔离列表探针添加 87 个场景及关闭中断、删除 GL 纹理后重开校验。
+
+- 208专项 · `game208.py thumbAC 1440 810 fourth`，87 个场景只生成可见 6 个，取消和缓存回读通过，但截图跨行且关服退出 0xC0000409，整轮失败。实际 FATAL 栈为新加的 ScenePreviewTextures.clear 在 Netty Local IO 的 DISCONNECT 回调调用 glDeleteTextures。Yarn GlCommandEncoder.copyTextureToBuffer 还会设置 GL_PACK_ROW_LENGTH=截图宽度并保留，800 的行宽影响后续截图。修复两处后复测。
+
+- 208专项 · `qaProdJar verifyMakerDistribution --continue` BUILD SUCCESSFUL in 24s。断开连接回调改用客户端执行器，同步停止时先在渲染线程释放缓存。截图接口在命令返回后恢复 PACK_ROW_LENGTH，探针断言行宽。
+
+- 208专项 · `game208.py thumbAD 1440 810 fourth` 同流程回归成功，87 项列表取消渲染再开后 2193ms 只生成 6 张可见卡片，72³ 完整渲染，首图 116349B。截图恢复完整，删除 GL 纹理并重开读回、旧图不被替换、进程退出 0。
+
+- 208专项 · `autoAimRegression --continue` 14s。新增 3/4/5/9 连排及空心环实测，首个三连 LOOK 复现 x=-0.5（预期 0），原因是原算法只比较相交矩形子集。
+
+- 208专项 · `game208.py thumbmaxAE 1152 648 third` 成功。256³ 密集结构途中关闭再开、87 项只生成可见 5 张、图像存取和释放通过，进程 0。白盒计时共 21536ms（含第一张密集结构），采样 83 FPS。下一步在后台剔除完全遮挡的模型。
+
+- 208专项 · `autoAimRegression playTestRegression captionJudgementRegression --continue` 27s 成功。连通 LOOK 取可判定的整体几何中心，分组按运动路线，空洞选真实音符中心。3/4/5/9 连排、双岛、空心环、10 万同位 96ms、移动 768/768 和连续 3.927–4.037 通过。
+
+- 208专项 · `qaProdJar verifyMakerDistribution sceneVolumeRegression sceneBuildingRegression --continue` BUILD SUCCESSFUL in 36s。使用客户端分批解析的方块不透明表在后台遍历外露部分，检查 256³ 透明材质和实心外壳两种表面。
+
+- 208专项 · `game208.py thumbmaxAF 1152 648 third` 成功。相同 256³ 密集测试和 87 项列表，等待 5 张可见图 21536 → 4218ms，采样 86 FPS，关服 0。用 Pillow 解码各 RMA 的 800×450 preview.png 逐像素差异 0，五份字节也完全一致。
+
+- 208专项 · `-I .local-workspace/tmp/stage208.gradle stage208Capture pictureRegression effectClipsRegression studioDurationRegression --continue` 59s 成功。500 次连续拖动、80 次撤销/重做、分割合并、普通文字与自定义画面混合预设、复合内筛选和分轨归属均通过。
+
+- 208专项 · `qaProdJar verifyMakerDistribution  --continue` BUILD SUCCESSFUL in 18s。更新画布列表和属性栏的正式映射包通过分发检查。
+
+- 208专项 · `game208.py heavyAG 1280 720 fourth` 成功退出 0。复核 256 对象的可见行列表、三角图形和 768 个展示实体，一万条成绩切换筛选 5000 条，暂停恢复漂移 0、结束清理 0 实体、GL 0。
+
+- 208专项 · `sceneVolumeRegression pictureRegression compoundOperationsRegression --continue` 34s 部分失败。缺轨、误轨重建及普通文本与画面碰撞分轨通过。新增 RMA 尾部截断测试复现仅少最后一个字节仍被认作有效包，ZipInputStream 只验本地条目，不检查完整中央目录。改为读取时交叉验证目录和实际条目及 CRC，写入仍需完整复验。
+
+- 208专项 · `scenePackageRegression sceneVolumeRegression sceneBuildingRegression pictureRegression compoundOperationsRegression --continue` BUILD SUCCESSFUL in 57s。RMA 文件尾截断 1/22/32/80 字节、中央目录 CRC 篡损均拒绝且保留原件。缩略图与修订更新后列表缓存失效，256³ 密集、稀疏场景共 3815ms。混合预设和分轨通过。
+
+- 208专项 · `qaProdJar verifyMakerDistribution  --continue` BUILD SUCCESSFUL in 21s。隔离环境增加场景复制、单独导入、删除世界落点及元数据一致性实测。
+
+- 208专项 · `opsAJ` 正式映射环境进程退出 0，但真实世界场景断言 FAIL。副本区域为空、边框/判定距离未继承，较早 ID 的场景导入后列表与方块错位，重复复制名称冲突。只在隔离世界复现，12 个断言异常，未触及用户世界。
+
+- 208专项 · `qaProdJar verifyMakerDistribution sceneBuildingRegression sceneVolumeRegression scenePackageRegression --continue` BUILD SUCCESSFUL in 38s。复制场景、位置保留、分批安装及回退通过编译和场景回归。
+
+- 208专项 · `game208.py opsAK 1280 720 fourth` 真实运行 PASS，退出 0。两次复制各有唯一编号，较早 ID 的导入及删除原场景后分别核对金块、钻石块、蓝框、判定距离 3、许可证。保留原世界物理位置，以 editor/scene-workspaces.txt 记录槽位，菜单仍按 TypeID；不写入通用场景包。
+
+- 208专项 · `qaProdJar verifyMakerDistribution scenePackageRegression sceneVolumeRegression projectIntegrityRegression --continue` BUILD SUCCESSFUL in 34s。场景绑定保护、禁止覆盖、包和工程完整性验证。
+
+- 208专项 · `game208.py recoverAL` 退出 0，PASS。新进程重开 opsAK 3 个场景，ID 绑定、原位方块和设置正确，占用场地拒绝、锁定项目索引回滚后重试、重复导入和过期删除拒绝，原 30 个音符保留。
+
+- 208专项 · `sceneWorkspaceRegression sceneBuildingRegression scenePackageRegression sceneVolumeRegression --continue` BUILD SUCCESSFUL in 34s。新增槽位索引截断、重复位置、最长名称、代理对和覆盖保护回归。
+
+- 208专项 · `qaProdJar verifyMakerDistribution -PmakerWindows=true sceneWorkspaceRegression scenePackageRegression sceneVolumeRegression pictureRegression --continue` BUILD SUCCESSFUL in 41s。Windows 包仅排除 Zstd 的异平台原生文件。场景缓存流式哈希和写入进度，RMCC 导出压缩回读及 RMA 体积压力通过。
+
+- 208专项 · `game208.py recoverAN` 退出 0，PASS。Windows 精简包真实 Fabric 启动与原生压缩往返、二次重启场景占用与索引失败回退通过。
+
+- 208专项 · Windows 定向包 `-PmakerWindows=true` 在实际 Loader 检查 Zstd 原生往返。保留通用构建方式。依据本机 Gradle 解析的 zstd-jni 1.5.7-6，完整依赖与精简包进行文件比对。
+
+- 208专项 · `recoverAN` 日志原生压缩读取成功（55 B 压缩数据）。Windows 候选 JAR 17,656,406 B 对旧版 23,531,954 B，保留 Zstd 43 个文件，移除 15 个 .so/.dylib，其余 17 个嵌入依赖逐字节相同，5 处 PNG 解码 RGBA 一致。SHA-256 校验后读结构，场景导入复用不可变块数组，最大体积少分配 64 MiB。`git -c core.autocrlf=false diff --check` 把既有 CRLF 资料行读作行尾空白，按 Windows 工作树改为 `git -c core.whitespace=cr-at-eol diff --check -- build.gradle src` 通过。
+
+- 208专项 · `gradlew.bat --offline --build-cache --console=plain deploy -PmakerWindows=true` BUILD SUCCESSFUL in 7m 59s。79 个 Regression 任务。根据 build 依赖全量执行，Windows 平台包。
+
+- 208专项 · 上条 79 为 Gradle 日志中匹配的任务行数，复核 `captionJudgementRegression` 在输出中出现两次，去重为 78 项通过。`check` 未接入 `audioFormatSupportRegression` 和 `playbackHotbarRegression`，单独定向补跑。正式包 17,656,405 B，SHA-256 8381491f6d8d99f329bf313a0d132214a560549e389fb060d02788fc266d3cf6。源目录前后 313 项，无变化。
+
+- 208专项 · `gradlew.bat --offline --build-cache --console=plain audioFormatSupportRegression playbackHotbarRegression --continue` BUILD SUCCESSFUL in 5s。2 个 Regression 任务。手动运行未接入 check 的音频与快捷栏。
+
+- 208专项 · 实例历史 latest.log 对应 2.4.206，实际部署目录只有 2.4.207。将校验过的 2.4.207 备份到 backups/releases 并按清单移出最早 2.4.197，留 10 份。已部署至 Rhythmc 3.0/mods/rhythmc-maker-2.4.208.jar，17,656,405 B，版本、元数据和完整 SHA-256 与发行包一致，旧文件已移除。
+
+- 208专项 · `game208.py editAQ 1280 720 third deployed`，进程退出 0，PASS。安装目录 2.4.208、原生 Zstd 往返通过。画面修改、占用失败保持草稿、解除后重试，回读及 1.0 隔离，连存、重开、暂停、横移、成绩和显示清理实测。
+
+- 208专项 · `game208.py thumbmaxAR 1152 648 third deployed`，进程退出 0，PASS。安装目录 2.4.208、原生 Zstd 往返通过。256³ 密集场景及 87 项列表，取消、重新打开、纹理释放和预览读回均完成。
+
+- 208专项 · `game208.py heavyAS 1280 720 fourth deployed`，进程退出 0，PASS。安装目录 2.4.208、原生 Zstd 往返通过。256 对象，768 展示及一万条成绩筛选。横移试打、暂停恢复、收尾实体清理。
+
+- 208专项 · `game208.py scenequeueAT 1152 648 fourth deployed`，进程退出 0，PASS。安装目录 2.4.208、原生 Zstd 往返通过。场景重置，保存队列非空时退出服务器，回读边界和最后修改。
+
+- 208专项 · `game208.py recoverAU 1280 720 fourth deployed`，进程退出 0，PASS。安装目录 2.4.208、原生 Zstd 往返通过。跨进程复开，场地碰撞、索引锁定、回退、重试、重名 ID 和过期删除。
+
+- 208专项 · `game208.py prefsAV 1440 810 third deployed`，进程退出 0，PASS。安装目录 2.4.208、原生 Zstd 往返通过。设置写入冲突、恢复和保存、普通图形与文字、试打和成绩。
+
+- 208专项 · `gradlew.bat --offline --build-cache --console=plain audioFormatSupportRegression -PregressionMp3=.local-workspace/tmp/verify208silence.mp3 textDisplayPlaybackRegression holdPlaybackRegression playTestRegression autoAimRegression --continue` BUILD FAILED in 2s。暂不发布，查找首个失败项。
+
+- 208专项 · `208audioAW` 未运行到测试，PowerShell 把未加引号的 -PregressionMp3= 和文件路径拆开，Gradle 把文件名识别为任务。改用带引号的项目属性，补测本机 imageio-ffmpeg 生成的 1.5 秒静音样本。
+
+- 208专项 · `gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/pictureqa208/qa.gradle -I .local-workspace/tmp/toj208.gradle readOnlyTojita208 audioFormatSupportRegression "-PregressionMp3=.local-workspace/tmp/verify208silence.mp3" textDisplayPlaybackRegression holdPlaybackRegression playTestRegression autoAimRegression --continue` BUILD FAILED in 17s。暂不发布，查找首个失败项。
+
+- 208专项 · `208audioAX` 文字、HOLD、试打与自动镜头、只读样谱检查通过，MP3 的 1.5s 样本未达到回归中 PCM 的完整长度断言。改用 90s 静音片段验证。原用户 2.0 样谱只读检查 6592 音符/52772 事件，7160 个空文本创建、38236 个变化、7160 个移除，50 处按 ID 对比顺播及跳转状态，峰值 1331，尾部归零，原件逐字节不变。
+
+- 208专项 · `gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/pictureqa208/qa.gradle -I .local-workspace/tmp/toj208.gradle qaProdJar readOnlyTojita208 audioFormatSupportRegression "-PregressionMp3=.local-workspace/tmp/verify208long.mp3" textDisplayPlaybackRegression holdPlaybackRegression playTestRegression autoAimRegression --continue` BUILD FAILED in 12s。暂不发布，查找首个失败项。
+
+- 208专项 · `208inputAY` 的 5 项回归均通过，MP3 断言要求 PCM 大于 1,000,000 B，90s 静音样本读取 44.1kHz 双声道 15,888,384 B。临时 QA208 调用了另一个包中非公开的测试 helper，探针编译未过。改为直接调用已公开的 EffectPayload，不修改产品可见性。
+
+- 208专项 · `gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/pictureqa208/qa.gradle -I .local-workspace/tmp/toj208.gradle qaProdJar readOnlyTojita208 audioFormatSupportRegression "-PregressionMp3=.local-workspace/tmp/verify208long.mp3" textDisplayPlaybackRegression holdPlaybackRegression playTestRegression autoAimRegression --continue` BUILD SUCCESSFUL in 16s。5 个 Regression 任务。修复测试探针，50 个跳转点、旧事件转换、MP3 和自动判定复测通过。
+
+- 208专项 · `game208.py legacyAZ 1280 720 third deployed`，进程退出 0，未通过。FAIL java.lang.AssertionError blank or visible mismatch。
+
+- 208专项 · `legacyAZ` 退出 0 但探针实机断言未过。先核对分流到测试谱的事件数量和类型属性，保留安装包现状。将 QA 的选择条件与只读样谱校验统一为兼容 eventType/effectType，加入事件数量前置断言。
+
+- 208专项 · `gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/pictureqa208/qa.gradle qaProdJar -I .local-workspace/tmp/toj208.gradle readOnlyTojita208 --continue` BUILD SUCCESSFUL in 10s。0 个 Regression 任务。仅重新构建测试探针，验证已导入事件的兼容类型和可见身份，用户样谱只读。
+
+- 208专项 · `game208.py legacyBB 1280 720 third deployed`，进程退出 0，PASS。安装目录 2.4.208、原生 Zstd 往返通过。在静音测试谱中复用原样谱文字事件，仅改变测试时间间距，读取真实可见字形数与回收状态。
+
+- 208专项 · `game208.py legacypeakBC 1280 720 fourth deployed`，进程退出 0，未通过。FAIL java.lang.AssertionError high density peak missing。
+
+- 208专项 · `legacyBB` 测试加载 1800 条文字事件，客户端可见 0 → 150 → 300 → 450 → 0。`legacyAZ` 探针仅取 effectType，因内部使用 eventType 而没有载入事件。`legacypeakBC` 载入 50150 条事件的 10 倍速试验，实机峰值 1095，末段 606，进程 0 但未达到要求。先按原始 50ms 每刻复测并延长峰值停留，排除采样。
+
+- 208专项 · `gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/pictureqa208/qa.gradle qaProdJar -I .local-workspace/tmp/toj208.gradle readOnlyTojita208 --continue` BUILD SUCCESSFUL in 12s。0 个 Regression 任务。静音 38 秒，原时序和加速时序分别测试峰值停留及后续移除。
+
+- 208专项 · `game208.py legacypeakrealBD 1280 720 third deployed`，进程退出 0，PASS。安装目录 2.4.208、原生 Zstd 往返通过。保持第 663 刻后延迟 2.4s 执行后续移除，实机 1331 → 606 → 0，GL 0。
+
+- 208专项 · `game208.py legacypeakBE 1280 720 fourth deployed`，进程退出 0，PASS。安装目录 2.4.208、原生 Zstd 往返通过。保持第 663 刻后延迟 2.4s 执行后续移除，实机 1331 → 606 → 0，GL 0。
+
+- 208专项 · `gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/pictureqa208/qa.gradle qaProdJar -I .local-workspace/tmp/toj208.gradle readOnlyTojita208 --continue` BUILD SUCCESSFUL in 12s。0 个 Regression 任务。额外保留原始事件间隔，仅测试端抽样，发行包不变。
+
+- 208专项 · `game208.py legacypeakrealnativeBF 1280 720 third deployed`，进程退出 0，PASS。安装目录 2.4.208、原生 Zstd 往返通过。未延长第 663 刻，原速静音绕过实体采样间隔误差，实机高峰及移除。
+
+- 208专项 · 只读样谱抽取 50,150 条文字事件到隔离静音谱，复查初期和 663 刻的高峰。`legacyBB` 用 1800 条事件确认空白阶段无可见文字、依次 150、300、450 个。`legacypeakrealBD` 与 `legacypeakBE` 增加 2.4s 停留后分别在原速和 10 倍缩时实测 1331→606→0。`legacypeakrealnativeBF` 取消额外停留、保留原 50ms 间隔，33.238s 读到 1331 个非空字形，33.440s 读到 606 个，退出归零，GL 0，画面可见。10 倍无停留时 663 到 667 仅 20ms，早一轮只采得 1095，不据此宣称每帧必见。未在用户世界运行，未使用歌曲或外部场景包。
+
+- 208专项 · 收尾核验 2a7ca66 → 2.4.208。正式 `deploy -PmakerWindows=true` 7m59s，78 项不同的回归加单独音频与快捷栏 2 项共 80 项。安装包 10 次独立进程验收通过（editAQ、thumbmaxAR、heavyAS、scenequeueAT、recoverAU、prefsAV、legacyBB、legacypeakrealBD、legacypeakBE、legacypeakrealnativeBF），不计中途未达标的诊断轮。自动镜头与画面、共享配置、存储与场景修复需要业务代码和混入实现，Gradle 登记回归及 Windows 定向压缩，版本由 deploy 写入，五份 PNG 同像素压缩。正式安装包与备份校验完成，Git 状态在提交与推送后写入本机发布记录。

@@ -40,7 +40,7 @@ final class ChartExportPage {
     private ChartExportPage() {}
 
     private static Path pathSetting() {
-        return MinecraftClient.getInstance().runDirectory.toPath().resolve("config/rhythmc-maker/export-directory.txt");
+        return cn.qingtianxiaoyu.rhythmcmaker.config.MakerPaths.root().resolve("export-directory.txt");
     }
 
     private static void remember(Path path) {
@@ -51,7 +51,7 @@ final class ChartExportPage {
             if (path == null) Files.deleteIfExists(file);
             else {
                 Files.createDirectories(file.getParent());
-                Files.writeString(file, path.toAbsolutePath().toString());
+                cn.qingtianxiaoyu.rhythmcmaker.config.MakerPaths.write(file, path.toAbsolutePath().toString());
             }
         } catch (IOException failure) { ClientChartAccess.status("无法保存导出路径，本次仍可使用"); }
     }

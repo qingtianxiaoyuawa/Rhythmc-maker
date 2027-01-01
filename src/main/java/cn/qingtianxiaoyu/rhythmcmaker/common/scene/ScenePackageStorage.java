@@ -8,8 +8,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonDeserializer;
 import com.google.gson.JsonSerializer;
 
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
+import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -25,6 +24,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
@@ -75,34 +75,49 @@ public final class ScenePackageStorage {
     }
 
     public static PackageSnapshot savePreviewAtomic(Path file, byte[] preview) throws IOException {
-        PackageSnapshot current = read(file);
-        if (current.preview() != null) return current;
-        return writeReplacedPreview(file, preview, current);
+        return updatePreview(file, preview, null, false);
     }
 
     public static PackageSnapshot replacePreviewAtomic(Path file, byte[] preview) throws IOException {
-        return writeReplacedPreview(file, preview, read(file));
+        return updatePreview(file, preview, null, true);
     }
 
-    private static PackageSnapshot writeReplacedPreview(Path file, byte[] preview, PackageSnapshot current) throws IOException {
+    public static void saveMissingPreview(Path file, byte[] preview, String sourceHash) throws IOException {
+        updatePreview(file, preview, sourceHash, false);
+    }
+
+    private static PackageSnapshot updatePreview(Path file, byte[] preview, String sourceHash,
+                                                  boolean replace) throws IOException {
+        var original = state(file);
+        var current = read(file);
+        if (sourceHash != null && !current.manifest().structureHash().equals(sourceHash))
+            throw new IOException("场景已更新，忽略旧缩略图");
+        if (!replace && current.preview != null) return current;
         validatePreviewPng(preview);
         Path absolute = file.toAbsolutePath().normalize();
         Path temporary = absolute.resolveSibling(absolute.getFileName() + ".tmp-" + UUID.randomUUID());
         try {
-            writePackage(temporary, current.manifest(), current.structure(), preview, current.license());
+            writePackage(temporary, current.manifest(), current.structure, preview, current.license());
             PackageSnapshot verified = read(temporary);
-            if (!verified.manifest().equals(current.manifest()) || !java.util.Arrays.equals(verified.structure(), current.structure())) throw new IOException("缩略图包校验失败");
-            moveReplace(temporary, absolute);
+            if (!verified.manifest().equals(current.manifest()) || !java.util.Arrays.equals(verified.structure, current.structure)) throw new IOException("缩略图包校验失败");
+            publish(temporary, absolute, original);
             return verified;
         } finally { Files.deleteIfExists(temporary); }
     }
 
     public static byte[] readPreview(Path file) throws IOException {
-        try (var zip = new java.util.zip.ZipFile(file.toFile(), StandardCharsets.UTF_8)) {
+        try (var zip = new ZipFile(file.toFile(), StandardCharsets.UTF_8)) {
             var entry = zip.getEntry("preview.png");
             if (entry == null) return null;
             if (entry.getSize() < 1 || entry.getSize() > MAX_PREVIEW_BYTES) throw new IOException("preview.png 大小无效");
-            try (InputStream input = zip.getInputStream(entry)) { byte[] preview = readBounded(input, MAX_PREVIEW_BYTES); validatePreviewPng(preview); return preview; }
+            try (InputStream input = zip.getInputStream(entry)) {
+                byte[] preview = readEntry(input, entry, MAX_PREVIEW_BYTES);
+                CRC32 crc = new CRC32();
+                crc.update(preview);
+                if (crc.getValue() != entry.getCrc()) throw new IOException("preview.png 校验失败");
+                validatePreviewPng(preview);
+                return preview;
+            }
         }
     }
 
@@ -117,12 +132,43 @@ public final class ScenePackageStorage {
         if (width < 1 || height < 1 || width > 4096 || height > 4096 || (long) width * height > 4_194_304L) throw new IOException("preview.png 尺寸超出限制");
     }
 
+    /** Only for listing scenes. Structural reads and every write always verify the whole package. */
+    public record Overview(SceneManifest manifest, boolean previewPresent) {}
+    private record Listed(FileState state, Overview details) {}
+    private static final java.util.LinkedHashMap<Path, Listed> LISTED = new java.util.LinkedHashMap<>(64, .75f, true);
+
+    public static Overview overview(Path file) throws IOException {
+        Path key = file.toAbsolutePath().normalize();
+        FileState before = state(key);
+        if (before == null) throw new java.nio.file.NoSuchFileException(key.toString());
+        synchronized (LISTED) {
+            Listed cached = LISTED.get(key);
+            if (cached != null && before.equals(cached.state)) return cached.details;
+        }
+        PackageSnapshot pack = read(key);
+        Overview result = new Overview(pack.manifest, pack.preview != null);
+        // Never pin structures, PNGs or unusually large custom palettes for a menu.
+        if (pack.manifest.colors().frameBlocks().size() <= 1024 && pack.manifest.colors().frames().size() <= 64
+                && pack.manifest.contributors().size() <= 64 && before.equals(state(key))) {
+            synchronized (LISTED) {
+                LISTED.put(key, new Listed(before, result));
+                if (LISTED.size() > 256) LISTED.pollFirstEntry();
+            }
+        }
+        return result;
+    }
+
     public static PackageSnapshot read(Path file) throws IOException {
         long archiveSize = Files.size(file);
         if (archiveSize <= 0 || archiveSize > MAX_PACKAGE_BYTES) throw new IOException("RMA 包大小超出限制");
         var entries = new java.util.HashMap<String, byte[]>();
         Set<String> seen = new HashSet<>();
-        try (InputStream input = Files.newInputStream(file); ZipInputStream zip = new ZipInputStream(input, StandardCharsets.UTF_8)) {
+        // A streaming reader alone accepts a file with a truncated or missing directory.
+        // Keep its local-header and CRC checks, and verify against the independent ZIP index.
+        try (ZipFile directory = new ZipFile(file.toFile(), StandardCharsets.UTF_8);
+             var zip = new ZipInputStream(new BufferedInputStream(Files.newInputStream(file)), StandardCharsets.UTF_8)) {
+            if (directory.size() < 2 || directory.size() > ALLOWED_ENTRIES.size())
+                throw new IOException("RMA 目录条目数量无效");
             ZipEntry entry;
             while ((entry = zip.getNextEntry()) != null) {
                 String name = entry.getName();
@@ -134,9 +180,17 @@ public final class ScenePackageStorage {
                     case "LICENSE.txt" -> MAX_LICENSE_BYTES;
                     default -> throw new IOException("RMA 条目无效");
                 };
-                entries.put(name, readBounded(zip, limit));
+                ZipEntry indexed = directory.getEntry(name);
+                if (indexed == null || indexed.getMethod() != entry.getMethod())
+                    throw new IOException("RMA 条目与目录不符: " + name);
+                entries.put(name, readEntry(zip, indexed, limit));
                 zip.closeEntry();
+                if (indexed.getCrc() != entry.getCrc() || indexed.getCompressedSize() != entry.getCompressedSize())
+                    throw new IOException("RMA 条目校验失败: " + name);
             }
+            if (seen.size() != directory.size()) throw new IOException("RMA 目录不完整");
+        } catch (IllegalArgumentException exception) {
+            throw new IOException("RMA 条目格式无效", exception);
         }
         byte[] manifestBytes = entries.get("arena.json");
         byte[] structureBytes = entries.get("structure.schem");
@@ -159,21 +213,40 @@ public final class ScenePackageStorage {
         if (manifest.colors() == null) manifest = manifest.withColors(SceneManifest.Colors.defaults());
         manifest.validate();
         if (!sha256(structureBytes).equals(manifest.structureHash())) throw new IOException("structureHash 与 structure.schem 不匹配");
-        SceneStructure structure = SceneStructure.read(structureBytes);
+        var structure = SceneStructure.inspect(structureBytes);
         if (!structure.size().equals(manifest.size())) throw new IOException("arena.json 尺寸与 structure.schem 不一致");
         if (!structure.hasContent()) throw new IOException("空结构拒绝读取或保存");
         return new PackageSnapshot(manifest, structureBytes, entries.get("preview.png"), entries.containsKey("LICENSE.txt") ? new String(entries.get("LICENSE.txt"), StandardCharsets.UTF_8) : null);
     }
 
     public static PackageSnapshot saveAtomic(Path target, SceneManifest requested, byte[] structureBytes, byte[] preview, String license) throws IOException {
-        SceneStructure structure = SceneStructure.read(structureBytes);
+        return saveAtomic(target, requested, structureBytes, preview, license, null);
+    }
+
+    /** A capture prepared in the background must never roll back newer scene settings. */
+    public static PackageSnapshot saveAtomic(Path target, SceneManifest requested, byte[] structureBytes,
+                                             byte[] preview, String license, SceneManifest expected) throws IOException {
+        return saveAtomic(target, requested, structureBytes, preview, license, expected, false);
+    }
+
+    public static PackageSnapshot installNew(Path target, PackageSnapshot pack) throws IOException {
+        return saveAtomic(target, pack.manifest, pack.structure, pack.preview, pack.license, null, true);
+    }
+
+    private static PackageSnapshot saveAtomic(Path target, SceneManifest requested, byte[] structureBytes,
+            byte[] preview, String license, SceneManifest expected, boolean createOnly) throws IOException {
+        var original = state(target);
+        if (createOnly && original != null) throw new IOException("场景 ID 已存在：" + requested.id());
+        var structure = SceneStructure.inspect(structureBytes);
         if (!structure.hasContent()) throw new IOException("空结构拒绝保存，不覆盖正式场景");
         String hash = sha256(structureBytes);
         String now = java.time.Instant.now().toString();
         int revision = 1;
         String createdAt = now;
-        if (Files.exists(target)) {
+        if (expected != null && original == null) throw new IOException("场景已删除");
+        if (original != null) {
             PackageSnapshot previous = read(target);
+            if (expected != null && !expected.equals(previous.manifest())) throw new IOException("场景已更新，请刷新后重试");
             if (!previous.manifest().id().equals(requested.id())) throw new IOException("禁止通过保存操作更换场景 ID");
             revision = previous.manifest().revision() + 1;
             createdAt = previous.manifest().createdAt();
@@ -191,7 +264,7 @@ public final class ScenePackageStorage {
             writePackage(temporary, manifest, structureBytes, preview, license);
             PackageSnapshot verified = read(temporary);
             if (!verified.manifest().equals(manifest)) throw new IOException("临时 RMA 包校验失败");
-            moveReplace(temporary, absolute);
+            publish(temporary, absolute, original);
             return verified;
         } finally {
             Files.deleteIfExists(temporary);
@@ -225,12 +298,19 @@ public final class ScenePackageStorage {
         return snapshot;
     }
 
+    public static String fileHash(Path path) throws IOException {
+        try (var input = Files.newInputStream(path)) {
+            var digest = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] buffer = new byte[65536];
+            for (int n; (n = input.read(buffer)) != -1;) digest.update(buffer, 0, n);
+            return java.util.HexFormat.of().formatHex(digest.digest());
+        } catch (java.security.NoSuchAlgorithmException unavailable) { throw new IOException(unavailable); }
+    }
+
     public static String sha256(byte[] bytes) throws IOException {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
-            StringBuilder result = new StringBuilder(64);
-            for (byte value : digest) result.append(String.format("%02x", value & 0xff));
-            return result.toString();
+            return java.util.HexFormat.of().formatHex(digest);
         } catch (NoSuchAlgorithmException exception) { throw new IOException("SHA-256 unavailable", exception); }
     }
 
@@ -245,7 +325,9 @@ public final class ScenePackageStorage {
 
     private static void writePackage(Path target, SceneManifest manifest, byte[] structure, byte[] preview, String license) throws IOException {
         try (OutputStream output = Files.newOutputStream(target); ZipOutputStream zip = new ZipOutputStream(output, StandardCharsets.UTF_8)) {
-            put(zip, "arena.json", GSON.toJson(manifest).getBytes(StandardCharsets.UTF_8), false);
+            byte[] metadata = GSON.toJson(manifest).getBytes(StandardCharsets.UTF_8);
+            if (metadata.length > MAX_MANIFEST_BYTES) throw new IOException("arena.json 超过大小限制");
+            put(zip, "arena.json", metadata, false);
             put(zip, "structure.schem", structure, true);
             if (preview != null) put(zip, "preview.png", preview, true);
             if (license != null) put(zip, "LICENSE.txt", license.getBytes(StandardCharsets.UTF_8), false);
@@ -262,21 +344,42 @@ public final class ScenePackageStorage {
         zip.putNextEntry(entry); zip.write(bytes); zip.closeEntry();
     }
 
-    private static byte[] readBounded(InputStream input, int max) throws IOException {
-        ByteArrayOutputStream output = new ByteArrayOutputStream(Math.min(max, 64 * 1024));
-        byte[] buffer = new byte[8192];
-        int count;
-        while ((count = input.read(buffer)) >= 0) {
-            if ((long) output.size() + count > max) throw new IOException("RMA 条目超过大小限制");
-            output.write(buffer, 0, count);
+    private static byte[] readEntry(InputStream input, ZipEntry entry, int max) throws IOException {
+        long size = entry.getSize();
+        if (size < 0 || size > max) throw new IOException("RMA 条目大小无效");
+        // Compressed .schem files are normally STORED. Avoid multiple large buffer copies.
+        byte[] bytes;
+        if (entry.getMethod() == ZipEntry.STORED && size <= MAX_PACKAGE_BYTES || size <= 1024 * 1024) {
+            bytes = new byte[(int) size];
+            if (input.readNBytes(bytes, 0, bytes.length) != bytes.length) throw new IOException("RMA 条目已截断");
+        } else {
+            bytes = input.readNBytes((int) size);
         }
-        return output.toByteArray();
+        if (bytes.length != size || input.read() != -1) throw new IOException("RMA 条目与目录长度不符");
+        return bytes;
     }
 
     private static void writeBytesAtomic(Path target, byte[] bytes) throws IOException {
         Path temp = target.resolveSibling(target.getFileName() + ".tmp-" + UUID.randomUUID());
         try { Files.write(temp, bytes); moveReplace(temp, target); }
         finally { Files.deleteIfExists(temp); }
+    }
+
+    private record FileState(Object key, java.nio.file.attribute.FileTime created,
+                             java.nio.file.attribute.FileTime modified, long size) {}
+
+    private static FileState state(Path path) throws IOException {
+        try {
+            var s = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class);
+            return new FileState(s.fileKey(), s.creationTime(), s.lastModifiedTime(), s.size());
+        } catch (java.nio.file.NoSuchFileException absent) { return null; }
+    }
+
+    private static synchronized void publish(Path source, Path target, FileState previous) throws IOException {
+        if (!java.util.Objects.equals(previous, state(target))) throw new IOException("场景已更新，请刷新后重试");
+        if (previous == null) Files.move(source, target);
+        else moveReplace(source, target);
+        synchronized (LISTED) { LISTED.remove(target.toAbsolutePath().normalize()); }
     }
 
     private static void moveReplace(Path source, Path target) throws IOException {

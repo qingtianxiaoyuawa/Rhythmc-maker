@@ -1,7 +1,7 @@
 package cn.qingtianxiaoyu.rhythmcmaker.client;
 
 import com.google.gson.*;
-import net.fabricmc.loader.api.FabricLoader;
+import cn.qingtianxiaoyu.rhythmcmaker.config.MakerPaths;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.function.Consumer;
@@ -10,7 +10,7 @@ import java.util.function.Consumer;
 public final class StudioPresetFiles {
     private StudioPresetFiles(){}
     private static final int LIMIT=2*1024*1024;
-    private static Path local(){return FabricLoader.getInstance().getConfigDir().resolve("rhythmc-maker-studio.json");}
+    private static Path local(){return MakerPaths.root().resolve("presets/studio.json");}
     private static JsonObject read(Path path)throws IOException{
         try(var input=Files.newInputStream(path)){
             byte[] bytes=input.readNBytes(LIMIT+1);
@@ -32,11 +32,7 @@ public final class StudioPresetFiles {
         Path path=local();
         byte[] bytes=data.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
         if(bytes.length>LIMIT)throw new IOException("本地预设库超过 2 MiB");
-        Path temp=Files.createTempFile(path.getParent(),"maker-studio-",".tmp");
-        try{
-            Files.write(temp,bytes);
-            Files.move(temp,path,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
-        }finally{Files.deleteIfExists(temp);}
+        MakerPaths.writePrepared(path,temp->Files.write(temp,bytes));
     }
     public static void open(Consumer<JsonObject> use,Consumer<String> errors){
         GenericFileChooser.choose("特效预设|*.json",path->{

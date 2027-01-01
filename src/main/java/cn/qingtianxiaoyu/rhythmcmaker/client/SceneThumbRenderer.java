@@ -5,7 +5,6 @@ import cn.qingtianxiaoyu.rhythmcmaker.scene.BuildingThumbnail;
 import cn.qingtianxiaoyu.rhythmcmaker.common.chart.RegionTool.Building;
 import com.mojang.blaze3d.systems.ProjectionType;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.textures.GpuTextureView;
 import net.minecraft.block.BlockRenderType;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
@@ -33,141 +32,75 @@ import net.minecraft.world.LightType;
 import net.minecraft.world.biome.ColorResolver;
 import net.minecraft.world.chunk.light.LightingProvider;
 import org.joml.Matrix4f;
-import org.joml.Matrix4fStack;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.lwjgl.opengl.GL11;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.HashMap;
+import java.util.BitSet;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.CompletableFuture;
 
 final class SceneThumbRenderer {
-    private static final Logger LOGGER = LoggerFactory.getLogger("rhythmc_maker");
     private static final int BACKGROUND = 0xFF0F1420;
 
     private SceneThumbRenderer() {}
-
-    static CompletableFuture<byte[]> renderStructure(byte[] structure) {
-        CompletableFuture<byte[]> result = new CompletableFuture<>();
-        try {
-            SceneStructure parsed = SceneStructure.read(structure);
-            MinecraftClient.getInstance().execute(() -> render(parsed).whenComplete((png, error) -> {
-                if (error == null) result.complete(png);
-                else result.completeExceptionally(error);
-            }));
-        } catch (Exception exception) {
-            result.completeExceptionally(exception);
-        }
-        return result;
-    }
-
-    private static CompletableFuture<byte[]> render(SceneStructure structure) {
-        CompletableFuture<byte[]> result = new CompletableFuture<>();
-        RenderSystem.assertOnRenderThread();
-        MinecraftClient client = MinecraftClient.getInstance();
-        int width = SceneThumbView.WIDTH;
-        int height = SceneThumbView.HEIGHT;
-        SimpleFramebuffer framebuffer = new SimpleFramebuffer("rhythmc scene thumbnail", width, height, true);
-        RawProjectionMatrix projection = new RawProjectionMatrix("rhythmc scene thumbnail");
-        GpuTextureView previousColor = RenderSystem.outputColorTextureOverride;
-        GpuTextureView previousDepth = RenderSystem.outputDepthTextureOverride;
-        Matrix4fStack modelView = RenderSystem.getModelViewStack();
-        boolean pushed = false;
-        try {
-            RenderSystem.getDevice().createCommandEncoder().clearColorAndDepthTextures(
-                    framebuffer.getColorAttachment(), BACKGROUND, framebuffer.getDepthAttachment(), 1.0);
-            SceneThumbView view = SceneThumbView.of(structure.size().width(), structure.size().height(),
-                    structure.size().length());
-            RenderSystem.backupProjectionMatrix();
-            RenderSystem.setProjectionMatrix(projection.set(new Matrix4f().setOrtho(
-                    (float) view.left(), (float) view.right(), (float) view.bottom(), (float) view.top(),
-                    (float) view.near(), (float) view.far())), ProjectionType.ORTHOGRAPHIC);
-            modelView.pushMatrix();
-            pushed = true;
-            modelView.identity();
-            RenderSystem.outputColorTextureOverride = framebuffer.getColorAttachmentView();
-            RenderSystem.outputDepthTextureOverride = framebuffer.getDepthAttachmentView();
-            MatrixStack matrices = new MatrixStack();
-            double[] eye = view.eye();
-            double[] center = view.center();
-            matrices.peek().getPositionMatrix().lookAt((float) eye[0], (float) eye[1], (float) eye[2],
-                    (float) center[0], (float) center[1], (float) center[2], 0, 1, 0);
-            drawBlocks(client, new StructureView(structure), matrices);
-        } catch (Throwable throwable) {
-            result.completeExceptionally(throwable);
-        } finally {
-            RenderSystem.outputColorTextureOverride = previousColor;
-            RenderSystem.outputDepthTextureOverride = previousDepth;
-            if (pushed) modelView.popMatrix();
-            RenderSystem.restoreProjectionMatrix();
-            projection.close();
-        }
-        if (result.isDone()) {
-            framebuffer.delete();
-            return result;
-        }
-        ScreenshotRecorder.takeScreenshot(framebuffer, image -> {
-            Path temporary = null;
-            try (image) {
-                temporary = Files.createTempFile("rhythmc-scene-thumb", ".png");
-                image.writeTo(temporary);
-                result.complete(Files.readAllBytes(temporary));
-            } catch (Exception exception) {
-                LOGGER.warn("场景缩略图写出失败", exception);
-                result.completeExceptionally(exception);
-            } finally {
-                framebuffer.delete();
-                if (temporary != null) {
-                    try { Files.deleteIfExists(temporary); }
-                    catch (Exception ignored) {}
-                }
-            }
-        });
-        return result;
-    }
-
-    private static void drawBlocks(MinecraftClient client, StructureView world, MatrixStack matrices) {
-        BlockRenderManager blocks = client.getBlockRenderManager();
-        BlockModelRenderer models = blocks.getModelRenderer();
-        VertexConsumerProvider.Immediate consumers = client.getBufferBuilders().getEntityVertexConsumers();
-        BlockPos.Mutable pos = new BlockPos.Mutable();
-        for (int y = 0; y < world.height; y++) for (int z = 0; z < world.length; z++) for (int x = 0; x < world.width; x++) {
-            pos.set(x, y, z);
-            BlockState state = world.getBlockState(pos);
-            if (state.isAir() || state.getRenderType() != BlockRenderType.MODEL || world.hidden(x, y, z)) continue;
-            drawModel(blocks,models,consumers,world,matrices,pos,state);
-        }
-        consumers.draw();
-    }
 
     private static void drawModel(BlockRenderManager blocks,BlockModelRenderer models,VertexConsumerProvider.Immediate consumers,
                                   StructureView world,MatrixStack matrices,BlockPos pos,BlockState state){
         List<BlockModelPart> parts=blocks.getModel(state).getParts(Random.create(state.getRenderingSeed(pos)));
         matrices.push();
-        matrices.translate(pos.getX(),pos.getY(),pos.getZ());
-        models.render(world,parts,state,pos,matrices,consumers.getBuffer(BlockRenderLayers.getMovingBlockLayer(state)),
-                true,OverlayTexture.DEFAULT_UV);
-        matrices.pop();
+        try {
+            matrices.translate(pos.getX(),pos.getY(),pos.getZ());
+            models.render(world,parts,state,pos,matrices,consumers.getBuffer(BlockRenderLayers.getMovingBlockLayer(state)),
+                    true,OverlayTexture.DEFAULT_UV);
+        } finally { matrices.pop(); }
+    }
+
+    /** Resolve the registered states incrementally on the client, once per palette entry. */
+    static final class Palette {
+        private final StructureView world;
+        private final boolean[] opaque;
+        private int cursor;
+        Palette(SceneStructure scene) {
+            world = new StructureView(scene);
+            opaque = new boolean[world.states.length];
+        }
+        boolean resolve() {
+            int stop = Math.min(opaque.length, cursor + 128);
+            while (cursor < stop) {
+                BlockState state = world.parse(cursor);
+                world.states[cursor] = state;
+                opaque[cursor++] = state.isOpaqueFullCube();
+            }
+            return cursor == opaque.length;
+        }
+        BitSet exposed() { return world.structure.exposedBlocks(opaque); }
     }
 
     /** Render a bounded number of real baked block models per frame. Depth survives between batches. */
     static final class GalleryRender {
         private final StructureView world;
         private final int[] positions;
+        private final BitSet occupied;
         private final SceneThumbView view;
         private final SimpleFramebuffer target;
         private int cursor;
         GalleryRender(Building b,BuildingThumbnail.Geometry geometry){
             world=new StructureView(b,geometry);
             positions=geometry.positions();
+            occupied=null;
             int w=ScenePreviewTextures.CARD_WIDTH,h=ScenePreviewTextures.CARD_HEIGHT;
             view=SceneThumbView.gallery(b.width(),b.height(),b.depth(),positions,w,h);
             target=new SimpleFramebuffer("Maker building thumbnail",w,h,true);
             RenderSystem.getDevice().createCommandEncoder().clearColorAndDepthTextures(
                     target.getColorAttachment(),0xff1a2532,target.getDepthAttachment(),1);
+        }
+        GalleryRender(Palette palette, BitSet occupied) {
+            world = palette.world;
+            positions = null;
+            this.occupied = occupied;
+            cursor = occupied.nextSetBit(0);
+            view = SceneThumbView.of(world.width, world.height, world.length);
+            target = new SimpleFramebuffer("Maker scene thumbnail", SceneThumbView.WIDTH, SceneThumbView.HEIGHT, true);
+            RenderSystem.getDevice().createCommandEncoder().clearColorAndDepthTextures(
+                    target.getColorAttachment(), BACKGROUND, target.getDepthAttachment(), 1);
         }
         boolean draw(){
             var client=MinecraftClient.getInstance();
@@ -189,16 +122,28 @@ final class SceneThumbRenderer {
                 var renderer=client.getBlockRenderManager();
                 var buffers=client.getBufferBuilders().getEntityVertexConsumers();
                 var p=new BlockPos.Mutable();
-                int end=Math.min(positions.length,cursor+3072);
-                while(cursor<end){
-                    int k=positions[cursor++];
-                    p.set(k%world.width,k/world.width%world.height,k/world.width/world.height);
-                    var state=world.getBlockState(p);
-                    if(state.getRenderType()==BlockRenderType.MODEL)
-                        drawModel(renderer,renderer.getModelRenderer(),buffers,world,matrices,p,state);
+                int scanned = 0, drawn = 0;
+                long until = System.nanoTime() + 3_000_000L;
+                while (positions != null ? cursor < positions.length : cursor >= 0) {
+                    if (drawn >= 3072 || scanned >= 65536
+                            || (scanned & 127) == 0 && scanned > 0 && System.nanoTime() >= until) break;
+                    scanned++;
+                    if (positions != null) {
+                        int k = positions[cursor++];
+                        p.set(k % world.width, k / world.width % world.height, k / world.width / world.height);
+                    } else {
+                        int k = cursor;
+                        cursor = occupied.nextSetBit(k + 1);
+                        int x = k % world.width, z = k / world.width % world.length, y = k / world.width / world.length;
+                        p.set(x, y, z);
+                    }
+                    var state = world.getBlockState(p);
+                    if (state.getRenderType() != BlockRenderType.MODEL) continue;
+                    drawModel(renderer, renderer.getModelRenderer(), buffers, world, matrices, p, state);
+                    drawn++;
                 }
-                buffers.draw();
-                return cursor==positions.length;
+                if (drawn > 0) buffers.draw();
+                return positions != null ? cursor == positions.length : cursor < 0;
             }finally{
                 RenderSystem.outputColorTextureOverride=previousColor;
                 RenderSystem.outputDepthTextureOverride=previousDepth;
@@ -207,10 +152,15 @@ final class SceneThumbRenderer {
         }
         void dispose(){target.delete();}
         void finish(java.util.function.Consumer<int[]> callback){
-            ScreenshotRecorder.takeScreenshot(target,image->{
-                try(image){callback.accept(image.copyPixelsArgb());}
-                finally{dispose();}
-            });
+            // GlCommandEncoder sets PACK_ROW_LENGTH to the offscreen width and leaves it
+            // there. Restore it immediately after the read command, not in the later fence.
+            int rowLength = GL11.glGetInteger(GL11.GL_PACK_ROW_LENGTH);
+            try {
+                ScreenshotRecorder.takeScreenshot(target, image -> {
+                    try (image) { callback.accept(image.copyPixelsArgb()); }
+                    finally { dispose(); }
+                });
+            } finally { GL11.glPixelStorei(GL11.GL_PACK_ROW_LENGTH, rowLength); }
         }
     }
 
@@ -219,13 +169,15 @@ final class SceneThumbRenderer {
         private final int height;
         private final int length;
         private final List<String> palette;
-        private final int[] blocks;
-        private final Map<Integer, BlockState> states = new HashMap<>();
+        private final SceneStructure structure;
+        private final BlockState[] states;
 
         private it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap sparse;
         StructureView(Building card, BuildingThumbnail.Geometry data) {
             width=card.width();height=card.height();length=card.depth();
-            palette=data.palette();blocks=null;
+            palette=data.palette();
+            structure=null;
+            states=new BlockState[palette.size()];
             sparse=new it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap(data.positions(),data.materials());
             sparse.defaultReturnValue(-1);
         }
@@ -234,23 +186,17 @@ final class SceneThumbRenderer {
             height = structure.size().height();
             length = structure.size().length();
             palette = structure.palette();
-            blocks = structure.blocks();
-        }
-
-        boolean hidden(int x, int y, int z) {
-            return opaque(x - 1, y, z) && opaque(x + 1, y, z) && opaque(x, y - 1, z)
-                    && opaque(x, y + 1, z) && opaque(x, y, z - 1) && opaque(x, y, z + 1);
-        }
-
-        private boolean opaque(int x, int y, int z) {
-            return stateAt(x, y, z).isOpaqueFullCube();
+            this.structure = structure;
+            states = new BlockState[palette.size()];
         }
 
         private BlockState stateAt(int x, int y, int z) {
             if (x < 0 || y < 0 || z < 0 || x >= width || y >= height || z >= length) return Blocks.AIR.getDefaultState();
-            int id = sparse==null?blocks[(y * length + z) * width + x]:sparse.get((z * height + y) * width + x);
+            int id = sparse==null?structure.paletteIndex((y * length + z) * width + x):sparse.get((z * height + y) * width + x);
             if(id<0)return Blocks.AIR.getDefaultState();
-            return states.computeIfAbsent(id, this::parse);
+            BlockState state = states[id];
+            if (state == null) states[id] = state = parse(id);
+            return state;
         }
 
         private BlockState parse(int id) {

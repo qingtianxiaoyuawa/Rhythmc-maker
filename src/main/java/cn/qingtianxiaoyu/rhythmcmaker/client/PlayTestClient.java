@@ -32,8 +32,8 @@ public final class PlayTestClient {
     private final int savedSlot;
     private long countdown,tail,tailPause,feedback,started=System.nanoTime();
     private int emitted;
-    private boolean loaded,paused,wasPaused,running,ending,submitted;
-    private final Map<String,ChartManifest.Note> notes=new HashMap<>();
+    private boolean loaded,paused,wasPaused,running,startedPlayback,ending,submitted;
+    private final Map<String,ChartManifest.Note> notes;
     private static PlayTest.Hit locating;
     private static String locationChart;
     private static long deadline,highlighted;
@@ -65,6 +65,16 @@ public final class PlayTestClient {
         if(currentChart==null || !currentChart.id.equals(book.chart.id))return;
         var trial=new PlayTestClient(book,setup);
         if(trial.game.total()==0){ClientChartAccess.status("此范围没有可判定的音符");return;}
+        // Judgements and display lookups are keyed by note ID. A corrupt
+        // duplicate would make hits.size() permanently smaller than total().
+        if(trial.notes.size()!=trial.game.total()){
+            ClientChartAccess.status("谱面中有重复的音符编号，无法开始实机测试");
+            return;
+        }
+        if(!Double.isFinite(trial.link.start) || !Double.isFinite(trial.game.end)){
+            ClientChartAccess.status("谱面时间无效，无法开始实机测试");
+            return;
+        }
         current=trial;
         clearLocation();
         MC.setScreen(null);
@@ -84,6 +94,7 @@ public final class PlayTestClient {
         double start=setup.origin()==0?0:Math.max(0,ChartTiming.prepare(chart).beatToSeconds(beat)+chart.offsetMillis/1000.0);
         link=new PlayTest.Link(setup,chart.id,start);
         game=new PlayTest(chart,link);
+        notes=HashMap.newHashMap(game.total());
         game.notes.forEach(n->notes.put(n.id,n));
     }
     public static boolean active(){return current!=null;}
@@ -189,7 +200,7 @@ public final class PlayTestClient {
         }
         return true;
     }
-    public static void frame(){
+    public static void frame(float tickProgress){
         if(!active() || current.ending || current.paused || MC.player==null || MC.world==null || MC.currentScreen!=null)return;
         var s=current;
         if(s.countdown==0 || !s.link.ready)return;
@@ -197,14 +208,20 @@ public final class PlayTestClient {
         if(!s.running && now>=s.countdown){
             if(s.tailPause!=0){s.tail+=now-s.tailPause;s.tailPause=0;}
             else audio.resume();
-            s.running=true;s.link.playing=true;
+            s.running=true;s.startedPlayback=true;s.link.playing=true;
         }
         double seconds=s.running?s.time():s.link.seconds;
+        var body=view();
+        var camera=body;
         if(auto()){
-            var v=view();
-            double t=s.running?seconds:seconds-(s.countdown-now)*1e-9*s.link.setup.rate();
-            var ray=s.game.steer(v,t);
             var player=MC.player;
+            var eye=vec(player.getCameraPosVec(tickProgress));
+            var v=new PlayTest.View(eye,body.feet(),body.aim());
+            // Preroll is only for a fresh play. Replaying the previous second
+            // here used to rewind the path and snap the view when resuming.
+            double t=s.startedPlayback?seconds:seconds-(s.countdown-now)*1e-9*s.link.setup.rate();
+            var ray=s.game.steer(v,t);
+            camera=new PlayTest.View(eye,body.feet(),ray);
             float yaw=(float)Math.toDegrees(Math.atan2(-ray.x,ray.z));
             player.setYaw(player.getYaw()+net.minecraft.util.math.MathHelper.wrapDegrees(yaw-player.getYaw()));
             player.setPitch((float)-Math.toDegrees(Math.asin(Math.clamp(ray.y,-1,1))));
@@ -212,10 +229,9 @@ public final class PlayTestClient {
         }
         if(!s.running)return;
         s.link.seconds=seconds;
-        var view=view();
-        if(auto() && s.game.autoClicks(view,seconds)>0)MC.player.swingHand(Hand.MAIN_HAND);
-        s.game.update(view,seconds);
-        s.emit(view,seconds);
+        if(auto() && s.game.autoClicks(camera,seconds)>0)MC.player.swingHand(Hand.MAIN_HAND);
+        s.game.update(body,seconds,camera);
+        s.emit(camera,seconds);
         if(s.game.hits.size()==s.game.total() && seconds>=s.game.end && audio.isAtEnd())s.stop(false,true,null);
     }
     private long pointerAt;
@@ -286,6 +302,16 @@ public final class PlayTestClient {
                 }
             });
         });
+    }
+    static void disconnect(){
+        clearLocation();
+        var session=current;
+        current=null;
+        if(session!=null){
+            session.ending=true;
+            session.link.playing=false;
+            if(audio!=null)audio.stop();
+        }
     }
     static void shutdown(){
         if(audio!=null)audio.close();

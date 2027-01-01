@@ -21,13 +21,24 @@ final class BuildingImages {
     private static String key(Building b){
         return "building:"+generation+":"+b.id()+":"+b.width()+"x"+b.height()+"x"+b.depth()+":"+b.mesh().hashCode();
     }
+    static void disconnect() {
+        reset();
+        atlas = null;
+        generation++;
+        failed.clear();
+        uploading.clear();
+    }
+    private static void reset() {
+        if(render!=null)render.dispose();
+        render=null;decoding=null;current=null;source=null;waiting.clear();ready.clear();
+    }
     static void beginGrid(){waiting.clear();}
     static boolean failed(Building b){return !b.mesh().isEmpty() && failed.contains(key(b));}
     static float aspect(Building b){return ScenePreviewTextures.aspect(key(b));}
     static int texture(Building b){
         if(b.mesh().isEmpty())return 0;
         String key=key(b);
-        int texture=ScenePreviewTextures.cachedBuilding(key);
+        int texture=ScenePreviewTextures.cached(key);
         if(texture==0 && !key.equals(current) && !failed.contains(key) && !uploading.contains(key))waiting.put(key,b);
         return texture;
     }
@@ -35,8 +46,7 @@ final class BuildingImages {
         if(!active && current==null && waiting.isEmpty() && ready.isEmpty())return;
         Object model=mc.getBlockRenderManager().getModel(net.minecraft.block.Blocks.STONE.getDefaultState());
         if(!active || atlas!=model){
-            if(render!=null)render.dispose();
-            render=null;decoding=null;current=null;source=null;waiting.clear();ready.clear();
+            reset();
             if(atlas!=model){atlas=model;generation++;failed.clear();}
             return;
         }
@@ -61,10 +71,13 @@ final class BuildingImages {
             if(render==null)render=new SceneThumbRenderer.GalleryRender(source,decoding.join());
             if(render.draw()){
                 String key=current;
+                int epoch=generation;
                 uploading.add(key);
                 render.finish(pixels->{
                     uploading.remove(key);
-                    if(ScenePreviewTextures.cachedBuilding(key)==0)ScenePreviewTextures.uploadBuilding(key,pixels);
+                    if(epoch!=generation || ScenePreviewTextures.cached(key)!=0)return;
+                    try{ScenePreviewTextures.uploadBuilding(key,pixels);}
+                    catch(RuntimeException ex){failed.add(key);}
                 });
                 render=null;decoding=null;current=null;source=null;
             }

@@ -23,6 +23,18 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 final class ItemPickerScreen extends Screen {
+    static void drawCover(DrawContext context, String itemId, float screenX, float screenY, float screenSize) {
+        if (context == null) return;
+        float scale = (float) MinecraftClient.getInstance().getWindow().getScaleFactor();
+        var matrices = context.getMatrices();
+        matrices.pushMatrix();
+        try {
+            matrices.translate(screenX / scale, screenY / scale);
+            matrices.scale(screenSize / scale / 16.0f, screenSize / scale / 16.0f);
+            context.drawItem(ClientChartAccess.coverStack(itemId), 0, 0);
+        } finally { matrices.popMatrix(); }
+    }
+
     private final Screen parent;
     private final Consumer<ItemStack> onSelected;
     private final Predicate<Item> filter;

@@ -49,8 +49,8 @@ public final class MakerProject {
         Path directory = maker.resolve(key);
         Files.createDirectories(directory);
         var documents = sections(chart, horizon, key);
-        var source = cn.qingtianxiaoyu.rhythmcmaker.chart.MakerRmcd.encode(chart, true);
-        Files.writeString(directory.resolve("chart.rmcd"), source, StandardOpenOption.CREATE_NEW);
+        String sourceHash = cn.qingtianxiaoyu.rhythmcmaker.chart.MakerRmcd.writeNew(
+                directory.resolve("chart.rmcd"), chart, true);
         var index = new JsonObject();
         index.addProperty("format", FORMAT);
         index.addProperty("formatVersion", VERSION);
@@ -63,7 +63,7 @@ public final class MakerProject {
         var entry = new JsonObject();
         entry.addProperty("chart", difficulty);
         entry.addProperty("source", "maker/" + key + "/chart.rmcd");
-        entry.addProperty("sha256", cn.qingtianxiaoyu.rhythmcmaker.chart.MakerRmcd.hash(source));
+        entry.addProperty("sha256", sourceHash);
         var checksums = new JsonObject();
         for (var item : documents.entrySet()) {
             String file = item.getKey() + ".json";

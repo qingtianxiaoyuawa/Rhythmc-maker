@@ -3,6 +3,8 @@ package cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.parameter.EffectParameterCodec;
 import com.google.gson.*;
+import org.joml.Matrix3d;
+import org.joml.Matrix4d;
 import org.joml.Quaterniond;
 import org.joml.Vector3d;
 
@@ -31,6 +33,7 @@ public final class TextCompound {
     }
     public static boolean allowed(JsonObject d,String ch){return !is(d)||TRANSFORMS.contains(base(ch));}
     public static void contents(JsonObject d,List<JsonObject> layers,EffectEditorLayout rows){
+        if(CanvasPicture.is(d))throw new IllegalArgumentException("请在画布中修改自定义画面");
         var a=new JsonArray();
         for(var child:layers){
             var copy=child.deepCopy();
@@ -41,6 +44,13 @@ public final class TextCompound {
         info(d).add("layout",JSON.toJsonTree(rows));
     }
     public static JsonObject create(String title,double start,double length,List<JsonObject> layers,EffectEditorLayout rows){
+        var d=shell(title,start,length,layers,rows);
+        validate(d,0);
+        info(d).add("pivot",center(d,-1));
+        freshIds(d);
+        return d;
+    }
+    static JsonObject shell(String title,double start,double length,List<JsonObject> layers,EffectEditorLayout rows){
         var p=EffectParameterCodec.getInstance().createDefaults(TEXT);
         p.addProperty("text",title);p.add("position",array(new Vector3d()));
         p.addProperty("targetOpacity",255);
@@ -52,9 +62,6 @@ public final class TextCompound {
         d.add("compound",meta);
         contents(d,layers,rows);
         meta.add("pivot",array(new Vector3d()));
-        validate(d,0);
-        meta.add("pivot",center(d,-1));
-        freshIds(d);
         return d;
     }
     public static void freshIds(JsonObject d){
@@ -94,6 +101,7 @@ public final class TextCompound {
         if(!info(d).has("pivot"))throw new IllegalArgumentException("缺少复合片段旋转中心");
         vector(info(d).get("pivot"));
         if(info(d).has("follow")&&number(info(d),"follow",-1)<-1)throw new IllegalArgumentException("整体跟随轨道无效");
+        if(CanvasPicture.is(d)){CanvasPicture.validate(d,ancestors);return;}
         var rows=layout(d);
         var layers=children(d);
         if(layers.isEmpty()||rows.positions.size()!=layers.size()||rows.groups!=null||rows.second!=null)
@@ -120,6 +128,7 @@ public final class TextCompound {
     }
     private static Quaterniond rotation(Vector3d v){return new Quaterniond().rotationXYZ(v.x,v.y,v.z);}
     public static JsonArray center(JsonObject d,int index){
+        if(CanvasPicture.is(d))return array(new Vector3d());
         Vector3d low=new Vector3d(Double.POSITIVE_INFINITY),high=new Vector3d(Double.NEGATIVE_INFINITY);
         int i=0;
         for(var child:children(d)){
@@ -210,10 +219,90 @@ public final class TextCompound {
     }
     public static List<JsonObject> flatten(JsonObject d){
         validate(d,0);
+        if(CanvasPicture.is(d))return picture(d,null);
         List<JsonObject> leaves=new ArrayList<>();
         double start=number(d,"beat",0);
         visit(d,start,start,start+span(d),new ArrayDeque<>(),leaves);
         if(leaves.isEmpty())throw new IllegalArgumentException("裁剪范围内没有文本图层，请调整片段边缘");
+        return leaves;
+    }
+    // Sample the whole drawing once at each time. Per-leaf sampling of animated curves grows
+    // quadratically with long drawings and can otherwise exhaust memory before validation.
+    private record Pose(double at, Vector3d offset, Quaterniond rotation, Vector3d scale, double alpha, Matrix4d track) {}
+    private static List<JsonObject> picture(JsonObject d, ChartManifest.Track track) {
+        var baked=d.has("motions")?TextMotion.bake(d):d;
+        var sampler=new Sampler(baked);
+        var times=new TreeSet<Double>();times.add(0d);
+        ticks(times,baked,0,0,span(d));
+        if((long)times.size()*CanvasPicture.count(d)>65536 || times.size()>2600)
+            throw new IllegalArgumentException("画面动画采样过多，请减少展示实体或缩短动画");
+        var binding=track==null?null:PictureTrack.sample(track,d,times);
+        var pivot=vector(info(d).get("pivot"));
+        var poses=new ArrayList<Pose>(times.size());
+        for(double at:times){
+            var scale=vector(sampler.at("scale",at));
+            var q=rotation(vector(sampler.at("rotation",at)));
+            var shift=vector(sampler.at("position",at)).add(pivot).sub(new Vector3d(pivot).mul(scale).rotate(q));
+            Matrix4d parent=binding==null?null:PictureTrack.transform(binding.poseAt(number(d,"beat",0)+at));
+            poses.add(new Pose(at,shift,q,scale,Math.clamp(sampler.at("targetOpacity",at).getAsDouble()/255d,0,1),parent));
+        }
+        var leaves=CanvasPicture.leaves(d);
+        for(var leaf:leaves){
+            leaf.addProperty("beat",number(d,"beat",0));
+            var props=leaf.getAsJsonObject("properties");
+            if(binding==null&&number(info(d),"follow",-1)>=0)props.add("track",info(d).get("follow"));
+            boolean plane=CanvasPicture.PLANE.equals(props.get("text").getAsString());
+            var color=props.getAsJsonArray("color").deepCopy();
+            int alpha=plane?color.get(3).getAsInt():props.get("targetOpacity").getAsInt();
+            var baseScale=vector(props.get("scale"));
+            double angle=vector(initial(props,"rotation")).z;
+            double cos=Math.cos(angle),sin=Math.sin(angle);
+            // Transform the geometric centre, then reconstruct the renderer's bottom anchor.
+            double anchorY=plane?CanvasPicture.PLANE_H*.5:.125;
+            var center=vector(props.get("position")).add(new Vector3d(.0125*baseScale.x,anchorY*baseScale.y,0).rotateZ(angle));
+            var previous=new JsonObject();
+            for(var pose:poses){
+                var scale=pose.scale;
+                double along=Math.hypot(scale.x*cos,scale.y*sin);
+                double across=along<1e-10?Math.hypot(scale.x*sin,scale.y*cos):Math.abs(scale.x*scale.y/along);
+                // For anisotropic parent scaling, preserve the stroke centreline and area.
+                double z=along<1e-10?angle:Math.atan2(scale.y*sin,scale.x*cos);
+                var turn=new Quaterniond(pose.rotation).rotateZ(z);
+                var size=new Vector3d(baseScale).mul(along,across,scale.z);
+                var position=new Vector3d(center).mul(scale).rotate(pose.rotation).add(pose.offset);
+                if(pose.track!=null){
+                    pose.track.transformPosition(position);
+                    var u=pose.track.transformDirection(new Vector3d(1,0,0).rotate(turn));
+                    var v=pose.track.transformDirection(new Vector3d(0,1,0).rotate(turn));
+                    double width=u.length();
+                    var normal=new Vector3d(u).cross(v);
+                    if(width>1e-9 && normal.lengthSquared()>1e-18){
+                        u.div(width);
+                        double height=normal.length()/width;
+                        normal.normalize();
+                        turn.setFromNormalized(new Matrix3d(u,new Vector3d(normal).cross(u),normal));
+                        size.mul(width,height,1);
+                    }else size.zero();
+                }
+                position.sub(new Vector3d(.0125*size.x,anchorY*size.y,0).rotate(turn));
+                var values=new JsonObject();
+                values.add("position",array(position));
+                values.add("rotation",array(turn.getEulerAnglesXYZ(new Vector3d())));
+                values.add("scale",array(size));
+                int opacity=(int)Math.round(alpha*pose.alpha);
+                if(plane){
+                    var rgba=color.deepCopy();rgba.set(3,new JsonPrimitive(opacity));values.add("color",rgba);
+                }else values.addProperty("targetOpacity",opacity);
+                for(var kv:values.entrySet()){
+                    if(pose.at==0)assign(props,kv.getKey(),kv.getValue());
+                    else if(!kv.getValue().equals(previous.get(kv.getKey()))){
+                        var key=new JsonObject();key.addProperty("channel",kv.getKey());key.addProperty("at",pose.at);
+                        key.addProperty("curve","step");key.add("value",kv.getValue());leaf.getAsJsonArray("frames").add(key);
+                    }
+                }
+                previous=values;
+            }
+        }
         return leaves;
     }
     private static void visit(JsonObject d,double start,double lo,double hi,Deque<Node> parents,List<JsonObject> leaves){
@@ -309,8 +398,14 @@ public final class TextCompound {
         return out;
     }
     static List<JsonObject> expand(ChartManifest chart,JsonObject d){
+        return expanded(chart,flatten(d));
+    }
+    static List<JsonObject> onTrack(ChartManifest chart,JsonObject d,ChartManifest.Track track){
+        return expanded(chart,picture(d,track));
+    }
+    private static List<JsonObject> expanded(ChartManifest chart,List<JsonObject> leaves){
         var result=new ArrayList<JsonObject>();
-        for(var leaf:flatten(d)){
+        for(var leaf:leaves){
             var bound=SharedEffectClips.followPlan(chart,leaf);
             result.addAll(bound==null?compile(chart,leaf):bound);
         }

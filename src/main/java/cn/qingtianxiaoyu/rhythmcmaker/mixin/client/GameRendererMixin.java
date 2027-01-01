@@ -12,6 +12,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 /** Keeps vanilla screen effects and the held item out of the editor preview. */
 @Mixin(GameRenderer.class)
 abstract class GameRendererMixin {
+    // After the client tick and mouse update, before this frame's camera is computed.
+    @Inject(method="render",at=@At("HEAD"))
+    private void rhythmcMaker$trialFrame(net.minecraft.client.render.RenderTickCounter counter, boolean tick, CallbackInfo ci) {
+        cn.qingtianxiaoyu.rhythmcmaker.client.PlayTestClient.frame(counter.getTickProgress(false));
+    }
+
     @Inject(method = "renderWorld", at = @At("HEAD"))
     private void rhythmcMaker$beginStageFrame(net.minecraft.client.render.RenderTickCounter counter, CallbackInfo ci) {
         cn.qingtianxiaoyu.rhythmcmaker.client.render.StageFrame.clear();

@@ -168,7 +168,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             switch (packet.target()) {
                 case NOTE -> { } // Ordinary note mining never creates a HUD event.
                 case HOLD -> overlay.showToast("删除长按音符", "已删除 " + packet.count() + " 个长按音符段");
-                case SCENE -> overlay.showToast("删除场景", "场景已删除，后续场景已前移补位");
+                case SCENE -> overlay.showToast("删除场景", "场景已删除，列表已更新");
             }
         }));
         ClientPlayNetworking.registerGlobalReceiver(cn.qingtianxiaoyu.rhythmcmaker.common.chart.EditorStageView.Origin.ID,
@@ -187,16 +187,34 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         ClientPlayNetworking.registerGlobalReceiver(cn.qingtianxiaoyu.rhythmcmaker.common.chart.TrackEditorPackets.State.ID,
                 (packet, context) -> context.client().execute(() -> TrackEditorClient.receive(context.client(), packet)));
         ClientSendMessageEvents.ALLOW_COMMAND.register(command -> command.equals("rhythmc_effect_preview_close") || !CHART_ENTRY_TRANSFER.isLoading() && !TrackEditorClient.busy());
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+        // Fabric may issue the play disconnect event from Netty. Both the camera and the
+        // thumbnail GL resources must be released on the client thread, including on shutdown.
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
+            BuildingImages.disconnect();
+            ScenePreviewTextures.clear();
+        });
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(() -> {
             EditorStageCamera.clear();
-            PlayTestClient.clearLocation();
+            closeEffectEditorCamera();
+            PlayTestClient.disconnect();
+            stopAudio();
+            pendingPlaybackCommand = preloadedAudioChartId = null;
+            previousEditorDimension = null;
+            playbackAudioRequested = playbackSessionActive = playbackPaused = playbackStopRequested = false;
+            effectEditorPreviewPrepared = effectEditorPlaybackRequested = effectEditorPlaybackPaused = false;
+            pendingEffectEditorSeek = false;
+            playbackToggleCooldownTicks = playbackAudioDelayTicks = 0;
+            clearSidebarSnapshot();
             CHART_ENTRY_TRANSFER.disconnect();
+            ClientChartAccess.disconnect();
+            BuildingImages.disconnect();
+            ScenePreviewTextures.clear();
             TrackEditorClient.clear();
             canUndoTrackSnap = false;
             sceneSettingSelection = null;
             sceneSettingsOpenRequested = false;
             SceneEditorGuides.clear();
-        });
+        }));
         WorldRenderEvents.AFTER_ENTITIES.register(RhythmcMakerClient::renderScrollPlaybackBox);
         WorldRenderEvents.AFTER_ENTITIES.register(RhythmcMakerClient::renderTempoLabels);
         WorldRenderEvents.AFTER_ENTITIES.register(SceneEditorGuides::render);
@@ -330,7 +348,6 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             CHART_ENTRY_TRANSFER.clearOutsideEditor(client);
             TrackEditorClient.tick(client);
             TrackWheelScreen.tickBinding(client);
-            ScenePreviewCapture.tick(client);
             if (!inEditorDimension) {
                 if (effectEditorPreviewPrepared) stopEffectEditorPreview();
                 else if (playbackAudioRequested) finishPlayback(client, false);
@@ -491,11 +508,11 @@ public final class RhythmcMakerClient implements ClientModInitializer {
 
         boolean restartPlayback = effectEditorPreviewPrepared && effectEditorPlaybackRequested && playbackAudioRequested;
         double currentBeat = restartPlayback ? effectEditorCurrentBeat() : effectEditorPlayheadBeat;
-        config.playbackPitchPercent = normalizedPercent;
         try {
-            ClientChartAccess.saveConfig(config);
+            ClientChartAccess.editConfig(next -> next.playbackPitchPercent = normalizedPercent);
         } catch (IOException exception) {
             ClientChartAccess.status("全局音高设置保存失败");
+            return;
         }
         if (restartPlayback) seekEffectEditorPreview(currentBeat);
     }

@@ -10,6 +10,7 @@ public final class ClipStyle {
 
     static int accent(String type) {
         return switch (type) {
+            case "MAKER_PICTURE" -> PictureEditor.ACCENT;
             case "TITLE", "MESSAGE" -> 0xffffbca6;
             case "HOLOGRAM", "TEXT_DISPLAY" -> 0xffe2d38a;
             case "EFFECT", "CLEAR_EFFECT" -> 0xffa4d5ac;

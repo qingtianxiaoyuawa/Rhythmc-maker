@@ -8,6 +8,7 @@ import cn.qingtianxiaoyu.rhythmcmaker.common.effect.EffectTypeRegistry;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.animation.EffectAnimationEvaluator;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectClipFrames;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.TextCompound;
+import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.CanvasPicture;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectClips;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectEditorLayout;
 
@@ -61,6 +62,11 @@ public final class EffectEditorImGuiView {
             | ImGuiWindowFlags.NoNavFocus;
 
     private final ChartManifest chart;
+    private final java.util.Map<Integer,cn.qingtianxiaoyu.rhythmcmaker.chart.TrackPlayback.Prepared> pictureTracks=new java.util.HashMap<>();
+    private cn.qingtianxiaoyu.rhythmcmaker.chart.TrackPlayback.Prepared pictureTrack(int id){
+        return pictureTracks.computeIfAbsent(id,k->cn.qingtianxiaoyu.rhythmcmaker.chart.TrackPlayback.prepare(
+                cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTrackRules.find(chart,k),List.of()));
+    }
     private final List<JsonObject> workingEffects = new ArrayList<>();
     private final boolean second;
     private final EffectClipboard clipboard;
@@ -313,7 +319,8 @@ public final class EffectEditorImGuiView {
                     eventType(event),
                     eventBeat(event),
                     denominator,
-                    saved == null ? null : saved.trackId);
+                    saved == null ? null : saved.trackId,
+                    second && CanvasPicture.is(event));
         }
         this.selectedIndex = -1;
         if (savedLayout != null && savedLayout.keyframes != null) {
@@ -326,10 +333,97 @@ public final class EffectEditorImGuiView {
         syncBuffers();
     }
 
+    private PictureEditor picture, releasedPicture;
+    private void releasePicture(){
+        if(releasedPicture!=null){releasedPicture.releaseTextures();releasedPicture=null;}
+    }
+    public boolean drawingPicture(){return second && picture!=null;}
+    public boolean pictureKey(KeyInput key){
+        if(!drawingPicture())return false;
+        picture.key(key);return true;
+    }
+    private void openPicture(int index, double at, String row) {
+        if(!second || inputLocked || chart==null || !parents.isEmpty() || picture!=null || timelineDragSnapshot!=null)return;
+        if(index>=0 && (index>=workingEffects.size() || protectedSelection() || !CanvasPicture.is(workingEffects.get(index))))return;
+        if(row!=null && layoutModel.locked(row)){showDeletionNotice("轨道已锁定");return;}
+        double beat=index<0?snapPosition(at):eventBeat(workingEffects.get(index));
+        double length=Math.min(2,cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.limit(chart)-beat);
+        if(index<0 && length+1e-8<1d/Math.max(1,chart.divisionsPerBeat)){showDeletionNotice("请将播放头移到歌曲结束前");return;}
+        var existing=index<0?null:workingEffects.get(index);
+        try{
+            var items=existing==null?List.<CanvasPicture.Item>of():CanvasPicture.items(existing);
+            if(RhythmcMakerClient.isEffectEditorPlaybackRequested())togglePlaybackAction.run();
+            spatial.finish(spatialHistory,true);
+            cameraDragging=false;emptyPress=false;stagePopupOpen=false;
+            lastCaption=lastCaptionOwner=null;
+            picture=new PictureEditor(chart.laneCount,chart.trackHeight,beat,items,edited->{
+                if(inputLocked)throw new IllegalStateException("正在同步轨道，请稍后重试");
+                if(existing!=null){
+                    if(index>=workingEffects.size() || existing!=workingEffects.get(index) || protectedSelection())
+                        throw new IllegalStateException("轨道状态已变更，请重新打开画面");
+                    if(items.equals(edited))return;
+                    var replacement=CanvasPicture.replace(existing,edited);
+                    EffectClips.compile(chart,replacement);
+                    rememberForUndo();
+                    workingEffects.set(index,replacement);
+                    bufferIndex=Integer.MIN_VALUE;
+                    select(index);
+                }else{
+                    double span=length;
+                    String destination=row;
+                    if(row!=null){
+                        if(layoutModel.locked(row)||!layoutModel.track(row).drawing())throw new IllegalStateException("画面轨道不可用");
+                        for(int i=0;i<workingEffects.size();i++)if(row.equals(layoutModel.position(i).trackId)){
+                            var old=workingEffects.get(i);
+                            if(eventBeat(old)>beat)span=Math.min(span,eventBeat(old)-beat);
+                            else if(StudioEdit.end(old)>beat+1e-8)throw new IllegalArgumentException("这里已有画面，请选择空白位置");
+                        }
+                    }else{
+                        var ids=new java.util.LinkedHashSet<String>();
+                        for(var t:layoutModel.tracks())if(t.drawing()&&!t.locked&&!t.categoryClosed&&!muted.contains(t.id))ids.add(t.id);
+                        for(int i=0;i<workingEffects.size() && !ids.isEmpty();i++){
+                            var old=workingEffects.get(i);
+                            if(eventBeat(old)<beat+span-1e-8&&StudioEdit.end(old)>beat+1e-8)ids.remove(layoutModel.position(i).trackId);
+                        }
+                        if(!ids.isEmpty())destination=ids.getFirst();
+                    }
+                    if(span+1e-8<1d/Math.max(1,chart.divisionsPerBeat))throw new IllegalArgumentException("画面间距不足一个分拍");
+                    var used=new java.util.HashSet<String>();
+                    for(var d:workingEffects)if(CanvasPicture.is(d))used.add(TextCompound.name(d));
+                    int n=1;while(used.contains(CanvasPicture.NAME+" "+n))n++;
+                    var created=CanvasPicture.create(CanvasPicture.NAME+" "+n,beat,span,chart.trackHeight,edited);
+                    EffectClips.compile(chart,created);
+                    EffectClips.detachCopy(created);
+                    var plan=new EffectTrackLayoutModel(null,true);
+                    plan.restore(layoutModel.snapshot());
+                    if(destination==null)destination=plan.addPictureTrack().id;
+                    for(var lane:plan.tracks())if(lane.drawing())lane.categoryClosed=false;
+                    plan.addEvent(TextCompound.TEXT,beat,Math.clamp(chart.divisionsPerBeat,1,32),destination);
+                    rememberForUndo();
+                    layoutModel.restore(plan.snapshot());
+                    workingEffects.add(created);
+                    select(workingEffects.size()-1);
+                }
+                modified();cachedTimelineRows=null;
+                status="已应用画面 · 双击片段继续绘制";
+            });
+        }catch(RuntimeException invalid){showDeletionNotice("无法打开画面 · "+invalid.getMessage());}
+    }
+
     public void render(MinecraftClient client) {
+        releasePicture(); // previous frame has been submitted by ImGuiRuntime
         ImGuiIO io = ImGui.getIO();
         float width = Math.max(1.0f, io.getDisplaySizeX());
         float height = Math.max(1.0f, io.getDisplaySizeY());
+        if(drawingPicture()){
+            ImGuiRuntime.pushEditorStyle();
+            try {
+                if(picture.render(width,height,client==null||client.isWindowFocused())){
+                    releasedPicture=picture;picture=null;stagePopupOpen=false;createRequested=false;cameraDragging=false;
+                }
+            } finally { ImGuiRuntime.popEditorStyle(); }
+            return;
+        }
         ImGui.beginDisabled(inputLocked);
         ImGuiRuntime.pushEditorStyle();
         drawToolbar(width);
@@ -420,7 +514,7 @@ public final class EffectEditorImGuiView {
 
     public boolean draggingSpatial() { return spatial.active(); }
 
-    public void routeSpatialInput() { if(second)spatial.routeInput(); }
+    public void routeSpatialInput() { if(second&&!drawingPicture())spatial.routeInput(); }
 
     private void drawSpatial(MinecraftClient client) {
         var origin=StageFlight.stageOrigin();
@@ -518,6 +612,7 @@ public final class EffectEditorImGuiView {
                 && !StageFlight.captured() && !ImGui.getIO().getWantCaptureMouse() && !ImGui.getIO().getWantTextInput()
                 && !ImGui.isAnyItemActive() && !(x>=viewport.right()-153 && y<=viewport.top()+44);
         var scene=new StageSelection(camera,origin,click?new org.joml.Vector2d(x,y):null,spatial.active());
+        scene.tracks(this::pictureTrack);
         var draw=ImGui.getBackgroundDrawList();
         draw.pushClipRect(viewport.right()-viewport.width(),viewport.top(),viewport.right(),viewport.top()+viewport.height(),true);
         try{
@@ -538,7 +633,10 @@ public final class EffectEditorImGuiView {
             }
             if(single && !edit){
                 var target=SpatialTarget.read(selectedEvent(),beat,chain,clipInspector);
-                if(target!=null)spatial.draw(viewport,camera,origin,target,blocked,playing,spatialHistory);
+                if(target!=null){
+                    scene.attachPictureTrack(target,beat);
+                    spatial.draw(viewport,camera,origin,target,blocked,playing,spatialHistory);
+                }
                 else spatial.finish(spatialHistory,true);
             }
             if(!click || viewport.pointerClaimed())return;
@@ -554,6 +652,7 @@ public final class EffectEditorImGuiView {
                     showDeletionNotice(playing?"暂停后可编辑文字":pick.locked()||protectedSelection()?"轨道已锁定":"请先完成参数输入");
                     return;
                 }
+                if(CanvasPicture.is(pick.leaf())){pendingScope=this::enterCompound;return;}
                 captionEdit=pick;dismissCaption=false;insertCaptionKey=true;
                 String value=pick.value();
                 captionBuffer=new imgui.type.ImString(value,Math.max(8192,value.length()*4+2048));
@@ -665,6 +764,9 @@ public final class EffectEditorImGuiView {
     }
 
     public void dispose() {
+        releasePicture();
+        if(picture!=null)picture.releaseTextures();
+        picture=null;
         spatial.finish(spatialHistory,true);
         viewport.close();
         cameraDragging = false;
@@ -677,7 +779,7 @@ public final class EffectEditorImGuiView {
     }
 
     public boolean blocksStageShortcut() {
-        return help.active() || closeRequested || stagePopupOpen;
+        return drawingPicture() || help.active() || closeRequested || stagePopupOpen;
     }
 
     public void setStageMessage(String message) { status = message; }
@@ -718,6 +820,7 @@ public final class EffectEditorImGuiView {
     private void enterCompound(){
         var d=selectedEvent();
         if(inputLocked||!TextCompound.is(d)||protectedSelection()||timelineDragSnapshot!=null)return;
+        if(CanvasPicture.is(d)){openPicture(selectedIndex,0,null);return;}
         if(parents.size()>=TextCompound.LIMIT)return;
         TextCompound.validate(d,parents.size());
         parents.push(new Parent(snapshot(),selectedIndex,List.copyOf(undoHistory),List.copyOf(redoHistory),
@@ -874,7 +977,7 @@ public final class EffectEditorImGuiView {
 
     public void saveToChart() {
         if (chart == null) return;
-        if (!validateParameters()) throw new IllegalStateException(status);
+        if (!validateParameters(true)) throw new IllegalStateException(status);
         if(!parents.isEmpty()){
             var root=root(false);
             EffectClips.save(chart,true,root.edits,root.layout);
@@ -979,9 +1082,19 @@ public final class EffectEditorImGuiView {
     }
 
     public boolean validateParameters() {
+        return validateParameters(false);
+    }
+
+    private boolean validateParameters(boolean saving) {
         List<String> errors = parameterEditor.errors(workingEffects);
         if (errors.isEmpty() && second) try {
-            for (JsonObject d : parents.isEmpty()?workingEffects:root(false).edits) for (JsonObject part : EffectClips.compile(chart,d)) cn.qingtianxiaoyu.rhythmcmaker.common.chart.Rhythmc3EffectCodec.exportEffect(part);
+            for (JsonObject d : parents.isEmpty() ? workingEffects : root(false).edits) {
+                // EffectClips.assemble validates every compiled layer before it publishes
+                // the new chart. Compound layers never participate in shared-target merging.
+                if (saving && TextCompound.is(d)) continue;
+                for (JsonObject part : EffectClips.compile(chart, d))
+                    cn.qingtianxiaoyu.rhythmcmaker.common.chart.Rhythmc3EffectCodec.exportEffect(part);
+            }
         } catch (RuntimeException invalid) { errors = List.of(String.valueOf(invalid.getMessage())); }
         if (errors.isEmpty()) return true;
         status = "参数校验失败：" + errors.get(0);
@@ -1106,14 +1219,7 @@ public final class EffectEditorImGuiView {
 
     private String truncateToolbarText(String value, float availableWidth) {
         if (availableWidth <= 0.0f) return "";
-        if (toolbarTextWidth(value) <= availableWidth) return value;
-        String ellipsis = "...";
-        if (toolbarTextWidth(ellipsis) > availableWidth) return "";
-        int end = value.length();
-        while (end > 0 && toolbarTextWidth(value.substring(0, end) + ellipsis) > availableWidth) {
-            end = value.offsetByCodePoints(end, -1);
-        }
-        return value.substring(0, end) + ellipsis;
+        return ImGuiRuntime.fitLabel(toolbarTextSize, value, availableWidth, "...", false);
     }
 
     private void drawEmptyState(float width, float height) {
@@ -1161,6 +1267,12 @@ public final class EffectEditorImGuiView {
         breadcrumbs();
         if(second&&studioLibrary.render(chart,workingEffects,layoutModel,selectedIndices,playhead[0],this::applyPaste,this::showDeletionNotice)){
             ImGui.end();return;
+        }
+        if(second&&parents.isEmpty()&&studioLibrary.matches("MAKER_PICTURE",CanvasPicture.NAME+" 画布 绘制 画笔")){
+            ImGui.pushID("MAKER_PICTURE");
+            if(EffectLibraryTile.draw("MAKER_PICTURE",CanvasPicture.NAME,true))
+                pendingScope=()->openPicture(-1,playhead[0],null);
+            ImGui.popID();
         }
         for (EffectTypeDefinition definition : registry.definitions()) {
             if(!parents.isEmpty()&&!TextCompound.TEXT.equals(definition.eventType()))continue;
@@ -1238,7 +1350,8 @@ public final class EffectEditorImGuiView {
             return;
         }
         EffectTypeDefinition definition = registry.find(eventType(event));
-        if(second&&TextCompound.is(event))ImGui.textColored(CompoundInspector.ACCENT,"复合片段 · "+TextCompound.children(event).size()+" 层");
+        if(second&&CanvasPicture.is(event))ImGui.textColored(PictureEditor.ACCENT,"自定义画面 · "+CanvasPicture.count(event)+" 个展示实体");
+        else if(second&&TextCompound.is(event))ImGui.textColored(CompoundInspector.ACCENT,"复合片段 · "+TextCompound.children(event).size()+" 层");
         else if (second && definition != null)
             ImGui.textColored(ClipStyle.accent(eventType(event)), definition.displayName());
         else ImGui.text("类型：" + displayText(eventType(event)));
@@ -1453,7 +1566,7 @@ public final class EffectEditorImGuiView {
     private EffectEditorLayout.Track category(String label){
         for(var t:layoutModel.tracks()){
             var def=registry.find(t.type);
-            if(label.equals(def==null?t.type:def.displayName()))return t;
+            if(label.equals(second&&t.drawing()?CanvasPicture.NAME:def==null?t.type:def.displayName()))return t;
         }
         return null;
     }
@@ -1491,7 +1604,7 @@ public final class EffectEditorImGuiView {
             if(t==null)return false;
             rememberForUndo();
             boolean close=!t.categoryClosed;
-            for(var other:layoutModel.tracks())if(t.type.equals(other.type))other.categoryClosed=close;
+            for(var other:layoutModel.tracks())if(t.type.equals(other.type)&&t.drawing()==other.drawing())other.categoryClosed=close;
         }else{
             var t=layoutModel.track(row.groupLabel());
             if(t==null)return false;
@@ -2019,6 +2132,7 @@ public final class EffectEditorImGuiView {
     }
 
     public void handlePlaybackKeyRelease(KeyInput input) {
+        if(drawingPicture())picture.release(input.key());
         if(input.key()==GLFW.GLFW_KEY_G)compoundHeld=false;
         if(input.key()==GLFW.GLFW_KEY_LEFT)backHeld=false;
         if(input.isEscape())escapeHeld=false;
@@ -2287,7 +2401,8 @@ public final class EffectEditorImGuiView {
             var hover = findTimelineHit(ImGui.getMousePosX(), ImGui.getMousePosY(), hits);
             if(allowTooltip&&hover!=null&&!hover.dot()){
                 var d=workingEffects.get(hover.marker().eventIndex());
-                if(TextCompound.is(d))ImGui.setTooltip(String.format(Locale.ROOT,"%s · %d 层 · %.2f beat%n双击进入片段",TextCompound.name(d),TextCompound.children(d).size(),EffectClips.span(d)));
+                if(CanvasPicture.is(d))ImGui.setTooltip(String.format(Locale.ROOT,"%s · %d 个展示实体 · %.2f beat%n双击编辑画面",TextCompound.name(d),CanvasPicture.count(d),EffectClips.span(d)));
+                else if(TextCompound.is(d))ImGui.setTooltip(String.format(Locale.ROOT,"%s · %d 层 · %.2f beat%n双击进入片段",TextCompound.name(d),TextCompound.children(d).size(),EffectClips.span(d)));
             }
             if (allowTooltip && hover != null && hover.dot()) {
                 var m = hover.marker();
@@ -2633,7 +2748,7 @@ public final class EffectEditorImGuiView {
         float w = end - x;
         if (w < 1) return;
         String type = eventType(d);
-        int accent = TextCompound.is(d)?CompoundInspector.ACCENT:ClipStyle.accent(type);
+        int accent = CanvasPicture.is(d)?PictureEditor.ACCENT:TextCompound.is(d)?CompoundInspector.ACCENT:ClipStyle.accent(type);
         h=Math.max(10,Math.min(26,h));
         boolean hover=ImGui.getMousePosX()>=x&&ImGui.getMousePosX()<=end&&Math.abs(ImGui.getMousePosY()-y)<=h;
         draw.addRectFilled(x, y - h, end, y + h, ClipStyle.surface(accent), 5);
@@ -2685,14 +2800,15 @@ public final class EffectEditorImGuiView {
             if (w > 32) {
                 float reserve=7;
                 if(w>158){
-                    String duration=TextCompound.is(d)?TextCompound.info(d).getAsJsonArray("layers").size()+" 层":String.format(Locale.ROOT,"%.2f b",EffectClips.span(d));
+                    String duration=TextCompound.is(d)&&!CanvasPicture.is(d)?TextCompound.info(d).getAsJsonArray("layers").size()+" 层":String.format(Locale.ROOT,"%.2f b",EffectClips.span(d));
                     ImGui.calcTextSize(toolbarTextSize,duration);
                     reserve=toolbarTextSize.x+14;
                     draw.addText(end-reserve+5,y-ImGui.getTextLineHeight()*.5f-4,0xffdad6ce,duration);
                 }
                 float indent=8;
                 if(w>reserve+75){
-                    if(TextCompound.is(d)){
+                    if(CanvasPicture.is(d))EffectLibraryTile.symbol(draw,"MAKER_PICTURE",x+6,y-12,17,accent);
+                    else if(TextCompound.is(d)){
                         draw.addRect(x+7,y-11,x+19,y-2,accent,2);
                         draw.addRectFilled(x+10,y-8,x+22,y+1,accent,2);
                     }else EffectLibraryTile.symbol(draw,type,x+6,y-12,17,accent);
@@ -2834,7 +2950,8 @@ public final class EffectEditorImGuiView {
             if (rowIndex >= 0 && rowIndex < rows.size() && !rows.get(rowIndex).groupHeader()) {
                 String candidate = rows.get(rowIndex).groupLabel();
                 String type = eventType(workingEffects.get(timelineDraggedEvent));
-                if (layoutModel.hasTrack(candidate, type)&&!layoutModel.locked(candidate)) {
+                if (layoutModel.hasTrack(candidate, type)&&!layoutModel.locked(candidate)
+                        && (!second || layoutModel.track(candidate).drawing()==CanvasPicture.is(workingEffects.get(timelineDraggedEvent)))) {
                     targetTrack = candidate;
                     timelineTrackAnchorY = mouseY;
                 }
@@ -2970,13 +3087,17 @@ public final class EffectEditorImGuiView {
         boolean sameGroup=grouped&&selectedIndices.stream().allMatch(i->
                 StudioEdit.group(d).equals(StudioEdit.group(workingEffects.get(i))));
         if(!sameGroup&&ImGui.menuItem("组合","Ctrl+G",false,!single))group(false);
-        createCompoundItem();
+        if(!single||!CanvasPicture.is(d))createCompoundItem();
         if(single&&TextCompound.is(d)){
-            if(ImGui.menuItem("进入复合片段"))pendingScope=this::enterCompound;
+            boolean drawing=CanvasPicture.is(d);
+            if(ImGui.menuItem(drawing?"编辑画面":"进入复合片段"))pendingScope=this::enterCompound;
             if(ImGui.menuItem("重命名","F2"))compoundPanel.requestRename(d);
-            unwrapItem(d,true);
-            unwrapItem(d,false);
-            if(ImGui.menuItem("重置整体变换与动画")){rememberForUndo();TextCompound.reset(d);modified();cachedTimelineRows=null;}
+            if(!drawing){unwrapItem(d,true);unwrapItem(d,false);}
+            if(ImGui.menuItem("重置整体变换与动画")){
+                rememberForUndo();TextCompound.reset(d);
+                if(drawing)d.getAsJsonObject("properties").getAsJsonArray("position").set(1,new com.google.gson.JsonPrimitive(chart.trackHeight*.5));
+                modified();cachedTimelineRows=null;
+            }
         }
         if(grouped&&ImGui.menuItem("取消组合","Ctrl+Shift+G"))group(true);
         if(d.has("editGroup")){
@@ -3023,7 +3144,7 @@ public final class EffectEditorImGuiView {
                 if (!track.id.equals(contextTrackId)) continue;
                 if (second && !EffectClips.libraryEntry(track.type)) {
                     ImGui.textDisabled("请在药水效果属性中设置结束方式");
-                } else if (ImGui.menuItem(contextProperty==null?"新增特效":"新增属性关键帧")) {
+                } else if (ImGui.menuItem(contextProperty==null?(second&&track.drawing()?"新建画面":"新增特效"):"新增属性关键帧")) {
                     EffectTypeDefinition definition = registry.find(track.type);
                     if (definition != null) {
                         addEffect(definition);
@@ -3143,7 +3264,7 @@ public final class EffectEditorImGuiView {
         var groups=new HashMap<String,String>();
         for (EffectEditorLayout.Track track : layoutModel.tracks()) {
             if (!track.id.equals(trackId)) continue;
-            EffectEditorLayout.Track copy = layoutModel.addTrack(track.type);
+            EffectEditorLayout.Track copy = second&&track.drawing()?layoutModel.addPictureTrack():layoutModel.addTrack(track.type);
             int count = workingEffects.size();
             for (int index = 0; index < count; index++) {
                 EffectEditorLayout.Position source = layoutModel.position(index);
@@ -3221,8 +3342,10 @@ public final class EffectEditorImGuiView {
         cachedTimelineMaxBeat = parents.isEmpty()?cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.canvas(chart,1):
                 Math.max(1,EffectClips.span(parents.peek().clip())+EffectClips.number(TextCompound.info(parents.peek().clip()),"in",0));
         List<EffectEditorLayout.Track> orderedTracks = new ArrayList<>(layoutModel.tracks());
-        List<EffectTypeDefinition> definitions = registry.definitions();
-        orderedTracks.sort((left, right) -> Integer.compare(definitionOrder(definitions, left.type), definitionOrder(definitions, right.type)));
+        orderedTracks.sort((left, right) -> {
+            int order = Integer.compare(registry.orderOf(left.type),registry.orderOf(right.type));
+            return second && order==0 ? Boolean.compare(left.drawing(),right.drawing()) : order;
+        });
         Map<String, List<TimelineMarker>> markersByTrack = new HashMap<>();
         Map<String, Integer> firstEventByTrack = new HashMap<>();
         for (int eventIndex = 0; eventIndex < workingEffects.size(); eventIndex++) {
@@ -3235,10 +3358,10 @@ public final class EffectEditorImGuiView {
         String previousType = "";
         for (EffectEditorLayout.Track track : orderedTracks) {
             EffectTypeDefinition definition = registry.find(track.type);
-            if (!track.type.equals(previousType)) {
-                String groupLabel = definition == null ? track.type : definition.displayName();
-                    rows.add(new TimelineRow(groupLabel, groupLabel, -1, List.of(), true));
-                previousType = track.type;
+            String groupLabel = second&&track.drawing()?CanvasPicture.NAME:definition == null ? track.type : definition.displayName();
+            if (!groupLabel.equals(previousType)) {
+                rows.add(new TimelineRow(groupLabel, groupLabel, -1, List.of(), true));
+                previousType = groupLabel;
             }
             if(second&&track.categoryClosed)continue;
             List<TimelineMarker> markers = markersByTrack.get(track.id);
@@ -3248,7 +3371,7 @@ public final class EffectEditorImGuiView {
             String label =
                     ++trackNumber
                             + " · "
-                            + (definition == null ? track.type : definition.displayName());
+                            + groupLabel;
             if(second){
                 if(track.alias!=null&&!track.alias.isBlank())label=trackNumber+" · "+track.alias;
                 label=(track.locked?"[锁] ":"")+(muted.contains(track.id)?"[静] ":"")+(solo.contains(track.id)?"[独] ":"")+label;
@@ -3276,12 +3399,6 @@ public final class EffectEditorImGuiView {
         return cachedTimelineRows;
     }
 
-    private int definitionOrder(List<EffectTypeDefinition> definitions, String type) {
-        for (int index = 0; index < definitions.size(); index++) {
-            if (definitions.get(index).eventType().equals(type)) return index;
-        }
-        return Integer.MAX_VALUE;
-    }
     private int timelineRowAt(List<TimelineRow> rows, int offset, float rowsTop, float mouseY) {
         float rowY = rowsTop;
         for (int index = offset; index < rows.size(); index++) {
@@ -3727,6 +3844,11 @@ public final class EffectEditorImGuiView {
         }
         if (!layoutModel.canPlaceNew(definition.eventType(), Math.max(0, contextBeat))) {
             status = "此类型只有一条轨道，当前拍点已有事件或轨道尚未创建";
+            return;
+        }
+        if(second&&parents.isEmpty()&&layoutModel.track(contextTrackId)!=null&&layoutModel.track(contextTrackId).drawing()){
+            double at=contextBeat;String target=contextTrackId;
+            pendingScope=()->openPicture(-1,at,target);
             return;
         }
         rememberForUndo();

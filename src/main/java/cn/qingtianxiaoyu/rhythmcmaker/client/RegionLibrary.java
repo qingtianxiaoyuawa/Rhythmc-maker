@@ -5,11 +5,11 @@ import java.util.*;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.NotePhrases;
 import java.io.IOException;
 import java.nio.file.*;
-import net.fabricmc.loader.api.FabricLoader;
+import cn.qingtianxiaoyu.rhythmcmaker.config.MakerPaths;
 
 final class RegionLibrary {
     private RegionLibrary(){}
-    private static final Path PATH=FabricLoader.getInstance().getConfigDir().resolve("rhythmc-maker-note-configs.json");
+    private static final Path PATH=MakerPaths.root().resolve("presets/notes.json");
     private static List<Phrase> saved;
     private static String read(Path p,long limit)throws IOException{
         if(Files.size(p)>limit)throw new IOException("预设文件过大");
@@ -38,12 +38,10 @@ final class RegionLibrary {
                 require(next.size()<128 && next.stream().noneMatch(p->p.name().equals(rule.name())),"名称重复或预设库已满");
                 next.addFirst(rule);
             }
-            Path tmp=Files.createTempFile(PATH.getParent(),"region-",".tmp");
-            try{
-                Files.writeString(tmp,JSON.toJson(next));
+            MakerPaths.writePrepared(PATH,tmp->{
+                try(var writer=Files.newBufferedWriter(tmp)){JSON.toJson(next,writer);}
                 require(Files.size(tmp)<=32L<<20,"预设库已满，请先导出并清理");
-                Files.move(tmp,PATH,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
-            }finally{Files.deleteIfExists(tmp);}
+            });
             saved=List.copyOf(next);RegionClient.status="已更新本地预设库";return true;
         }catch(IllegalArgumentException e){RegionClient.status=e.getMessage();}
         catch(Exception e){RegionClient.status="预设保存失败，原预设已保留";}

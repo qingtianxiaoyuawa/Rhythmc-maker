@@ -21,10 +21,14 @@ public final class RegionNotes {
             }
             return new Batch(values,sizes);
         }
+        boolean untouched(Note note){
+            var stored=values.get(note.id);
+            return stored!=null && stored.equals(NotePhrases.snapshot(note,0));
+        }
         boolean untouched(List<Note> group){
             int id=group.getFirst().holdGroup;
             return (id<0 || sizes.getOrDefault(id,0)==group.size())
-                    && group.stream().allMatch(note->NotePhrases.snapshot(note,0).equals(values.get(note.id)));
+                    && group.stream().allMatch(this::untouched);
         }
     }
     private record Entry(Plan plan,Batch prior,Batch latest){}
@@ -65,14 +69,56 @@ public final class RegionNotes {
             && (s.range%2==1 || n.y>=min(s.a.y(),s.b.y()) && n.y<=max(s.a.y(),s.b.y()));
     }
     private static boolean hit(List<Note> real,Settings s,Bounds box){
-        return !real.isEmpty() && (s.expand?real.stream().anyMatch(n->matches(n,s,box)):real.stream().allMatch(n->matches(n,s,box)));
+        if(real.isEmpty())return false;
+        for(var note:real)if(matches(note,s,box)==s.expand)return s.expand;
+        return !s.expand;
+    }
+    private static Map<Integer,List<Note>> holdGroups(ChartManifest chart, Bounds box) {
+        var result=new HashMap<Integer,List<Note>>();
+        for(var n:chart.notes)if(n!=null && n.trackId==box.track() && n.holdGroup>=0)
+            result.computeIfAbsent(n.holdGroup,k->new ArrayList<>()).add(n);
+        return result;
     }
     public static int countSelected(ChartManifest chart,Bounds box,Settings s){
         if(s.a==null || s.b==null)return 0;
         int count=0;
-        for(var group:groups(chart.notes.stream().filter(n->n!=null && !n.visualOnly && n.trackId==box.track()).toList()).values())
-            if(hit(group,s,box))count+=group.size();
+        Map<Integer,List<Note>> holds=null;
+        for(var n:chart.notes){
+            if(n==null || n.visualOnly || n.trackId!=box.track())continue;
+            if(n.holdGroup<0){
+                if(matches(n,s,box)) count++;
+            }else{
+                if(holds==null)holds=new HashMap<>();
+                holds.computeIfAbsent(n.holdGroup,k->new ArrayList<>()).add(n);
+            }
+        }
+        if(holds!=null)for(var group:holds.values())if(hit(group,s,box))count+=group.size();
         return count;
+    }
+    // Iterate in source order so a grouped HOLD is emitted at its first member.
+    // Ordinary notes do not need a temporary string key, group, stream or list.
+    private void select(ChartManifest chart, Bounds box, Settings s, boolean replacing,
+                        List<Note> chosen, Map<String,Note> before) {
+        Map<Integer,List<Note>> holds=null;
+        for(var n:chart.notes){
+            if(n==null || n.trackId!=box.track())continue;
+            if(n.holdGroup<0){
+                if(n.visualOnly || !matches(n,s,box) || replacing && !last.untouched(n))continue;
+                require(chosen.size()<4096,"选集超过 4096 个音符");
+                chosen.add(n);
+                if(s.op!=Op.DUPLICATE)before.put(n.id,n);
+            } else {
+                if(holds==null)holds=holdGroups(chart,box);
+                var group=holds.remove(n.holdGroup);
+                if(group==null)continue;
+                var real=group.stream().filter(member->!member.visualOnly).toList();
+                if(!hit(real,s,box) || replacing && (!last.untouched(real)
+                        || s.expand && !real.stream().allMatch(member->matches(member,s,box))))continue;
+                require(chosen.size()+real.size()<=4096,"选集超过 4096 个音符");
+                chosen.addAll(real);
+                if(s.op!=Op.DUPLICATE)for(var member:group)before.put(member.id,member);
+            }
+        }
     }
     // Continuous HOLDs can intersect even when none of the sampled visual entities coincide.
     private static final class Holds {
@@ -87,8 +133,17 @@ public final class RegionNotes {
             }
             var column=columns.computeIfAbsent(x,k->new TreeMap<>());
             var prev=column.floorEntry(end+1e-8);
-            if(add)column.merge(first,end,Math::max);
-            return prev!=null && prev.getValue()>=first-1e-8;
+            boolean collision=prev!=null && prev.getValue()>=first-1e-8;
+            if(add){
+                // Keep the union disjoint. A nested short HOLD must not mask a longer one.
+                while(prev!=null && prev.getValue()>=first-1e-8){
+                    first=min(first,prev.getKey());end=max(end,prev.getValue());
+                    column.remove(prev.getKey());
+                    prev=column.floorEntry(end+1e-8);
+                }
+                column.put(first,end);
+            }
+            return collision;
         }
     }
     public Plan plan(ChartManifest chart,Bounds box,Settings s,Feedback f,long rev,boolean preview,Map<String,Clip> presets){
@@ -100,20 +155,12 @@ public final class RegionNotes {
             for(var map:List.of(p.before(),p.after()))for(var n:map.values())require(valid(box,n),"历史记录已超出当前边界");
             f.changed=max(p.before().size(),p.after().size());return p;
         }
-        var all=chart.notes.stream().filter(n->n!=null && n.trackId==box.track()).toList();
         var chosen=new ArrayList<Note>();
         var before=new LinkedHashMap<String,Note>();
         boolean generate=generation(s.op) || s.op==Op.GENERATE || s.op==Op.REGENERATE;
         boolean replacing=generate && (s.replace || s.op==Op.REGENERATE);
         boolean paste=s.op==Op.PASTE || s.op==Op.LOAD;
-        if(!paste && (!generate || replacing))for(var g:groups(all).values()){
-            var real=g.stream().filter(n->!n.visualOnly).toList();
-            if(real.isEmpty())continue;
-            if(!hit(real,s,box) || replacing && (!last.untouched(real) || !real.stream().allMatch(note->matches(note,s,box))))continue;
-            require(chosen.size()+real.size()<=4096,"选集超过 4096 个音符");
-            chosen.addAll(real);
-            if(s.op!=Op.DUPLICATE)for(var n:g)before.put(n.id,n);
-        }
+        if(!paste && (!generate || replacing)) select(chart,box,s,replacing,chosen,before);
         f.selected=chosen.size();
         if(s.op==Op.SELECT || s.op==Op.ATTR)
             f.disabled=(int)chosen.stream().filter(n->n.animationDisabled).count();
@@ -221,20 +268,39 @@ public final class RegionNotes {
         if(s.op==Op.MOVE && !preview && !s.moveAbsolute && s.dx==0 && s.shift==0)
             require(s.dy!=0 && chosen.stream().anyMatch(note->note.type!=2),"目标与原位相同，HOLD 高度固定");
         var holds=new Holds();
-        if(generate)for(var g:groups(all.stream().filter(note->note.type==2 && !note.visualOnly && !before.containsKey(note.id)).toList()).values())holds.overlaps(g,true);
-        var occupied=new HashSet<Cell>();
-        for(var n:all)if(!before.containsKey(n.id))occupied.add(new Cell(n));
         var timing=ChartTiming.prepare(chart);
         var work=new ChartManifest();work.bpm=chart.bpm;work.bpms=chart.bpms;work.divisionsPerBeat=chart.divisionsPerBeat;
+        long minBeat=Long.MAX_VALUE,maxBeat=Long.MIN_VALUE;
+        boolean needsHoldIntervals=false;
         for(var n:candidate){
             n.trackId=box.track();n.z=-3-n.beat*box.divisions();n.sourceX=n.x;n.sourceY=n.y-(n.type==2?65:66);
             n.time=timing.beatToSeconds(n.beat);n.editorBeat=null;
+            long at=round(n.beat*1e7);
+            minBeat=min(minBeat,at);maxBeat=max(maxBeat,at);
+            if(n.type==2 && generate)needsHoldIntervals=true;
         }
+        // Only cells in the destination time span can collide. HOLD endpoints
+        // outside it are still needed when the interval crosses that span.
+        var occupied=new HashSet<Cell>();
+        Map<Integer,List<Note>> grouped=new HashMap<>();
+        for(var n:chart.notes){
+            if(n==null || n.trackId!=box.track() || before.containsKey(n.id))continue;
+            long at=round(n.beat*1e7);
+            if(at>=minBeat && at<=maxBeat)occupied.add(new Cell(n));
+            if(!needsHoldIntervals || n.type!=2 || n.visualOnly)continue;
+            if(n.holdGroup>=0)grouped.computeIfAbsent(n.holdGroup,k->new ArrayList<>()).add(n);
+            else if(at>=minBeat-1 && at<=maxBeat+1)holds.overlaps(List.of(n),true);
+        }
+        for(var g:grouped.values())holds.overlaps(g,true);
         for(var list:groups(candidate).values()){
             boolean outside=list.stream().anyMatch(n->!valid(box,n));
             checkGroup(list);
             var keys=new HashSet<Cell>();
-            boolean clash=list.stream().anyMatch(n->!keys.add(new Cell(n)) || occupied.contains(new Cell(n)));
+            boolean clash=false;
+            for(var n:list){
+                var key=new Cell(n);
+                if(!keys.add(key)||occupied.contains(key)){clash=true;break;}
+            }
             if(generate && holds.overlaps(list,false))clash=true;
             if(outside || clash){
                 if(generate && s.skip)f.skipped+=list.size();
@@ -253,8 +319,7 @@ public final class RegionNotes {
         }
         if(f.changed==0 && preview)return null;
         require(f.changed>0,"没有可放置的音符，原音符已保留");
-        HoldGroupModel.getInstance().reconcile(work);
-        require(work.notes.size()<=16384,"HOLD 组过长，请缩小范围");
+        require(HoldGroupModel.getInstance().reconcileBounded(work,16384),"HOLD 组过长，请缩小范围");
         var after=new LinkedHashMap<String,Note>();
         for(var n:work.notes){require(valid(box,n),"HOLD 组越界");after.put(n.id,n);}
         return new Plan(before,after);

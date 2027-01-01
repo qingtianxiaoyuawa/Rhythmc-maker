@@ -261,7 +261,10 @@ public final class Rhythmc3Exporter {
         root.add("tracks", tracks);
         JsonArray effects = new JsonArray();
         var timing = ChartTiming.prepare(chart);
-        if (chart.effects != null) for (JsonObject effect : chart.effects)
+        final List<JsonObject> playable;
+        try { playable = cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.PictureTrack.runtime(chart); }
+        catch (IllegalArgumentException invalid) { throw new IOException("画面跟随轨道无效：" + invalid.getMessage(), invalid); }
+        if (playable != null) for (JsonObject effect : playable)
             if (effect != null) try {
                 effects.add(Rhythmc3EffectTiming.write(effect, timing));
             } catch (IllegalArgumentException invalid) {

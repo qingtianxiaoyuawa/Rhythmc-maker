@@ -1,5 +1,6 @@
 package cn.qingtianxiaoyu.rhythmcmaker.client.render;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.TextCompound;
+import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.CanvasPicture;
 
 import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectClips;
@@ -76,7 +77,7 @@ final class EffectClipboard {
         sourceChart = chart.id; frameLast = false; preset=false;
         entries.clear(); keys.clear(); start = Double.POSITIVE_INFINITY;
         Map<String,Integer> rows = new HashMap<>(), counts = new HashMap<>();
-        for (var t : model.tracks()) rows.put(t.id, counts.merge(t.type,1,Integer::sum)-1);
+        for (var t : model.tracks()) rows.put(t.id, counts.merge(second && t.drawing() ? "MAKER_PICTURE" : t.type,1,Integer::sum)-1);
         for (int index : selection) {
             var p = model.position(index);
             entries.add(new Entry(data.get(index).deepCopy(), rows.get(p.trackId), p.denominator, index));
@@ -133,13 +134,14 @@ final class EffectClipboard {
         model.restore(original.snapshot());
         double delta = target - start;
         var byType = new LinkedHashMap<String,List<Entry>>();
-        for (var e : entries) byType.computeIfAbsent(EffectClips.type(e.data), k -> new ArrayList<>()).add(e);
+        for (var e : entries) byType.computeIfAbsent(second && CanvasPicture.is(e.data) ? "MAKER_PICTURE" : EffectClips.type(e.data), k -> new ArrayList<>()).add(e);
         var destinations = new HashMap<Integer,String>();
         boolean matched = row == null;
         for (var group : byType.entrySet()) {
-            String type = group.getKey();
+            boolean drawing = "MAKER_PICTURE".equals(group.getKey());
+            String type = drawing ? TextCompound.TEXT : group.getKey();
             var lanes = new ArrayList<String>();
-            for (var t : model.tracks()) if (type.equals(t.type)) lanes.add(t.id);
+            for (var t : model.tracks()) if (type.equals(t.type) && (!second || t.drawing()==drawing)) lanes.add(t.id);
             // A preset can span several types. Provision missing singleton lanes only on the plan.
             if(preset&&lanes.isEmpty()&&model.singleton(type))lanes.add(model.addTrack(type).id);
             int first = group.getValue().stream().mapToInt(Entry::row).min().orElseThrow();
@@ -169,7 +171,7 @@ final class EffectClipboard {
             for (var e : group.getValue()) {
                 int line = base + e.row - first;
                 if (model.singleton(type) && line > 0) throw new IllegalArgumentException("不允许增加唯一轨道");
-                while (line >= lanes.size()) lanes.add(model.addTrack(type).id);
+                while (line >= lanes.size()) lanes.add((drawing ? model.addPictureTrack() : model.addTrack(type)).id);
                 destinations.put(e.source, lanes.get(line));
             }
         }

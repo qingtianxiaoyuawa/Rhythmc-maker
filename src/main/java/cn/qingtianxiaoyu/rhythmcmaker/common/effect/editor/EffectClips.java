@@ -276,11 +276,20 @@ public final class EffectClips {
         List<Group> existing = groups(chart);
         List<Packet> packets = new ArrayList<>();
         Set<Integer> editableSlots = new HashSet<>();
+        // Only detached (non-UI) edits need structural equality. Index each
+        // original once, preserving duplicate order and explicit slot claims.
+        Map<JsonObject, ArrayDeque<Integer>> originals =
+                edits.stream().anyMatch(edit -> !edit.has(SLOT)) ? new HashMap<>() : null;
         int n = 0;
         for (int i = 0; i < chart.effects.size(); ) {
             Group g = n < existing.size() && existing.get(n).first == i ? existing.get(n++) : null;
-            if ((g != null) == second) editableSlots.add(i);
-            else if (g == null) packets.add(new Packet(i, null, List.of(chart.effects.get(i))));
+            if ((g != null) == second) {
+                editableSlots.add(i);
+                if (originals != null) {
+                    JsonObject candidate = g == null ? chart.effects.get(i) : g.draft;
+                    originals.computeIfAbsent(candidate, ignored -> new ArrayDeque<>()).addLast(i);
+                }
+            } else if (g == null) packets.add(new Packet(i, null, List.of(chart.effects.get(i))));
             else packets.add(new Packet(i, g.draft, chart.effects.subList(i, i + g.events.size())));
             i += g == null ? 1 : g.events.size();
         }
@@ -298,17 +307,11 @@ public final class EffectClips {
             editedCopies.add(d);
             JsonElement original = d.remove(SLOT);
             int slot = original == null ? Integer.MAX_VALUE : original.getAsInt();
-            if (original == null) { // Non-UI callers can submit an unchanged detached copy.
-                for (int old : editableSlots.stream().sorted().toList()) {
-                    JsonObject candidate =
-                            second
-                                    ? existing.stream()
-                                            .filter(g -> g.first == old)
-                                            .findFirst()
-                                            .orElseThrow()
-                                            .draft
-                                    : chart.effects.get(old);
-                    if (candidate.equals(d)) {
+            if (original == null) {
+                var matches = originals.get(d);
+                while (matches != null && !matches.isEmpty()) {
+                    int old = matches.removeFirst();
+                    if (editableSlots.contains(old)) {
                         slot = old;
                         break;
                     }

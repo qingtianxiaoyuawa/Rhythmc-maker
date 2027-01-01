@@ -16,6 +16,7 @@ final class CompoundTimeline {
         var groups=new HashSet<String>();
         for(int index:selection){
             var d=data.get(index);
+            if(CanvasPicture.is(d))return "自定义画面已是独立片段，可使用组合一同移动";
             if(!TEXT.equals(EffectClips.type(d)))other++;
             if(d.has("editGroup"))groups.add(StudioEdit.group(d));
         }
@@ -37,10 +38,12 @@ final class CompoundTimeline {
         var range=StudioEdit.range(data,selection);
         var rows=new EffectEditorLayout();
         var layers=new ArrayList<JsonObject>();
+        var byTrack=new HashMap<String,List<Integer>>();
+        for(int i:selection)byTrack.computeIfAbsent(model.position(i).trackId,k->new ArrayList<>()).add(i);
         for(var track:model.tracks()){
-            var indices=selection.stream().filter(i->track.id.equals(model.position(i).trackId))
-                    .sorted(Comparator.comparingDouble(i->StudioEdit.start(data.get(i)))).toList();
-            if(indices.isEmpty())continue;
+            var indices=byTrack.get(track.id);
+            if(indices==null)continue;
+            indices.sort(Comparator.comparingDouble(i->StudioEdit.start(data.get(i))));
             if(track.locked)throw new IllegalArgumentException("所选轨道已锁定");
             rows.tracks.add(track.copy());
             for(int i:indices){
@@ -58,18 +61,23 @@ final class CompoundTimeline {
         validate(clip,depth);
         var next=replace(chart,data,model,selection,List.of(clip),List.of(rows.tracks.getFirst().id),null);
         // Keep the owner's lane, remove only now-empty default lanes absorbed by the clip.
-        for(var row:rows.tracks)if(row.alias==null&&next.layout.positions.stream().noneMatch(p->row.id.equals(p.trackId)))
-            next.layout.tracks.removeIf(t->row.id.equals(t.id));
+        var absorbed=new HashSet<String>();
+        for(var row:rows.tracks)if(row.alias==null)absorbed.add(row.id);
+        for(var pos:next.layout.positions)absorbed.remove(pos.trackId);
+        next.layout.tracks.removeIf(t->absorbed.contains(t.id));
         return next;
     }
     static String unwrapReason(JsonObject d,boolean preserve){
+        if(CanvasPicture.is(d))return "自定义画面仅支持在画布中编辑";
         if(!StudioEdit.group(d).isEmpty())return "请先取消组合，再解除复合片段";
         if(hasLockedLayer(d,preserve&&!unmodifiedWindow(d)))return "请先解锁片段内部轨道";
         return "";
     }
     private static boolean hasLockedLayer(JsonObject d,boolean recursive){
         var rows=layout(d);
-        for(var t:rows.tracks)if(t.locked&&rows.positions.stream().anyMatch(p->t.id.equals(p.trackId)))return true;
+        Set<String> locked=new HashSet<>();
+        for(var t:rows.tracks)if(t.locked)locked.add(t.id);
+        if(!locked.isEmpty())for(var p:rows.positions)if(locked.contains(p.trackId))return true;
         if(recursive)for(var child:children(d))if(is(child)&&hasLockedLayer(child,true))return true;
         return false;
     }
@@ -151,7 +159,7 @@ final class CompoundTimeline {
             if(source==null)for(var t:rows.tracks())if(TEXT.equals(t.type))lanes.add(t.id);
             String dest=null;
             search:for(String id:lanes){
-                if(!rows.hasTrack(id,TEXT)||rows.locked(id))continue;
+                if(!rows.hasTrack(id,TEXT)||rows.locked(id)||rows.track(id).drawing())continue;
                 for(int j=0;j<next.size();j++)if(id.equals(rows.position(j).trackId)
                         &&StudioEdit.intersects(StudioEdit.start(part),StudioEdit.end(part),next.get(j)))continue search;
                 dest=id;break;

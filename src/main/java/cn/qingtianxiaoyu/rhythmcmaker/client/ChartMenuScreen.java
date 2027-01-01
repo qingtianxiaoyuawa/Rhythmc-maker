@@ -74,7 +74,8 @@ public final class ChartMenuScreen extends Screen {
         refreshMenuState();
     }
     void refreshMenuState() {
-        chartSnapshot = ClientChartAccess.chartMenuSnapshot();
+        var menu = ClientChartAccess.chartMenuSnapshot();
+        chartSnapshot = menu == null ? null : menu.chart();
         ChartManifest chart = chartSnapshot;
         if (chart != null) {
             EditorTrackLayout layout = EditorTrackLayout.of(chart);
@@ -96,16 +97,9 @@ public final class ChartMenuScreen extends Screen {
             infoDifficulty.set(chart.difficulty == null ? "" : chart.difficulty);
             infoLevel.set(chart.level); infoOffset.set((int) Math.max(Integer.MIN_VALUE, Math.min(Integer.MAX_VALUE, chart.offsetMillis)));
         }
-        hasFractional = false;
-        maximumNoteY = 0.0;
-        maximumAbsoluteX = 0.0;
-        if (chart != null && chart.notes != null) for (ChartManifest.Note note : chart.notes) {
-            if (note == null || note.visualOnly) continue;
-            if (Math.abs(note.z - Math.rint(note.z)) > 1.0e-6) hasFractional = true;
-            maximumAbsoluteX = Math.max(maximumAbsoluteX, Math.abs(note.x));
-            if (note.type != 2) maximumNoteY = Math.max(maximumNoteY, note.y);
-        }
-        MinecraftClient client = MinecraftClient.getInstance();
+        hasFractional = menu != null && menu.fractional();
+        maximumNoteY = menu == null ? 0 : menu.maximumY();
+        maximumAbsoluteX = menu == null ? 0 : menu.maximumAbsoluteX();
         RhythmcMakerClient.requestSidebarRefresh();
     }
     void refreshLayoutFields() {

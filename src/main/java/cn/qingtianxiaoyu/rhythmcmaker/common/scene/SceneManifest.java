@@ -15,6 +15,7 @@ public record SceneManifest(String format, int version, String id, int revision,
                             String description, List<Contributor> contributors, String derivedFromName,
                             boolean playerVisible) {
     public static final int MAX_SIZE = 256;
+    static final int MAX_FRAME_BLOCKS = 16_384;
     public static final List<String> COLOR_NAMES = List.of("white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black");
 
     public record Contributor(String accountId, String displayName, String role) {}
@@ -106,9 +107,11 @@ public record SceneManifest(String format, int version, String id, int revision,
         }
     }
 
+    private static final SecureRandom ID_RANDOM = new SecureRandom();
+
     public static String newId() {
         byte[] bytes = new byte[16];
-        new SecureRandom().nextBytes(bytes);
+        ID_RANDOM.nextBytes(bytes);
         long millis = System.currentTimeMillis();
         for (int index = 5; index >= 0; index--) { bytes[index] = (byte) millis; millis >>>= 8; }
         bytes[6] = (byte) ((bytes[6] & 15) | 112);
@@ -161,7 +164,7 @@ public record SceneManifest(String format, int version, String id, int revision,
             if (!isFrameColorName(entry.getKey()) || DEFAULT_FRAME_COLOR.equals(entry.getKey())) throw new IOException("判定框颜色名无效");
             if (!blockId(entry.getValue())) throw new IOException("判定框方块 ID 无效");
         }
-        if (colors.frameBlocks.size() > 16_384) throw new IOException("判定框坐标过多");
+        if (colors.frameBlocks.size() > MAX_FRAME_BLOCKS) throw new IOException("判定框坐标过多");
         for (FrameBlock block : colors.frameBlocks) if (block.x < 0 || block.x >= size.width || block.y < 0 || block.y >= size.height || block.z < 0 || block.z >= size.length) throw new IOException("frameBlocks 超出结构范围");
         if (structureHash == null || !structureHash.matches("[0-9a-f]{64}")) throw new IOException("结构 hash 无效");
         try { Instant.parse(createdAt); Instant.parse(updatedAt); } catch (RuntimeException exception) { throw new IOException("场景时间必须为 ISO-8601 UTC", exception); }

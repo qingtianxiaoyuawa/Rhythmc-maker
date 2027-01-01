@@ -1,6 +1,8 @@
 package cn.qingtianxiaoyu.rhythmcmaker;
 
 import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest;
+import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.CanvasPicture;
+import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.PictureTrack;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.NoteEditRules;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.NoteEditingSnapshot;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.NoteTargetIndex;
@@ -100,7 +102,6 @@ import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.NbtList;
 import net.minecraft.nbt.NbtSizeTracker;
-import net.minecraft.particle.DustParticleEffect;
 import net.minecraft.registry.Registries;
 import net.minecraft.registry.Registry;
 import net.minecraft.registry.RegistryKey;
@@ -123,8 +124,6 @@ import net.minecraft.world.Difficulty;
 import net.minecraft.world.GameMode;
 import net.minecraft.world.World;
 import net.minecraft.world.WorldProperties;
-import net.minecraft.world.chunk.ChunkSection;
-import net.minecraft.world.chunk.WorldChunk;
 import net.minecraft.world.level.ServerWorldProperties;
 import net.minecraft.world.rule.GameRules;
 import net.casual.arcade.dimensions.ArcadeDimensions;
@@ -240,7 +239,8 @@ public final class RhythmcMaker implements ModInitializer {
     private static final Map<RegistryKey<World>, EditorTrackRebuildTask> EDITOR_TRACK_REBUILD_TASKS = new ConcurrentHashMap<>();
     private static final Map<SceneEditorAreaKey, SceneEditorAreaTask> SCENE_EDITOR_AREA_TASKS = new ConcurrentHashMap<>();
     private static final Map<String, Rhythmc2ImportTransaction> RHYTHMC2_IMPORTS = new ConcurrentHashMap<>();
-    private static final Map<UUID, Integer> PENDING_SCENE_TELEPORTS = new ConcurrentHashMap<>();
+    private record SceneRef(String chart, String scene) {}
+    private static final Map<UUID, SceneRef> PENDING_SCENE_TELEPORTS = new ConcurrentHashMap<>();
     private static final Map<RegistryKey<World>, EditorNoteRefreshTask> EDITOR_NOTE_REFRESH_TASKS = new ConcurrentHashMap<>();
     private static final Set<NoteDisplayChunkCleanup> NOTE_DISPLAY_CHUNK_CLEANUP_TASKS = ConcurrentHashMap.newKeySet();
     private static final Map<RegistryKey<World>, ChartManifest> CHART_CACHE_BY_WORLD = new ConcurrentHashMap<>();
@@ -251,6 +251,7 @@ public final class RhythmcMaker implements ModInitializer {
         thread.setDaemon(true);
         return thread;
     });
+    private static final Map<String, SceneAddition> SCENE_ADDITIONS = new ConcurrentHashMap<>();
     private static final ConcurrentLinkedQueue<SceneImportTask> SCENE_IMPORT_TASKS = new ConcurrentLinkedQueue<>();
     private static final Set<String> IMPORTING_CHARTS = ConcurrentHashMap.newKeySet();
     private static final Map<String, String> CHART_IMPORT_FAILURES = new ConcurrentHashMap<>();
@@ -275,7 +276,6 @@ public final class RhythmcMaker implements ModInitializer {
     private static final double TEXT_DISPLAY_CENTER_Z = -1.5;
     private static final int SCENE_SIZE = SceneManifest.MAX_SIZE;
     private static final int SCENE_WORK_CENTER_Y = SceneEditStorage.SCENE_CENTER_Y;
-    private static final double PLAYBACK_FRAME_Z = PlaybackCoordinates.CHART_ORIGIN_Z;
     private static final int PLAYBACK_RENDER_LEAD_TICKS = 1;
     private static final int PLAYBACK_MAX_PRELOADS_PER_TICK = 64;
     private static final int PLAYBACK_MAX_EFFECTS_PER_TICK = 8192;
@@ -288,17 +288,10 @@ public final class RhythmcMaker implements ModInitializer {
     private static final int PLAYBACK_START_DELAY_TICKS = 0;
     private static final float EFFECT_PREVIEW_DISPLAY_VIEW_RANGE = 32.0f;
     private static final int SCENE_IMPORT_BLOCKS_PER_TICK = 4096;
-    private static final int SCENE_EDITOR_CLEAR_BLOCKS_PER_TICK = 16384;
-    private static final int SCENE_CAPTURE_BLOCKS_PER_TICK = 16384;
-    private static final int SCENE_BORDER_INTERVAL_TICKS = 4;
-    private static final int SCENE_BORDER_STEP = 8;
-    private static final DustParticleEffect SCENE_BORDER_GLOW = new DustParticleEffect(0x72E8FF, 1.35f);
-    private static final DustParticleEffect SCENE_BORDER_WHITE_GLOW = new DustParticleEffect(0xF3F8FF, 1.2f);
-    private static final DustParticleEffect SCENE_CENTER_GLOW = new DustParticleEffect(0xFF3030, 2.8f);
-    private static final DustParticleEffect PLAYBACK_FRAME_GLOW = new DustParticleEffect(0x397BFF, 1.8f);
     private static volatile RhythmcMakerConfig config = new RhythmcMakerConfig();
     private static volatile MinecraftServer activeServer;
     private static volatile MinecraftServer chartCacheServer;
+    private static MinecraftServer stoppingServer;
     private static long lastAutosaveTick;
 
     private static void sendEditorFeedback(ServerPlayerEntity player, Text message) {
@@ -311,6 +304,7 @@ public final class RhythmcMaker implements ModInitializer {
     }
 
     @Override public void onInitialize() {
+        cn.qingtianxiaoyu.rhythmcmaker.config.MakerPaths.root(); // migrate before any screen or integrated server opens
         Workshop.register();
         PayloadTypeRegistry.playC2S().register(EditorStageView.Request.ID, EditorStageView.Request.CODEC);
         PayloadTypeRegistry.playS2C().register(EditorStageView.State.ID, EditorStageView.State.CODEC);
@@ -344,11 +338,8 @@ public final class RhythmcMaker implements ModInitializer {
         ServerLifecycleEvents.SERVER_STARTING.register(server -> {
             activeServer = server;
             chartCacheServer = server;
-            CHART_CACHE_BY_ID.clear();
-            CHART_CACHE_BY_WORLD.clear();
-            STAGE_FOOTPRINTS.clear();
-            TRACK_SWITCHES.clear(); TRACK_REVISIONS.clear(); TRACK_SAVES.clear();
-                    TEMPO_SAVES.clear(); TRACK_INITIALIZED.clear();
+            stoppingServer = null;
+            lastAutosaveTick = 0;
             config = RhythmcMakerConfig.load(server);
             Path root = server.getSavePath(net.minecraft.util.WorldSavePath.ROOT).toAbsolutePath().normalize();
             installHubMap(root);
@@ -362,13 +353,25 @@ public final class RhythmcMaker implements ModInitializer {
             LOGGER.info("Rhythmc maker dynamic chart dimensions are loaded on demand");
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+            stoppingServer = server;
             HubGuide.stop();
             Workshop.stop(server);
             styleServer=null;
             REGIONS.keySet().forEach(RhythmcMaker::clearRegion);
-            for (var player : server.getPlayerManager().getPlayerList())
-                if (editorStageSession(player) != null) stopPlayback(server, player, false);
             for (UUID id : List.copyOf(NOTE_SLIDER_DRAGS.keySet())) finishNoteSliderDrag(id);
+            for (UUID id : List.copyOf(PENDING_HOLD_GROUPS.keySet())) cancelPendingHoldGroup(id);
+            for (var player : List.copyOf(server.getPlayerManager().getPlayerList())) {
+                stopPlayback(server, player, false);
+                queueSceneCaptureOnDisconnect(server, player);
+            }
+            // Integrated servers can stop before DISCONNECT, or after it but without another tick.
+            // Finish both already queued and newly requested captures while chunks are still valid.
+            processSceneEditorAreaTasks(server);
+            processSceneCaptureTasks(server);
+            while (!SCENE_IMPORT_TASKS.isEmpty()) processSceneImportTasks(server);
+            if (!SCENE_ADDITIONS.isEmpty()) flushChartPersistence(server);
+            while (!SCENE_ADDITIONS.isEmpty()) processSceneAdditions(server);
+            processRhythmc2ImportTransactions(server);
             List.copyOf(PENDING_EDITOR_ENTRIES.values()).forEach(RhythmcMaker::finishEditorEntry);
             List.copyOf(STAGE_RESERVES.keySet()).forEach(RhythmcMaker::releaseStageReserve);
             PENDING_EDITOR_ENTRIES.clear();
@@ -377,6 +380,7 @@ public final class RhythmcMaker implements ModInitializer {
             flushChartPersistence(server);
             for (UUID playerId : Set.copyOf(PLAYBACK_CHUNK_TICKETS_BY_PLAYER.keySet())) releasePlaybackChunkTickets(server, playerId);
         });
+        ServerLifecycleEvents.SERVER_STOPPED.register(RhythmcMaker::releaseServerState);
         registerRegionTool();
         ServerChunkEvents.CHUNK_LOAD.register((world, chunk) -> {
             if (!isEditorWorld(world)) return;
@@ -432,6 +436,7 @@ public final class RhythmcMaker implements ModInitializer {
                 }
             }
             processSceneImportTasks(server);
+            processSceneAdditions(server);
             processEditorAreaTasks(server);
             processEditorTrackRebuildTasks(server);
             processSceneEditorAreaTasks(server);
@@ -465,13 +470,11 @@ public final class RhythmcMaker implements ModInitializer {
             if (hasPlaybackSession(serverPlayer.getUuid())) return ActionResult.FAIL;
             BlockPos target = hitResult.getBlockPos().offset(hitResult.getSide());
             ChartManifest chart = loadActiveChart(serverPlayer, serverWorld.getServer());
-            SceneEditStorage.Scene sceneArea = chart == null ? null : sceneAtPosition(serverWorld, target, chart);
             Integer activeScene = ACTIVE_SCENE_EDITORS.get(serverPlayer.getUuid());
             if (editingBlocks(serverPlayer.getUuid()) || SCENE_CAPTURE_PENDING.contains(serverPlayer.getUuid())) return ActionResult.FAIL;
             if (serverPlayer.getStackInHand(hand).isOf(REGION_EDITOR_ITEM)) return ActionResult.FAIL;
             if (activeScene != null) return chart != null && chart.id.equals(ACTIVE_SCENE_CHARTS.get(serverPlayer.getUuid()))
-                    && sceneArea != null && sceneArea.index == activeScene ? ActionResult.PASS : ActionResult.FAIL;
-            if (sceneArea != null) return ActionResult.FAIL;
+                    && insideActiveScene(serverPlayer, target, activeScene, chart) ? ActionResult.PASS : ActionResult.FAIL;
             ItemStack stack = serverPlayer.getStackInHand(hand);
             ItemStack mainHandStack = serverPlayer.getMainHandStack();
             PendingHoldGroup pendingHold = PENDING_HOLD_GROUPS.get(serverPlayer.getUuid());
@@ -519,20 +522,19 @@ public final class RhythmcMaker implements ModInitializer {
             if (isSceneOperationBusy(serverPlayer.getUuid())) return false;
             if (rejectEditorTrackAdjustment(serverPlayer)) return false;
             ChartManifest chart = loadActiveChart(serverPlayer, serverWorld.getServer());
-            SceneEditStorage.Scene sceneArea = chart == null ? null : sceneAtPosition(serverWorld, pos, chart);
             Integer activeScene = ACTIVE_SCENE_EDITORS.get(serverPlayer.getUuid());
             if (serverPlayer.getMainHandStack().isOf(REGION_EDITOR_ITEM)) return false;
             if (editingBlocks(serverPlayer.getUuid()) || SCENE_CAPTURE_PENDING.contains(serverPlayer.getUuid()) || hasPlaybackSession(player.getUuid())) return false;
             if (activeScene != null) return chart != null && chart.id.equals(ACTIVE_SCENE_CHARTS.get(serverPlayer.getUuid()))
-                    && sceneArea != null && sceneArea.index == activeScene;
-            if (sceneArea != null) return false;
+                    && insideActiveScene(serverPlayer, pos, activeScene, chart);
             if (chart == null) return false;
             if (!isNoteBlock(state.getBlock())) return false;
             return containsNote(chart, serverWorld, pos);
         });
         PlayerBlockBreakEvents.AFTER.register((world, player, pos, state, blockEntity) -> {
             if (!(world instanceof ServerWorld serverWorld) || !isEditorWorld(world)
-                    || !(player instanceof ServerPlayerEntity serverPlayer) || !isNoteBlock(state.getBlock())) return;
+                    || !(player instanceof ServerPlayerEntity serverPlayer) || !isNoteBlock(state.getBlock())
+                    || ACTIVE_SCENE_EDITORS.containsKey(player.getUuid())) return;
             ChartManifest chart = loadActiveChart(serverPlayer, serverWorld.getServer());
             int brokenType = noteTypeForBlockState(state);
             boolean exactNoteBlock = chart != null && chart.notes != null && chart.notes.stream()
@@ -550,7 +552,8 @@ public final class RhythmcMaker implements ModInitializer {
             if (pending != null) finishEditorEntry(pending);
             restoreSceneHotbar(player);
             clearRegion(player.getUuid());
-            queueSceneCaptureOnDisconnect(server, player);
+            PENDING_SCENE_TELEPORTS.remove(player.getUuid());
+            if (server != stoppingServer) queueSceneCaptureOnDisconnect(server, player);
             ACTIVE_SCENE_EDITORS.remove(player.getUuid());
             ACTIVE_SCENE_CHARTS.remove(player.getUuid());
             TRACK_SNAP_TASKS.remove(player.getUuid());
@@ -564,7 +567,11 @@ public final class RhythmcMaker implements ModInitializer {
                 player.teleport(server.getOverworld(), CHARTER_SPAWN.getX()+.5, CHARTER_SPAWN.getY(), CHARTER_SPAWN.getZ()+.5, Set.of(), 0.0f, 0.0f, false);
                 setPlayerSpawn(player, server.getOverworld(), CHARTER_SPAWN);
             }
-            saveActiveChart(server, player);
+            if (server != stoppingServer) saveActiveChart(server, player);
+            ACTIVE_CHARTS.remove(player.getUuid());
+            ACTIVE_CHART_LANES.remove(player.getUuid());
+            TRACK_SNAP_UNDOS.remove(player.getUuid());
+            SELECTED_START_BEATS.remove(player.getUuid());
         });
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             ServerPlayerEntity player = handler.getPlayer();
@@ -964,6 +971,38 @@ public final class RhythmcMaker implements ModInitializer {
                 : "\u5ba2\u6237\u7aef\u65e0\u6cd5\u8bfb\u53d6\u8c31\u9762";
     }
 
+    /** World/session references only. Global preferences, preset files and recoverable
+     * drafts have independent owners and must survive a change of integrated server. */
+    private static void releaseServerState(MinecraftServer server) {
+        if (server != activeServer) return;
+        activeServer = null;
+        chartCacheServer = null;
+        stoppingServer = null;
+        ACTIVE_CHARTS.clear(); ACTIVE_CHART_LANES.clear(); SELECTED_START_BEATS.clear();
+        NOTE_SLIDER_DRAGS.clear(); PENDING_HOLD_GROUPS.clear();
+        PENDING_PLAYER_SETUP.clear(); PENDING_EDITOR_ENTRIES.clear(); DIMENSION_TRAVEL_READY.clear();
+        CHART_CACHE_BY_WORLD.clear(); CHART_CACHE_BY_ID.clear();
+        TRACK_SWITCHES.clear(); TRACK_REVISIONS.clear(); TRACK_SAVES.clear();
+        TEMPO_SAVES.clear(); TRACK_INITIALIZED.clear(); BUILT_STYLES.clear();
+        TRACK_SNAP_UNDOS.clear(); TRACK_SNAP_UNDO_INVALIDATIONS.clear();
+        TRACK_SNAP_TASKS.clear(); TRACK_SNAP_UNDO_TASKS.clear();
+        PLAYBACK_SESSIONS.clear(); SCROLL_JUDGEMENT_SESSIONS.clear();
+        STAGE_FOOTPRINTS.clear(); STAGE_RESERVES.clear(); EFFECT_PREVIEW_PLAYERS.clear();
+        PLAYBACK_CHUNK_TICKETS_BY_PLAYER.clear(); PLAYBACK_CHUNK_TICKET_REFERENCES.clear();
+        stageCaptionIds.clear(); stageTitle = null;
+        EDITOR_TRACK_ADJUSTMENTS.clear(); EDITOR_TRACK_ADJUSTMENT_NOTICES.clear();
+        SAVED_HOTBARS.clear(); SAVED_PLAYBACK_HOTBARS.clear(); SAVED_SCENE_INVENTORIES.clear();
+        REGIONS.clear(); REGION_SCENES.clear(); ACTIVE_SCENE_EDITORS.clear(); ACTIVE_SCENE_CHARTS.clear();
+        SCENE_OPERATION_STATUS.clear(); SCENE_OPERATION_NOTICES.clear();
+        SCENE_CAPTURE_TASKS.clear(); SCENE_CAPTURE_PENDING.clear(); PENDING_SCENE_TELEPORTS.clear();
+        SCENE_EDITOR_AREA_TASKS.clear(); EDITOR_AREA_TASKS.clear(); EDITOR_TRACK_REBUILD_TASKS.clear();
+        EDITOR_NOTE_REFRESH_TASKS.clear(); NOTE_DISPLAY_CHUNK_CLEANUP_TASKS.clear();
+        SCENE_IMPORT_TASKS.clear(); IMPORTING_CHARTS.clear(); CANCELLED_IMPORTS.clear();
+        SCENE_ADDITIONS.clear();
+        SceneEditStorage.releaseViews();
+        CHART_IMPORT_FAILURES.clear(); CHART_IMPORT_WARNINGS.clear(); RHYTHMC2_IMPORTS.clear();
+    }
+
     private static void cancelPlaybackSceneImports(PlaybackSession session) {
         SCENE_IMPORT_TASKS.removeIf(task -> session.sessionId.equals(task.playbackSessionId) && task.writeCursor == 0 && task.clearCursor == 0);
         finishChartSceneWork(session.chart.id);
@@ -977,7 +1016,7 @@ public final class RhythmcMaker implements ModInitializer {
         }
         try {
             if (!task.process(server, SCENE_IMPORT_BLOCKS_PER_TICK)) return;
-            SCENE_IMPORT_TASKS.poll();
+            SCENE_IMPORT_TASKS.remove(task);
             if (task.playbackSessionId != null && task.sceneId != null) {
                 PlaybackSession playback = PLAYBACK_SESSIONS.values().stream().filter(session -> session.sessionId.equals(task.playbackSessionId)).findFirst().orElse(null);
                 if (playback != null && task.sceneId.equals(playback.activeSceneId)) {
@@ -991,7 +1030,7 @@ public final class RhythmcMaker implements ModInitializer {
                 LOGGER.info("Finished importing Rhythmc scenes for chart {}", task.chart.id);
             }
         } catch (IOException | RuntimeException exception) {
-            SCENE_IMPORT_TASKS.poll();
+            SCENE_IMPORT_TASKS.remove(task);
             SCENE_IMPORT_TASKS.removeIf(pending -> pending.chart.id.equals(task.chart.id));
             finishChartSceneWork(task.chart.id);
             CHART_IMPORT_FAILURES.put(task.chart.id, exception.getMessage() == null
@@ -1681,27 +1720,9 @@ public final class RhythmcMaker implements ModInitializer {
         return result;
     }
     private static ChartManifest.Note copyNote(ChartManifest.Note source) {
-        ChartManifest.Note target = new ChartManifest.Note();
-        target.id = source.id; target.type = source.type; target.trackId = source.trackId; target.beat = source.beat; target.time = source.time;
-        target.x = source.x; target.y = source.y; target.z = source.z; target.sourceX = source.sourceX; target.sourceY = source.sourceY; target.sourceZ = source.sourceZ;
-        target.scaleX = source.scaleX; target.scaleY = source.scaleY; target.scaleZ = source.scaleZ; target.rotationX = source.rotationX; target.rotationY = source.rotationY; target.rotationZ = source.rotationZ; target.holdGroup = source.holdGroup;
-        target.holdRole = source.holdRole; target.visualOnly = source.visualOnly; target.editorBeat = source.editorBeat;
-        target.animationDelayBeats = source.animationDelayBeats; target.animationDisabled = source.animationDisabled;
-        return target;
+        return cn.qingtianxiaoyu.rhythmcmaker.chart.NoteChanges.copy(source);
     }
 
-private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity player) {
-        String id = ACTIVE_CHARTS.get(player.getUuid());
-        if (id == null) return;
-        CachedChartState state = CHART_CACHE_BY_ID.get(id);
-        try {
-            if (state == null) state = cacheChart(server, ChartStorage.find(server, id));
-            if (state != null) saveChartSynchronously(server, state.chart);
-        } catch (IOException exception) {
-            LOGGER.error("Failed to flush active chart {}", id, exception);
-            player.sendMessage(Text.literal("谱面写回失败，已保留当前编辑状态"), false);
-        }
-    }
     private static boolean saveActiveChart(MinecraftServer server, ServerPlayerEntity player) {
         String id = ACTIVE_CHARTS.get(player.getUuid());
         if (id == null) return false;
@@ -1714,15 +1735,19 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
     private static void saveChartSynchronously(MinecraftServer server, ChartManifest chart) throws IOException {
         CachedChartState state = cacheChart(server, chart);
         if (state == null) throw new IOException("谱面缓存无效");
+        long revision;
         synchronized (state) {
-            state.revision++;
-            state.saving = false;
+            revision = ++state.revision;
             state.dirty = true;
+            state.beginSave(revision);
         }
-        ChartStorage.update(server, chart);
-        synchronized (state) {
-            state.dirty = false;
+        try {
+            state.writer(server).save(revision, chart);
+        } catch (IOException | RuntimeException failure) {
+            state.finishSave(revision, failure);
+            throw failure;
         }
+        if (state.finishSave(revision, null)) queueChartSave(server, state);
     }
     private static void saveChart(MinecraftServer server, ChartManifest chart) throws IOException {
         CachedChartState state = cacheChart(server, chart);
@@ -1734,16 +1759,14 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
     }
     public static void saveCurrentChart(MinecraftServer server, ServerPlayerEntity player) { saveActiveChart(server, player); }
     public static void updateChart(MinecraftServer server, ChartManifest chart) throws IOException {
-        updateChart(server, chart, false);
-    }
-    private static void updateChart(MinecraftServer server, ChartManifest chart, boolean trackBuilt) throws IOException {
         CachedChartState state = cacheChart(server, chart);
         if (state == null) throw new IOException("谱面缓存无效");
-        synchronized (state) { state.chart = chart; }
-        saveChart(server, chart);
-        // Track completion already owns the live notes. Detach them without a JSON round trip on the tick thread.
-        if (trackBuilt && chart.notes != null) queueChartSave(server, state, true);
-        else queueChartSave(server, state);
+        synchronized (state) {
+            state.chart = chart;
+            state.revision++;
+            state.dirty = true;
+        }
+        queueChartSave(server, state);
     }
     public static java.util.concurrent.CompletableFuture<Void> updateChartAndWaitForPersistence(MinecraftServer server, ChartManifest chart) throws IOException {
         updateChart(server, chart);
@@ -1753,42 +1776,14 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
 
     public static java.util.concurrent.CompletableFuture<Void> updateChartMetadataAndWaitForPersistence(MinecraftServer server, ChartManifest metadata) throws IOException {
         if (TEMPO_SAVES.contains(metadata.id)) throw new IOException("全谱 BPM 正在更新");
-        CachedChartState state = CHART_CACHE_BY_ID.get(metadata.id);
-        if (state == null) state = cacheChart(server, ChartStorage.find(server, metadata.id));
-        if (state == null) throw new IOException("谱面不存在：" + metadata.id);
-        long revision;
-        boolean pendingFullSave;
-        synchronized (state) {
-            pendingFullSave = state.dirty || state.saving;
-            // Both metadata forms expose BPM read-only; a stale form must not restore an old tempo
-            // map.
-            metadata.bpm = state.chart.bpm;
-            metadata.bpms =
-                    state.chart.bpms == null
-                            ? new java.util.ArrayList<>()
-                            : state.chart.bpms.stream()
-                                    .map(p -> new ChartManifest.BpmEvent(p.beat, p.bpm))
-                                    .toList();
-            ChartStorage.applyMetadata(metadata, state.chart);
-            revision = ++state.revision;
-            state.dirty = true;
-        }
-        CachedChartState targetState = state;
-        java.util.concurrent.CompletableFuture<Void> persisted = new java.util.concurrent.CompletableFuture<>();
-        CHART_PERSISTENCE_EXECUTOR.submit(() -> {
-            try {
-                ChartStorage.updateMetadata(server, metadata);
-                synchronized (targetState) {
-                    if (!pendingFullSave && targetState.revision == revision && !targetState.saving) targetState.dirty = false;
-                }
-                if (pendingFullSave) server.execute(() -> queueChartSave(server, targetState));
-                persisted.complete(null);
-            } catch (IOException | RuntimeException exception) {
-                synchronized (targetState) { targetState.dirty = true; }
-                persisted.completeExceptionally(exception);
-            }
-        });
-        return persisted;
+        ChartManifest current = cachedChart(server, metadata.id);
+        if (current == null) throw new IOException("谱面不存在：" + metadata.id);
+        // Both forms expose BPM read-only. Apply just the editable fields to the
+        // complete active chart and use one queue for notes, effects and metadata.
+        metadata.bpm = current.bpm;
+        metadata.bpms = current.bpms;
+        ChartStorage.applyMetadata(metadata, current);
+        return updateChartAndWaitForPersistence(server, current);
     }
 
     public static String activeChart(ServerPlayerEntity player) { return ACTIVE_CHARTS.get(player.getUuid()); }
@@ -1796,12 +1791,18 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
     public static void saveEffectEditor(MinecraftServer server, ServerPlayerEntity player,
                                        java.util.List<com.google.gson.JsonObject> effects,
                                        cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectEditorLayout layout) throws IOException {
+        saveEffectEditorAndWaitForPersistence(server, player, effects, layout);
+    }
+
+    public static CompletableFuture<Void> saveEffectEditorAndWaitForPersistence(
+            MinecraftServer server, ServerPlayerEntity player, List<JsonObject> effects,
+            cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectEditorLayout layout) throws IOException {
         ChartManifest current = cachedChart(server, activeChart(player));
         if (current == null) throw new IOException("活动谱面已关闭");
         if (TEMPO_SAVES.contains(current.id)) throw new IOException("全谱 BPM 正在更新");
         current.effects = effects;
         current.effectEditorLayout = layout;
-        updateChart(server, current);
+        return updateChartAndWaitForPersistence(server, current);
     }
     public static void invalidateChart(String chartId) {
         if (chartId == null || chartId.isBlank()) return;
@@ -1834,7 +1835,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         for (SceneImportTask task : SCENE_IMPORT_TASKS) {
             if (!chartId.equals(task.chart.id)) continue;
             importedCompleted += task.writeCursor;
-            importedTotal += Math.max(1, task.nonAirCount);
+            importedTotal += Math.max(1, task.blockCount);
         }
         if (importedTotal > 0L) {
             return new ChartImportProgress(chartId, ChartImportProgress.Stage.IMPORTING_SCENES,
@@ -1844,8 +1845,8 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         long generatedTotal = 0L;
         for (SceneEditorAreaTask task : SCENE_EDITOR_AREA_TASKS.values()) {
             if (!chartId.equals(task.chartId)) continue;
-            generatedCompleted += task.clearCursor;
-            generatedTotal += task.totalBlocks();
+            generatedCompleted += task.area.completed();
+            generatedTotal += task.area.volume();
         }
         if (generatedTotal > 0L) {
             return new ChartImportProgress(chartId, ChartImportProgress.Stage.INITIALIZING_SCENES,
@@ -1884,7 +1885,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         if (!EDITOR_TRACK_ADJUSTMENTS.contains(player.getUuid())) return false;
         long tick = activeServer == null ? Long.MAX_VALUE : activeServer.getTicks();
         long previousNotice = EDITOR_TRACK_ADJUSTMENT_NOTICES.getOrDefault(player.getUuid(), Long.MIN_VALUE);
-        if (tick - previousNotice >= 20L) {
+        if (previousNotice == Long.MIN_VALUE || tick - previousNotice >= 20L) {
             sendEditorFeedback(player, Text.literal("正在调整制谱器轨道中，请等待调整完成"));
             EDITOR_TRACK_ADJUSTMENT_NOTICES.put(player.getUuid(), tick);
         }
@@ -2870,12 +2871,8 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
     }
 
     private static CachedChartState cacheChart(MinecraftServer server, ChartManifest chart) {
-        if (chart == null || chart.id == null || chart.id.isBlank()) return null;
-        if (chartCacheServer != server) {
-            chartCacheServer = server;
-            CHART_CACHE_BY_ID.clear();
-            CHART_CACHE_BY_WORLD.clear();
-        }
+        if (chart == null || chart.partialSnapshot || chart.id == null || chart.id.isBlank()) return null;
+        if (server != chartCacheServer) return null;
         CachedChartState state = CHART_CACHE_BY_ID.computeIfAbsent(chart.id, ignored -> new CachedChartState(chart));
         synchronized (state) {
             if (!hasChartContent(state.chart) && hasChartContent(chart)) state.chart = chart;
@@ -2891,29 +2888,26 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
     }
 
     public static ChartManifest activeChartSnapshot(MinecraftServer server, String chartId) {
+        if (server != chartCacheServer || chartId == null) return null;
         CachedChartState state = CHART_CACHE_BY_ID.get(chartId);
         if (state == null) return null;
         synchronized (state) { return copyChart(state.chart); }
     }
 
+    public static ChartStorage.MenuData activeChartMenuData(MinecraftServer server, String chartId) {
+        CachedChartState state = CHART_CACHE_BY_ID.get(chartId);
+        if (state == null || chartCacheServer != server) return null;
+        synchronized (state) { return ChartStorage.menuData(state.chart); }
+    }
+
+    /** Compatibility for callers that need an actual list of editor note positions. */
     public static ChartManifest activeChartMenuSnapshot(MinecraftServer server, String chartId) {
+        if (server != chartCacheServer || chartId == null) return null;
         CachedChartState state = CHART_CACHE_BY_ID.get(chartId);
         if (state == null) return null;
         synchronized (state) {
             ChartManifest source = state.chart;
-            ChartManifest snapshot = new ChartManifest();
-            snapshot.id = source.id; snapshot.title = source.title; snapshot.artist = source.artist;
-            snapshot.charter = source.charter; snapshot.alias = source.alias; snapshot.description = source.description;
-            snapshot.comments = source.comments == null ? new java.util.ArrayList<>() : new java.util.ArrayList<>(source.comments);
-            snapshot.initialTime = source.initialTime; snapshot.initialWeather = source.initialWeather;
-            snapshot.initialGlowColor = source.initialGlowColor; snapshot.bpm = source.bpm;
-            snapshot.bpms = source.bpms == null ? new java.util.ArrayList<>() : source.bpms.stream()
-                    .map(event -> new ChartManifest.BpmEvent(event.beat, event.bpm)).toList();
-            snapshot.offsetMillis = source.offsetMillis; snapshot.difficulty = source.difficulty;
-            snapshot.level = source.level; snapshot.coverItemId = source.coverItemId; snapshot.version = source.version;
-            snapshot.durationSeconds = source.durationSeconds; snapshot.beatCount = source.beatCount;
-            snapshot.selectedStartBeat = source.selectedStartBeat; snapshot.preciseStartBeat = source.preciseStartBeat; snapshot.divisionsPerBeat = source.divisionsPerBeat;
-            snapshot.laneCount = source.laneCount; snapshot.trackHeight = source.trackHeight;
+            ChartManifest snapshot = ChartStorage.menuData(source).chart();
             if (source.notes != null) {
                 snapshot.notes = new java.util.ArrayList<>(source.notes.size());
                 for (ChartManifest.Note note : source.notes) {
@@ -2930,6 +2924,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
 
     public static NoteEditingSnapshot.Target activeChartNoteEditingSnapshot(MinecraftServer server, String chartId,
                                                                              String noteId, int x, int y, int z) throws IOException {
+        if (server != chartCacheServer || chartId == null) return null;
         CachedChartState state = CHART_CACHE_BY_ID.get(chartId);
         if (state == null) {
             ChartManifest chart = ChartStorage.find(server, chartId);
@@ -2949,12 +2944,13 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
     }
 
     private static ChartManifest cachedChart(MinecraftServer server, String chartId) throws IOException {
-        if (chartId == null || chartId.isBlank()) return null;
+        if (server != chartCacheServer || chartId == null || chartId.isBlank()) return null;
         CachedChartState cached = CHART_CACHE_BY_ID.get(chartId);
         if (cached != null && hasChartContent(cached.chart)) return cached.chart;
         ChartManifest chart = ChartStorage.find(server, chartId);
         if (chart == null) return cached == null ? null : cached.chart;
         CachedChartState state = cacheChart(server, chart);
+        if (state == null) return null;
         synchronized (state) {
             if (!state.dirty && hasChartContent(chart)) state.chart = chart;
             return state.chart;
@@ -2962,40 +2958,29 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
     }
 
     private static boolean queueChartSave(MinecraftServer server, CachedChartState state) {
-        return queueChartSave(server, state, false);
-    }
-    private static boolean queueChartSave(MinecraftServer server, CachedChartState state, boolean liveNotes) {
-        long revision;
-        ChartManifest snapshot;
-        java.util.concurrent.CompletableFuture<Void> saveCompletion;
+        final long revision;
+        final ChartManifest snapshot;
+        final ChartStorage.Writer writer;
         synchronized (state) {
             if (!state.dirty || state.saving) return false;
+            writer = state.writer(server);
             revision = state.revision;
-            snapshot = liveNotes ? cn.qingtianxiaoyu.rhythmcmaker.common.note.NoteEditorDraft.liveSnapshot(state.chart) : copyChart(state.chart);
-            state.saving = true;
-            if (state.saveCompletion.isDone()) state.saveCompletion = new java.util.concurrent.CompletableFuture<>();
-            saveCompletion = state.saveCompletion;
+            snapshot = copyChart(state.chart);
+            state.beginSave(revision);
         }
         CHART_PERSISTENCE_EXECUTOR.submit(() -> {
             try {
-                ChartStorage.update(server, snapshot);
-                boolean saveAgain;
-                synchronized (state) {
-                    saveAgain = state.revision != revision && state.dirty;
-                    if (!saveAgain) {
-                        state.dirty = false;
-                        saveCompletion.complete(null);
-                    }
-                    state.saving = false;
-                }
-                if (saveAgain) server.execute(() -> queueChartSave(server, state, liveNotes));
-            } catch (IOException | RuntimeException exception) {
-                synchronized (state) {
-                    state.saving = false;
-                    saveCompletion.completeExceptionally(exception);
-                }
-                server.execute(() -> LOGGER.warn("Failed to persist chart {}", state.chart.id, exception));
+                writer.save(revision, snapshot);
+            } catch (IOException | RuntimeException failure) {
+                state.finishSave(revision, failure);
+                LOGGER.warn("Failed to persist chart {}", snapshot.id, failure);
+                return;
             }
+            if (state.finishSave(revision, null)) server.execute(() -> {
+                if (chartCacheServer == server && CHART_CACHE_BY_ID.get(snapshot.id) == state)
+                    queueChartSave(server, state);
+                else state.saveCompletion.completeExceptionally(new IOException("谱面已关闭，无法保存后续修改"));
+            });
         });
         return true;
     }
@@ -3014,24 +2999,14 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         } catch (Exception exception) {
             LOGGER.error("Timed out while flushing chart persistence", exception);
         }
+        // The server is stopping: a follow-up posted to its normal tick queue
+        // may never run. Persist any newer revision before releasing the world.
         for (CachedChartState state : CHART_CACHE_BY_ID.values()) {
-            ChartManifest snapshot;
-            long revision;
-            synchronized (state) {
-                if (!state.dirty || state.saving) continue;
-                state.saving = true;
-                revision = state.revision;
-                snapshot = copyChart(state.chart);
-            }
+            if (!state.dirty) continue;
             try {
-                ChartStorage.update(server, snapshot);
-                synchronized (state) {
-                    if (state.revision == revision) state.dirty = false;
-                    state.saving = false;
-                }
-            } catch (IOException exception) {
-                synchronized (state) { state.saving = false; }
-                LOGGER.error("Failed to flush chart {}", snapshot.id, exception);
+                saveChartSynchronously(server, state.chart);
+            } catch (IOException | RuntimeException exception) {
+                LOGGER.error("Failed to flush chart {}", state.chart.id, exception);
             }
         }
     }
@@ -3120,8 +3095,10 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
     private static final class CachedChartState {
         private ChartManifest chart;
         private long revision;
-        private boolean dirty;
+        private volatile boolean dirty;
         private boolean saving;
+        private long writingRevision = -1;
+        private ChartStorage.Writer writer;
         private NoteTargetIndex noteTargetIndex;
         private TrackNoteFootprint trackFootprint;
         private ChartManifest footprintChart;
@@ -3131,7 +3108,40 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         private ChartManifest noteTargetIndexChart;
         private int noteTargetIndexSize = -1;
         private java.util.concurrent.CompletableFuture<Void> saveCompletion = java.util.concurrent.CompletableFuture.completedFuture(null);
-        private CachedChartState(ChartManifest chart) { this.chart = chart; }
+        private CachedChartState(ChartManifest chart) {
+            this.chart = chart;
+        }
+
+        /** Read-only snapshots do not need a world path. Bind once on the
+         * server thread, before dispatching any I/O to the writer queue. */
+        private ChartStorage.Writer writer(MinecraftServer server) {
+            if (writer == null) writer = ChartStorage.writer(server, chart.id);
+            return writer;
+        }
+
+        private void beginSave(long revision) {
+            writingRevision = revision;
+            saving = true;
+            if (saveCompletion.isDone()) saveCompletion = new CompletableFuture<>();
+        }
+
+        /** Return true only when another server-thread snapshot is required. */
+        private boolean finishSave(long written, Throwable failure) {
+            CompletableFuture<Void> result;
+            synchronized (this) {
+                if (!saving || writingRevision != written) return false;
+                saving = false;
+                if (failure == null && revision != written && dirty) return true;
+                dirty = failure != null;
+                result = saveCompletion;
+                // Detach the completed request before running any user callbacks.
+                saveCompletion = failure == null ? CompletableFuture.completedFuture(null)
+                        : CompletableFuture.failedFuture(failure);
+            }
+            if (failure == null) result.complete(null);
+            else result.completeExceptionally(failure);
+            return false;
+        }
 
         private void ensureNoteTargetIndex() {
             int noteCount = chart == null || chart.notes == null ? 0 : chart.notes.size();
@@ -3180,7 +3190,19 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         return Math.max(1, Math.min(Math.max(1, chart.beatCount), (int) Math.floor(progress / Math.max(1, divisions)) + 1));
     }
     public static RhythmcMakerConfig currentConfig() { return config; }
-    public static void updateConfig(MinecraftServer server, RhythmcMakerConfig updated) throws IOException { updated.save(server); config = updated; }
+    /** An asynchronous distance change and a client setting edit may arrive
+     * together. Apply each to the latest committed copy, never a stale screen. */
+    public static synchronized void editConfig(MinecraftServer server,
+                                              java.util.function.Consumer<RhythmcMakerConfig> change) throws IOException {
+        var next = config.copy();
+        change.accept(next);
+        updateConfig(server, next);
+    }
+    public static synchronized void updateConfig(MinecraftServer server, RhythmcMakerConfig updated) throws IOException {
+        if (server == null || server != activeServer) throw new IOException("世界已关闭");
+        updated.save(server);
+        config = updated;
+    }
     public static int defaultDivisionsPerBeat() {
         return config.defaultDivisionsPerBeat;
     }
@@ -3303,13 +3325,20 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         ChartManifest chart = loadActiveChart(player, source.getServer());
         if (chart == null) { sendEditorFeedback(player, Text.literal("当前没有活动谱面")); return 0; }
         try {
+            if (SCENE_ADDITIONS.containsKey(chart.id)) throw new IOException("场景正在搭建，请稍候");
             SceneEditStorage.Scene scene = SceneEditStorage.list(source.getServer(), chart.id).stream().filter(value -> value.index == index).findFirst().orElse(null);
             if (scene == null) { sendEditorFeedback(player, Text.literal("场景不存在")); return 0; }
             SceneEditorAreaTask pendingTask = SCENE_EDITOR_AREA_TASKS.get(new SceneEditorAreaKey(world.getRegistryKey(), scene.x));
-            if (pendingTask != null) {
-                PENDING_SCENE_TELEPORTS.put(player.getUuid(), scene.index);
+            if (pendingTask != null || SCENE_CAPTURE_TASKS.stream().anyMatch(task ->
+                    task.reset && task.chartId.equals(chart.id) && task.sceneId.equals(scene.sceneId))) {
+                PENDING_SCENE_TELEPORTS.put(player.getUuid(), new SceneRef(chart.id, scene.sceneId));
                 sendEditorFeedback(player, Text.literal("场景平台正在生成，请稍候…"));
                 return 1;
+            }
+            if (SCENE_CAPTURE_TASKS.stream().anyMatch(task -> task.chartId.equals(chart.id)
+                    && task.sceneId.equals(scene.sceneId))) {
+                sendEditorFeedback(player, Text.literal("场景正在保存，请稍候"));
+                return 0;
             }
             enterSceneEditor(player, world, chart.id, scene);
             return 1;
@@ -3341,6 +3370,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         player.teleport(world, x, y, z, Set.of(), (float) stage.spawn().yaw(), 0.0f, false);
     }
     public static java.util.List<SceneEditStorage.Scene> sceneEditors(MinecraftServer server, String chartId) throws IOException {
+        if (SCENE_ADDITIONS.containsKey(chartId)) throw new IOException("场景正在搭建，请稍候");
         for (var task : SCENE_EDITOR_AREA_TASKS.values()) {
             if (chartId.equals(task.chartId)) throw new IOException("场景正在重置或生成，请完成后再打开场景编辑菜单");
         }
@@ -3360,8 +3390,10 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                                                            UUID operationPlayerId) throws IOException {
         ChartManifest chart = cachedChart(server, chartId);
         java.util.List<SceneEditStorage.Scene> scenes = SceneEditStorage.list(server, chartId);
-        int index = scenes.stream().mapToInt(scene -> scene.index).max().orElse(0) + 1;
-        SceneEditStorage.Scene scene = new SceneEditStorage.Scene(index);
+        if (chart == null) throw new IOException("当前谱面不存在");
+        if (SCENE_ADDITIONS.containsKey(chartId)) throw new IOException("场景正在搭建，请稍候");
+        SceneEditStorage.Scene scene = new SceneEditStorage.Scene(scenes.size() + 1);
+        scene.x = SceneEditStorage.reserveWorkspace(SceneEditStorage.sceneRoot(server, chartId), scenes);
         scene.displayName = template == null || template.displayName == null || template.displayName.isBlank()
                 ? SceneEditStorage.nextDefaultName(scenes) : template.displayName.trim();
         if (scene.displayName.length() > 64) throw new IOException("场景显示名不能超过 64 字");
@@ -3386,11 +3418,13 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                 throw new IOException("场景作者或描述超过长度限制");
             }
         }
-        scenes.add(scene);
-        SceneEditStorage.save(server, chartId, scenes);
-        String createdSceneId = scene.sceneId;
-        scene = SceneEditStorage.list(server, chartId).stream().filter(value -> value.sceneId.equals(createdSceneId)).findFirst().orElseThrow();
-        if (chart != null) {
+        for (var existing : scenes) if (existing.displayName.equals(scene.displayName))
+            throw new IOException("场景显示名称重复，请先重命名");
+        ServerWorld world = ChartDimensionManager.getOrCreate(server, chart);
+        if (operationPlayerId != null) beginSceneOperation(operationPlayerId, "场景正在生成或重置中，期间请勿进行其他操作");
+        try {
+            // Verify the footprint and save a complete RMA before adding a visible binding.
+            generateNewScene(world, chart, scene);
             if (chart.arenaBindings == null) chart.arenaBindings = new java.util.LinkedHashMap<>();
             chart.arenaBindings.put(scene.displayName, scene.sceneId);
             chart.editorTrackBuiltLength = 0;
@@ -3398,17 +3432,13 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             chart.editorTrackBuiltDivisionsPerBeat = 0;
             chart.editorTrackBuiltHeight = 0;
             updateChart(server, chart);
-            ServerWorld world = ChartDimensionManager.getOrCreate(server, chart);
-            if (operationPlayerId != null) beginSceneOperation(operationPlayerId, "场景正在生成或重置中，期间请勿进行其他操作");
-            try {
-                generateNewScene(world, chart, scene);
-                completeSceneOperation(operationPlayerId, "生成成功");
-            } catch (IOException | RuntimeException exception) {
-                completeSceneOperation(operationPlayerId, "生成场景失败：" + exception.getMessage());
-                throw exception;
-            }
+            completeSceneOperation(operationPlayerId, "生成成功");
+            return SceneEditStorage.list(server, chartId).stream()
+                    .filter(value -> value.sceneId.equals(scene.sceneId)).findFirst().orElseThrow();
+        } catch (IOException | RuntimeException exception) {
+            completeSceneOperation(operationPlayerId, "生成场景失败：" + exception.getMessage());
+            throw exception;
         }
-        return scene;
     }
     private static String stableSceneName(String songTitle, String displayName) {
         return sceneNamePart(songTitle) + "-" + sceneNamePart(displayName);
@@ -3441,6 +3471,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         return value != null && value.matches("arena_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}");
     }
     public static void saveSceneEditor(MinecraftServer server, String chartId, SceneEditStorage.Scene scene) throws IOException {
+        if (SCENE_ADDITIONS.containsKey(chartId)) throw new IOException("场景正在搭建，请稍候");
         java.util.List<SceneEditStorage.Scene> scenes = SceneEditStorage.list(server, chartId);
         SceneEditStorage.Scene current = scenes.stream().filter(value -> value.sceneId.equals(scene.sceneId)).findFirst()
                 .orElseThrow(() -> new IOException("场景不存在，请刷新后重试"));
@@ -3705,16 +3736,6 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
     private static <T extends Comparable<T>> BlockState setImportedProperty(BlockState state, net.minecraft.state.property.Property<T> property, String value) {
         return property.parse(value).map(parsed -> state.with(property, parsed)).orElse(state);
     }
-    private static int readSchematicVarInt(byte[] data, int[] cursor) throws IOException {
-        int value = 0, shift = 0;
-        while (cursor[0] < data.length && shift < 35) {
-            int current = data[cursor[0]++] & 0xFF;
-            value |= (current & 0x7F) << shift;
-            if ((current & 0x80) == 0) return value;
-            shift += 7;
-        }
-        throw new IOException("场景文件 BlockData 损坏");
-    }
     private static String openingSceneId(ChartManifest chart) {
         return isSceneId(chart.initialArena) ? chart.initialArena : "";
     }
@@ -3743,7 +3764,8 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
     }
 
     private static boolean hasChartSceneWork(String chartId) {
-        return SCENE_IMPORT_TASKS.stream().anyMatch(task -> chartId.equals(task.chart.id))
+        return SCENE_ADDITIONS.containsKey(chartId)
+                || SCENE_IMPORT_TASKS.stream().anyMatch(task -> chartId.equals(task.chart.id))
                 || SCENE_EDITOR_AREA_TASKS.values().stream().anyMatch(task -> chartId.equals(task.chartId))
                 || SCENE_CAPTURE_TASKS.stream().anyMatch(task -> chartId.equals(task.chartId));
     }
@@ -3791,9 +3813,9 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         private SceneManifest.Anchor frameAnchor;
         private SceneManifest.Colors frameColors;
         private BlockState[] palette;
-        private int[] blocks;
+        private cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneStructure structure;
         private int clearCursor;
-        private volatile int writeCursor, nonAirCount;
+        private volatile int writeCursor, blockCount;
         private java.util.function.Consumer<Exception> finished = failure -> {};
 
         private SceneImportTask(ChartManifest chart, Path file, int centerX, int centerY, int centerZ,
@@ -3817,7 +3839,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                 }
                 if (centerX == PLAYBACK_PLATFORM_X) previous = previousStage(server, chart);
             }
-            if (previous == null && nonAirCount == 0) {
+            if (previous == null && blockCount == 0) {
                 if (centerX == PLAYBACK_PLATFORM_X) STAGE_FOOTPRINTS.put(chart.id, target);
                 return true;
             }
@@ -3830,7 +3852,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             }
             while (writeCursor < target.total() && budget > 0) {
                 int index = writeCursor++;
-                setDifferent(pos.set(target.atX(index), target.atY(index), target.atZ(index)), palette[blocks[index]]);
+                setDifferent(pos.set(target.atX(index), target.atY(index), target.atZ(index)), palette[structure.paletteIndex(index)]);
                 budget--;
             }
             if (writeCursor < target.total()) return false;
@@ -3846,7 +3868,6 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         }
 
         private void load(MinecraftServer server) throws IOException {
-            cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneStructure structure;
             SceneManifest.Anchor anchor;
             if (file == null) {
                 var defaults = playbackPlatform(chart);
@@ -3854,8 +3875,11 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                 anchor = defaults.anchor();
                 if (playbackSessionId != null) frameColors = defaultFrameColors(chart);
             } else {
-                structure = cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneStructure.read(Files.readAllBytes(file));
                 sceneManifest = SceneEditStorage.manifest(server, chart.id, sceneId);
+                byte[] data = Files.readAllBytes(file);
+                if (!ScenePackageStorage.sha256(data).equals(sceneManifest.structureHash()))
+                    throw new IOException("场景结构已变化，请重新加载");
+                structure = cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneStructure.read(data);
                 anchor = sceneManifest.anchor();
                 if (playbackSessionId != null) frameColors = playbackFrameColors(sceneManifest, structure);
             }
@@ -3864,9 +3888,11 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             target = new StageVolume(centerX - anchor.x(), centerY - anchor.y(), centerZ - anchor.z(),
                     size.width(), size.height(), size.length());
             palette = structure.palette().stream().map(RhythmcMaker::parseImportedState).toArray(BlockState[]::new);
-            blocks = structure.blocks();
-            nonAirCount = 0;
-            for (int block : blocks) if (!palette[block].isAir()) nonAirCount++;
+            // The write cursor advances over all cells. Use that same unit for progress.
+            // Reuse the validated immutable structure instead of copying a 256 cubed integer array.
+            for (int i = 0; i < target.total(); i++) {
+                if (!palette[structure.paletteIndex(i)].isAir()) { blockCount = target.total(); break; }
+            }
         }
     }
 
@@ -3899,7 +3925,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         if (ServerPlayNetworking.canSend(player, EditorDeletionNotice.ID)) {
             ServerPlayNetworking.send(player, new EditorDeletionNotice(EditorDeletionNotice.Target.SCENE, 1));
         } else {
-            source.sendFeedback(() -> Text.literal("场景已删除，后续场景已前移补位"), false);
+            source.sendFeedback(() -> Text.literal("场景已删除，列表已更新"), false);
         }
         return 1;
     }
@@ -4033,12 +4059,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
     private static void queueSceneCapture(ServerWorld world, String chartId, SceneEditStorage.Scene scene,
                                           UUID playerId, boolean returnToEditor) {
         if (playerId != null && !SCENE_CAPTURE_PENDING.add(playerId)) return;
-        double[] anchor = SceneEditStorage.anchorWorld(scene);
-        double[] spawn = SceneEditStorage.stageSpawnWorld(scene);
-        SCENE_CAPTURE_TASKS.offer(new SceneCaptureTask(world, chartId, scene,
-                SCENE_SIZE, SCENE_SIZE, SCENE_SIZE,
-                anchor[0], anchor[1], anchor[2], spawn[0], spawn[1], spawn[2],
-                playerId, returnToEditor));
+        SCENE_CAPTURE_TASKS.offer(new SceneCaptureTask(world, chartId, scene, playerId, returnToEditor));
     }
     public static void resetSceneEditor(MinecraftServer server, ChartManifest chart, int index) {
         resetSceneEditor(server, chart, index, null);
@@ -4050,10 +4071,17 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                 if (operationPlayerId != null) completeSceneOperation(operationPlayerId, "重置场景失败：场景不存在");
                 return;
             }
+            if (isChartImporting(chart.id) || SCENE_CAPTURE_TASKS.stream().anyMatch(capture ->
+                    chart.id.equals(capture.chartId) && scene.sceneId.equals(capture.sceneId))) {
+                completeSceneOperation(operationPlayerId, "场景正在同步，请稍后重试");
+                return;
+            }
             ServerWorld world = ChartDimensionManager.getOrCreate(server, chart);
-            SceneEditStorage.deleteSchematic(server, chart.id, index);
+            // Keep the last good RMA and its ID until the replacement has been validated.
             if (operationPlayerId != null) beginSceneOperation(operationPlayerId, "场景正在生成或重置中，期间请勿进行其他操作");
-            queueSceneEditorArea(world, scene, laneCount(chart), chart.id, index, operationPlayerId, "重置成功");
+            SCENE_EDITOR_AREA_TASKS.put(new SceneEditorAreaKey(world.getRegistryKey(), scene.x),
+                    new SceneEditorAreaTask(scene, laneCount(chart), chart.id, operationPlayerId));
+            IMPORTING_CHARTS.add(chart.id);
         } catch (IOException exception) {
             if (operationPlayerId != null) completeSceneOperation(operationPlayerId, "重置场景失败：" + exception.getMessage());
             LOGGER.warn("Failed to reset scene editor {}", index, exception);
@@ -4110,13 +4138,13 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         TrackSnapUndoTask undo = TRACK_SNAP_UNDO_TASKS.get(playerId);
         if (undo != null) return new EditorOperationProgress("正在撤销吸附", undo.cursor, Math.max(1, undo.total));
         for (SceneCaptureTask capture : SCENE_CAPTURE_TASKS) {
-            if (playerId.equals(capture.playerId)) {
+            if (playerId.equals(capture.playerId) || playerId.equals(capture.operationPlayerId)) {
                 return new EditorOperationProgress("正在保存场景", capture.progressCompleted(), capture.progressTotal());
             }
         }
         for (SceneEditorAreaTask sceneArea : SCENE_EDITOR_AREA_TASKS.values()) {
             if (playerId.equals(sceneArea.operationPlayerId)) {
-                return new EditorOperationProgress("正在生成场景", sceneArea.clearCursor, sceneArea.totalBlocks());
+                return new EditorOperationProgress("正在生成场景", sceneArea.area.completed(), sceneArea.area.volume());
             }
         }
         String status = SCENE_OPERATION_STATUS.get(playerId);
@@ -4160,7 +4188,9 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
     }
     public static String sceneDeletionRestriction(ChartManifest chart, SceneEditStorage.Scene scene) {
         var reasons = new java.util.ArrayList<String>();
-        if (scene.sceneId.equals(chart.initialArena)) reasons.add("谱面的初始场景");
+        if (scene.sceneId.equals(chart.initialArena) || scene.displayName.equals(chart.initialArena)
+                || chart.arenaBindings != null && chart.initialArena != null && scene.sceneId.equals(chart.arenaBindings.get(chart.initialArena)))
+            reasons.add("谱面的初始场景");
         for (com.google.gson.JsonObject effect : chart.effects) {
             if (effect == null) continue;
             String effectType = effect.has("effectType") ? effect.get("effectType").getAsString()
@@ -4170,119 +4200,77 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                     ? effect.getAsJsonObject("properties") : effect;
             if (!properties.has("arena") || !properties.get("arena").isJsonPrimitive()) continue;
             String arena = properties.get("arena").getAsString();
-            if (scene.sceneId.equals(arena) || (chart.arenaBindings != null && scene.sceneId.equals(chart.arenaBindings.get(arena)))) {
+            if (scene.sceneId.equals(arena) || scene.displayName.equals(arena)
+                    || (chart.arenaBindings != null && scene.sceneId.equals(chart.arenaBindings.get(arena)))) {
                 reasons.add(effectType.toUpperCase(java.util.Locale.ROOT) + " 特效（拍点 " + effectDouble(effect, "beat", 0) + "）");
             }
         }
         return reasons.isEmpty() ? null : "不能删除「" + scene.displayName + "」：仍被 " + String.join("、", reasons) + " 引用";
     }
-    public static SceneEditStorage.Scene copySceneEditor(MinecraftServer server, String chartId,
-                                                         String sourceSceneId) throws IOException {
+    private static void requireFreeSceneEditor(String chartId) throws IOException {
+        if (isChartImporting(chartId) || hasChartSceneWork(chartId) || ACTIVE_SCENE_CHARTS.containsValue(chartId)
+                || PLAYBACK_SESSIONS.values().stream().anyMatch(session -> chartId.equals(session.chart.id)))
+            throw new IOException("场景仍在编辑、播放或同步，请结束后重试");
+    }
+
+    public static CompletableFuture<String> addSceneEditor(MinecraftServer server, String chartId,
+                                                            Path source, String copyId) throws IOException {
         ChartManifest chart = cachedChart(server, chartId);
-        if (chart == null) throw new IOException("当前谱面不存在");
-        java.util.List<SceneEditStorage.Scene> scenes = SceneEditStorage.list(server, chartId);
-        SceneEditStorage.Scene source = scenes.stream()
-                .filter(scene -> sourceSceneId.equals(scene.sceneId)).findFirst()
-                .orElseThrow(() -> new IOException("要复制的场景不存在"));
-        int index = scenes.stream().mapToInt(scene -> scene.index).max().orElse(0) + 1;
-        var copiedManifest = SceneEditStorage.copyPackage(server, chartId, source.sceneId);
-        SceneEditStorage.Scene copied = new SceneEditStorage.Scene(index);
-        copied.sceneId = copiedManifest.id();
-        copied.name = copied.sceneId;
-        copied.displayName = copiedManifest.name();
-        copied.icon = copiedManifest.icon();
-        copied.author = copiedManifest.author();
-        copied.description = copiedManifest.description();
-        copied.contributors = new java.util.ArrayList<>(copiedManifest.contributors());
-        copied.derivedFromName = copiedManifest.derivedFromName();
-        copied.playerVisible = copiedManifest.playerVisible();
-        copied.saved = true;
-        scenes.add(copied);
-        if (chart.arenaBindings == null) chart.arenaBindings = new java.util.LinkedHashMap<>();
-        try {
-            chart.arenaBindings.put(copied.displayName, copied.sceneId);
-            SceneEditStorage.save(server, chartId, scenes);
-            saveChart(server, chart);
-            return copied;
-        } catch (IOException | RuntimeException exception) {
-            scenes.remove(copied);
-            chart.arenaBindings.entrySet().removeIf(entry -> copied.sceneId.equals(entry.getValue()));
-            try { SceneEditStorage.save(server, chartId, scenes); }
-            catch (IOException rollbackFailure) { exception.addSuppressed(rollbackFailure); }
-            try { SceneEditStorage.deleteSceneFiles(server, chartId, copied); }
-            catch (IOException rollbackFailure) { exception.addSuppressed(rollbackFailure); }
-            throw exception;
+        if (chart == null || server == stoppingServer) throw new IOException("当前谱面不可用");
+        requireFreeSceneEditor(chartId);
+        if ((source == null) == (copyId == null)) throw new IOException("请选择一个场景");
+        var scenes = SceneEditStorage.list(server, chartId);
+        SceneManifest original = null;
+        if (copyId != null) {
+            var scene = scenes.stream().filter(value -> copyId.equals(value.sceneId)).findFirst()
+                    .orElseThrow(() -> new IOException("要复制的场景不存在"));
+            if (!scene.saved || scene.draftRecoveryRequired) throw new IOException("请先完成场景保存或草稿恢复");
+            source = SceneEditStorage.packagePath(server, chartId, copyId);
+            original = scene.manifest;
+        }
+        Path root = SceneEditStorage.sceneRoot(server, chartId);
+        int center = SceneEditStorage.reserveWorkspace(root, scenes);
+        var task = new SceneAddition(ChartDimensionManager.getOrCreate(server, chart), chart,
+                root, center, source, original, scenes, CHART_PERSISTENCE_EXECUTOR, RhythmcMaker::parseImportedState);
+        SCENE_ADDITIONS.put(chartId, task);
+        IMPORTING_CHARTS.add(chartId);
+        return task.result;
+    }
+
+    private static void processSceneAdditions(MinecraftServer server) {
+        for (var task : SCENE_ADDITIONS.values()) {
+            if (!task.step(server == stoppingServer)) continue;
+            SCENE_ADDITIONS.remove(task.chart.id, task);
+            finishChartSceneWork(task.chart.id);
+            task.complete();
         }
     }
+
     public static void deleteSceneEditorFromClient(MinecraftServer server, String chartId, int index) throws IOException {
+        deleteSceneEditorFromClient(server, chartId, index, null);
+    }
+
+    public static void deleteSceneEditorFromClient(MinecraftServer server, String chartId, int index,
+                                                   String expectedId) throws IOException {
         ChartManifest chart = cachedChart(server, chartId);
         if (chart == null) throw new IOException("当前谱面不存在");
-        java.util.List<SceneEditStorage.Scene> scenes = SceneEditStorage.list(server, chartId);
-        SceneEditStorage.Scene target = scenes.stream().filter(scene -> scene.index == index).findFirst().orElse(null);
-        if (target == null) throw new IOException("场景不存在，未删除");
+        requireFreeSceneEditor(chartId);
+        var scenes = SceneEditStorage.list(server, chartId);
+        var target = scenes.stream().filter(scene -> scene.index == index).findFirst().orElse(null);
+        if (target == null || expectedId != null && !expectedId.equals(target.sceneId))
+            throw new IOException("场景列表已变化，未删除，请刷新后重试");
         String restriction = sceneDeletionRestriction(chart, target);
         if (restriction != null) throw new IOException(restriction);
-        if (isChartImporting(chartId) || ACTIVE_SCENE_CHARTS.containsValue(chartId)
-                || SCENE_CAPTURE_TASKS.stream().anyMatch(task -> chartId.equals(task.chartId))
-                || SCENE_EDITOR_AREA_TASKS.values().stream().anyMatch(task -> chartId.equals(task.chartId)))
-            throw new IOException("场景仍在编辑或同步，不能删除");
-        if (!deleteSceneEditor(server, chart, index)) throw new IOException("场景删除失败，请检查日志");
+        ServerWorld world = ChartDimensionManager.getOrCreate(server, chart);
+        // Menu numbering still compacts. World positions stay fixed, including unsaved blocks and block entities.
+        SceneEditStorage.reserveWorkspace(SceneEditStorage.sceneRoot(server, chartId), scenes);
+        SceneEditStorage.deleteSceneFiles(server, chartId, target);
+        if (chart.arenaBindings != null) chart.arenaBindings.values().removeIf(target.sceneId::equals);
+        updateChart(server, chart);
+        clearSceneEditorArea(world, target);
     }
-    private static boolean deleteSceneEditor(MinecraftServer server, ChartManifest chart, int index) {
-        try {
-            java.util.List<SceneEditStorage.Scene> scenes = SceneEditStorage.list(server, chart.id);
-            int removedPosition = -1;
-            for (int position = 0; position < scenes.size(); position++) if (scenes.get(position).index == index) { removedPosition = position; break; }
-            if (removedPosition < 0) return false;
-            ServerWorld world = ChartDimensionManager.getOrCreate(server, chart);
-            SceneEditStorage.Scene removedScene = scenes.get(removedPosition);
-            SceneEditStorage.deleteSceneFiles(server, chart.id, removedScene);
-            for (int sourcePosition = removedPosition + 1; sourcePosition < scenes.size(); sourcePosition++) {
-                moveSceneArea(world, scenes.get(sourcePosition), scenes.get(sourcePosition - 1).x);
-            }
-            if (removedPosition == scenes.size() - 1) clearSceneEditorArea(world, removedScene);
-            scenes.remove(removedPosition);
-            chart.arenaBindings.entrySet().removeIf(entry -> removedScene.sceneId.equals(entry.getValue()));
-            for (int position = 0; position < scenes.size(); position++) {
-                SceneEditStorage.Scene scene = scenes.get(position);
-                scene.index = position + 1;
-                scene.x = SceneEditStorage.centerX(scene.index);
-            }
-            for (com.google.gson.JsonObject effect : chart.effects) {
-                if (effect == null) continue;
-                String effectType = effect.has("effectType") ? effect.get("effectType").getAsString()
-                        : effect.has("eventType") ? effect.get("eventType").getAsString() : "";
-                if (!effectType.equalsIgnoreCase("ARENA") && !effectType.equalsIgnoreCase("CHANGE_ARENA")) continue;
-                com.google.gson.JsonObject properties = effect.has("properties") && effect.get("properties").isJsonObject()
-                        ? effect.getAsJsonObject("properties") : effect;
-                if (!properties.has("arena") || !properties.get("arena").isJsonPrimitive()) continue;
-                properties.remove("arenaPath");
-            }
-            SceneEditStorage.save(server, chart.id, scenes);
-            saveChart(server, chart);
-            return true;
-        } catch (IOException exception) {
-            LOGGER.warn("Failed to delete scene editor {}", index, exception);
-            return false;
-        }
-    }
-    private static void moveSceneArea(ServerWorld world, SceneEditStorage.Scene sourceScene, int toCenterX) {
-        clearSceneEditorArea(world, toCenterX, SCENE_SIZE, SCENE_SIZE, SCENE_SIZE);
-        int minX = sceneMinX(sourceScene), maxX = sceneMaxX(sourceScene);
-        int minY = sceneMinY(sourceScene), maxY = sceneMaxY(sourceScene);
-        int minZ = sceneMinZ(sourceScene), maxZ = sceneMaxZ(sourceScene);
-        for (int x = minX; x <= maxX; x++) {
-            for (int y = minY; y <= maxY; y++) {
-                for (int z = minZ; z <= maxZ; z++) {
-                    BlockState state = world.getBlockState(new BlockPos(x, y, z));
-                    if (!state.isAir()) {
-                        world.setBlockState(new BlockPos(toCenterX + x - sourceScene.x, y, z), state, 3);
-                    }
-                }
-            }
-        }
-        clearSceneEditorArea(world, sourceScene);
-    }    private static double totalChartSeconds(ChartManifest chart) {
+
+    private static double totalChartSeconds(ChartManifest chart) {
         if (chart.durationSeconds > 0.0 && Double.isFinite(chart.durationSeconds)) return chart.durationSeconds;
         if (chart.totalBeats > 0.0 && chart.bpm > 0.0) return cn.qingtianxiaoyu.rhythmcmaker.chart.ChartTiming.beatToSeconds(chart, chart.totalBeats);
         return Math.max(1, chart.beatCount) * 60.0 / Math.max(1.0, chart.bpm);
@@ -4373,102 +4361,53 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
                     -defaults.anchor().z() + (i / size.width()) % size.length()), state, 3);
         }
     }
-    private static void queueSceneEditorArea(ServerWorld world, SceneEditStorage.Scene scene, int laneCount,
-                                             String chartId, int sceneIndex) {
-        queueSceneEditorArea(world, scene, laneCount, chartId, sceneIndex, null, null);
-    }
-    private static void queueSceneEditorArea(ServerWorld world, SceneEditStorage.Scene scene, int laneCount,
-                                             String chartId, int sceneIndex, UUID operationPlayerId,
-                                             String operationSuccessMessage) {
-        int width = SCENE_SIZE;
-        int height = SCENE_SIZE;
-        int length = SCENE_SIZE;
-        SCENE_EDITOR_AREA_TASKS.put(new SceneEditorAreaKey(world.getRegistryKey(), scene.x),
-                new SceneEditorAreaTask(scene.x, laneCount, width, height, length,
-                        chartId, sceneIndex, operationPlayerId, operationSuccessMessage));
-        if (chartId != null) IMPORTING_CHARTS.add(chartId);
-    }
     private static void clearSceneEditorArea(ServerWorld world, SceneEditStorage.Scene scene) {
         clearSceneEditorArea(world, scene.x, SCENE_SIZE, SCENE_SIZE, SCENE_SIZE);
     }
+
     private static void clearSceneEditorArea(ServerWorld world, int centerX, int width, int height, int length) {
-        int clampedWidth = Math.max(1, Math.min(SCENE_SIZE, width));
-        int clampedHeight = Math.max(1, Math.min(SCENE_SIZE, height));
-        int clampedLength = Math.max(1, Math.min(SCENE_SIZE, length));
-        int minY = SCENE_WORK_CENTER_Y - clampedHeight / 2;
-        int minZ = -clampedLength / 2;
-        for (int x = centerX - clampedWidth / 2; x < centerX - clampedWidth / 2 + clampedWidth; x++) {
-            for (int y = minY; y < minY + clampedHeight; y++) {
-                for (int z = minZ; z < minZ + clampedLength; z++) {
-                    BlockPos target = new BlockPos(x, y, z);
-                    if (!world.getBlockState(target).isAir()) world.setBlockState(target, Blocks.AIR.getDefaultState(), 2);
-                }
-            }
-        }
+        new SceneArea(centerX, SCENE_WORK_CENTER_Y, width, height, length, false).step(world, true);
+    }
+
+    static void preloadSceneColumn(ServerWorld world, ChunkPos pos) {
+        world.getChunkManager().addTicket(TRACK_PREVIEW_TICKET, pos, 0);
     }
     private static void processSceneEditorAreaTasks(MinecraftServer server) {
         for (var iterator = SCENE_EDITOR_AREA_TASKS.entrySet().iterator(); iterator.hasNext();) {
             var entry = iterator.next();
             SceneEditorAreaTask task = entry.getValue();
-            if (isChartImportCancelled(task.chartId)) {
+            ServerWorld world = server.getWorld(entry.getKey().worldKey());
+            if (world == null || isChartImportCancelled(task.chartId)) {
+                completeSceneOperation(task.operationPlayerId, "场景生成失败：已取消或目标维度不可用");
                 iterator.remove();
                 finishChartSceneWork(task.chartId);
                 continue;
             }
-            ServerWorld world = server.getWorld(entry.getKey().worldKey());
-            if (world == null) {
-                completeSceneOperation(task.operationPlayerId, "场景生成失败：目标维度不可用");
-                iterator.remove();
-                if (task.chartId != null) finishChartSceneWork(task.chartId);
-                continue;
-            }
-            int budget = SCENE_EDITOR_CLEAR_BLOCKS_PER_TICK;
-            int total = task.totalBlocks();
-            while (budget-- > 0 && task.clearCursor < total) {
-                int local = task.clearCursor++;
-                int localX = -task.width / 2 + local % task.width;
-                int localZ = -task.length / 2 + (local / task.width) % task.length;
-                int localY = PLAYBACK_PLATFORM_Y - task.height / 2 + local / (task.width * task.length);
-                BlockPos target = new BlockPos(task.centerX + localX, localY, localZ);
-                if (!world.getBlockState(target).isAir()) world.setBlockState(target, Blocks.AIR.getDefaultState(), 2);
-            }
-            if (task.clearCursor < total) continue;
-            if (!task.structureBuilt) {
-                buildSceneEditorStructure(world, task.centerX, task.laneCount);
-                task.structureBuilt = true;
-            }
+            if (!task.area.step(world, server == stoppingServer)) continue;
+            buildSceneEditorStructure(world, task.scene.x, task.laneCount);
             iterator.remove();
-            completeSceneOperation(task.operationPlayerId, task.operationSuccessMessage);
-            if (task.chartId != null && task.sceneIndex > 0) {
-                try {
-                    SceneEditStorage.Scene scene = SceneEditStorage.list(server, task.chartId).stream()
-                            .filter(value -> value.index == task.sceneIndex).findFirst().orElse(null);
-                    if (scene != null) {
-                        double[] anchor = SceneEditStorage.anchorWorld(scene);
-                        double[] spawn = SceneEditStorage.stageSpawnWorld(scene);
-                        SCENE_CAPTURE_TASKS.offer(new SceneCaptureTask(world, task.chartId, scene,
-                                task.width, task.height, task.length,
-                                anchor[0], anchor[1], anchor[2], spawn[0], spawn[1], spawn[2], null, false));
-                    }
-                } catch (IOException exception) {
-                    LOGGER.warn("Failed to queue scene capture for chart {}", task.chartId, exception);
-                }
-            }
-            if (task.chartId != null) finishChartSceneWork(task.chartId);
-            for (var pending : PENDING_SCENE_TELEPORTS.entrySet()) {
-                if (pending.getValue() != task.sceneIndex) continue;
-                ServerPlayerEntity player = server.getPlayerManager().getPlayer(pending.getKey());
-                if (player == null || task.chartId == null) continue;
-                try {
-                    ChartManifest chart = cachedChart(server, task.chartId);
-                    SceneEditStorage.Scene scene = chart == null ? null : SceneEditStorage.list(server, chart.id).stream().filter(value -> value.index == task.sceneIndex).findFirst().orElse(null);
-                    if (chart != null && scene != null) {
-                        enterSceneEditor(player, world, chart.id, scene);
-                    }
-                } catch (IOException exception) {
-                    sendEditorFeedback(player, Text.literal("进入场景失败：" + exception.getMessage()));
-                }
-                PENDING_SCENE_TELEPORTS.remove(pending.getKey(), pending.getValue());
+            // A reset is complete only when capture + the verified atomic RMA replacement finish.
+            SceneCaptureTask capture = new SceneCaptureTask(world, task.chartId, task.scene, null, false);
+            capture.reset = true;
+            capture.operationPlayerId = task.operationPlayerId;
+            SCENE_CAPTURE_TASKS.offer(capture);
+        }
+    }
+
+    private static void finishReset(MinecraftServer server, SceneCaptureTask task, Exception failure) {
+        completeSceneOperation(task.operationPlayerId, failure == null ? "重置成功" : "重置失败：" + failure.getMessage());
+        SceneRef target = new SceneRef(task.chartId, task.sceneId);
+        for (var pending : PENDING_SCENE_TELEPORTS.entrySet()) {
+            if (!target.equals(pending.getValue()) || !PENDING_SCENE_TELEPORTS.remove(pending.getKey(), target)) continue;
+            if (failure != null || server == stoppingServer || !task.chartId.equals(ACTIVE_CHARTS.get(pending.getKey()))) continue;
+            ServerPlayerEntity player = server.getPlayerManager().getPlayer(pending.getKey());
+            if (player == null || player.getEntityWorld() != task.world) continue;
+            try {
+                var scene = SceneEditStorage.list(server, task.chartId).stream()
+                        .filter(value -> task.sceneId.equals(value.sceneId)).findFirst().orElse(null);
+                if (scene != null) enterSceneEditor(player, task.world, task.chartId, scene);
+            } catch (IOException exception) {
+                sendEditorFeedback(player, Text.literal("进入场景失败：" + exception.getMessage()));
             }
         }
     }
@@ -4484,21 +4423,24 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         for (int index = 0; index < pendingTasks; index++) {
             SceneCaptureTask task = SCENE_CAPTURE_TASKS.poll();
             if (task == null) break;
-            if (isChartImportCancelled(task.chartId)) continue;
             try {
-                if (!task.process()) {
+                if (task.world.getServer() != server || isChartImportCancelled(task.chartId)) {
+                    throw new IOException("场景所在世界已关闭或操作已取消");
+                }
+                if (!task.process(server == stoppingServer)) {
                     SCENE_CAPTURE_TASKS.offer(task);
                     continue;
                 }
-                java.util.List<SceneEditStorage.Scene> scenes = SceneEditStorage.list(server, task.chartId);
-                SceneEditStorage.Scene scene = scenes.stream().filter(value -> value.sceneId.equals(task.sceneId)).findFirst().orElse(null);
-                if (scene == null) throw new IOException("场景已不存在");
-                scene.saved = true;
-                SceneEditStorage.save(server, task.chartId, scenes);
+                // writeCaptureAsync already publishes a fully verified package. Re-saving the list here
+                // also committed unrelated restored drafts and re-inflated every scene twice.
                 ChartManifest chart = cachedChart(server, task.chartId);
-                if (chart != null && scene.sceneId.equals(chart.initialArena)) {
-                    try { queueOpeningStage(server, chart); }
-                    catch (IOException | RuntimeException exception) { LOGGER.error("Failed to queue saved opening scene", exception); }
+                if (chart != null && task.sceneId.equals(chart.initialArena)) {
+                    chart.playbackStageInitialized = false;
+                    saveChart(server, chart);
+                    if (server != stoppingServer) {
+                        try { queueOpeningStage(server, chart); }
+                        catch (IOException | RuntimeException exception) { LOGGER.error("Failed to queue saved opening scene", exception); }
+                    }
                 }
                 finishChartSceneWork(task.chartId);
                 finishSceneCapture(server, task, null);
@@ -4510,6 +4452,7 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         }
     }
     private static void finishSceneCapture(MinecraftServer server, SceneCaptureTask task, Exception failure) {
+        if (task.reset) finishReset(server, task, failure);
         if (task.playerId == null) return;
         SCENE_CAPTURE_PENDING.remove(task.playerId);
         ServerPlayerEntity player = server.getPlayerManager().getPlayer(task.playerId);
@@ -4517,8 +4460,9 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
         if (failure == null) {
             ACTIVE_SCENE_EDITORS.remove(task.playerId);
             ACTIVE_SCENE_CHARTS.remove(task.playerId);
+            REGION_SCENES.remove(task.playerId);
             restoreSceneHotbar(player);
-            if (task.returnToEditor) {
+            if (task.returnToEditor && server != stoppingServer) {
                 player.teleport(task.world, EDITOR_SPAWN.getX(), EDITOR_SPAWN.getY(), EDITOR_SPAWN.getZ(), Set.of(), 0.0f, 0.0f, false);
             }
             sendEditorFeedback(player, Text.literal(task.returnToEditor ? "场景结构已保存，已返回制谱器轨道" : "场景结构已保存"));
@@ -4534,7 +4478,11 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             ChartManifest chart = cachedChart(server, chartId);
             if (chart == null) return;
             SceneEditStorage.Scene scene = SceneEditStorage.list(server, chart.id).stream().filter(value -> value.index == sceneIndex).findFirst().orElse(null);
-            if (scene != null) queueSceneCapture(ChartDimensionManager.getOrCreate(server, chart), chart.id, scene, null, false);
+            if (scene == null || SCENE_CAPTURE_TASKS.stream().anyMatch(task ->
+                    task.chartId.equals(chart.id) && task.sceneId.equals(scene.sceneId))) return;
+            ServerWorld world = server.getWorld(ChartDimensionManager.key(chart));
+            if (world != null && !SCENE_EDITOR_AREA_TASKS.containsKey(new SceneEditorAreaKey(world.getRegistryKey(), scene.x)))
+                queueSceneCapture(world, chart.id, scene, null, false);
         } catch (IOException exception) {
             LOGGER.warn("Failed to queue scene save on disconnect", exception);
         }
@@ -4732,118 +4680,17 @@ private static void flushActiveChart(MinecraftServer server, ServerPlayerEntity 
             regionReply(player,req,f);
         }
     }
-    private static SceneEditStorage.Scene sceneAtPosition(ServerWorld world, BlockPos pos, ChartManifest chart) {
-        try {
-            for (SceneEditStorage.Scene scene : SceneEditStorage.list(world.getServer(), chart.id)) {
-                if (pos.getX() >= sceneMinX(scene) && pos.getX() <= sceneMaxX(scene)
-                        && pos.getY() >= sceneMinY(scene) && pos.getY() <= sceneMaxY(scene)
-                        && pos.getZ() >= sceneMinZ(scene) && pos.getZ() <= sceneMaxZ(scene)) return scene;
-            }
-        } catch (IOException exception) {
-            LOGGER.warn("Failed to inspect scene editor areas", exception);
-        }
-        return null;
+    // The editor already owns its exact slot. Opening every RMA, including preview and
+    // structure data, for every click in either editor used to dominate block interactions.
+    private static boolean insideActiveScene(ServerPlayerEntity player, BlockPos pos, int index, ChartManifest chart) {
+        var scene = REGION_SCENES.get(player.getUuid());
+        return scene != null && scene.index == index
+                && player.getEntityWorld().getRegistryKey().getValue().getPath().equals(chart.dimensionId)
+                && pos.getX() >= sceneMinX(scene) && pos.getX() <= sceneMaxX(scene)
+                && pos.getY() >= sceneMinY(scene) && pos.getY() <= sceneMaxY(scene)
+                && pos.getZ() >= sceneMinZ(scene) && pos.getZ() <= sceneMaxZ(scene);
     }
-private static void showSceneBoundary(MinecraftServer server) {
-        for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
-            if (!(player.getEntityWorld() instanceof ServerWorld world) || !isEditorWorld(world)) continue;
-            Integer activeIndex = ACTIVE_SCENE_EDITORS.get(player.getUuid());
-            String chartId = ACTIVE_SCENE_CHARTS.get(player.getUuid());
-            if (activeIndex == null || chartId == null) continue;
-            int centerX;
-            int laneCount;
-            SceneEditStorage.Scene activeScene;
-            try {
-                ChartManifest chart = cachedChart(server, chartId);
-                if (chart == null) continue;
-                activeScene = SceneEditStorage.list(server, chart.id).stream()
-                    .filter(value -> value.index == activeIndex).findFirst().orElse(null);
-                if (activeScene == null) continue;
-                centerX = activeScene.x;
-                laneCount = Math.max(1, Math.min(9, chart.laneCount));
-            } catch (IOException exception) {
-                continue;
-            }
-            int minX = sceneMinX(activeScene);
-            int maxX = sceneMaxX(activeScene);
-            int minY = sceneMinY(activeScene);
-            int maxY = sceneMaxY(activeScene);
-            int minZ = sceneMinZ(activeScene);
-            int maxZ = sceneMaxZ(activeScene);
-            int particleStep = Math.max(1, SCENE_BORDER_STEP);
-            for (int y = minY; y <= maxY; y += particleStep) {
-                for (int z = minZ; z <= maxZ; z += particleStep) {
-                    showAlternatingSceneParticle(world, player, minX, y, z, y / particleStep + z / particleStep);
-                    showAlternatingSceneParticle(world, player, maxX, y, z, y / particleStep + z / particleStep);
-                }
-            }
-            for (int x = minX; x <= maxX; x += particleStep) {
-                for (int z = minZ; z <= maxZ; z += particleStep) {
-                    showAlternatingSceneParticle(world, player, x, minY, z, x / particleStep + z / particleStep);
-                    showAlternatingSceneParticle(world, player, x, maxY, z, x / particleStep + z / particleStep);
-                }
-            }
-            for (int x = minX; x <= maxX; x += particleStep) {
-                for (int y = minY; y <= maxY; y += particleStep) {
-                    showAlternatingSceneParticle(world, player, x, y, minZ, x / particleStep + y / particleStep);
-                    showAlternatingSceneParticle(world, player, x, y, maxZ, x / particleStep + y / particleStep);
-                }
-            }
-            showParticle(world, player, SCENE_CENTER_GLOW, centerX, SCENE_WORK_CENTER_Y, PLAYBACK_PLATFORM_Z);
-            showPlaybackFrame(world, player, laneCount, centerX);
-        }
-    }
-    private static void showAlternatingSceneParticle(ServerWorld world, ServerPlayerEntity player, int x, int y, int z, int pattern) {
-        showSceneParticle(world, player, (pattern & 1) == 0 ? SCENE_BORDER_GLOW : SCENE_BORDER_WHITE_GLOW, x, y, z);
-    }    private static void showPlaybackFrame(ServerWorld world, ServerPlayerEntity player, int laneCount) {
-        showPlaybackFrame(world, player, laneCount, PLAYBACK_PLATFORM_X);
-    }
-    private static void showPlaybackFrame(ServerWorld world, ServerPlayerEntity player, int laneCount, int centerX) {
-        int laneHalfWidth = Math.max(0, laneCount / 2);
-        int left = centerX - laneHalfWidth;
-        int right = centerX + laneHalfWidth;
-        for (int x = left; x <= right; x++) for (int y = 66; y <= 68; y++) {
-            showParticle(world, player, PLAYBACK_FRAME_GLOW, x, y, PLAYBACK_FRAME_Z);
-            showParticle(world, player, PLAYBACK_FRAME_GLOW, x, y, PLAYBACK_FRAME_Z + 3);
-        }
-        for (int y = 66; y <= 68; y++) for (double z = PLAYBACK_FRAME_Z; z <= PLAYBACK_FRAME_Z + 3.0; z += 1.0) {
-            showParticle(world, player, PLAYBACK_FRAME_GLOW, left, y, z);
-            showParticle(world, player, PLAYBACK_FRAME_GLOW, right, y, z);
-        }
-        for (int x = left; x <= right; x++) for (double z = PLAYBACK_FRAME_Z; z <= PLAYBACK_FRAME_Z + 3.0; z += 1.0) {
-            showParticle(world, player, PLAYBACK_FRAME_GLOW, x, 66, z);
-            showParticle(world, player, PLAYBACK_FRAME_GLOW, x, 68, z);
-        }
-        for (int x = left; x <= right; x++) for (int y = 65; y <= 68; y++) {
-            showParticle(world, player, PLAYBACK_FRAME_GLOW, x, y, -3);
-            showParticle(world, player, PLAYBACK_FRAME_GLOW, x, y, -30);
-        }
-        for (int y = 65; y <= 68; y++) for (int z = -30; z <= -3; z++) {
-            showParticle(world, player, PLAYBACK_FRAME_GLOW, left, y, z);
-            showParticle(world, player, PLAYBACK_FRAME_GLOW, right, y, z);
-        }
-        for (int x = left; x <= right; x++) for (int z = -30; z <= -3; z++) {
-            showParticle(world, player, PLAYBACK_FRAME_GLOW, x, 65, z);
-            showParticle(world, player, PLAYBACK_FRAME_GLOW, x, 68, z);
-        }
-    }
-    private static void showSceneParticle(ServerWorld world, ServerPlayerEntity player, DustParticleEffect effect, int x, int y, int z) {
-        showParticle(world, player, effect, x, y, z, 128.0);
-    }
-    private static void showParticle(ServerWorld world, ServerPlayerEntity player, DustParticleEffect effect, int x, int y, int z) {
-        showParticle(world, player, effect, (double) x + 0.5, (double) y + 0.5, (double) z + 0.5, 64.0);
-    }
-    private static void showParticle(ServerWorld world, ServerPlayerEntity player, DustParticleEffect effect, double x, double y, double z) {
-        showParticle(world, player, effect, x, y, z, 64.0);
-    }
-    private static void showParticle(ServerWorld world, ServerPlayerEntity player, DustParticleEffect effect, int x, int y, int z, double maximumDistance) {
-        showParticle(world, player, effect, (double) x + 0.5, (double) y + 0.5, (double) z + 0.5, maximumDistance);
-    }
-    private static void showParticle(ServerWorld world, ServerPlayerEntity player, DustParticleEffect effect, double px, double py, double pz, double maximumDistance) {
-        double dx = player.getX() - px, dy = player.getY() - py, dz = player.getZ() - pz;
-        if (dx * dx + dy * dy + dz * dz > maximumDistance * maximumDistance) return;
-        world.spawnParticles(player, effect, false, false, px, py, pz, 1, 0.0, 0.0, 0.0, 0.0);
-    }
+
     private static int stopPlaybackCommand(net.minecraft.server.command.ServerCommandSource source) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayerEntity player = source.getPlayerOrThrow();
         if (!hasPlaybackSession(player.getUuid())) return 0;
@@ -5735,15 +5582,8 @@ private static void showSceneBoundary(MinecraftServer server) {
     private static double[] relativeTextDisplayPosition(JsonObject effect, String key) {
         return effectVector(effect, key, new double[]{effectDouble(effect, "x", 0.0), effectDouble(effect, "y", 1.5), effectDouble(effect, "z", 0.0)});
     }
-    private static void setTextDisplayPose(SceneManifest.Point center, DisplayEntity.TextDisplayEntity display, double[] position, double[] rotation, double[] scale) {
-        display.setPosition(center.x() + position[0], center.y() + position[1], center.z() + position[2]);
-        display.setTransformation(new AffineTransformation(new Vector3f(), new Quaternionf().rotationXYZ((float) Math.toRadians(rotation[0]), (float) Math.toRadians(rotation[1]), (float) Math.toRadians(rotation[2])), new Vector3f((float) scale[0], (float) scale[1], (float) scale[2]), new Quaternionf()));
-    }
-    private static void setTextDisplayTransform(SceneManifest.Point center, DisplayEntity.TextDisplayEntity display, double[] position, double[] rotation, double[] scale) {
-        setTextDisplayPose(center, display, position, rotation, scale);
-        float bounds = (float) Math.max(0.1, Math.min(64.0, Math.max(Math.abs(scale[0]), Math.max(Math.abs(scale[1]), Math.abs(scale[2]))) * 2.0));
-        display.setDisplayWidth(bounds);
-        display.setDisplayHeight(bounds);
+    private static void setTextDisplayTransform(SceneManifest.Point center, PlaybackTextDisplayEntity display, double[] position, double[] rotation, double[] scale) {
+        display.pose(center,position[0],position[1],position[2],rotation[0],rotation[1],rotation[2],scale[0],scale[1],scale[2]);
     }
     private static void setTextDisplayShadow(DisplayEntity.TextDisplayEntity display, boolean shadowed) {
         byte flags = display.getDisplayFlags();
@@ -6171,17 +6011,24 @@ private static void showSceneBoundary(MinecraftServer server) {
 
     }
     private static void cleanupOrphanedPlaybackDisplays(ServerWorld world) {
-        for (DisplayEntity.BlockDisplayEntity display : world.getEntitiesByType(EntityType.BLOCK_DISPLAY,
-                entity -> entity.getCommandTags().contains("rhythmc_preview"))) {
-            boolean active = PLAYBACK_SESSIONS.values().stream().anyMatch(session -> session.world == world
-                    && (session.displays.containsValue(display) || session.holdDisplays.values().stream().anyMatch(path -> path.contains(display))));
-            if (!active) display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED);
+        // Identity membership is constant-time even when a dense animation is live.
+        Set<DisplayEntity> active=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        for (var session : PLAYBACK_SESSIONS.values()) {
+            if (session.world != world) continue;
+            active.addAll(session.displays.values());
+            for (var path : session.holdDisplays.values()) active.addAll(path);
+            active.addAll(session.textDisplays.values());
+            active.addAll(session.textDisplayPool);
         }
-        for (DisplayEntity.TextDisplayEntity display : world.getEntitiesByType(EntityType.TEXT_DISPLAY,
-                entity -> entity.getCommandTags().stream().anyMatch(tag -> tag.startsWith("rhythmc_effect:")))) {
-            boolean active = PLAYBACK_SESSIONS.values().stream().anyMatch(session -> session.world == world
-                    && (session.textDisplays.containsValue(display) || session.textDisplayPool.contains(display)));
-            if (!active) display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED);
+        for (var display : world.getEntitiesByType(EntityType.BLOCK_DISPLAY,
+                entity -> entity.getCommandTags().contains("rhythmc_preview"))) {
+            if (!active.contains(display)) display.discard();
+        }
+        for (var display : world.getEntitiesByType(EntityType.TEXT_DISPLAY, entity -> {
+            for (var tag : entity.getCommandTags()) if (tag.startsWith("rhythmc_effect:")) return true;
+            return false;
+        })) {
+            if (!active.contains(display)) display.discard();
         }
     }
     private static void parkStageNote(DisplayEntity.BlockDisplayEntity display) {
@@ -6192,6 +6039,25 @@ private static void showSceneBoundary(MinecraftServer server) {
     }
     private static final class PlaybackTextDisplayEntity extends DisplayEntity.TextDisplayEntity {
         private int resetTick;
+
+        // As in Reborn's GpTextDisplay, keep all pieces of a picture at one lighting
+        // origin. Individual positions live in their transforms, including during interpolation.
+        private boolean picture;
+        private void pose(SceneManifest.Point center, double x,double y,double z,double rx,double ry,double rz,
+                          double sx,double sy,double sz) {
+            var shift=new Vector3f();
+            if (picture) {
+                setPosition(center.x(),center.y()+1.5,center.z());
+                shift.set((float)x,(float)(y-1.5),(float)z);
+            } else setPosition(center.x()+x,center.y()+y,center.z()+z);
+            setTransformation(new AffineTransformation(shift,
+                    new Quaternionf().rotationXYZ((float)Math.toRadians(rx),(float)Math.toRadians(ry),(float)Math.toRadians(rz)),
+                    new Vector3f((float)sx,(float)sy,(float)sz),new Quaternionf()));
+            // A small AABB at the common origin could cull a visible off-centre plane.
+            float bounds=picture?0:(float)Math.clamp(2*Math.max(Math.abs(sx),Math.max(Math.abs(sy),Math.abs(sz))),.1,64);
+            setDisplayWidth(bounds);
+            setDisplayHeight(bounds);
+        }
 
         private PlaybackTextDisplayEntity(ServerWorld world) {
             super(EntityType.TEXT_DISPLAY, world);
@@ -6422,9 +6288,9 @@ private static void showSceneBoundary(MinecraftServer server) {
             resetChartPotionEffects(player);
             for (int index = 0; index < effects.size(); index++) {
                 JsonObject effect = effects.get(index);
-                double effectTime = effectSeconds(effect);
+                double effectTime = effectTimes.get(index);
                 if (!Double.isFinite(effectTime) || effectTime > targetSeconds) break;
-                String type = effectType(effect);
+                String type = effectTypes.get(index);
                 if (cn.qingtianxiaoyu.rhythmcmaker.client.playback.PersistentEffectStateFold.isPotionStateType(type)) {
                     if (type.equals("EFFECT")) applyPotionProxy(player, effect, targetSeconds);
                     else clearPotionEffect(player, effect);
@@ -6504,11 +6370,26 @@ private static void showSceneBoundary(MinecraftServer server) {
             if (!subtitle.isBlank()) player.networkHandler.sendPacket(new net.minecraft.network.packet.s2c.play.SubtitleS2CPacket(EffectTextFormatter.getInstance().text(subtitle, 0xFFFFFF)));
         }
         private void indexEffects(List<JsonObject> source) {
-            effects.clear(); effects.addAll(source);
+            record Timed(JsonObject event, double seconds) {}
+            var ordered = new java.util.ArrayList<Timed>(source.size());
+            for (var event : source) ordered.add(new Timed(event, effectSeconds(event)));
+            // Stable sort: simultaneous creation, transform and removal retain chart order.
+            ordered.sort(java.util.Comparator.comparingDouble(Timed::seconds));
+            effects.clear();
             stageMasks.clear();
             timeOrigins.clear();
-            this.effects.sort(java.util.Comparator.comparingDouble(this::effectSeconds));
-            this.timeEffects = this.effects.stream().filter(effect -> effectType(effect).equals("TIME")).toList();
+            effectTimes.clear();
+            effectTypes.clear();
+            var times = new java.util.ArrayList<JsonObject>();
+            for (var item : ordered) {
+                String type = effectType(item.event());
+                effects.add(item.event());
+                effectTimes.add(item.seconds());
+                effectTypes.add(type);
+                if ("HIDE_NOTES".equals(type)) stageMasks.put(item.seconds(), item.event());
+                if ("TIME".equals(type)) times.add(item.event());
+            }
+            timeEffects = times;
             long previousTime=openingTime(chart.initialTime, originalWorldTimeOfDay);
             for(int i=0;i<timeEffects.size();i++) {
                 JsonObject event=timeEffects.get(i);timeOrigins.put(event,previousTime);
@@ -6518,13 +6399,6 @@ private static void showSceneBoundary(MinecraftServer server) {
                     double elapsed=effectDouble(timeEffects.get(i+1),"beat",0)-effectDouble(event,"beat",0);
                     previousTime=duration>0?TimeFade.at(previousTime,target,TimeFade.Direction.parse(effectString(event,"direction","CLOCKWISE")),elapsed/duration):TimeFade.wrap(target);
                 }
-            }
-            effectTimes.clear();
-            effectTypes.clear();
-            for (JsonObject effect : this.effects) {
-                this.effectTimes.add(effectSeconds(effect));
-                this.effectTypes.add(effectType(effect));
-                if(effectType(effect).equals("HIDE_NOTES"))stageMasks.put(effectSeconds(effect),effect);
             }
         }
 
@@ -6564,15 +6438,18 @@ private static void showSceneBoundary(MinecraftServer server) {
                 chart.tracks = draft.tracks;
                 chart.speedEvents = draft.speedEvents;
                 frameTracks.clear(); textDisplayPoseBuffers.clear();
-                return;
+                if(trackOnly || !PictureTrack.hasBindings(chart))return;
+                // A tracks-only preview snapshot has no effects of its own.
+                draft=chart;
             }
             // Reindex at the last rendered sample. Using wall time here would swallow
             // messages, fireworks and state changes due between consecutive server ticks.
             double seconds = lastStageSample;
             currentPlaybackBeat = score.beatAt(seconds);
             var before = stateAt(seconds);
-            indexEffects(draft.effects);
+            indexEffects(PictureTrack.runtime(draft));
             chart.effects = draft.effects;
+            chart.effectEditorLayout = draft.effectEditorLayout;
             endSeconds = Math.max(noteEndSeconds, effectTimes.isEmpty() ? 0 : effectTimes.getLast()) + .1;
             runtime.replaceEffects(effectTimes,seconds);
             var after = stateAt(seconds);
@@ -6681,7 +6558,7 @@ private static void showSceneBoundary(MinecraftServer server) {
             effects = new java.util.ArrayList<>();
             effectTimes = new java.util.ArrayList<>();
             effectTypes = new java.util.ArrayList<>();
-            indexEffects(trackOnly || chart.effects == null ? List.of() : chart.effects);
+            indexEffects(trackOnly || chart.effects == null ? List.of() : PictureTrack.runtime(chart));
             this.notes.removeIf(note -> note == null || note.id == null || !Double.isFinite(note.beat));
             this.notes.sort(java.util.Comparator.comparingDouble(note -> note.beat));
             this.approach = new PlaybackApproach(score, notes);
@@ -7384,7 +7261,6 @@ private static void showSceneBoundary(MinecraftServer server) {
             textDisplaySyncUntilSeconds.clear();
         }
         private void updateTextDisplays(double songTime, double displaySeconds, boolean updatePoses) {
-            double beat = score.beatAt(displaySeconds);
             for (var it = textDisplayExpiresAtSeconds.entrySet().iterator(); it.hasNext();) {
                 var expiry = it.next();
                 if (songTime >= expiry.getValue()) {
@@ -7392,20 +7268,24 @@ private static void showSceneBoundary(MinecraftServer server) {
                     removeCaption(expiry.getKey());
                 }
             }
+            // Static captions (including baked picture primitives) have no
+            // per-frame pose work. Expiries must still run while paused.
+            if (textDisplayTracks.isEmpty()) return;
+            double beat = updatePoses ? score.beatAt(displaySeconds) : 0;
             long poseUpdateId = ++textDisplayPoseUpdateId;
-            for (var iterator = textDisplays.entrySet().iterator(); iterator.hasNext();) {
+            for (var iterator = textDisplayTracks.entrySet().iterator(); iterator.hasNext();) {
                 var entry = iterator.next();
                 String id = entry.getKey();
-                PlaybackTextDisplayEntity display = entry.getValue();
                 Double syncUntil = textDisplaySyncUntilSeconds.get(id);
                 if (syncUntil != null && songTime >= syncUntil) {
                     textDisplaySyncUntilSeconds.remove(id);
-                    textDisplayTracks.remove(id);
+                    iterator.remove();
+                    continue;
                 }
                 if (!updatePoses) continue;
-                Integer track = textDisplayTracks.get(id);
-                double[] anchor = textDisplayAnchors.get(id);
-                if (track != null && anchor != null) {
+                PlaybackTextDisplayEntity display = textDisplays.get(id);
+                if (display != null && textDisplayAnchors.containsKey(id)) {
+                    Integer track = entry.getValue();
                     TrackPlayback.Prepared profile = score.track(track);
                     TrackPlayback.PoseBuffer pose = textDisplayPoseBuffers.computeIfAbsent(track, ignored -> new TrackPlayback.PoseBuffer());
                     if (!pose.isEvaluated(poseUpdateId)) {
@@ -7552,15 +7432,17 @@ private static void showSceneBoundary(MinecraftServer server) {
             }
         }
         private PlaybackTextDisplayEntity acquireTextDisplay(String id, double[] initialPosition) {
+            boolean picture=CanvasPicture.part(id);
             PlaybackTextDisplayEntity display = textDisplayPool.pollFirst();
             if (display == null || display.isRemoved()) {
                 diagnostics.recordPoolMiss();
-                display = createTextDisplay(initialPosition);
+                display = createTextDisplay(initialPosition,picture);
             } else {
                 diagnostics.recordPoolHit();
                 display.setInterpolationDuration(0);
                 display.setInvisible(true);
                 display.setText(Text.empty());
+                display.picture=picture;
                 setTextDisplayTransform(judgeCenter, display, initialPosition, new double[]{0.0, 0.0, 0.0}, new double[]{1.0, 1.0, 1.0});
             }
             display.setBackground(0);
@@ -7572,8 +7454,9 @@ private static void showSceneBoundary(MinecraftServer server) {
             if(editorReturnPreview!=null)stageCaptionIds.put(display.getId(),id);
             return display;
         }
-        private PlaybackTextDisplayEntity createTextDisplay(double[] initialPosition) {
+        private PlaybackTextDisplayEntity createTextDisplay(double[] initialPosition,boolean picture) {
             PlaybackTextDisplayEntity display = new PlaybackTextDisplayEntity(world);
+            display.picture=picture;
             display.addCommandTag("rhythmc_effect:" + ownerId + ":" + chart.id);
             setTextDisplayTransform(judgeCenter, display, initialPosition, new double[]{0.0, 0.0, 0.0}, new double[]{1.0, 1.0, 1.0});
             display.setText(Text.empty());
@@ -7613,11 +7496,9 @@ private static void showSceneBoundary(MinecraftServer server) {
             display.setInterpolationDuration(ticks);
             display.setStartInterpolation(0);
         }
-        private void setBufferedTextDisplayPose(DisplayEntity.TextDisplayEntity display, TrackPlayback.PoseBuffer pose) {
-            display.setPosition(judgeCenter.x() + pose.x(), judgeCenter.y() + pose.y(), judgeCenter.z() + pose.z());
-            display.setTransformation(new AffineTransformation(new Vector3f(),
-                    new Quaternionf().rotationXYZ((float) Math.toRadians(pose.rotationX()), (float) Math.toRadians(pose.rotationY()), (float) Math.toRadians(pose.rotationZ())),
-                    new Vector3f((float) pose.scaleX(), (float) pose.scaleY(), (float) pose.scaleZ()), new Quaternionf()));
+        private void setBufferedTextDisplayPose(PlaybackTextDisplayEntity display, TrackPlayback.PoseBuffer pose) {
+            display.pose(judgeCenter,pose.x(),pose.y(),pose.z(),pose.rotationX(),pose.rotationY(),pose.rotationZ(),
+                    pose.scaleX(),pose.scaleY(),pose.scaleZ());
         }
         private void applyTextDisplayTransformation(String id, JsonObject effect, boolean bootstrap, double effectTime, double targetTime) {
             PlaybackTextDisplayEntity display = textDisplays.get(id);
@@ -7911,21 +7792,16 @@ private static void showSceneBoundary(MinecraftServer server) {
         return positions;
     }
     private static void clearCurrentNoteBlocks(ServerWorld world, ChartManifest chart) {
-        Map<String, BlockPos> positions = captureNotePositions(chart);
-        for (Map.Entry<String, BlockPos> entry : positions.entrySet()) {
-            ChartManifest.Note note = chart.notes.stream().filter(candidate -> candidate != null
-                    && entry.getKey().equals(candidate.id)).findFirst().orElse(null);
-            if (note != null && noteTypeForBlockState(world.getBlockState(entry.getValue())) == note.type) {
-                world.setBlockState(entry.getValue(), Blocks.AIR.getDefaultState(), 3);
-            }
+        var positions = captureNotePositions(chart);
+        if (positions.isEmpty()) return;
+        // Preserve first-ID lookup and the original block visitation order. Imported
+        // charts can contain duplicate positions and display-only notes.
+        Map<String, Integer> types = java.util.HashMap.newHashMap(positions.size());
+        for (var note : chart.notes) {
+            if (note != null && positions.containsKey(note.id)) types.putIfAbsent(note.id, note.type);
         }
-    }
-    private static void clearChartNoteBlocks(ServerWorld world, ChartManifest chart) {
-        Map<String, BlockPos> positions = captureNotePositions(chart);
-        for (Map.Entry<String, BlockPos> entry : positions.entrySet()) {
-            ChartManifest.Note note = chart.notes.stream().filter(candidate -> candidate != null
-                    && entry.getKey().equals(candidate.id)).findFirst().orElse(null);
-            if (note != null && noteTypeForBlockState(world.getBlockState(entry.getValue())) == note.type) {
+        for (var entry : positions.entrySet()) {
+            if (noteTypeForBlockState(world.getBlockState(entry.getValue())) == types.get(entry.getKey())) {
                 world.setBlockState(entry.getValue(), Blocks.AIR.getDefaultState(), 3);
             }
         }
@@ -7962,16 +7838,18 @@ private static void showSceneBoundary(MinecraftServer server) {
         Set<String> validTags = noteDisplayTags(chart, active);
         String generationTag = noteDisplayGenerationTag(chart.id, noteDisplayGeneration(chart));
         for (DisplayEntity.BlockDisplayEntity display : displays) {
-            boolean taggedNote = display.getCommandTags().stream().anyMatch(tag -> tag.startsWith("rhythmc_note:"));
-            boolean currentChartNote = display.getCommandTags().stream().anyMatch(tag -> tag.startsWith(notePrefix));
-            boolean stale = currentChartNote && display.getCommandTags().stream()
-                    .anyMatch(tag -> tag.startsWith(notePrefix) && !validTags.contains(tag));
-            boolean oldGeneration = currentChartNote && !display.getCommandTags().contains(generationTag);
-            if (currentChartNote) ensureEffectPreviewDisplayRange(display);
-            boolean foreignChartNote = taggedNote && !currentChartNote && isWithinEditorTrackCleanupArea(display, chart);
-            boolean legacyTrackDisplay = !taggedNote && isWithinEditorTrackCleanupArea(display, chart);
-            if (stale || oldGeneration || foreignChartNote || legacyTrackDisplay
-                    || display.getCommandTags().stream().anyMatch(tag -> tag.startsWith(holdPrefix))) {
+            boolean current=false, stale=false, filler=false;
+            var tags=display.getCommandTags();
+            for (String tag : tags) {
+                if (tag.startsWith(notePrefix)) {
+                    current=true;
+                    if (!validTags.contains(tag)) stale=true;
+                }
+                if (tag.startsWith(holdPrefix)) filler=true;
+            }
+            if (current) ensureEffectPreviewDisplayRange(display);
+            // Untagged legacy and foreign-chart displays share the same cleanup area.
+            if (stale || filler || (current ? !tags.contains(generationTag) : isWithinEditorTrackCleanupArea(display, chart))) {
                 display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED);
             }
         }
@@ -8380,7 +8258,7 @@ private static void showSceneBoundary(MinecraftServer server) {
         chart.editorTrackBuiltLaneCount = lanes;
         chart.editorTrackBuiltDivisionsPerBeat = divisions;
         chart.editorTrackBuiltHeight = EditorTrackLayout.of(chart).trackHeight();
-        try { updateChart(server, chart, true); }
+        try { updateChart(server, chart); }
         catch (IOException exception) { LOGGER.warn("Failed to persist completed editor track for chart {}", chart.id, exception); }
     }
 
@@ -8746,223 +8624,107 @@ private static void showSceneBoundary(MinecraftServer server) {
     }
 
     private static final class SceneEditorAreaTask {
-        private final int centerX;
+        private final SceneEditStorage.Scene scene;
         private final int laneCount;
-        private final int width;
-        private final int height;
-        private final int length;
         private final String chartId;
-        private final int sceneIndex;
         private final UUID operationPlayerId;
-        private final String operationSuccessMessage;
-        private volatile int clearCursor;
-        private boolean structureBuilt;
-        private SceneEditorAreaTask(int centerX, int laneCount, int width, int height, int length,
-                                    String chartId, int sceneIndex, UUID operationPlayerId, String operationSuccessMessage) {
-            this.centerX = centerX;
+        private final SceneArea area;
+
+        private SceneEditorAreaTask(SceneEditStorage.Scene scene, int laneCount, String chartId, UUID operationPlayerId) {
+            this.scene = scene;
             this.laneCount = laneCount;
-            this.width = Math.max(1, Math.min(SCENE_SIZE, width));
-            this.height = Math.max(1, Math.min(SCENE_SIZE, height));
-            this.length = Math.max(1, Math.min(SCENE_SIZE, length));
             this.chartId = chartId;
-            this.sceneIndex = sceneIndex;
             this.operationPlayerId = operationPlayerId;
-            this.operationSuccessMessage = operationSuccessMessage;
+            this.area = new SceneArea(scene.x, SCENE_WORK_CENTER_Y, SCENE_SIZE, SCENE_SIZE, SCENE_SIZE, false);
         }
-        private int totalBlocks() { return width * height * length; }
     }
 
     private static final class SceneCaptureTask {
-        private record ScanSection(ChunkSection section, int chunkX, int chunkZ, int baseY) {}
-
         private final ServerWorld world;
         private final String chartId;
         private final int sceneIndex;
-        private final int centerX;
-        private final int width;
-        private final int height;
-        private final int length;
         private final String sceneId;
-        private final SceneSettings settings;
-        private final double anchorWorldX;
-        private final double anchorWorldY;
-        private final double anchorWorldZ;
-        private final double spawnWorldX;
-        private final double spawnWorldY;
-        private final double spawnWorldZ;
+        private final SceneEditStorage.Scene source;
+        private final SceneArea area;
         private final UUID playerId;
         private final boolean returnToEditor;
         private final Map<String, Integer> palette = new java.util.LinkedHashMap<>();
-        private final ByteArrayOutputStream blockData = new ByteArrayOutputStream(1 << 20);
-        private final List<ScanSection> scanSections = new java.util.ArrayList<>();
-        private volatile int scanProgress;
-        private int scanSectionCursor;
-        private int scanBlockCursor;
-        private boolean scanPrepared;
-        private int captureCursor;
-        private boolean boundsReady;
-        private int minX;
-        private int minY;
-        private int minZ;
-        private int maxX = -1;
-        private int maxY = -1;
-        private int maxZ = -1;
-        private int captureWidth;
-        private int captureHeight;
-        private int captureLength;
+        private final Map<BlockState, Integer> states = new java.util.IdentityHashMap<>();
+        private ByteArrayOutputStream blockData;
+        private volatile int captureCursor, captureVolume;
+        private CompletableFuture<Void> writing;
+        private boolean reset;
+        private UUID operationPlayerId;
 
         private SceneCaptureTask(ServerWorld world, String chartId, SceneEditStorage.Scene scene,
-                                 int width, int height, int length,
-                                 double anchorWorldX, double anchorWorldY, double anchorWorldZ,
-                                 double spawnWorldX, double spawnWorldY, double spawnWorldZ,
                                  UUID playerId, boolean returnToEditor) {
             this.world = world;
             this.chartId = chartId;
             this.sceneIndex = scene.index;
             this.sceneId = scene.sceneId;
-            this.centerX = scene.x;
-            this.settings = new SceneSettings(scene.stage, scene.colors);
-            this.width = Math.max(1, Math.min(SCENE_SIZE, width));
-            this.height = Math.max(1, Math.min(SCENE_SIZE, height));
-            this.length = Math.max(1, Math.min(SCENE_SIZE, length));
-            this.anchorWorldX = anchorWorldX;
-            this.anchorWorldY = anchorWorldY;
-            this.anchorWorldZ = anchorWorldZ;
-            this.spawnWorldX = spawnWorldX;
-            this.spawnWorldY = spawnWorldY;
-            this.spawnWorldZ = spawnWorldZ;
+            this.source = scene;
+            this.area = new SceneArea(scene.x, SCENE_WORK_CENTER_Y, SCENE_SIZE, SCENE_SIZE, SCENE_SIZE, true);
             this.playerId = playerId;
             this.returnToEditor = returnToEditor;
         }
 
-        private boolean process() throws IOException {
-            int volume = width * height * length;
-            int budget = SCENE_CAPTURE_BLOCKS_PER_TICK;
-            if (!boundsReady) {
-                if (!scanPrepared) prepareScan(volume);
-                int workMinX = centerX - width / 2;
-                int workMinY = SCENE_WORK_CENTER_Y - height / 2;
-                int workMinZ = -length / 2;
-                while (budget > 0 && scanSectionCursor < scanSections.size()) {
-                    ScanSection section = scanSections.get(scanSectionCursor);
-                    while (budget > 0 && scanBlockCursor < 4096) {
-                        int index = scanBlockCursor++;
-                        int localX = index & 15;
-                        int localZ = (index >> 4) & 15;
-                        int localY = (index >> 8) & 15;
-                        int worldX = (section.chunkX() << 4) + localX;
-                        int worldY = section.baseY() + localY;
-                        int worldZ = (section.chunkZ() << 4) + localZ;
-                        budget--;
-                        if (worldX < workMinX || worldX >= workMinX + width
-                                || worldY < workMinY || worldY >= workMinY + height
-                                || worldZ < workMinZ || worldZ >= workMinZ + length) {
-                            continue;
-                        }
-                        scanProgress++;
-                        BlockState state = section.section().getBlockState(localX, localY, localZ);
-                        if (!state.isAir()) {
-                            int x = worldX - workMinX;
-                            int y = worldY - workMinY;
-                            int z = worldZ - workMinZ;
-                            minX = Math.min(minX, x);
-                            minY = Math.min(minY, y);
-                            minZ = Math.min(minZ, z);
-                            maxX = Math.max(maxX, x);
-                            maxY = Math.max(maxY, y);
-                            maxZ = Math.max(maxZ, z);
-                        }
-                    }
-                    if (scanBlockCursor >= 4096) {
-                        scanSectionCursor++;
-                        scanBlockCursor = 0;
-                    }
+        private boolean process(boolean drain) throws IOException {
+            if (writing == null) {
+                if (blockData == null) {
+                    if (!area.step(world, drain)) return false;
+                    if (!area.hasBlocks()) throw new IOException("场景为空，拒绝保存空结构");
+                    double[] anchor = SceneEditStorage.anchorWorld(source);
+                    double[] spawn = SceneEditStorage.stageSpawnWorld(source);
+                    area.include(anchor[0], anchor[1], anchor[2]);
+                    area.include(spawn[0], spawn[1], spawn[2]);
+                    captureVolume = area.width() * area.height() * area.length();
+                    blockData = new ByteArrayOutputStream(captureVolume);
+                    if (!drain && captureVolume > 16_384) return false;
                 }
-                if (scanSectionCursor < scanSections.size()) return false;
-                if (maxX < 0) throw new IOException("场景为空，拒绝保存空结构");
-                includeRequiredPoint(anchorWorldX, anchorWorldY, anchorWorldZ, workMinX, workMinY, workMinZ);
-                includeRequiredPoint(Math.floor(spawnWorldX), Math.floor(spawnWorldY), Math.floor(spawnWorldZ),
-                        workMinX, workMinY, workMinZ);
-                captureWidth = maxX - minX + 1;
-                captureHeight = maxY - minY + 1;
-                captureLength = maxZ - minZ + 1;
-                boundsReady = true;
+                if (!encode(drain)) return false;
+                writing = SceneEditStorage.writeCaptureAsync(world.getServer(), chartId, source,
+                        area.width(), area.height(), area.length(),
+                        source.x - area.minX(), SCENE_WORK_CENTER_Y - area.minY(), -area.minZ(),
+                        palette, blockData, CHART_PERSISTENCE_EXECUTOR);
+                blockData = null;
             }
-            int captureVolume = captureWidth * captureHeight * captureLength;
-            while (budget-- > 0 && captureCursor < captureVolume) {
-                int localX = captureCursor % captureWidth;
-                int localZ = (captureCursor / captureWidth) % captureLength;
-                int localY = captureCursor / (captureWidth * captureLength);
-                int worldX = centerX - width / 2 + minX + localX;
-                int worldY = SCENE_WORK_CENTER_Y - height / 2 + minY + localY;
-                int worldZ = -length / 2 + minZ + localZ;
-                BlockState state = world.getBlockState(new BlockPos(worldX, worldY, worldZ));
-                String id = blockStateId(state);
-                int paletteIndex = palette.computeIfAbsent(id, ignored -> palette.size());
-                writeSchematicVarInt(blockData, paletteIndex);
-                captureCursor++;
+            if (!drain && !writing.isDone()) return false;
+            try {
+                writing.join(); // Only shutdown can wait. The worker needs no server callback.
+                return true;
+            } catch (java.util.concurrent.CompletionException failure) {
+                if (failure.getCause() instanceof IOException io) throw io;
+                throw failure;
             }
-            if (captureCursor < captureVolume) return false;
-            int anchorX = centerX - (centerX - width / 2 + minX);
-            int anchorY = SCENE_WORK_CENTER_Y - (SCENE_WORK_CENTER_Y - height / 2 + minY);
-            int anchorZ = -( -length / 2 + minZ);
-            SceneEditStorage.writeSchematic(world.getServer(), chartId, sceneId, settings,
-                    captureWidth, captureHeight, captureLength, anchorX, anchorY, anchorZ,
-                    palette, blockData.toByteArray());
-            return true;
         }
 
-        private void includeRequiredPoint(double worldX, double worldY, double worldZ,
-                                          int workMinX, int workMinY, int workMinZ) {
-            int x = (int) Math.floor(worldX) - workMinX;
-            int y = (int) Math.floor(worldY) - workMinY;
-            int z = (int) Math.floor(worldZ) - workMinZ;
-            if (x < 0 || x >= width || y < 0 || y >= height || z < 0 || z >= length) return;
-            minX = Math.min(minX, x);
-            minY = Math.min(minY, y);
-            minZ = Math.min(minZ, z);
-            maxX = Math.max(maxX, x);
-            maxY = Math.max(maxY, y);
-            maxZ = Math.max(maxZ, z);
-        }
-
-        private void prepareScan(int volume) {
-            minX = width;
-            minY = height;
-            minZ = length;
-            int minWorldX = centerX - width / 2;
-            int maxWorldX = minWorldX + width - 1;
-            int minWorldY = SCENE_WORK_CENTER_Y - height / 2;
-            int maxWorldY = minWorldY + height - 1;
-            int minWorldZ = -length / 2;
-            int maxWorldZ = minWorldZ + length - 1;
-            int minChunkX = minWorldX >> 4, maxChunkX = maxWorldX >> 4;
-            int minChunkZ = minWorldZ >> 4, maxChunkZ = maxWorldZ >> 4;
-            for (int chunkX = minChunkX; chunkX <= maxChunkX; chunkX++) {
-                for (int chunkZ = minChunkZ; chunkZ <= maxChunkZ; chunkZ++) {
-                    WorldChunk chunk = world.getChunk(chunkX, chunkZ);
-                    ChunkSection[] sections = chunk.getSectionArray();
-                    for (int index = 0; index < sections.length; index++) {
-                        ChunkSection section = sections[index];
-                        if (section.isEmpty()) {
-                            scanProgress = Math.min(volume, scanProgress + 4096);
-                            continue;
-                        }
-                        int baseY = chunk.sectionIndexToCoord(index) << 4;
-                        if (baseY + 15 < minWorldY || baseY > maxWorldY) continue;
-                        scanSections.add(new ScanSection(section, chunkX, chunkZ, baseY));
+        private boolean encode(boolean drain) {
+            int width = area.width(), plane = width * area.length();
+            int cursor = captureCursor;
+            int end = drain ? captureVolume : Math.min(captureVolume, cursor + 262_144);
+            long deadline = System.nanoTime() + 6_000_000L;
+            while (cursor < end) {
+                int x = area.minX() + cursor % width;
+                int y = area.minY() + cursor / plane;
+                int z = area.minZ() + (cursor % plane) / width;
+                int stop = Math.min(end, cursor + width - cursor % width);
+                do {
+                    var state = area.state(x++, y, z);
+                    Integer id = states.get(state);
+                    if (id == null) {
+                        id = palette.computeIfAbsent(blockStateId(state), ignored -> palette.size());
+                        states.put(state, id);
                     }
-                }
+                    writeSchematicVarInt(blockData, id);
+                } while (++cursor < stop);
+                if (!drain && (cursor & 4095) < width && System.nanoTime() >= deadline) break;
             }
-            scanPrepared = true;
+            captureCursor = cursor;
+            return cursor == captureVolume;
         }
 
-        private int progressCompleted() {
-            return boundsReady ? width * height * length + captureCursor : Math.min(width * height * length, scanProgress);
-        }
-        private int progressTotal() {
-            return width * height * length + (boundsReady ? captureWidth * captureHeight * captureLength : 0);
-        }
+        private int progressCompleted() { return area.completed() + captureCursor; }
+        private int progressTotal() { return area.volume() + captureVolume; }
     }
     private record NoteDisplayChunkCleanup(RegistryKey<World> worldKey, ChunkPos chunkPos, int retriesRemaining) {}
     private static final class EditorTrackRebuildTask {

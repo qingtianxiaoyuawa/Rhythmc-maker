@@ -60,24 +60,11 @@ public final class TimelineDot {
         if (selected) draw.addCircle(x, y, 11, 0xffffffff, 32, 2);
     }
 
-    private static float width(String text) {
-        ImGui.calcTextSize(SIZE, text);
-        return SIZE.x;
-    }
-
     public static void label(ImDrawList draw, float x, float y, float next, String text) {
         float available = next - x - 28;
         if (available < 10) return;
-        if (width(text) > available) {
-            if (width("…") > available) return;
-            int lo = 0, hi = text.codePointCount(0, text.length());
-            while (lo + 1 < hi) {
-                int mid = (lo + hi) >>> 1;
-                if (width(text.substring(0, text.offsetByCodePoints(0, mid)) + "…") <= available) lo = mid;
-                else hi = mid;
-            }
-            text = text.substring(0, text.offsetByCodePoints(0, lo)) + "…";
-        }
+        text = ImGuiRuntime.fitLabel(SIZE, text, available, "…", false);
+        if (text.isEmpty()) return;
         draw.addText(x + 14, y - ImGui.getTextLineHeight() * .5f, 0xffded8d2, text);
     }
 }

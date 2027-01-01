@@ -1,5 +1,6 @@
 package cn.qingtianxiaoyu.rhythmcmaker.client;
 
+import cn.qingtianxiaoyu.rhythmcmaker.RhythmcMaker;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest;
 import cn.qingtianxiaoyu.rhythmcmaker.client.render.EffectEditorImGuiView;
 import cn.qingtianxiaoyu.rhythmcmaker.client.render.ImGuiRuntime;
@@ -100,6 +101,7 @@ public final class EffectTrackScreen extends Screen {
 
     @Override
     public boolean keyPressed(KeyInput input) {
+        if (editor.pictureKey(input)) return true;
         if (editor.draggingSpatial()) {
             if (input.isEscape()) editor.escapePressed(false);
             return true;
@@ -146,25 +148,32 @@ public final class EffectTrackScreen extends Screen {
     }
 
     private boolean save() {
-        if (chart == null || editor.isInputLocked() || !editor.validateParameters()) return false;
+        if (chart == null || editor.isInputLocked() || saveRequest != null) return false;
         MinecraftClient client = MinecraftClient.getInstance();
         if (client.getServer() == null || client.player == null) return false;
         try { editor.saveToChart(); } catch (RuntimeException invalid) { editor.markSaveFailed("无法保存：" + invalid.getMessage()); return false; }
         java.util.List<com.google.gson.JsonObject> effects = new java.util.ArrayList<>();
         for (com.google.gson.JsonObject effect : chart.effects) effects.add(effect.deepCopy());
-        cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectEditorLayout layout = chart.effectEditorLayout;
+        var layout = chart.effectEditorLayout == null ? null : chart.effectEditorLayout.copy();
         editor.setInputLocked(true, "正在保存特效轨道……");
-        saveRequest = new java.util.concurrent.CompletableFuture<>();
+        var completion = new java.util.concurrent.CompletableFuture<Void>();
+        saveRequest = completion;
         java.util.UUID playerId = client.player.getUuid();
+        String chartId = chart.id;
         net.minecraft.server.MinecraftServer server = client.getServer();
         server.execute(() -> {
             try {
                 net.minecraft.server.network.ServerPlayerEntity player = server.getPlayerManager().getPlayer(playerId);
                 if (player == null) throw new java.io.IOException("玩家已离开制谱器");
-                cn.qingtianxiaoyu.rhythmcmaker.RhythmcMaker.saveEffectEditor(server, player, effects, layout);
-                saveRequest.complete(null);
-            } catch (java.io.IOException exception) {
-                saveRequest.completeExceptionally(exception);
+                if (!java.util.Objects.equals(RhythmcMaker.activeChart(player), chartId))
+                    throw new java.io.IOException("活动谱面已变更");
+                RhythmcMaker.saveEffectEditorAndWaitForPersistence(server, player, effects, layout)
+                        .whenComplete((unused, error) -> {
+                            if (error == null) completion.complete(null);
+                            else completion.completeExceptionally(error);
+                        });
+            } catch (java.io.IOException | RuntimeException exception) {
+                completion.completeExceptionally(exception);
             }
         });
         return true;

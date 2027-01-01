@@ -6,6 +6,8 @@ import java.util.List;
 
 public final class ChartManifest {
     public String id;
+    /** Projection for a list, menu or single-note editor. Never a complete save source. */
+    public transient boolean partialSnapshot;
     public String title;
     public String artist;
     public String charter;

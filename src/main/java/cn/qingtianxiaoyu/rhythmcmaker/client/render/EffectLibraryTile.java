@@ -40,7 +40,7 @@ final class EffectLibraryTile {
         if (!available && w > 100)
             d.addText(x + w - 30, y + (h - ImGui.getTextLineHeight()) * .5f, accent, "1/1");
         if (ImGui.isItemHovered())
-            ImGui.setTooltip(name + (available ? " · 点击新增轨道" : " · 已创建唯一轨道"));
+            ImGui.setTooltip(name + ("MAKER_PICTURE".equals(type) ? " · 点击打开画布" : available ? " · 点击新增轨道" : " · 已创建唯一轨道"));
         return available && clicked;
     }
 
@@ -206,6 +206,13 @@ final class EffectLibraryTile {
                     box(5, 8, 26, 21, a, 4);
                     tri(10, 19, 10, 25, 17, 20, a);
                     for (int i = 0; i < 3; i++) dot(10.5f + i * 5, 14.5f, 1.3f, bg);
+                }
+                case "MAKER_PICTURE" -> {
+                    box(4, 6, 28, 26, a, 4);
+                    box(6, 8, 26, 24, bg, 3);
+                    dot(20, 12, 2.1f, LIGHT);
+                    tri(7, 22, 13, 13, 20, 22, a);
+                    tri(14, 22, 21, 16, 25, 22, LIGHT);
                 }
                 case "TEXT_DISPLAY" -> {
                     quad(7, 7, 23, 6, 26, 9, 10, 10, a);

@@ -69,11 +69,11 @@ final class PlaybackMenuScreen extends Screen {
         String value = mode.get() == 0 ? "scroll" : mode.get() == 2 ? "track" : "formal";
         var config = ClientChartAccess.config();
         if (value.equals(config.playbackMode)) return;
-        config.playbackMode = value;
         try {
-            ClientChartAccess.saveConfig(config);
+            ClientChartAccess.editConfig(next -> next.playbackMode = value);
             ClientChartAccess.status("播放方式已保存");
         } catch (java.io.IOException exception) {
+            syncFields();
             ClientChartAccess.status("播放方式保存失败");
         }
     }
@@ -93,7 +93,10 @@ final class PlaybackMenuScreen extends Screen {
     private void setSpeed(double requested, double previous) {
         double normalized = PlaybackSpeedPresets.normalize(requested);
         speed.set(normalized);
-        if (Double.compare(previous, normalized) != 0) RhythmcMakerClient.setPlaybackPitchPercent(normalized);
+        if (Double.compare(previous, normalized) != 0) {
+            RhythmcMakerClient.setPlaybackPitchPercent(normalized);
+            speed.set(RhythmcMakerClient.getPlaybackPitchPercent());
+        }
     }
 
     @Override

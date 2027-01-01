@@ -129,6 +129,8 @@ public final class ClientChartAccess {
     record ImportedScene(Path rma) {}
 
     static void setActiveChart(ChartManifest chart) {
+        if (chart != null) synchronizeServer(MinecraftClient.getInstance().getServer());
+        if (chart == null || activeChart == null || !java.util.Objects.equals(chart.id, activeChart.id)) clearPendingLayout();
         refreshGeneration++;
         completedRefresh = null;
         lastRefreshRequest = null;
@@ -165,28 +167,35 @@ public final class ClientChartAccess {
             RegistryKey<World> worldKey = serverPlayer == null ? client.player.getEntityWorld().getRegistryKey() : serverPlayer.getEntityWorld().getRegistryKey();
             if (worldKey.equals(activeChartWorld)) return activeChart;
             if (cn.qingtianxiaoyu.rhythmcmaker.ChartDimensionManager.isChartWorld(worldKey)) {
+                // A completed chart-entry transfer already supplied a full chart. Don't parse the
+                // RMCD again on the render thread, and don't reuse a menu's metadata-only row.
+                if (activeChart != null && !activeChart.partialSnapshot && activeChart.id != null
+                        && worldKey.equals(cn.qingtianxiaoyu.rhythmcmaker.ChartDimensionManager.key(activeChart.id))) {
+                    activeChartWorld = worldKey;
+                    return activeChart;
+                }
                 ChartManifest chart = ChartStorage.findByDimensionId(client.getServer(), worldKey.getValue().getPath());
-                if (chart != null) activeChart = chart;
-                activeChartWorld = worldKey;
-                return chart == null ? activeChart : chart;
+                setActiveChart(chart);
+                if (chart != null) activeChartWorld = worldKey;
+                return chart;
             }
         } catch (IOException ignored) {
         }
         return activeChart;
     }
 
-    static ChartManifest chartMenuSnapshot() {
+    static ChartStorage.MenuData chartMenuSnapshot() {
         ChartManifest current = resolveActiveChart();
         if (current == null) return null;
         try {
-            ChartManifest snapshot = cn.qingtianxiaoyu.rhythmcmaker.RhythmcMaker.activeChartMenuSnapshot(server(), current.id);
+            var snapshot = cn.qingtianxiaoyu.rhythmcmaker.RhythmcMaker.activeChartMenuData(server(), current.id);
             if (snapshot != null) {
-                applyPendingLayout(snapshot);
+                applyPendingLayout(snapshot.chart());
                 return snapshot;
             }
         } catch (IOException ignored) {
         }
-        return current;
+        return ChartStorage.menuData(current);
     }
 
     static ChartManifest refreshActiveChartNow() {
@@ -257,11 +266,11 @@ public final class ClientChartAccess {
                 if (!request.equals(lastRefreshRequest) && !request.equals(lastRefreshError)) {
                     long generation = ++refreshGeneration;
                     lastRefreshRequest = request;
-                    MinecraftServer server = client.getServer();
+                    Path root = ChartStorage.root(client.getServer());
                     String chartId = sameChart ? activeChart.id : null;
                     FileTime requestedModified = modified;
                     long requestedSize = size;
-                    refreshTask = REFRESH_EXECUTOR.submit(() -> loadRefresh(server, worldKey, chartId, requestedModified, requestedSize, generation, request));
+                    refreshTask = REFRESH_EXECUTOR.submit(() -> loadRefresh(root, worldKey, chartId, requestedModified, requestedSize, generation, request));
                 }
             }
             return changed;
@@ -270,29 +279,27 @@ public final class ClientChartAccess {
         }
     }
 
-    private static void loadRefresh(MinecraftServer server, RegistryKey<World> worldKey, String chartId, FileTime modified, long size, long generation, String request) {
+    private static void loadRefresh(Path root, RegistryKey<World> worldKey, String chartId, FileTime modified, long size, long generation, String request) {
+        RefreshResult result;
         try {
-            ChartManifest fresh = chartId == null
-                    ? ChartStorage.findByDimensionId(server, worldKey.getValue().getPath())
-                    : ChartStorage.find(server, chartId);
-            if (fresh == null) {
-                completedRefresh =
-                        new RefreshResult(
-                                generation, null, worldKey, null, -1L, request, "未找到对应谱面文件");
-                return;
-            }
-            var attributes = ChartStorage.manifestAttributes(server, fresh.id);
-            completedRefresh = new RefreshResult(generation, fresh, worldKey, attributes.lastModifiedTime(), attributes.size(), request, null);
+            if (generation != refreshGeneration) return;
+            var read = ChartStorage.readForRefresh(root, worldKey.getValue().getPath(), chartId);
+            result = read == null
+                    ? new RefreshResult(generation, null, worldKey, null, -1L, request, "未找到对应谱面文件")
+                    : new RefreshResult(generation, read.chart(), worldKey, read.modified(), read.bytes(), request, null);
         } catch (Exception exception) {
             String message = exception.getMessage() == null ? exception.getClass().getSimpleName() : exception.getMessage();
-            completedRefresh = new RefreshResult(generation, null, worldKey, modified, size, request, message);
+            result = new RefreshResult(generation, null, worldKey, modified, size, request, message);
         }
+        if (generation == refreshGeneration) completedRefresh = result;
     }
 
     private static boolean applyCompletedRefresh(MinecraftServer server) {
         RefreshResult result = completedRefresh;
-        if (result == null || result.generation != refreshGeneration) return false;
+        if (result == null) return false;
         completedRefresh = null;
+        if (result.generation != refreshGeneration || server != activeChartServer) return false;
+        lastRefreshRequest = null;
         if (result.error != null) {
             lastRefreshError = result.request;
             return false;
@@ -306,18 +313,7 @@ public final class ClientChartAccess {
             activeChartFileSize = -1L;
             return true;
         }
-        if (pendingLayoutDivisions > 0 && result.chart.divisionsPerBeat == pendingLayoutDivisions
-                && result.chart.laneCount == pendingLayoutLanes && result.chart.trackHeight == pendingLayoutHeight) {
-            pendingLayoutDivisions = -1;
-            pendingLayoutLanes = -1;
-            pendingLayoutHeight = -1;
-            pendingLayoutExpiresAtNanos = 0L;
-        } else if (pendingLayoutDivisions > 0 && System.nanoTime() >= pendingLayoutExpiresAtNanos) {
-            pendingLayoutDivisions = -1;
-            pendingLayoutLanes = -1;
-            pendingLayoutHeight = -1;
-            pendingLayoutExpiresAtNanos = 0L;
-        }
+        if (pendingLayoutDivisions > 0) clearPendingLayout();
         boolean changed = activeChart == null
                 || !result.chart.id.equals(activeChart.id)
                 || result.chart.divisionsPerBeat != activeChart.divisionsPerBeat
@@ -338,8 +334,15 @@ public final class ClientChartAccess {
         return transferred != null ? transferred : ChartStorage.audioPath(server(), chart);
     }
 
+    private static void clearPendingLayout() {
+        pendingLayoutDivisions = pendingLayoutLanes = pendingLayoutHeight = -1;
+        pendingLayoutExpiresAtNanos = 0L;
+    }
+
+    static void disconnect() { synchronizeServer(null); }
+
     private static void synchronizeServer(MinecraftServer server) {
-        if (activeChartServer == server) return;
+        if (server != null && activeChartServer == server) return;
         activeChartServer = server;
         refreshGeneration++;
         completedRefresh = null;
@@ -347,9 +350,8 @@ public final class ClientChartAccess {
         refreshTask = null;
         lastRefreshRequest = null;
         lastRefreshError = null;
-        pendingLayoutDivisions = -1;
-        pendingLayoutLanes = -1;
-        pendingLayoutExpiresAtNanos = 0L;
+        activeChartRefreshCheckNanos = 0L;
+        clearPendingLayout();
         activeChart = null;
         activeChartWorld = null;
         activeChartModifiedTime = null;
@@ -366,17 +368,14 @@ public final class ClientChartAccess {
         MinecraftServer server;
         try { server = server(); } catch (IOException error) { return CompletableFuture.failedFuture(error); }
         return runOnServerAsync(server, () -> {
-            var current = config();
-            int previous = current.noteAppearDistance;
-            current.noteAppearDistance = cn.qingtianxiaoyu.rhythmcmaker.chart.PlaybackScore.clampDistance(blocks);
-            try {
-                RhythmcMaker.updateConfig(server, current);
-            } catch (IOException | RuntimeException error) {
-                current.noteAppearDistance = previous;
-                throw error;
-            }
+            RhythmcMaker.editConfig(server, next -> next.noteAppearDistance =
+                    cn.qingtianxiaoyu.rhythmcmaker.chart.PlaybackScore.clampDistance(blocks));
             return null;
         });
+    }
+
+    public static void editConfig(Consumer<cn.qingtianxiaoyu.rhythmcmaker.config.RhythmcMakerConfig> change) throws IOException {
+        RhythmcMaker.editConfig(server(), change);
     }
 
     public static void saveConfig(cn.qingtianxiaoyu.rhythmcmaker.config.RhythmcMakerConfig config) throws IOException { cn.qingtianxiaoyu.rhythmcmaker.RhythmcMaker.updateConfig(server(), config); }

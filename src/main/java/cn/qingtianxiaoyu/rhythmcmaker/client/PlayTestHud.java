@@ -7,8 +7,20 @@ import java.util.Locale;
 
 final class PlayTestHud {
     static final int[] COLOR={0xffff751e,0xff6294ff,0xff52df88,0xffaaaaaa};
-    static String percent(double acc){return String.format(Locale.ROOT,"%.3f%%",acc);}
-    static String time(double seconds){return String.format(Locale.ROOT,"%02d:%02d",(int)seconds/60,(int)seconds%60);}
+    // The judge already returns integral thousandths. Avoid building a
+    // Formatter for every HUD row, while retaining rounding for other callers.
+    static String percent(double acc){
+        long value = Math.round(acc * 1000);
+        if (value < 0 || value > 100000 || Math.abs(value - acc*1000) > 1e-7 || !Double.isFinite(acc))
+            return String.format(Locale.ROOT,"%.3f%%",acc);
+        long digits = value % 1000;
+        return (value / 1000) + "." + (digits < 10 ? "00" : digits < 100 ? "0" : "") + digits + "%";
+    }
+    private static String two(int value) { return value < 10 ? "0"+value : Integer.toString(value); }
+    static String time(double seconds){
+        int t=(int)seconds;
+        return t < 0 ? String.format(Locale.ROOT,"%02d:%02d",t/60,t%60) : two(t/60)+":"+two(t%60);
+    }
     static String line(int index,PlayTest game){
         return switch(index){
             case 1->"连击  §e"+(game==null?"326 §7/ §6412":game.combo+" §7/ §6"+game.maxCombo);

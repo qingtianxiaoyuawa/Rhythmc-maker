@@ -27,6 +27,7 @@ final class LocalProject {
                     || index.summary.id == null || !index.summary.id.matches("[a-zA-Z0-9_-]+")
                     || !index.hashes.keySet().equals(Set.copyOf(CONTENT)))
                 throw new IOException("本地工程索引无效");
+            index.summary.partialSnapshot = true;
             return index;
         } catch (RuntimeException ex) { throw new IOException("无法解析工程索引", ex); }
     }
@@ -34,6 +35,11 @@ final class LocalProject {
     private static Index index(Path dir) throws IOException { return parse(Files.readString(dir.resolve(INDEX))); }
 
     private static Path previous(Path dir) { return dir.resolve("recovery/previous"); }
+
+    static boolean exists(Path dir) {
+        return Files.isRegularFile(dir.resolve(INDEX), LinkOption.NOFOLLOW_LINKS)
+                || Files.isRegularFile(previous(dir).resolve(INDEX), LinkOption.NOFOLLOW_LINKS);
+    }
 
     static synchronized ChartManifest summary(Path dir) throws IOException {
         try { return index(dir).summary; }
@@ -72,12 +78,13 @@ final class LocalProject {
         return chart;
     }
 
-    static Map<String,String> files(ChartManifest chart, long revision) throws IOException {
+    /** Sidecars and the commit index refer to the bytes just written by the RMCD stream. */
+    static Map<String,String> editorFiles(ChartManifest chart, long revision, String sourceHash) {
         var documents = new LinkedHashMap<String,String>();
-        documents.put(SOURCE, MakerRmcd.encode(chart, false));
         MakerProject.sections(chart, Rhythmc3Exporter.exportEndBeat(chart),
                 Objects.toString(chart.difficulty, "WD")).forEach((key, value) -> documents.put("editor/" + key + ".json", value));
         var hashes = new LinkedHashMap<String,String>();
+        hashes.put(SOURCE, sourceHash);
         documents.forEach((key, value) -> hashes.put(key, MakerRmcd.hash(value)));
         var summary = ChartStorage.metadataOnly(chart);
         summary.effectEditorLayout = null;
@@ -95,7 +102,17 @@ final class LocalProject {
         save(dir, merged);
     }
 
+    static synchronized void saveExisting(Path dir, ChartManifest chart) throws IOException {
+        if (!exists(dir))
+            throw new IOException("谱面已移除或索引不可用");
+        save(dir, chart);
+    }
+
     static synchronized void save(Path dir, ChartManifest chart) throws IOException {
+        if (chart == null || chart.partialSnapshot || chart.id == null || !chart.id.matches("[a-zA-Z0-9_-]+")
+                || chart.notes == null || chart.effects == null || chart.tracks == null || chart.speedEvents == null
+                || !Double.isFinite(chart.bpm) || chart.bpm <= 0)
+            throw new IOException("不能保存不完整的工程");
         Files.createDirectories(dir);
         Path old = Files.exists(dir.resolve(INDEX)) ? dir : null;
         Index committed = null;
@@ -113,14 +130,16 @@ final class LocalProject {
                     && chart.notes.isEmpty() && chart.effects.isEmpty() && chart.tracks.isEmpty())
                 throw new IOException("拒绝用空工程覆盖已有数据");
         }
-        var data = files(chart, committed == null ? 1 : committed.revision + 1);
-        var next = parse(data.get(INDEX));
         boolean healthy = dir.equals(old);
-        if (healthy && committed.hashes.equals(next.hashes)) return;
         Path recovery = Files.createDirectories(dir.resolve("recovery"));
         Path stage = Files.createTempDirectory(recovery, ".save-");
         try {
+            String sourceHash = MakerRmcd.writeNew(stage.resolve(SOURCE), chart, false);
+            var data = editorFiles(chart, committed == null ? 1 : committed.revision + 1, sourceHash);
+            var next = parse(data.get(INDEX));
+            if (healthy && committed.hashes.equals(next.hashes)) return;
             var changed = new ArrayList<String>();
+            if (!healthy || !sourceHash.equals(committed.hashes.get(SOURCE))) changed.add(SOURCE);
             for (var item : data.entrySet()) {
                 String name = item.getKey();
                 if (healthy && !name.equals(INDEX) && next.hashes.get(name).equals(committed.hashes.get(name))) continue;
@@ -131,7 +150,8 @@ final class LocalProject {
             }
             if (healthy) {
                 Path backup = Files.createDirectories(stage.resolve("previous/editor")).getParent();
-                for (String name : data.keySet()) Files.copy(dir.resolve(name), backup.resolve(name));
+                for (String name : CONTENT) Files.copy(dir.resolve(name), backup.resolve(name));
+                Files.copy(dir.resolve(INDEX), backup.resolve(INDEX));
                 verifyFiles(backup, index(backup));
                 if (Files.exists(previous(dir))) Files.move(previous(dir), stage.resolve("older"), ATOMIC_MOVE);
                 Files.move(backup, previous(dir), ATOMIC_MOVE);

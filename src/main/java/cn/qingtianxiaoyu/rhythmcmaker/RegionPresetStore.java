@@ -3,7 +3,7 @@ package cn.qingtianxiaoyu.rhythmcmaker;
 import static cn.qingtianxiaoyu.rhythmcmaker.common.chart.RegionTool.*;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.RegionNotes;
 import cn.qingtianxiaoyu.rhythmcmaker.scene.RegionBlocks;
-import net.fabricmc.loader.api.FabricLoader;
+import cn.qingtianxiaoyu.rhythmcmaker.config.MakerPaths;
 import java.nio.file.*;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
@@ -14,20 +14,17 @@ final class RegionPresetStore {
     private RegionPresetStore(){}
     private static final int LIMIT=4*1024*1024;
     private static Path location(UUID player,String name,boolean blocks){
-        return FabricLoader.getInstance().getConfigDir().resolve("rhythmc-maker-regions").resolve(player.toString())
+        return MakerPaths.root().resolve("presets/regions").resolve(player.toString())
             .resolve((blocks?"blocks-":"notes-")+UUID.nameUUIDFromBytes(name.getBytes(StandardCharsets.UTF_8))+".json");
     }
     static CompletableFuture<Void> store(UUID player,String name,Object data,Executor io){
         Path path=location(player,name,data instanceof RegionBlocks.Structure);
         return CompletableFuture.runAsync(()->{
             try{
-                Files.createDirectories(path.getParent());
-                Path tmp=Files.createTempFile(path.getParent(),"region-",".tmp");
-                try{
+                MakerPaths.writePrepared(path,tmp->{
                     try(var writer=Files.newBufferedWriter(tmp)){JSON.toJson(data,writer);}
                     if(!(data instanceof RegionBlocks.Structure))require(Files.size(tmp)<=LIMIT,"预设过大");
-                    Files.move(tmp,path,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
-                }finally{Files.deleteIfExists(tmp);}
+                });
             }catch(java.io.IOException error){throw new CompletionException(error);}
         },io);
     }
@@ -46,6 +43,7 @@ final class RegionPresetStore {
         return CompletableFuture.supplyAsync(()->{
             Path dir=location(player,"",true).getParent();
             var list=new java.util.ArrayList<Building>();
+            String filter=query.strip().toLowerCase(java.util.Locale.ROOT);
             if(Files.isDirectory(dir))try(var files=Files.newDirectoryStream(dir,"blocks-*.json")){
                 for(Path file:files){
                     if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS))continue;
@@ -57,7 +55,7 @@ final class RegionPresetStore {
                             String filename=file.getFileName().toString();
                             String key=LEGACY+UUID.fromString(filename.substring(7,filename.length()-5));
                             if(!file.equals(readingPath(player,key,true)) || !(key+" "+buildingLabel(key))
-                                    .toLowerCase(java.util.Locale.ROOT).contains(query.strip().toLowerCase(java.util.Locale.ROOT)))continue;
+                                    .toLowerCase(java.util.Locale.ROOT).contains(filter))continue;
                             try(var reader=Files.newBufferedReader(file)){
                                 RegionBlocks.Structure data=JSON.fromJson(reader,RegionBlocks.Structure.class);
                                 if(data.card()==null)list.add(cn.qingtianxiaoyu.rhythmcmaker.scene.BuildingThumbnail.legacy(key,data));
@@ -67,7 +65,7 @@ final class RegionPresetStore {
                         Building card=JSON.fromJson(in,Building.class);
                         if(card!=null && card.id()!=null && card.id().length()<=64 && card.id().equals(card.title())
                                 && card.mesh()!=null && file.equals(location(player,card.id(),true))
-                                && card.id().toLowerCase(java.util.Locale.ROOT).contains(query.strip().toLowerCase(java.util.Locale.ROOT)))list.add(card);
+                                && card.id().toLowerCase(java.util.Locale.ROOT).contains(filter))list.add(card);
                     }catch(RuntimeException | java.io.IOException ignored){/* Other cards remain available. */}
                 }
             }catch(java.io.IOException error){throw new CompletionException(error);}

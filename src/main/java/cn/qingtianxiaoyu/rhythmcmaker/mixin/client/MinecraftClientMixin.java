@@ -15,9 +15,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 /** Renders the editor after Minecraft presents its main framebuffer. */
 @Mixin(MinecraftClient.class)
 abstract class MinecraftClientMixin {
-    @Inject(method="render(Z)V",at=@At("HEAD"))
-    private void rhythmcMaker$trialFrame(boolean tick,CallbackInfo ci){PlayTestClient.frame();}
-
     @Inject(method="openGameMenu",at=@At("HEAD"),cancellable=true)
     private void rhythmcMaker$trialPause(boolean pauseOnly,CallbackInfo ci){
         if(PlayTestClient.pause())ci.cancel();

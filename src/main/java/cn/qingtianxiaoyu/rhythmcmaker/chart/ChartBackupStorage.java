@@ -65,11 +65,11 @@ public final class ChartBackupStorage {
 
     public static Entry create(Path backupDirectory, Path chartDirectory, String worldName, ChartManifest snapshot) throws IOException {
         ChartManifest chart = snapshot == null ? ChartStorage.readChartDirectory(chartDirectory) : snapshot;
-        if (chart == null || chart.id == null || chart.title == null || chart.title.isBlank() || chart.sceneImportIncomplete) {
+        if (chart == null || chart.partialSnapshot || chart.id == null || chart.title == null || chart.title.isBlank() || chart.sceneImportIncomplete) {
             throw new IOException("谱面不完整，无法备份");
         }
         String audioFile = audioName(chart.audioFile);
-        boolean modern = Files.isRegularFile(chartDirectory.resolve(LocalProject.INDEX));
+        boolean modern = LocalProject.exists(chartDirectory);
         Path audio = chartDirectory.resolve(modern ? "audio/" + audioFile : audioFile);
         if (!Files.isRegularFile(audio, LinkOption.NOFOLLOW_LINKS) || Files.size(audio) == 0) throw new IOException("谱面歌曲文件缺失");
         Path directory = ensureDirectory(backupDirectory);
@@ -84,7 +84,16 @@ public final class ChartBackupStorage {
             try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(temporary))) {
                 total += writeText(zip, BACKUP_INFO, GSON.toJson(header));
                 if (modern) {
-                    for (var doc : LocalProject.files(chart, 1).entrySet())
+                    // Stream directly into the archive. A large project should not
+                    // need the RMCD as both a UTF-16 string and a UTF-8 byte array.
+                    var source = new ZipEntry(LocalProject.SOURCE);
+                    zip.putNextEntry(source);
+                    String hash = MakerRmcd.writeLocal(zip, chart);
+                    zip.closeEntry();
+                    if (source.getSize() <= 0 || source.getSize() > MAX_CHART_BYTES)
+                        throw new IOException("备份谱面大小超出限制");
+                    total += source.getSize();
+                    for (var doc : LocalProject.editorFiles(chart, 1, hash).entrySet())
                         total += writeText(zip, doc.getKey(), doc.getValue());
                 } else {
                     total += writeText(zip, MANIFEST, GSON.toJson(ChartStorage.metadataOnly(chart)));
@@ -182,7 +191,16 @@ public final class ChartBackupStorage {
             MakerRmcd.clearWorldState(chart);
             Path destination = (modern || project ? ensureDirectory(root.resolve("projects")) : root).resolve(id);
             if (modern) {
-                for (var doc : LocalProject.files(chart, 1).entrySet()) Files.writeString(staging.resolve(doc.getKey()), doc.getValue());
+                // The extracted copy is private until its new ID, sidecars and
+                // file hashes have all passed validation. Never edit the archive.
+                String hash;
+                try (var stream = Files.newOutputStream(staging.resolve(LocalProject.SOURCE),
+                        java.nio.file.StandardOpenOption.TRUNCATE_EXISTING, java.nio.file.StandardOpenOption.WRITE,
+                        LinkOption.NOFOLLOW_LINKS)) {
+                    hash = MakerRmcd.writeLocal(stream, chart);
+                }
+                for (var doc : LocalProject.editorFiles(chart, 1, hash).entrySet())
+                    Files.writeString(staging.resolve(doc.getKey()), doc.getValue());
                 LocalProject.checked(staging);
             } else if (project) {
                 LocalProject.upgrade(staging, chart);
@@ -284,13 +302,13 @@ public final class ChartBackupStorage {
     }
 
     private static ChartManifest readManifest(ZipFile zip) throws IOException {
-        ChartManifest chart = modern(zip) ? LocalProject.parse(readMetadata(zip, LocalProject.INDEX,
-                com.google.gson.JsonObject.class).toString()).summary() : readMetadata(zip, MANIFEST, ChartManifest.class);
+        ChartManifest chart = modern(zip) ? LocalProject.parse(metadataText(zip, LocalProject.INDEX)).summary()
+                : readMetadata(zip, MANIFEST, ChartManifest.class);
         if (chart == null || chart.title == null || chart.title.isBlank()) throw new IOException("备份缺少曲目信息");
         return chart;
     }
 
-    private static <T> T readMetadata(ZipFile zip, String name, Class<T> type) throws IOException {
+    private static String metadataText(ZipFile zip, String name) throws IOException {
         ZipEntry item = zip.getEntry(name);
         if (item == null || item.getSize() <= 0 || item.getSize() > MAX_METADATA_BYTES) throw new IOException("备份元数据无效");
         try (InputStream in = zip.getInputStream(item)) {
@@ -298,8 +316,13 @@ public final class ChartBackupStorage {
             CRC32 crc = new CRC32();
             crc.update(bytes);
             if (bytes.length != item.getSize() || crc.getValue() != item.getCrc()) throw new IOException("备份元数据校验失败");
-            String text = new String(bytes, StandardCharsets.UTF_8);
-            T value = GSON.fromJson(text, type);
+            return StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();
+        }
+    }
+
+    private static <T> T readMetadata(ZipFile zip, String name, Class<T> type) throws IOException {
+        try {
+            T value = GSON.fromJson(metadataText(zip, name), type);
             if (value == null) throw new IOException("备份元数据为空");
             return value;
         } catch (JsonParseException | IllegalStateException exception) { throw new IOException("备份元数据不合法", exception); }

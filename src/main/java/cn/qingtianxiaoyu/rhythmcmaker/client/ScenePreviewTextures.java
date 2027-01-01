@@ -1,7 +1,5 @@
 package cn.qingtianxiaoyu.rhythmcmaker.client;
 
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.texture.NativeImage;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
@@ -10,18 +8,14 @@ import org.lwjgl.opengl.GL21;
 
 import java.nio.ByteBuffer;
 import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 final class ScenePreviewTextures {
     private static final int MAX_TEXTURES = 64;
     // Texture access and deletion happen on the client thread. Access order protects visible cards.
     private static final Map<String, Integer> TEXTURES = new java.util.LinkedHashMap<>(64,.75f,true);
-    private static final Set<String> LOADING = ConcurrentHashMap.newKeySet();
-    private static final Set<String> FAILED = ConcurrentHashMap.newKeySet();
     private ScenePreviewTextures() {}
 
-    static int cachedBuilding(String key){return TEXTURES.getOrDefault(key,0);}
+    static int cached(String key){return TEXTURES.getOrDefault(key,0);}
     static final int CARD_WIDTH=800,CARD_HEIGHT=600;
     private static final Map<String,Float> BUILDING_ASPECT=new java.util.HashMap<>();
     static float aspect(String key){return BUILDING_ASPECT.getOrDefault(key,4f/3);}
@@ -52,37 +46,27 @@ final class ScenePreviewTextures {
     private static final int[] LIGHT=java.util.stream.IntStream.range(0,256)
             .map(v->Math.min(255,(int)(Math.sqrt(v)*7+v*.77))).toArray();
 
-    static int texture(String sceneId) {
-        Integer texture = TEXTURES.get(sceneId);
-        if (texture != null) return texture;
-        if (!FAILED.contains(sceneId) && LOADING.add(sceneId)) ClientSceneAccess.loadPreviewAsync(sceneId, bytes -> {
-            if (bytes == null) { LOADING.remove(sceneId); FAILED.add(sceneId); return; }
-            Thread.ofPlatform().daemon().name("rhythmc-scene-preview-decode").start(() -> decode(sceneId, bytes));
-        });
-        return 0;
+    static void clear() {
+        com.mojang.blaze3d.systems.RenderSystem.assertOnRenderThread();
+        TEXTURES.values().forEach(GL11::glDeleteTextures);
+        TEXTURES.clear();
+        BUILDING_ASPECT.clear();
     }
 
-    static void invalidate(String sceneId) {
-        Integer texture = TEXTURES.remove(sceneId);
-        if (texture != null) GL11.glDeleteTextures(texture);
-        LOADING.remove(sceneId);
-        FAILED.remove(sceneId);
-    }
-
-    private static void decode(String sceneId, byte[] bytes) {
-        try (NativeImage image = NativeImage.read(bytes)) {
-            PixelData data = new PixelData(image.getWidth(), image.getHeight(), image.copyPixelsArgb());
-            MinecraftClient.getInstance().execute(() -> upload(sceneId, data));
-        } catch (Exception ignored) {
-            LOADING.remove(sceneId);
-            FAILED.add(sceneId);
+    static void upload(String sceneId, PixelData data) {
+        com.mojang.blaze3d.systems.RenderSystem.assertOnRenderThread();
+        if (TEXTURES.containsKey(sceneId)) return;
+        int width = data.width(), height = data.height();
+        int[] pixels = data.pixels();
+        ByteBuffer rgba = org.lwjgl.system.MemoryUtil.memAlloc(pixels.length * 4);
+        try {
+            uploadPixels(sceneId, width, height, pixels, rgba);
+        } finally {
+            org.lwjgl.system.MemoryUtil.memFree(rgba);
         }
     }
 
-    private static void upload(String sceneId, PixelData data) {
-        int width = data.width(), height = data.height();
-        int[] pixels = data.pixels();
-        ByteBuffer rgba = ByteBuffer.allocateDirect(pixels.length * 4);
+    private static void uploadPixels(String sceneId, int width, int height, int[] pixels, ByteBuffer rgba) {
         for (int pixel : pixels) rgba.put((byte) (pixel >> 16)).put((byte) (pixel >> 8)).put((byte) pixel).put((byte) (pixel >> 24));
         rgba.flip();
         int previousActive = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
@@ -112,13 +96,12 @@ final class ScenePreviewTextures {
                 GL11.glTexParameteri(GL11.GL_TEXTURE_2D,GL11.GL_TEXTURE_MIN_FILTER,GL11.GL_LINEAR_MIPMAP_LINEAR);
             }
             TEXTURES.put(sceneId, texture);
-            FAILED.remove(sceneId);
             evictIfNeeded(sceneId);
         } catch (RuntimeException exception) {
             GL11.glDeleteTextures(texture);
-            FAILED.add(sceneId);
+            BUILDING_ASPECT.remove(sceneId);
+            throw exception;
         } finally {
-            LOADING.remove(sceneId);
             GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, previousUnpackAlignment);
             GL11.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, previousUnpackRowLength);
             GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_ROWS, previousUnpackSkipRows);

@@ -1,7 +1,7 @@
 package cn.qingtianxiaoyu.rhythmcmaker;
 
 import com.google.gson.Gson;
-import net.fabricmc.loader.api.FabricLoader;
+import cn.qingtianxiaoyu.rhythmcmaker.config.MakerPaths;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.sound.SoundEvent;
 import net.minecraft.sound.SoundEvents;
@@ -14,7 +14,7 @@ import java.util.*;
 public final class Personalization {
     private Personalization() {}
     private static final Gson JSON=new Gson();
-    private static final Path ROOT=FabricLoader.getInstance().getConfigDir().resolve("rhythmc_maker");
+    private static final Path ROOT=MakerPaths.root();
     private static final Path SETTINGS=ROOT.resolve("personalization.json"), STYLES=ROOT.resolve("styles");
     private static final org.slf4j.Logger LOG=org.slf4j.LoggerFactory.getLogger("Maker/Appearance");
     private record Preferences(String active,int sound,int pitch) {}

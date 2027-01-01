@@ -18,7 +18,10 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
 
 public final class SceneEditStorage {
     public static final int SCENE_CENTER_BASE_X = 600;
@@ -28,7 +31,24 @@ public final class SceneEditStorage {
     private static final Map<Path, List<Scene>> PENDING = new ConcurrentHashMap<>();
     private static final Map<Path, Map<String, ScenePackageStorage.PackageSnapshot>> RESTORED_DRAFTS = new ConcurrentHashMap<>();
 
+    private static final java.util.regex.Pattern ID = java.util.regex.Pattern.compile("arena_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}");
+    private static final java.util.regex.Pattern WRITING = java.util.regex.Pattern.compile(ID.pattern() + "\\.rma\\.tmp-[0-9a-f-]{36}");
+
     private SceneEditStorage() {}
+
+    static boolean validId(String id) { return id != null && ID.matcher(id).matches(); }
+
+    public static int reserveWorkspace(Path root, List<Scene> scenes) throws IOException {
+        int center = SceneWorkspaces.reserve(root, scenes);
+        if (center < 0) throw new IOException("场景搭建位置超出世界边界");
+        return center;
+    }
+
+    /** Formal packages and recoverable draft files are independent of these per-server views. */
+    public static void releaseViews() {
+        RESTORED_DRAFTS.clear();
+        PENDING.clear();
+    }
 
     public static List<Scene> list(MinecraftServer server, String chartId) throws IOException {
         Path root = localRoot(server, chartId);
@@ -38,24 +58,30 @@ public final class SceneEditStorage {
             for (Path file : entries.toList()) {
                 String name = file.getFileName().toString();
                 if (name.endsWith(".rma") && Files.isRegularFile(file)) packages.add(file);
-                else if (name.equals(".scene-runtime-cache") || name.equals("drafts") || name.startsWith(".delete-")) continue;
+                else if (name.equals(".scene-runtime-cache") || name.equals("drafts") || name.startsWith(".delete-")
+                        || WRITING.matcher(name).matches()) continue;
                 else throw legacy("旧版场景文件", file);
             }
         }
-        packages.sort(Comparator.comparing(file -> file.getFileName().toString()));
         List<Scene> scenes = new ArrayList<>();
         for (Path file : packages) {
-            var pack = ScenePackageStorage.read(file);
+            var pack = ScenePackageStorage.overview(file);
             if (!file.getFileName().toString().equals(pack.manifest().id() + ".rma")) throw new IOException("RMA 文件名必须与场景 ID 一致");
             var restored = RESTORED_DRAFTS.getOrDefault(root, Map.of()).get(pack.manifest().id());
             Scene scene = fromManifest(restored == null ? pack.manifest() : restored.manifest(), scenes.size() + 1);
-            scene.previewPresent = pack.preview() != null;
+            scene.previewPresent = pack.previewPresent();
             var draft = ScenePackageStorage.readDraftState(root.resolve("drafts"), scene.sceneId);
             scene.draftRecoveryRequired = restored == null && draft != null && draft.requiresRecovery(pack.manifest().structureHash());
             scenes.add(scene);
         }
-        for (Scene scene : PENDING.getOrDefault(root, List.of())) if (scenes.stream().noneMatch(saved -> saved.sceneId.equals(scene.sceneId))) scenes.add(copy(scene));
+        var pending = PENDING.getOrDefault(root, List.of());
+        if (!pending.isEmpty()) {
+            var ids = new java.util.HashSet<String>();
+            for (var scene : scenes) ids.add(scene.sceneId);
+            for (var scene : pending) if (ids.add(scene.sceneId)) scenes.add(copy(scene));
+        }
         normalize(scenes);
+        SceneWorkspaces.assign(root, scenes);
         return scenes;
     }
 
@@ -65,21 +91,21 @@ public final class SceneEditStorage {
         Path root = localRoot(server, chartId);
         List<Scene> values = scenes.stream().filter(java.util.Objects::nonNull).map(SceneEditStorage::copy).collect(java.util.stream.Collectors.toCollection(ArrayList::new));
         normalize(values);
-        for (int i = 0; i < values.size(); i++) for (int j = i + 1; j < values.size(); j++) {
-            if (values.get(i).displayName.equals(values.get(j).displayName)) throw new IOException("场景显示名称重复，无法确定唯一场景，请先重命名");
+        var names = new java.util.HashSet<String>();
+        for (Scene scene : values) {
+            if (!names.add(scene.displayName)) throw new IOException("场景显示名称重复，无法确定唯一场景，请先重命名");
         }
         List<Scene> pending = new ArrayList<>();
         for (Scene scene : values) {
             Path file = packagePath(root, scene.sceneId);
             if (!Files.isRegularFile(file)) { pending.add(scene); continue; }
-            var previous = ScenePackageStorage.read(file);
-            var old = previous.manifest();
+            var old = ScenePackageStorage.overview(file).manifest();
             Map<String, ScenePackageStorage.PackageSnapshot> restoredDrafts = RESTORED_DRAFTS.get(root);
             ScenePackageStorage.PackageSnapshot restored = restoredDrafts == null ? null : restoredDrafts.get(scene.sceneId);
             if (restored != null) {
                 var base = restored.manifest();
                 var requested = new SceneManifest("rma", 2, base.id(), base.revision(), scene.displayName, scene.icon, false, base.size(), base.anchor(), SceneStageCoordinates.toOfficial(scene.stage), updatePalette(base.colors(), scene.colors, restored.structure()), base.structureHash(), base.createdAt(), java.time.Instant.now().toString(), scene.author, scene.description, scene.contributors, base.derivedFromName(), scene.playerVisible);
-                var saved = ScenePackageStorage.saveAtomic(file, requested, restored.structure(), restored.preview(), restored.license());
+                var saved = ScenePackageStorage.saveAtomic(file, requested, restored.structure(), restored.preview(), restored.license(), old);
                 deleteTree(root.resolve("drafts").resolve(scene.sceneId));
                 restoredDrafts.remove(scene.sceneId);
                 scene.manifest = saved.manifest();
@@ -91,13 +117,15 @@ public final class SceneEditStorage {
                     || !old.contributors().equals(scene.contributors) || old.playerVisible() != scene.playerVisible
                     || !java.util.Objects.equals(old.stage(), SceneStageCoordinates.toOfficial(scene.stage))
                     || !sameFramePalette(old.colors(), scene.colors)) {
+                var previous = ScenePackageStorage.read(file);
                 var requested = new SceneManifest("rma", 2, old.id(), old.revision(), scene.displayName, scene.icon, false, old.size(), old.anchor(), SceneStageCoordinates.toOfficial(scene.stage), updatePalette(old.colors(), scene.colors, previous.structure()), old.structureHash(), old.createdAt(), java.time.Instant.now().toString(), scene.author, scene.description, scene.contributors, old.derivedFromName(), scene.playerVisible);
-                var saved = ScenePackageStorage.saveAtomic(file, requested, previous.structure(), previous.preview(), previous.license());
+                var saved = ScenePackageStorage.saveAtomic(file, requested, previous.structure(), previous.preview(), previous.license(), old);
                 scene.manifest = saved.manifest();
                 scene.saved = true;
             }
         }
-        PENDING.put(root, new ArrayList<>(pending));
+        if (pending.isEmpty()) PENDING.remove(root);
+        else PENDING.put(root, List.copyOf(pending));
     }
 
     public static boolean hasPackage(MinecraftServer server, String chartId, String id) throws IOException {
@@ -110,17 +138,23 @@ public final class SceneEditStorage {
     }
 
     public static Path schematicPath(MinecraftServer server, String chartId, String id) throws IOException {
-        Scene scene = list(server, chartId).stream().filter(value -> id.equals(value.sceneId)).findFirst().orElseThrow(() -> new IOException("谱面中不存在场景 ID：" + id));
         Path root = localRoot(server, chartId);
-        var pack = ScenePackageStorage.read(packagePath(root, scene.sceneId));
-        Path cache = root.resolve(".scene-runtime-cache").resolve(scene.sceneId + ".schem");
+        Path packageFile = packagePath(root, id);
+        if (!Files.isRegularFile(packageFile)) throw new IOException("谱面中不存在场景 ID：" + id);
+        var pack = ScenePackageStorage.overview(packageFile);
+        if (!id.equals(pack.manifest().id())) throw new IOException("场景包 ID 不匹配");
+        Path cache = root.resolve(".scene-runtime-cache").resolve(id + ".schem");
         Files.createDirectories(cache.getParent());
-        if (!Files.isRegularFile(cache) || !ScenePackageStorage.sha256(Files.readAllBytes(cache)).equals(pack.manifest().structureHash())) writeAtomic(cache, pack.structure());
+        if (!Files.isRegularFile(cache) || Files.size(cache) > 256L * 1024 * 1024
+                || !ScenePackageStorage.fileHash(cache).equals(pack.manifest().structureHash())) {
+            var verified = ScenePackageStorage.read(packageFile);
+            writeAtomic(cache, verified.structure());
+        }
         return cache;
     }
 
     public static SceneManifest manifest(MinecraftServer server, String chartId, String id) throws IOException {
-        return ScenePackageStorage.read(packagePath(localRoot(server, chartId), id)).manifest();
+        return ScenePackageStorage.overview(packagePath(localRoot(server, chartId), id)).manifest();
     }
 
     public static Path packagePath(MinecraftServer server, String chartId, String id) throws IOException {
@@ -128,25 +162,47 @@ public final class SceneEditStorage {
     }
 
     public static void moveSchematic(MinecraftServer server, String chartId, int from, int to) throws IOException {
-        if (list(server, chartId).stream().noneMatch(scene -> scene.index == from) || list(server, chartId).stream().noneMatch(scene -> scene.index == to)) throw new IOException("场景排序目标无效");
+        int count = list(server, chartId).size();
+        if (from < 1 || from > count || to < 1 || to > count) throw new IOException("场景排序目标无效");
     }
 
     public static void deleteSceneFiles(MinecraftServer server, String chartId, Scene scene) throws IOException {
         Path root = localRoot(server, chartId);
-        Path file = packagePath(root, scene.sceneId), draft = root.resolve("drafts").resolve(scene.sceneId), cache = root.resolve(".scene-runtime-cache").resolve(scene.sceneId + ".schem");
+        Path file = packagePath(root, scene.sceneId), draft = root.resolve("drafts").resolve(scene.sceneId);
+        Path cache = root.resolve(".scene-runtime-cache").resolve(scene.sceneId + ".schem");
         Path backup = root.resolve(".delete-" + scene.sceneId + "-" + UUID.randomUUID());
         Files.createDirectories(backup);
+        boolean movedDraft = false, movedPackage = false;
         try {
-            if (Files.exists(file)) Files.copy(file, backup.resolve("scene.rma"), StandardCopyOption.COPY_ATTRIBUTES);
-            if (Files.exists(draft)) copyTree(draft, backup.resolve("draft"));
-            try { Files.deleteIfExists(file); deleteTree(draft); Files.deleteIfExists(cache); }
-            catch (IOException failure) {
-                if (Files.exists(backup.resolve("scene.rma"))) Files.copy(backup.resolve("scene.rma"), file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES);
-                if (Files.exists(backup.resolve("draft"))) copyTree(backup.resolve("draft"), draft);
-                throw failure;
-            }
-        } finally { deleteTree(backup); }
-        PENDING.computeIfPresent(root, (key, list) -> list.stream().filter(value -> !scene.sceneId.equals(value.sceneId)).toList());
+            if (Files.exists(draft)) { Files.move(draft, backup.resolve("draft")); movedDraft = true; }
+            if (Files.exists(file)) { Files.move(file, backup.resolve("scene.rma")); movedPackage = true; }
+            Files.deleteIfExists(cache);
+        } catch (IOException failure) {
+            // Never discard the only copy if another process prevents restoration.
+            try { if (movedPackage) Files.move(backup.resolve("scene.rma"), file); }
+            catch (IOException rollback) { failure.addSuppressed(rollback); }
+            try { if (movedDraft) Files.move(backup.resolve("draft"), draft); }
+            catch (IOException rollback) { failure.addSuppressed(rollback); }
+            try { Files.deleteIfExists(backup); }
+            catch (IOException cleanup) { failure.addSuppressed(cleanup); }
+            throw failure;
+        }
+        forget(root, scene.sceneId);
+        try { deleteTree(backup); }
+        catch (IOException leftover) {
+            org.slf4j.LoggerFactory.getLogger(SceneEditStorage.class).warn("场景已移除，无法清理暂存文件", leftover);
+        }
+    }
+
+    private static void forget(Path root, String id) {
+        PENDING.computeIfPresent(root, (key, list) -> {
+            var pending = list.stream().filter(value -> !id.equals(value.sceneId)).toList();
+            return pending.isEmpty() ? null : pending;
+        });
+        RESTORED_DRAFTS.computeIfPresent(root, (key, values) -> {
+            values.remove(id);
+            return values.isEmpty() ? null : values;
+        });
     }
 
     public static void deleteSchematic(MinecraftServer server, String chartId, int index) throws IOException {
@@ -191,9 +247,11 @@ public final class SceneEditStorage {
     }
 
     public static void savePreview(Path root, String id, byte[] preview) throws IOException {
-        Path file = packagePath(root, id);
-        if (!Files.isRegularFile(file)) throw new IOException("场景包不存在");
-        ScenePackageStorage.replacePreviewAtomic(file, preview);
+        ScenePackageStorage.replacePreviewAtomic(packagePath(root, id), preview);
+    }
+
+    public static void saveMissingPreview(Path root, String id, String sourceHash, byte[] preview) throws IOException {
+        ScenePackageStorage.saveMissingPreview(packagePath(root, id), preview, sourceHash);
     }
 
     public static SceneManifest importPackageAt(Path root, Path source) throws IOException {
@@ -202,20 +260,36 @@ public final class SceneEditStorage {
         Path target = packagePath(root, manifest.id());
         if (Files.isRegularFile(target)) throw new IOException("场景 ID 已存在：" + manifest.id());
         var requested = new SceneManifest("rma", 2, manifest.id(), manifest.revision(), manifest.name(), manifest.icon(), false, manifest.size(), manifest.anchor(), manifest.stage(), manifest.colors(), manifest.structureHash(), manifest.createdAt(), manifest.updatedAt(), manifest.author(), manifest.description(), manifest.contributors(), manifest.derivedFromName(), manifest.playerVisible());
-        return ScenePackageStorage.saveAtomic(target, requested, imported.structure(), imported.preview(), imported.license()).manifest();
+        return ScenePackageStorage.installNew(target, new ScenePackageStorage.PackageSnapshot(
+                requested, imported.structure(), imported.preview(), imported.license())).manifest();
     }
 
-    public static SceneManifest copyPackage(MinecraftServer server, String chartId, String id) throws IOException {
-        return copyPackageAt(localRoot(server, chartId), id);
-    }
-
-    public static SceneManifest copyPackageAt(Path root, String id) throws IOException {
-        var pack = ScenePackageStorage.read(packagePath(root, id));
+    /** Build an immutable package for a single scene operation. Publication is deferred
+     * until its editor workspace has been checked and populated by the server. */
+    public static ScenePackageStorage.PackageSnapshot prepareAddition(Path source, SceneManifest copySource,
+            java.util.Set<String> names, java.util.Set<String> ids) throws IOException {
+        var pack = ScenePackageStorage.read(source);
         var old = pack.manifest();
-        var requested = new SceneManifest("rma", 2, SceneManifest.newId(), 1, old.name() + "-副本", old.icon(), false,
-                old.size(), old.anchor(), old.stage(), old.colors(), old.structureHash(), java.time.Instant.now().toString(), java.time.Instant.now().toString(),
+        boolean copy = copySource != null;
+        if (copy && !copySource.equals(old)) throw new IOException("原场景已更新，请刷新后重试");
+        if (!copy && ids.contains(old.id())) throw new IOException("场景 ID 已存在：" + old.id());
+        String id = copy ? SceneManifest.newId() : old.id();
+        String name = copy || names.contains(old.name()) ? uniqueName(old.name(), copy ? "-副本" : "-导入", names) : old.name();
+        var requested = new SceneManifest("rma", 2, id, 1, name, old.icon(), false, old.size(), old.anchor(),
+                old.stage(), old.colors(), old.structureHash(), old.createdAt(), old.updatedAt(),
                 old.author(), old.description(), old.contributors(), old.derivedFromName(), old.playerVisible());
-        return ScenePackageStorage.saveAtomic(packagePath(root, requested.id()), requested, pack.structure(), pack.preview(), pack.license()).manifest();
+        requested.validate();
+        return new ScenePackageStorage.PackageSnapshot(requested, pack.structure(), pack.preview(), pack.license());
+    }
+
+    private static String uniqueName(String base, String label, java.util.Set<String> names) {
+        for (int i = 1; ; i++) {
+            String suffix = i == 1 ? label : label + i;
+            int length = Math.min(base.length(), 64 - suffix.length());
+            if (length > 0 && Character.isHighSurrogate(base.charAt(length - 1))) length--;
+            String candidate = base.substring(0, length).stripTrailing() + suffix;
+            if (!names.contains(candidate)) return candidate;
+        }
     }
 
     public static void exportPackage(MinecraftServer server, String chartId, String id, Path target) throws IOException {
@@ -258,7 +332,7 @@ public final class SceneEditStorage {
                                           SceneStructure.Cropped defaults) throws IOException {
         if (hasPackage(server, chartId, scene.sceneId)) throw new IOException("场景已存在，不能覆盖");
         saveStructure(server, chartId, scene, new SceneStructure.Cropped(
-                defaults.structure(), defaults.anchor(), scene.stage, defaults.structure().captureFrameBlocks(scene.colors)));
+                defaults.structure(), defaults.anchor(), scene.stage, defaults.structure().captureFrameBlocksForSave(scene.colors)));
     }
 
     public static void writeDefaultPlaceholder(MinecraftServer server, String chartId, int index) throws IOException {
@@ -288,18 +362,42 @@ public final class SceneEditStorage {
                                       int anchorX, int anchorY, int anchorZ,
                                       Map<String, Integer> palette, byte[] blockData) throws IOException {
         Scene scene = list(server, chartId).stream().filter(value -> sceneId.equals(value.sceneId)).findFirst().orElseThrow(() -> new IOException("场景不存在"));
+        saveCapture(localRoot(server, chartId), scene, settings, width, height, length,
+                anchorX, anchorY, anchorZ, Map.copyOf(palette), blockData.clone(), false);
+    }
+
+    /** Resolve the root here; the worker owns the block buffer and never calls a world/server method.
+     * A capture may update only the exact scene revision from which the editor was opened. */
+    public static CompletableFuture<Void> writeCaptureAsync(MinecraftServer server, String chartId, Scene source,
+            int width, int height, int length, int anchorX, int anchorY, int anchorZ,
+            Map<String, Integer> palette, java.io.ByteArrayOutputStream data, Executor executor) throws IOException {
+        Path root = localRoot(server, chartId);
+        Scene scene = copy(source);
+        SceneSettings settings = new SceneSettings(scene.stage, scene.colors);
+        Map<String, Integer> frozen = Map.copyOf(palette);
+        byte[] blockData = data.toByteArray();
+        return CompletableFuture.runAsync(() -> {
+            try {
+                saveCapture(root, scene, settings, width, height, length, anchorX, anchorY, anchorZ,
+                        frozen, blockData, true);
+            } catch (IOException failure) { throw new CompletionException(failure); }
+        }, executor);
+    }
+
+    private static void saveCapture(Path root, Scene scene, SceneSettings settings,
+                                    int width, int height, int length, int anchorX, int anchorY, int anchorZ,
+                                    Map<String, Integer> palette, byte[] blockData, boolean requireCurrent) throws IOException {
         SceneManifest.Size size = new SceneManifest.Size(
                 Math.max(1, Math.min(SceneManifest.MAX_SIZE, width)),
                 Math.max(1, Math.min(SceneManifest.MAX_SIZE, height)),
                 Math.max(1, Math.min(SceneManifest.MAX_SIZE, length)));
-        SceneStructure capture = SceneStructure.captured(size, Map.copyOf(palette), blockData.clone());
-        SceneManifest.Colors colors = capture.captureFrameBlocks(settings.colors());
+        SceneStructure capture = SceneStructure.captured(size, palette, blockData);
+        SceneManifest.Colors colors = capture.captureFrameBlocksForSave(settings.colors());
         SceneManifest.Anchor anchor = new SceneManifest.Anchor(
                 Math.max(0, Math.min(size.width() - 1, anchorX)),
                 Math.max(0, Math.min(size.height() - 1, anchorY)),
                 Math.max(0, Math.min(size.length() - 1, anchorZ)));
-        saveStructure(server, chartId, scene, new SceneStructure.Cropped(capture, anchor,
-                settings.stage(), colors));
+        saveStructure(root, scene, new SceneStructure.Cropped(capture, anchor, settings.stage(), colors), requireCurrent);
     }
 
     public static void writeDraft(MinecraftServer server, String chartId, String id) throws IOException {
@@ -336,26 +434,38 @@ public final class SceneEditStorage {
     }
 
     private static void saveStructure(MinecraftServer server, String chartId, Scene scene, SceneStructure.Cropped cropped) throws IOException {
-        Path root = localRoot(server, chartId), target = packagePath(root, scene.sceneId);
+        saveStructure(localRoot(server, chartId), scene, cropped, false);
+    }
+
+    private static void saveStructure(Path root, Scene scene, SceneStructure.Cropped cropped,
+                                      boolean requireCurrent) throws IOException {
+        Path target = packagePath(root, scene.sceneId);
         byte[] bytes = cropped.structure().write();
         String now = java.time.Instant.now().toString();
         ScenePackageStorage.PackageSnapshot previousPackage = Files.isRegularFile(target) ? ScenePackageStorage.read(target) : null;
         SceneManifest previous = previousPackage == null ? null : previousPackage.manifest();
+        if (requireCurrent && (previous == null || scene.manifest == null
+                || previous.revision() != scene.manifest.revision()
+                || !previous.structureHash().equals(scene.manifest.structureHash()))) {
+            throw new IOException("场景已删除或更新，请刷新后重试");
+        }
         var requested = new SceneManifest("rma", 2, scene.sceneId, previous == null ? 1 : previous.revision(), scene.displayName, scene.icon, false,
                 cropped.structure().size(), cropped.anchor(), SceneStageCoordinates.toOfficial(cropped.stage()), cropped.colors(), ScenePackageStorage.sha256(bytes), previous == null ? now : previous.createdAt(), now,
                 scene.author, scene.description, scene.contributors, previous == null ? scene.derivedFromName : previous.derivedFromName(), scene.playerVisible);
-        var saved = ScenePackageStorage.saveAtomic(target, requested, bytes, null,
-                previousPackage == null ? null : previousPackage.license());
+        byte[] preview = previous != null && previous.structureHash().equals(requested.structureHash())
+                ? previousPackage.preview() : null;
+        var saved = ScenePackageStorage.saveAtomic(target, requested, bytes, preview,
+                previousPackage == null ? null : previousPackage.license(), previous);
         scene.manifest = saved.manifest(); scene.stage = SceneStageCoordinates.toMaker(saved.manifest().stage()); scene.saved = true;
         scene.colors = saved.manifest().colors();
-        Map<String, ScenePackageStorage.PackageSnapshot> restored = RESTORED_DRAFTS.get(root);
-        if (restored != null) restored.remove(scene.sceneId);
+        forget(root, scene.sceneId);
         deleteTree(root.resolve("drafts").resolve(scene.sceneId));
-        PENDING.computeIfPresent(root, (key, list) -> list.stream().filter(value -> !scene.sceneId.equals(value.sceneId)).toList());
     }
 
     private static Scene fromManifest(SceneManifest manifest, int index) {
-        Scene scene = new Scene(index);
+        Scene scene = new Scene();
+        scene.index = index;
+        scene.x = centerX(index);
         scene.sceneId = manifest.id(); scene.name = manifest.id(); scene.displayName = manifest.name();
         scene.icon = manifest.icon() == null || manifest.icon().isBlank() ? "minecraft:grass_block" : manifest.icon();
         scene.author = manifest.author(); scene.description = manifest.description(); scene.contributors = new ArrayList<>(manifest.contributors());
@@ -370,7 +480,7 @@ public final class SceneEditStorage {
     private static SceneManifest.Colors updatePalette(SceneManifest.Colors previous, SceneManifest.Colors selected,
                                                        byte[] savedStructure) throws IOException {
         if (!previous.border().equals(selected.border())) {
-            return SceneStructure.read(savedStructure).captureFrameBlocks(selected);
+            return SceneStructure.read(savedStructure).captureFrameBlocksForSave(selected);
         }
         return new SceneManifest.Colors(selected.border(), selected.frames(), previous.frameBlocks());
     }
@@ -387,7 +497,7 @@ public final class SceneEditStorage {
             Scene scene = scenes.get(i);
             scene.index = ++effectIndex;
             scene.x = centerX(scene.index);
-            if (scene.sceneId == null || !scene.sceneId.matches("arena_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}")) {
+            if (!validId(scene.sceneId)) {
                 scene.sceneId = SceneManifest.newId();
                 scene.saved = false;
             }
@@ -413,7 +523,7 @@ public final class SceneEditStorage {
     }
 
     private static Path packagePath(Path root, String id) throws IOException {
-        if (id == null || !id.matches("arena_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}")) throw new IOException("场景 ID 无效");
+        if (!validId(id)) throw new IOException("场景 ID 无效");
         Path result = root.resolve(id + ".rma").toAbsolutePath().normalize();
         if (!result.startsWith(root.toAbsolutePath().normalize())) throw new IOException("场景包路径无效");
         return result;
@@ -428,7 +538,7 @@ public final class SceneEditStorage {
         return server.getSavePath(WorldSavePath.ROOT).resolve("rhythmc maker").resolve("scene-editors").resolve(chartId + ".json").toAbsolutePath().normalize();
     }
     private static void validateChartId(String chartId) throws IOException {
-        if (chartId == null || !chartId.matches("[a-zA-Z0-9._-]+")) throw new IOException("谱面编号无效");
+        if (chartId == null || chartId.equals(".") || chartId.equals("..") || !chartId.matches("[a-zA-Z0-9._-]+")) throw new IOException("谱面编号无效");
     }
     private static IOException legacy(String kind, Path path) { return new IOException(kind + "不受支持，仅支持官方 RMA v2，文件未修改：" + path); }
     private static void writeAtomic(Path target, byte[] data) throws IOException {
@@ -438,15 +548,6 @@ public final class SceneEditStorage {
             try { Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE); }
             catch (AtomicMoveNotSupportedException exception) { Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING); }
         } finally { Files.deleteIfExists(temp); }
-    }
-    private static void copyTree(Path source, Path target) throws IOException {
-        try (var paths = Files.walk(source)) {
-            for (Path path : paths.toList()) {
-                Path destination = target.resolve(source.relativize(path));
-                if (Files.isDirectory(path)) Files.createDirectories(destination);
-                else { Files.createDirectories(destination.getParent()); Files.copy(path, destination, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES); }
-            }
-        }
     }
     private static void deleteTree(Path root) throws IOException {
         if (!Files.exists(root)) return;

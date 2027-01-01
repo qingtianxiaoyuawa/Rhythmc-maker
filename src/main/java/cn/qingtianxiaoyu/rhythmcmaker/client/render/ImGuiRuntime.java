@@ -1,6 +1,10 @@
 package cn.qingtianxiaoyu.rhythmcmaker.client.render;
 
 import cn.qingtianxiaoyu.rhythmcmaker.client.render.font.EditorFontAtlas;
+import cn.qingtianxiaoyu.rhythmcmaker.config.MakerPaths;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import imgui.ImGui;
 import imgui.ImFont;
 import imgui.ImFontAtlas;
@@ -31,6 +35,9 @@ public final class ImGuiRuntime {
     private static boolean initialized;
     private static boolean frameOpen;
     private static boolean drawDataPending;
+    private static boolean layoutWritable;
+    private static String lastLayout;
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger("Maker/ImGui");
 
     private ImGuiRuntime() {
     }
@@ -43,7 +50,10 @@ public final class ImGuiRuntime {
         ImGuiIO io = ImGui.getIO();
         io.addConfigFlags(ImGuiConfigFlags.DockingEnable);
         io.setConfigDockingAlwaysTabBar(true);
-        io.setIniFilename(client.runDirectory.toPath().resolve("config").resolve("rhythmc-maker-imgui.ini").toString());
+        // Native file I/O can lose non-ASCII Windows paths. Keep the ImGui
+        // format intact but let Java resolve the version directory atomically.
+        io.setIniFilename(null);
+        loadWindowSettings();
         ImFont editorFont = EditorFontAtlas.getInstance().load(io.getFonts());
         io.setFontDefault(editorFont);
         validateFontTextureSize(io.getFonts());
@@ -110,6 +120,34 @@ public final class ImGuiRuntime {
     }
 
     public static void popEditorStyle() { ImGui.popStyleColor(3); }
+
+    /** Measure a single-line prefix in the current font without cutting a surrogate pair. */
+    public static String fitLabel(imgui.ImVec2 size, String text, float width, String suffix, boolean keepSuffix) {
+        ImGui.calcTextSize(size, text);
+        if (size.x <= width) return text;
+        if (!keepSuffix) {
+            ImGui.calcTextSize(size, suffix);
+            if (size.x > width) return "";
+        }
+        int high = text.codePointCount(0, text.length()), low = 0;
+        // A line break can move the suffix to a shorter line. Only single lines have monotone widths.
+        if (text.indexOf('\n') >= 0) {
+            for (int end = text.length(); end > 0;) {
+                end = text.offsetByCodePoints(end, -1);
+                String clipped = text.substring(0, end) + suffix;
+                ImGui.calcTextSize(size, clipped);
+                if (size.x <= width) return clipped;
+            }
+            return suffix;
+        }
+        while (low + 1 < high) {
+            int mid = (low + high) >>> 1;
+            ImGui.calcTextSize(size, text.substring(0, text.offsetByCodePoints(0, mid)) + suffix);
+            if (size.x <= width) low = mid;
+            else high = mid;
+        }
+        return text.substring(0, text.offsetByCodePoints(0, low)) + suffix;
+    }
 
     public static boolean sidebarItem(String label, boolean selected) {
         return listItem(label, selected, 38);
@@ -233,6 +271,7 @@ public final class ImGuiRuntime {
         ImGui.render();
         frameOpen = false;
         drawDataPending = true;
+        if (ImGui.getIO().getWantSaveIniSettings()) saveWindowSettings();
     }
 
     /** Submits the prepared draw data after Minecraft's deferred GUI pass. */
@@ -269,20 +308,65 @@ public final class ImGuiRuntime {
         drawDataPending = false;
     }
 
-    /** Preserve saved window positions unless a smaller display would put controls outside it. */
+    /** A saved standalone tab has its own dock node, which ignores ordinary size constraints. */
     public static void keepFloatingWindowVisible(float width, float height) {
-        if (ImGui.isWindowDocked() || ImGui.isMouseDown(0)) return;
-        float x = Math.clamp(ImGui.getWindowPosX(), 0, Math.max(0, width - ImGui.getWindowSizeX()));
-        float y = Math.clamp(ImGui.getWindowPosY(), 0, Math.max(0, height - ImGui.getWindowSizeY()));
-        if (x != ImGui.getWindowPosX() || y != ImGui.getWindowPosY()) ImGui.setWindowPos(x, y);
+        if (width < 64 || height < 64 || ImGui.isMouseDown(0)) return;
+        int dock = ImGui.getWindowDockID();
+        if (dock != 0) {
+            var node = imgui.internal.ImGui.dockBuilderGetNode(dock);
+            if (!ImGuiDockNodeAccess.getInstance().exists(node) || !node.isFloatingNode()) return;
+        }
+        float w = ImGui.getWindowSizeX(), h = ImGui.getWindowSizeY();
+        float x = ImGui.getWindowPosX(), y = ImGui.getWindowPosY();
+        float fitW = Math.min(w, width - 16), fitH = Math.min(h, height - 16);
+        float fitX = w > fitW ? 8 : Math.clamp(x, 0, width - fitW);
+        float fitY = h > fitH ? 8 : Math.clamp(y, 0, height - fitH);
+        if (fitW != w || fitH != h) {
+            if (dock != 0) imgui.internal.ImGui.dockBuilderSetNodeSize(dock, fitW, fitH);
+            else ImGui.setWindowSize(fitW, fitH);
+        }
+        if (fitX != x || fitY != y) {
+            if (dock != 0) imgui.internal.ImGui.dockBuilderSetNodePos(dock, fitX, fitY);
+            else ImGui.setWindowPos(fitX, fitY);
+        }
     }
 
     public static synchronized boolean isInitialized() {
         return initialized;
     }
 
+    private static void loadWindowSettings() {
+        var file = MakerPaths.root().resolve("imgui.ini");
+        lastLayout = null;
+        layoutWritable = true;
+        try {
+            if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) return;
+            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > 8L * 1024 * 1024)
+                throw new IOException("Invalid editor layout");
+            String data = Files.readString(file);
+            if (data.isBlank()) return;
+            if (data.indexOf('\0') >= 0 || !data.stripLeading().startsWith("["))
+                throw new IOException("Invalid editor layout");
+            ImGui.loadIniSettingsFromMemory(data);
+            lastLayout = data;
+        } catch (IOException | RuntimeException failure) {
+            layoutWritable = false;
+            LOG.warn("Editor layout unreadable. Original retained.");
+        }
+    }
+
     public static synchronized void saveWindowSettings() {
-        if (initialized) ImGui.saveIniSettingsToDisk(ImGui.getIO().getIniFilename());
+        if (!initialized) return;
+        ImGui.getIO().setWantSaveIniSettings(false);
+        if (!layoutWritable) return;
+        try {
+            String data = ImGui.saveIniSettingsToMemory();
+            if (data == null || data.isBlank() || data.equals(lastLayout)) return;
+            MakerPaths.write(MakerPaths.root().resolve("imgui.ini"), data);
+            lastLayout = data;
+        } catch (IOException | RuntimeException failure) {
+            LOG.warn("Could not save editor layout. Previous file retained.");
+        }
     }
 
     /**

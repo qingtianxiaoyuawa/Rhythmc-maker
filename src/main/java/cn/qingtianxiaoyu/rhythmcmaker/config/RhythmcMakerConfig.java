@@ -9,11 +9,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.WorldSavePath;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.*;
 
 public final class RhythmcMakerConfig {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
@@ -33,58 +29,130 @@ public final class RhythmcMakerConfig {
     public RhythmcMakerConfig() {
     }
 
+    /** All preference values are scalars or immutable strings. */
+    public RhythmcMakerConfig copy() {
+        var draft = new RhythmcMakerConfig();
+        draft.autosaveIntervalSeconds = autosaveIntervalSeconds;
+        draft.sidebarRefreshIntervalSeconds = sidebarRefreshIntervalSeconds;
+        draft.defaultDivisionsPerBeat = defaultDivisionsPerBeat;
+        draft.playerSpeed = playerSpeed;
+        draft.noteAppearDistance = noteAppearDistance;
+        draft.musicVolumeMultiplier = musicVolumeMultiplier;
+        draft.noteJudgementVolumeMultiplier = noteJudgementVolumeMultiplier;
+        draft.playbackMode = playbackMode;
+        draft.playbackPitchPercent = playbackPitchPercent;
+        draft.lobbySidebarContent = lobbySidebarContent;
+        return draft;
+    }
+
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger("Maker/Settings");
+    private static final String FILE = "settings.json";
+
     public static RhythmcMakerConfig load(MinecraftServer server) {
-        RhythmcMakerConfig config = new RhythmcMakerConfig();
-        try {
-            Path path = path(server);
-            if (Files.exists(path)) {
-                JsonObject settings = JsonParser.parseString(Files.readString(path, StandardCharsets.UTF_8)).getAsJsonObject();
-                migrateIntegerField(settings, "defaultDivisionsPerBeat", "defaultDivisionsPerChunk");
-                if (!settings.has("playbackPitchPercent") && settings.has("playbackSpeed")) {
-                    settings.addProperty("playbackPitchPercent", settings.get("playbackSpeed").getAsDouble() * 100.0);
-                }
-                settings.remove("playbackSpeed");
-                // A malformed distance must not cause Gson to discard all other preferences.
-                if (settings.has("noteAppearDistance")) {
-                    var value = settings.get("noteAppearDistance");
-                    if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()
-                            || value.getAsDouble() != (int)value.getAsDouble()) settings.remove("noteAppearDistance");
-                }
-                RhythmcMakerConfig loaded = GSON.fromJson(settings, RhythmcMakerConfig.class);
-                if (loaded != null) config = loaded;
+        return loadShared(MakerPaths.root(), server.getSavePath(WorldSavePath.ROOT));
+    }
+
+    static synchronized RhythmcMakerConfig loadShared(Path dir, Path activeWorld) {
+        Path path = dir.resolve(FILE);
+        if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+            try { return read(path); }
+            catch (IOException | RuntimeException failure) {
+                LOG.warn("Shared settings unreadable, retaining original. Using defaults this session.");
+                return new RhythmcMakerConfig();
             }
-            config.normalize();
-            config.save(server);
-        } catch (IOException | RuntimeException exception) {
-            config.normalize();
         }
+        // Read legacy worlds once, newest usable file first, independent of world opening order.
+        var candidates = new java.util.HashMap<Path, java.nio.file.attribute.FileTime>();
+        collect(candidates, activeWorld.toAbsolutePath().normalize());
+        Path saves = dir.getParent().resolve("saves");
+        if (Files.isDirectory(saves, LinkOption.NOFOLLOW_LINKS)) {
+            try (var worlds = Files.newDirectoryStream(saves)) {
+                for (Path world : worlds) collect(candidates, world);
+            } catch (IOException | DirectoryIteratorException failure) {
+                LOG.warn("Could not enumerate old Maker preferences, retaining originals.");
+                return new RhythmcMakerConfig();
+            }
+        }
+        RhythmcMakerConfig result = null;
+        for (var candidate : candidates.entrySet().stream()
+                .sorted(java.util.Map.Entry.<Path, java.nio.file.attribute.FileTime>comparingByValue()
+                        .reversed().thenComparing(java.util.Map.Entry::getKey)).toList()) {
+            try { result = read(candidate.getKey()); break; }
+            catch (IOException | RuntimeException invalid) { LOG.warn("Skipping invalid legacy Maker preferences."); }
+        }
+        if (result == null) {
+            result = new RhythmcMakerConfig();
+            if (!candidates.isEmpty()) return result;
+        }
+        try {
+            if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) MakerPaths.write(path, GSON.toJson(result));
+        } catch (IOException failure) { LOG.warn("Cannot persist shared Maker settings. Originals retained."); }
+        return result;
+    }
+
+    private static void collect(java.util.Map<Path, java.nio.file.attribute.FileTime> files, Path world) {
+        if (!Files.isDirectory(world, LinkOption.NOFOLLOW_LINKS)) return;
+        Path dir = world.resolve("rhythmc maker");
+        if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return;
+        Path old = dir.resolve(FILE);
+        try {
+            if (Files.isRegularFile(old, LinkOption.NOFOLLOW_LINKS))
+                files.put(old, Files.getLastModifiedTime(old, LinkOption.NOFOLLOW_LINKS));
+        } catch (IOException ignored) { LOG.warn("Could not stat legacy Maker preferences."); }
+    }
+
+    private static RhythmcMakerConfig read(Path file) throws IOException {
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > 1_048_576)
+            throw new IOException("Invalid Maker settings file");
+        JsonObject settings = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+        if (!settings.has("defaultDivisionsPerBeat") && settings.has("defaultDivisionsPerChunk"))
+            settings.add("defaultDivisionsPerBeat", settings.get("defaultDivisionsPerChunk"));
+        settings.remove("defaultDivisionsPerChunk");
+        if (!settings.has("playbackPitchPercent") && settings.has("playbackSpeed"))
+            settings.addProperty("playbackPitchPercent", settings.get("playbackSpeed").getAsDouble() * 100.0);
+        settings.remove("playbackSpeed");
+        if (settings.has("noteAppearDistance")) {
+            var value = settings.get("noteAppearDistance");
+            if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()
+                    || value.getAsDouble() != (int)value.getAsDouble()) settings.remove("noteAppearDistance");
+        }
+        if (java.util.Collections.disjoint(settings.keySet(), KNOWN_FIELDS)) throw new IOException("Missing Maker settings");
+        RhythmcMakerConfig config = GSON.fromJson(settings, RhythmcMakerConfig.class);
+        config.normalize();
         return config;
     }
 
+    private static final java.util.Set<String> KNOWN_FIELDS =
+            java.util.Set.copyOf(GSON.toJsonTree(new RhythmcMakerConfig()).getAsJsonObject().keySet());
+
     public void save(MinecraftServer server) throws IOException {
+        saveShared(MakerPaths.root());
+    }
+
+    void saveShared(Path dir) throws IOException {
         normalize();
-        Path path = path(server);
-        Files.createDirectories(path.getParent());
-        Path temporary = path.resolveSibling(path.getFileName() + ".tmp");
-        Files.writeString(temporary, GSON.toJson(this), StandardCharsets.UTF_8);
-        try {
-            Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException exception) {
-            Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING);
+        Path path = dir.resolve(FILE);
+        if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+            try { read(path); }
+            catch (IOException | RuntimeException invalid) {
+                if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+                    throw new IOException("设置文件不可写");
+                // Keep a damaged file for recovery before an explicit user save.
+                Files.copy(path, path.resolveSibling("settings-unreadable-" + java.util.UUID.randomUUID() + ".json"));
+            }
         }
+        MakerPaths.write(path, GSON.toJson(this));
     }
 
-    private static Path path(MinecraftServer server) {
-        return server.getSavePath(WorldSavePath.ROOT).resolve("rhythmc maker").resolve("settings.json");
+    /** Keep the existing UTF-16 limit without splitting the last emoji. */
+    public static String limitSidebar(String text) {
+        if (text.length() <= 120) return text;
+        return text.substring(0, Character.isHighSurrogate(text.charAt(119)) ? 119 : 120);
     }
 
-    private static void migrateIntegerField(JsonObject root, String currentField, String legacyField) {
-        if (!root.has(currentField) && root.has(legacyField)) root.add(currentField, root.get(legacyField).deepCopy());
-        root.remove(legacyField);
-    }
     private void normalize() {
-        autosaveIntervalSeconds = Math.max(0.05, Math.min(86400.0, autosaveIntervalSeconds));
-        sidebarRefreshIntervalSeconds = Math.max(0.05, Math.min(3600.0, sidebarRefreshIntervalSeconds));
+        autosaveIntervalSeconds = Double.isFinite(autosaveIntervalSeconds) ? Math.clamp(autosaveIntervalSeconds, .05, 86400) : DEFAULT_AUTOSAVE_INTERVAL_SECONDS;
+        sidebarRefreshIntervalSeconds = Double.isFinite(sidebarRefreshIntervalSeconds) ? Math.clamp(sidebarRefreshIntervalSeconds, .05, 3600) : .05;
         defaultDivisionsPerBeat = Math.max(1, Math.min(32, defaultDivisionsPerBeat));
         noteAppearDistance = PlaybackScore.clampDistance(noteAppearDistance);
         playerSpeed = Double.isFinite(playerSpeed) ? Math.max(0.1, Math.min(5.0, playerSpeed)) : 1.0;
@@ -95,6 +163,6 @@ public final class RhythmcMakerConfig {
                 : 100.0;
         if (!"scroll".equals(playbackMode) && !"track".equals(playbackMode)) playbackMode = "formal";
         if (lobbySidebarContent == null || lobbySidebarContent.isBlank()) lobbySidebarContent = "可以在设置修改此处显示内容~";
-        if (lobbySidebarContent.length() > 120) lobbySidebarContent = lobbySidebarContent.substring(0, 120);
+        lobbySidebarContent = limitSidebar(lobbySidebarContent);
     }
 }

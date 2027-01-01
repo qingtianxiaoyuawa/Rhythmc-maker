@@ -164,7 +164,7 @@ public final class ChartStorage {
     }
 
     public static ChartManifest importRhythmc2Core(MinecraftServer server, Path difficultyFile, Path stagedAudio, double bpm, String difficulty, double level, double audioDuration) throws IOException {
-        JsonObject legacyRoot = JsonParser.parseString(readChartText(difficultyFile)).getAsJsonObject();
+        JsonObject legacyRoot = readChartDocument(difficultyFile);
         JsonObject meta =
                 legacyRoot.has("meta") && legacyRoot.get("meta").isJsonObject()
                         ? legacyRoot.getAsJsonObject("meta")
@@ -270,7 +270,7 @@ public final class ChartStorage {
     private static ChartManifest parseRhythmc3(Rhythmc3Files files, double duration, int defaultDivisions)
             throws IOException {
         Path difficultyFile = files.difficulty();
-        JsonObject root = JsonParser.parseString(readChartText(difficultyFile)).getAsJsonObject();
+        JsonObject root = readChartDocument(difficultyFile);
         JsonObject meta = root.getAsJsonObject("meta");
         if (meta == null || !meta.has("bpms") || meta.getAsJsonArray("bpms").isEmpty()
                 || !root.has("tracks") || !root.get("tracks").isJsonArray())
@@ -932,12 +932,21 @@ public final class ChartStorage {
         String normalized = value.toLowerCase(java.util.Locale.ROOT).replace(' ', '_');
         return normalized.contains(":") ? normalized : "minecraft:" + normalized;
     }
-    private static String readChartText(Path file) throws IOException {
-        byte[] bytes = Files.readAllBytes(file);
-        if (bytes.length >= 4 && (bytes[0] & 255) == 0x28 && (bytes[1] & 255) == 0xB5 && (bytes[2] & 255) == 0x2F && (bytes[3] & 255) == 0xFD) {
-            try (InputStream input = new ZstdInputStream(Files.newInputStream(file))) { return new String(input.readAllBytes(), StandardCharsets.UTF_8); }
+    private static JsonObject readChartDocument(Path file) throws IOException {
+        // Identify Zstandard from the same stream used by the parser. Neither
+        // the packed file nor the entire decompressed text needs a second copy.
+        try (var source = new java.io.BufferedInputStream(Files.newInputStream(file))) {
+            source.mark(4);
+            boolean zstd = source.read() == 0x28 && source.read() == 0xB5
+                    && source.read() == 0x2F && source.read() == 0xFD;
+            source.reset();
+            try (var reader = new java.io.BufferedReader(new java.io.InputStreamReader(
+                    zstd ? new ZstdInputStream(source) : source, StandardCharsets.UTF_8))) {
+                return JsonParser.parseReader(reader).getAsJsonObject();
+            }
+        } catch (com.google.gson.JsonParseException | IllegalStateException failure) {
+            throw new IOException("无法解析谱面 " + file.getFileName(), failure);
         }
-        return new String(bytes, StandardCharsets.UTF_8);
     }
     @SuppressWarnings("unchecked")
     private static Map<String, Object> readYaml(Path file) throws IOException {
@@ -1183,6 +1192,29 @@ public final class ChartStorage {
         executable.toFile().setExecutable(true);
         return executable;
     }
+    /** Resolve the world on its owning thread. Writers use no Minecraft APIs and
+     * never recreate a chart deleted while an older snapshot was queued. */
+    public static Writer writer(MinecraftServer server, String id) {
+        if (id == null || !id.matches("[a-zA-Z0-9_-]+")) throw new IllegalArgumentException("谱面编号无效");
+        return new Writer(server.getSavePath(WorldSavePath.ROOT).resolve(ROOT_FOLDER)
+                .resolve("projects").resolve(id).toAbsolutePath().normalize());
+    }
+
+    public static final class Writer {
+        private final Path directory;
+        private long committed = -1;
+
+        Writer(Path directory) { this.directory = directory; }
+
+        /** A synchronous operation may finish before a previously enqueued autosave. */
+        public synchronized void save(long revision, ChartManifest snapshot) throws IOException {
+            if (!directory.getFileName().toString().equals(snapshot.id)) throw new IOException("谱面写入目标不匹配");
+            if (revision < committed) return;
+            LocalProject.saveExisting(directory, snapshot);
+            committed = revision;
+        }
+    }
+
     public static void update(MinecraftServer server, ChartManifest chart) throws IOException {
         if (chart == null
                 || chart.id == null
@@ -1225,7 +1257,7 @@ public final class ChartStorage {
                 || "imports".equalsIgnoreCase(chartId) || "exports".equalsIgnoreCase(chartId)
                 || "scene-editors".equalsIgnoreCase(chartId) || "scenes".equalsIgnoreCase(chartId))) return null;
         Path localManifest = localManifestPath(server, chartId);
-        if (Files.isRegularFile(localManifest) || Files.exists(localManifest.getParent().resolve("recovery/previous/project.json")))
+        if (LocalProject.exists(localManifest.getParent()))
             return parseLocalChart(server, chartId);
         migrateLegacyChart(server, chartId);
         if (Files.isRegularFile(localManifest)) return parseLocalChart(server, chartId);
@@ -1285,6 +1317,31 @@ public final class ChartStorage {
         return null;
     }
 
+    public record RefreshedChart(ChartManifest chart, java.nio.file.attribute.FileTime modified, long bytes) {}
+
+    /** Read a committed project and its change stamp under the same lock used by autosave.
+     * The caller resolves the world root before submitting the file task. */
+    public static RefreshedChart readForRefresh(Path root, String dimension, String chartId) throws IOException {
+        Path projects = root.resolve("projects");
+        if (chartId == null && Files.isDirectory(projects)) {
+            try (var dirs = Files.list(projects)) {
+                chartId = dirs.filter(Files::isDirectory).map(dir -> dir.getFileName().toString())
+                        .filter(id -> id.matches("[a-zA-Z0-9_-]+")
+                                && cn.qingtianxiaoyu.rhythmcmaker.ChartDimensionManager.stableDimensionId(id).equals(dimension))
+                        .findFirst().orElse(null);
+            }
+        }
+        if (chartId == null || !chartId.matches("[a-zA-Z0-9_-]+")
+                || !cn.qingtianxiaoyu.rhythmcmaker.ChartDimensionManager.stableDimensionId(chartId).equals(dimension)) return null;
+        Path dir = projects.resolve(chartId);
+        synchronized (LocalProject.class) {
+            var chart = LocalProject.read(dir);
+            if (!chartId.equals(chart.id)) throw new IOException("工程目录与谱面编号不一致");
+            var attributes = Files.readAttributes(dir.resolve(LocalProject.INDEX), java.nio.file.attribute.BasicFileAttributes.class);
+            return new RefreshedChart(chart, attributes.lastModifiedTime(), attributes.size());
+        }
+    }
+
     public static java.nio.file.attribute.BasicFileAttributes manifestAttributes(MinecraftServer server, String chartId) throws IOException {
         return Files.readAttributes(localManifestPath(server, chartId), java.nio.file.attribute.BasicFileAttributes.class);
     }
@@ -1297,7 +1354,8 @@ public final class ChartStorage {
             throw new IOException("谱面编号无效");
         }
         migrateLegacyChart(server, chart.id);
-        deleteTree(chartDirectory(server, chart.id));
+        Path directory = chartDirectory(server, chart.id);
+        synchronized (LocalProject.class) { deleteTree(directory); }
         Files.deleteIfExists(manifestPath(server, chart.id));
         Files.deleteIfExists(chartDocumentPath(server, chart.id));
     }
@@ -1441,6 +1499,7 @@ public final class ChartStorage {
     static ChartManifest metadataOnly(ChartManifest source) {
         ChartManifest metadata = new ChartManifest();
         metadata.id = source.id;
+        metadata.partialSnapshot = true;
         metadata.title = source.title;
         metadata.artist = source.artist;
         metadata.charter = source.charter;
@@ -1449,7 +1508,8 @@ public final class ChartStorage {
         metadata.comments = source.comments == null ? new ArrayList<>() : new ArrayList<>(source.comments);
         metadata.bpm = source.bpm;
         metadata.editorBpmAtStart = source.editorBpmAtStart;
-        metadata.bpms = source.bpms == null ? new ArrayList<>() : new ArrayList<>(source.bpms);
+        if (source.bpms != null) for (var bpm : source.bpms)
+            metadata.bpms.add(bpm == null ? null : new ChartManifest.BpmEvent(bpm.beat, bpm.bpm));
         metadata.offsetMillis = source.offsetMillis;
         metadata.playbackStageInitialized = source.playbackStageInitialized;
         metadata.sceneImportIncomplete = source.sceneImportIncomplete;
@@ -1494,8 +1554,31 @@ public final class ChartStorage {
         return metadata;
     }
 
-    public static ChartManifest noteEditingSnapshot(ChartManifest source, ChartManifest.Note selected) {
+    /** Detached fields used by the chart menu and note editor. Only a full
+     * chart snapshot may be exported or used to replace the project. */
+    private static ChartManifest editorMetadata(ChartManifest source) {
         ChartManifest snapshot = metadataOnly(source);
+        snapshot.effectEditorLayout = null;
+        snapshot.noteAnimations = new java.util.LinkedHashMap<>();
+        return snapshot;
+    }
+
+    public record MenuData(ChartManifest chart, boolean fractional, double maximumY, double maximumAbsoluteX) {}
+
+    public static MenuData menuData(ChartManifest source) {
+        boolean fractional = false;
+        double x = 0, y = 0;
+        if (source.notes != null) for (var note : source.notes) {
+            if (note == null || note.visualOnly) continue;
+            if (Math.abs(note.z - Math.rint(note.z)) > 1e-6) fractional = true;
+            x = Math.max(x, Math.abs(note.x));
+            if (note.type != 2) y = Math.max(y, note.y);
+        }
+        return new MenuData(editorMetadata(source), fractional, y, x);
+    }
+
+    public static ChartManifest noteEditingSnapshot(ChartManifest source, ChartManifest.Note selected) {
+        ChartManifest snapshot = editorMetadata(source);
         java.util.List<ChartManifest.Note> notes = selected.holdGroup < 0
                 ? java.util.List.of(selected)
                 : HoldGroupRules.members(source, selected.trackId, selected.holdGroup);
@@ -1504,7 +1587,7 @@ public final class ChartStorage {
     }
 
     static ChartManifest.Note copyNote(ChartManifest.Note source) {
-        return GSON.fromJson(GSON.toJson(source), ChartManifest.Note.class);
+        return source == null ? null : NoteChanges.copy(source);
     }
 
     public static List<String> referencedSceneNames(ChartManifest chart) throws IOException {
@@ -1546,7 +1629,7 @@ public final class ChartStorage {
     }
 
     static ChartManifest readChartDirectory(Path directory) throws IOException {
-        if (Files.exists(directory.resolve(LocalProject.INDEX))) return LocalProject.read(directory);
+        if (LocalProject.exists(directory)) return LocalProject.read(directory);
         ChartManifest chart = parseManifest(directory.resolve("manifests.json"));
         JsonObject root =
                 JsonParser.parseString(

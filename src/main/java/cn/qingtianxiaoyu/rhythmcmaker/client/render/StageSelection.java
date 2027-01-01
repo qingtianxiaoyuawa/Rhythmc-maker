@@ -102,6 +102,14 @@ final class StageSelection {
     StageSelection(SpatialProjection camera,Vector3d origin,Vector2d mouse,boolean predicting){
         this.camera=camera;this.origin=origin;this.mouse=mouse;this.predicting=predicting;
     }
+    private java.util.function.IntFunction<cn.qingtianxiaoyu.rhythmcmaker.chart.TrackPlayback.Prepared> tracks;
+    void tracks(java.util.function.IntFunction<cn.qingtianxiaoyu.rhythmcmaker.chart.TrackPlayback.Prepared> tracks){
+        this.tracks=tracks;
+    }
+    void attachPictureTrack(SpatialTarget t,double beat) {
+        int id=PictureTrack.binding(t.event);
+        if(id>=0 && tracks!=null)t.parent.mulLocal(PictureTrack.transform(tracks.apply(id).poseAt(beat)));
+    }
     Pick nearest(){return nearest;}
     private void hit(int i,JsonObject d,double local,int point,double depth,boolean locked){
         if(depth>.05 && (nearest==null || depth<nearest.depth))
@@ -120,6 +128,10 @@ final class StageSelection {
     }
     void visit(int index,JsonObject d,double beat,List<JsonObject> parents,boolean outline,boolean locked){
         if(!active(d,beat))return;
+        if(CanvasPicture.is(d)){
+            picture(index,d,beat,parents,outline,locked);
+            return;
+        }
         if(TextCompound.is(d)){
             var chain=new ArrayList<JsonObject>();
             chain.add(d);chain.addAll(parents);
@@ -180,13 +192,52 @@ final class StageSelection {
             depth+=camera.depth(p)*.25;
         }
         if(mouse!=null && contains(corners,mouse))hit(index,d,local,-1,depth,locked);
-        if(outline){
+        if(outline)outline(corners,0xff66d7ff);
+    }
+
+    private void picture(int index,JsonObject d,double beat,List<JsonObject> parents,boolean selected,boolean locked){
+        var t=SpatialTarget.read(d,beat,parents,null);
+        if(t==null)return;
+        attachPictureTrack(t,beat);
+        var pivot=TextCompound.info(d).getAsJsonArray("pivot");
+        var transform=new Matrix4d().translation(origin).mul(t.parent).translate(t.points.getFirst())
+                .rotateXYZ(t.angles.x,t.angles.y,t.angles.z).scale(t.size)
+                .translate(-pivot.get(0).getAsDouble(),-pivot.get(1).getAsDouble(),-pivot.get(2).getAsDouble());
+        if(mouse!=null && Math.abs(transform.determinant())>1e-12){
+            var inverse=new Matrix4d(transform).invert();
+            var eye=inverse.transformPosition(new Vector3d(camera.eye()));
+            var ray=inverse.transformDirection(camera.plane(mouse.x-camera.cx(),mouse.y-camera.cy(),1).add(camera.forward()));
+            if(Math.abs(ray.z)>1e-9){
+                // Only solid parts take the click. Empty space inside the picture stays selectable behind it.
+                var quads=CanvasPicture.plan(CanvasPicture.items(d)).quads();
+                double nearestDepth=Double.POSITIVE_INFINITY;
+                for(var q:quads){
+                    double depth=(CanvasPicture.depth(q.owner())-eye.z)/ray.z;
+                    if(depth<=.05||depth>=nearestDepth)continue;
+                    double tolerance=3*depth/Math.max(1,camera.fy());
+                    if(q.contains(eye.x+ray.x*depth,eye.y+ray.y*depth,tolerance))nearestDepth=depth;
+                }
+                if(Double.isFinite(nearestDepth))hit(index,d,beat-StudioEdit.start(d),-1,nearestDepth,locked);
+            }
+        }
+        if(!selected)return;
+        var b=CanvasPicture.bounds(d);
+        double midDepth=CanvasPicture.depth((TextCompound.info(d).getAsJsonObject("canvas").getAsJsonArray("items").size()-1)/2);
+        var corners=new Vector2d[4];
+        for(int i=0;i<4;i++){
+            var world=transform.transformPosition(new Vector3d(i==0||i==3?b.left():b.right(),i<2?b.bottom():b.top(),midDepth));
+            corners[i]=camera.project(world);
+            if(corners[i]==null)return;
+        }
+        outline(corners,PictureEditor.ACCENT);
+    }
+
+    private static void outline(Vector2d[] corners,int color){
             var draw=ImGui.getBackgroundDrawList();
             for(int j=0;j<4;j++){
                 var a=corners[j];var b=corners[(j+1)%4];
                 draw.addLine((float)a.x,(float)a.y,(float)b.x,(float)b.y,0xb0201712,3.5f);
-                draw.addLine((float)a.x,(float)a.y,(float)b.x,(float)b.y,0xff66d7ff,1.5f);
+                draw.addLine((float)a.x,(float)a.y,(float)b.x,(float)b.y,color,1.5f);
             }
-        }
     }
 }

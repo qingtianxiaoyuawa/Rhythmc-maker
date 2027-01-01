@@ -160,7 +160,8 @@ final class StudioPresets {
         }
     }
     static String icon(JsonObject preset){
-        return type(preset.getAsJsonArray("strips").get(0).getAsJsonObject().getAsJsonObject("data"));
+        var d=preset.getAsJsonArray("strips").get(0).getAsJsonObject().getAsJsonObject("data");
+        return CanvasPicture.is(d)?"MAKER_PICTURE":type(d);
     }
 
     static EffectClipboard prepare(JsonObject preset,ChartManifest chart,double beat,boolean seconds,
@@ -213,7 +214,10 @@ final class StudioPresets {
                 for(var frame:d.getAsJsonArray("trimKeys"))
                     frame.getAsJsonObject().addProperty("at",timing.secondsToBeat(zero+strip.getAsJsonArray("trimSeconds").get(i++).getAsDouble())-at);
             }
-            String row=rows.computeIfAbsent(type(d)+":"+strip.get("lane").getAsInt(),ignored->layout.addTrack(type(d)).id);
+            boolean picture = CanvasPicture.is(d);
+            String key = (picture ? "MAKER_PICTURE" : type(d)) + ":" + strip.get("lane").getAsInt();
+            String row = rows.computeIfAbsent(key, ignored ->
+                    (picture ? layout.addPictureTrack() : layout.addTrack(type(d))).id);
             for(int j=0;j<data.size();j++)if(row.equals(layout.position(j).trackId)&&StudioEdit.intersects(at,StudioEdit.end(d),data.get(j)))
                 throw new IllegalArgumentException("预设内部同轨片段重叠");
             StudioEdit.fitFade(chart,d);
@@ -232,7 +236,7 @@ final class StudioPresets {
     static boolean textOnly(JsonObject preset){
         for(var item:preset.getAsJsonArray("strips")){
             var d=item.getAsJsonObject().getAsJsonObject("data");
-            if(!TextCompound.TEXT.equals(type(d)))return false;
+            if(CanvasPicture.is(d) || !TextCompound.TEXT.equals(type(d)))return false;
         }
         return true;
     }
@@ -262,6 +266,7 @@ final class StudioPresets {
         if(p.has("category")&&p.get("category").isJsonPrimitive()&&!p.get("category").getAsString().isBlank())
             return p.get("category").getAsString();
         if(p.getAsJsonArray("strips").size()>1)return "组合特效";
+        if("MAKER_PICTURE".equals(icon(p)))return CanvasPicture.NAME;
         if(TextCompound.is(p.getAsJsonArray("strips").get(0).getAsJsonObject().getAsJsonObject("data")))return "文本复合片段";
         return switch(icon(p)){
             case "TEXT_DISPLAY"->"文字动画";case "HOLOGRAM"->"全息文字";

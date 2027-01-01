@@ -30,7 +30,11 @@ public final class MakerRmcd {
     }
 
     public static String encode(ChartManifest chart, boolean portable) throws IOException {
-        if (chart == null || chart.notes == null || chart.effects == null || chart.tracks == null || chart.speedEvents == null)
+        return JSON.toJson(document(chart, portable));
+    }
+
+    private static Document document(ChartManifest chart, boolean portable) throws IOException {
+        if (chart == null || chart.partialSnapshot || chart.notes == null || chart.effects == null || chart.tracks == null || chart.speedEvents == null)
             throw new IOException("不能保存不完整的工程");
         validateCompounds(chart);
         // Copy only the metadata. All collections are read from the same frozen snapshot.
@@ -40,9 +44,39 @@ public final class MakerRmcd {
         data.effects = chart.effects;
         data.speedEvents = chart.speedEvents;
         if (portable) clearWorldState(data);
-        var fractions = JsonParser.parseString(NoteEditorDraft.serialize(data)).getAsJsonObject();
-        return JSON.toJson(new Document(FORMAT, 1, data, fractions, data.tracks.size(), data.notes.size(),
-                data.effects.size(), data.speedEvents.size()));
+        return new Document(FORMAT, 1, data, NoteEditorDraft.fractions(data), data.tracks.size(),
+                data.notes.size(), data.effects.size(), data.speedEvents.size());
+    }
+
+    /** Write only into a private staging directory. Hash exactly the bytes emitted. */
+    public static String writeNew(Path target, ChartManifest chart, boolean portable) throws IOException {
+        Document data = document(chart, portable);
+        try (var stream = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW)) {
+            return writeDocument(stream, data);
+        }
+    }
+
+    /** Leave the caller's ZIP entry or private restoration stream open. */
+    static String writeLocal(java.io.OutputStream stream, ChartManifest chart) throws IOException {
+        return writeDocument(stream, document(chart, false));
+    }
+
+    private static String writeDocument(java.io.OutputStream stream, Document data) throws IOException {
+        var digest = sha256();
+        var writer = new java.io.BufferedWriter(new java.io.OutputStreamWriter(
+                new DigestOutputStream(stream, digest), StandardCharsets.UTF_8));
+        try {
+            JSON.toJson(data, writer);
+            writer.flush();
+        } catch (JsonIOException failure) {
+            throw new IOException("无法写入 Maker RMCD 工程", failure);
+        }
+        return HexFormat.of().formatHex(digest.digest());
+    }
+
+    private static MessageDigest sha256() {
+        try { return MessageDigest.getInstance("SHA-256"); }
+        catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
     }
 
     static void clearWorldState(ChartManifest data) {
@@ -57,10 +91,12 @@ public final class MakerRmcd {
 
     static ChartManifest read(Path path, String expected) throws IOException {
         if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw new IOException("缺少 chart.rmcd");
-        String source = Files.readString(path);
-        if (!hash(source).equals(expected)) throw new IOException("RMCD 工程校验失败");
-        try {
-            var d = JSON.fromJson(source, Document.class);
+        var digest = sha256();
+        try (var input = new DigestInputStream(Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS), digest);
+             var reader = new java.io.BufferedReader(new java.io.InputStreamReader(input, StandardCharsets.UTF_8.newDecoder()))) {
+            // Gson consumes the complete document, including trailing whitespace.
+            var d = JSON.fromJson(reader, Document.class);
+            if (!HexFormat.of().formatHex(digest.digest()).equals(expected)) throw new IOException("RMCD 工程校验失败");
             var chart = d.chart();
             if (!FORMAT.equals(d.format()) || d.formatVersion() != 1 || chart == null
                     || chart.tracks.size() != d.tracks() || chart.notes.size() != d.notes()
@@ -68,8 +104,7 @@ public final class MakerRmcd {
                     || !Double.isFinite(chart.bpm) || chart.bpm <= 0)
                 throw new IOException("RMCD 版本不支持或工程不完整");
             validateCompounds(chart);
-            chart.notes = new ArrayList<>(chart.notes);
-            NoteEditorDraft.apply(d.fractions().toString(), chart);
+            NoteEditorDraft.applyFractions(d.fractions(), chart);
             HoldGroupModel.getInstance().initializeRoles(chart);
             return chart;
         } catch (RuntimeException bad) {
@@ -79,16 +114,14 @@ public final class MakerRmcd {
 
     static String fileHash(Path path) throws IOException {
         try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
-            var digest = MessageDigest.getInstance("SHA-256");
+            var digest = sha256();
             var stream = new DigestInputStream(input, digest);
             stream.transferTo(java.io.OutputStream.nullOutputStream());
             return HexFormat.of().formatHex(digest.digest());
-        } catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
+        }
     }
 
     public static String hash(String text) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
+        return HexFormat.of().formatHex(sha256().digest(text.getBytes(StandardCharsets.UTF_8)));
     }
 }

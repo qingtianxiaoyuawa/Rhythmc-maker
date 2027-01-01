@@ -7,7 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Objects;
-import net.fabricmc.loader.api.FabricLoader;
+import cn.qingtianxiaoyu.rhythmcmaker.config.MakerPaths;
 
 public final class EffectEditorCameraPreferences {
     private final Path path;
@@ -29,11 +29,11 @@ public final class EffectEditorCameraPreferences {
 
     public void save(EffectEditorCameraState state) throws IOException {
         Files.createDirectories(path.getParent());
-        Files.writeString(path, gson.toJson(Objects.requireNonNull(state)), StandardCharsets.UTF_8);
+        MakerPaths.write(path, gson.toJson(Objects.requireNonNull(state)));
     }
 
     private static final class Holder {
         private static final EffectEditorCameraPreferences INSTANCE = new EffectEditorCameraPreferences(
-                FabricLoader.getInstance().getConfigDir().resolve("rhythmc-maker-effect-camera.json"));
+                MakerPaths.root().resolve("editor-camera.json"));
     }
 }

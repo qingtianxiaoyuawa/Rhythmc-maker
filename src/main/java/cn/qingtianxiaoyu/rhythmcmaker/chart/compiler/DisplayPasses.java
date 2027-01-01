@@ -3,6 +3,7 @@
 package cn.qingtianxiaoyu.rhythmcmaker.chart.compiler;
 
 import java.util.*;
+import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.CanvasPicture;
 
 /**
  * 文字展示的标准档优化（设计 §5.1）：T4 文字压缩、T5 无效特效 / 看不见的展示、T1 SyncTrack → FRAME、T6 id 缩短。
@@ -40,6 +41,9 @@ public final class DisplayPasses {
         Map<String, List<ExportIr.IrEffect>> byId = DisplaySim.byId(ir.effects);
         Set<ExportIr.IrEffect> drop = Collections.newSetFromMap(new IdentityHashMap<>());
         for (Map.Entry<String, List<ExportIr.IrEffect>> entry : byId.entrySet()) {
+            // Paper creates a display with the game's default background.
+            // Preserve even an explicit fully transparent first-frame colour.
+            if (CanvasPicture.part(entry.getKey())) continue;
             List<ExportIr.IrEffect> fx = entry.getValue();
             if (invisible(fx)) {
                 drop.addAll(fx);
@@ -259,7 +263,8 @@ public final class DisplayPasses {
         for (ExportIr.IrEffect e : ir.effects) {
             String id = e.id();
             if (id == null) continue;
-            if (DisplaySim.isDisplayFamily(e.type)) displays.computeIfAbsent(id, k -> "t" + Integer.toString(displays.size(), 36));
+            if (DisplaySim.isDisplayFamily(e.type) && !CanvasPicture.part(id))
+                displays.computeIfAbsent(id, k -> "t" + Integer.toString(displays.size(), 36));
             else if (e.type == EffectType.HOLOGRAM || e.type == EffectType.REMOVE_HOLOGRAM) {
                 holograms.computeIfAbsent(id, k -> "h" + Integer.toString(holograms.size(), 36));
             }
@@ -267,7 +272,7 @@ public final class DisplayPasses {
         for (ExportIr.IrEffect e : ir.effects) {
             String id = e.id();
             if (id == null) continue;
-            if (DisplaySim.isDisplayFamily(e.type)) e.props.put("id", displays.get(id));
+            if (DisplaySim.isDisplayFamily(e.type)) e.props.put("id", displays.getOrDefault(id, id));
             else if (e.type == EffectType.HOLOGRAM || e.type == EffectType.REMOVE_HOLOGRAM) e.props.put("id", holograms.get(id));
         }
         // 原始 id → 新 id（已有的合并映射也要改到新名字上）

@@ -30,7 +30,8 @@ final class CompoundInspector {
             before.run();meta.addProperty("name",title.get().strip());p.addProperty("text",title.get().strip());changed.run();
         }
         if(ImGui.isItemDeactivated()&&title.get().isBlank())title.set(TextCompound.name(d));
-        if(ImGui.button("进入复合片段",-1,0))enter.run();
+        boolean picture=CanvasPicture.is(d);
+        if(ImGui.button(picture?"编辑画面":"进入复合片段",-1,0))enter.run();
         var panel=inspector.panel;
         panel.header(d,null,List.of());
         if(panel.motion()){
@@ -40,13 +41,13 @@ final class CompoundInspector {
             text(d,before,changed);
         }else if(panel.show("track")){
             boolean original=!meta.has("follow");
-            if(ImGui.checkbox("保留各图层跟随设置",original)){
+            if(!picture&&ImGui.checkbox("保留各图层跟随设置",original)){
                 before.run();
                 if(original)meta.addProperty("follow",-1);else meta.remove("follow");
                 changed.run();
             }
-            if(meta.has("follow")){
-                var value=panel.follow(meta.get("follow").getAsInt());
+            if(picture||meta.has("follow")){
+                var value=panel.follow(original?-1:meta.get("follow").getAsInt());
                 if(value!=null){before.run();meta.add("follow",value);changed.run();}
             }
         }else{

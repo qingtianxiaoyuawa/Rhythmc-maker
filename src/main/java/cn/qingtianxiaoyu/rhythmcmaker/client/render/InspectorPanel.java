@@ -140,7 +140,7 @@ final class InspectorPanel {
         var names=new LinkedHashSet<>(categories);
         boolean text=EffectClips.type(d).equals("TEXT_DISPLAY");
         if(TextCompound.is(d)){
-            if(key==null)names=new LinkedHashSet<>(List.of("变换","外观","跟随","动画","内容"));
+            if(key==null)names=new LinkedHashSet<>(CanvasPicture.is(d)?List.of("变换","外观","跟随","动画"):List.of("变换","外观","跟随","动画","内容"));
         }else if(text)names=new LinkedHashSet<>(List.of("内容","变换","外观","跟随","动画"));
         if(owner!=d){owner=d;tab="";index=group=0;focused=null;}
         if(key!=null&&key!=focused)tab=section(key.get("channel").getAsString());

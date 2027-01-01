@@ -116,6 +116,17 @@ public final class EquivalenceChecker {
         }
     }
 
+    private static boolean identicalUnbound(List<ExportIr.IrEffect> a, List<ExportIr.IrEffect> b) {
+        if (a.size() != b.size()) return false;
+        for (int i=0; i<a.size(); i++) {
+            var left = a.get(i);
+            var right = b.get(i);
+            if (left.type == EffectType.TEXT_DISPLAY_SYNC_TRACK || left.type != right.type
+                    || left.beat != right.beat || !left.props.equals(right.props)) return false;
+        }
+        return true;
+    }
+
     private static void displays(ExportIr ref, ExportIr opt, ExportOptions o, ChartSim sim, List<Mismatch> out, int limit) {
         Map<String, List<ExportIr.IrEffect>> refById = DisplaySim.byId(ref.effects);
         Map<String, List<ExportIr.IrEffect>> optById = DisplaySim.byId(opt.effects);
@@ -131,6 +142,9 @@ public final class EquivalenceChecker {
             Matrix4f cell = alias == null || alias.cell() == null ? null : new Matrix4f().set(alias.cell());
             List<ExportIr.IrEffect> rfx = entry.getValue();
             List<ExportIr.IrEffect> ofx = optById.getOrDefault(optId, List.of());
+            // Exact structural equality is stronger than sampled poses. Bound
+            // displays still need simulation against both sets of track data.
+            if (alias == null && identicalUnbound(rfx, ofx)) continue;
             Msg origin = Msg.of("charter.export.origin.display", rfx.getFirst().origin, id);
             for (double[] life : DisplaySim.lifetimes(rfx, ref.endBeat)) {
                 double a = life[0], b = life[1];

@@ -73,11 +73,22 @@ public final class EffectTrackLayoutModel {
     }
 
     void restoreEvent(String type, double beat, int denominator, String preferred) {
+        restoreEvent(type, beat, denominator, preferred, false);
+    }
+
+    // RMCD may have incomplete or obsolete lane references. The event owns its subtype.
+    void restoreEvent(String type, double beat, int denominator, String preferred, boolean picture) {
         if (singleton(type) && canAddTrack(type))
             addTrack(
                     type); // recover the one row from an existing imported event, never from a new
                            // edit
-        addEvent(type, beat, denominator, preferred);
+        addEvent(type, beat, denominator, preferred, second && picture && "TEXT_DISPLAY".equals(type));
+    }
+
+    EffectEditorLayout.Track addPictureTrack() {
+        var lane = addTrack("TEXT_DISPLAY");
+        lane.picture = true;
+        return lane;
     }
 
     public EffectEditorLayout.Track addTrack(String type) {
@@ -88,8 +99,17 @@ public final class EffectTrackLayoutModel {
     }
 
     public void addEvent(String type, double beat, int denominator, String preferredTrack) {
+        addEvent(type, beat, denominator, preferredTrack, drawing(preferredTrack, type));
+    }
+
+    private boolean drawing(String id, String type) {
+        var lane = tracksById.get(id);
+        return second && lane != null && type.equals(lane.type) && lane.drawing();
+    }
+
+    private void addEvent(String type, double beat, int denominator, String preferredTrack, boolean picture) {
         validatePosition(beat, denominator);
-        String target = availableTrack(type, beat, preferredTrack, -1);
+        String target = availableTrack(type, beat, preferredTrack, -1, picture);
         positions.add(new EffectEditorLayout.Position(target, beat, denominator));
         addBeat(target, beat);
         revision++;
@@ -121,7 +141,7 @@ public final class EffectTrackLayoutModel {
         EffectEditorLayout.Position position = positions.get(index);
         if (!Double.isFinite(beat) || beat < 0.0)
             throw new IllegalArgumentException("Invalid effect time");
-        String target = availableTrack(type, beat, position.trackId, index);
+        String target = availableTrack(type, beat, position.trackId, index, drawing(position.trackId, type));
         removeBeat(position.trackId, position.beat);
         position.trackId = target;
         position.beat = beat;
@@ -141,6 +161,8 @@ public final class EffectTrackLayoutModel {
         if (track == null || !track.type.equals(type))
             throw new IllegalArgumentException("Effect track type mismatch");
         EffectEditorLayout.Position position = positions.get(index);
+        if (second && track.drawing() != drawing(position.trackId, type))
+            throw new IllegalArgumentException("自定义画面和文本展示实体需分轨编辑");
         removeBeat(position.trackId, position.beat);
         position.trackId = trackId;
         position.beat = beat;
@@ -193,7 +215,7 @@ public final class EffectTrackLayoutModel {
         }
     }
 
-    private String availableTrack(String type, double beat, String preferred, int excluded) {
+    private String availableTrack(String type, double beat, String preferred, int excluded, boolean picture) {
         if (singleton(type)) {
             var lane = tracksByType.get(type);
             if (lane == null || lane.isEmpty())
@@ -201,11 +223,12 @@ public final class EffectTrackLayoutModel {
             return lane.getFirst().id;
         }
         EffectEditorLayout.Track preferredTrack = tracksById.get(preferred);
-        if (preferredTrack != null && preferredTrack.type.equals(type) && free(preferredTrack.id, beat, excluded)) {
+        if (preferredTrack != null && preferredTrack.type.equals(type)
+                && (!second || preferredTrack.drawing() == picture) && free(preferredTrack.id, beat, excluded)) {
             return preferredTrack.id;
         }
         List<EffectEditorLayout.Track> tracksForType = tracksByType.get(type);
-        if (tracksForType == null) return addIndexedTrack(type).id;
+        if (tracksForType == null) return (picture ? addPictureTrack() : addIndexedTrack(type)).id;
         BitSet occupied = occupiedTracksScratch;
         occupied.clear();
         NavigableMap<Double, BitSet> occupiedBeats = occupiedTracksByTypeBeat.get(type);
@@ -222,8 +245,12 @@ public final class EffectTrackLayoutModel {
             if (excludedTrackIndex != null) occupied.clear(excludedTrackIndex);
         }
         int availableIndex = occupied.nextClearBit(0);
-        if (availableIndex < tracksForType.size()) return tracksForType.get(availableIndex).id;
-        return addIndexedTrack(type).id;
+        while (availableIndex < tracksForType.size()) {
+            var candidate = tracksForType.get(availableIndex);
+            if (!second || candidate.drawing() == picture) return candidate.id;
+            availableIndex = occupied.nextClearBit(availableIndex + 1);
+        }
+        return (picture ? addPictureTrack() : addIndexedTrack(type)).id;
     }
 
     private boolean free(String trackId, double beat, int excluded) {

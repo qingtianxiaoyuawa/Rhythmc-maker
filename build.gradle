@@ -79,6 +79,38 @@ jar {
     }
 }
 
+// The regular artifact retains every architecture. Opt into the smaller Windows
+// distribution for PCL. Never modify the upstream dependency in the Gradle cache.
+def windowsDistribution = providers.gradleProperty("makerWindows").map { it.toBoolean() }.orElse(false)
+tasks.named("remapJar") {
+    inputs.property("makerWindows", windowsDistribution)
+    if (windowsDistribution.get()) {
+        doLast {
+            def archive = archiveFile.get().asFile.toPath()
+            def nested = temporaryDir.toPath().resolve("zstd-windows.jar")
+            java.nio.file.Files.createDirectories(nested.parent)
+            try {
+                java.nio.file.FileSystems.newFileSystem(archive, [:]).withCloseable { outer ->
+                    def source = outer.getPath("/META-INF/jars/zstd-jni-1.5.7-6.jar")
+                    java.nio.file.Files.copy(source, nested, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                    java.nio.file.FileSystems.newFileSystem(nested, [:]).withCloseable { jar ->
+                        def paths = java.nio.file.Files.walk(jar.getPath("/")).withCloseable { it.toList() }
+                        if (paths.any { it.toString() ==~ /(?i)\/META-INF\/[^\/]+\.(SF|RSA|DSA|EC)/ })
+                            throw new GradleException("Refusing to change a signed dependency")
+                        paths.findAll { path ->
+                            path.toString() ==~ /\/(aix|darwin|freebsd|linux)\/[^\/]+\/libzstd-jni-[^\/]+\.(so|dylib)/
+                        }.each { java.nio.file.Files.delete(it) }
+                    }
+                    java.nio.file.Files.copy(nested, source, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                    java.nio.file.Files.setLastModifiedTime(source, java.nio.file.attribute.FileTime.fromMillis(315532800000L))
+                }
+            } finally {
+                java.nio.file.Files.deleteIfExists(nested)
+            }
+        }
+    }
+}
+
 // Check the remapped artifact itself, including differences from the development classpath.
 tasks.register("verifyMakerDistribution") {
     group = "verification"
@@ -114,6 +146,22 @@ tasks.register("verifyMakerDistribution") {
             if (!metadata.depends['fabric-language-kotlin'] || !metadata.depends['fabric-api'])
                 throw new GradleException('Missing Fabric dependencies')
             def nested = metadata.jars.collect { it.file }
+            def zstd = nested.find { it.startsWith("META-INF/jars/zstd-jni-") }
+            new java.util.zip.ZipInputStream(new ByteArrayInputStream(read(zstd))).withCloseable { input ->
+                def entries = [] as Set
+                for (def entry = input.nextEntry; entry != null; entry = input.nextEntry) {
+                    entries.add(entry.name)
+                    input.closeEntry()
+                }
+                ['amd64', 'aarch64', 'x86'].each { arch ->
+                    if (!entries.any { it.startsWith("win/$arch/") && it.endsWith('.dll') })
+                        throw new GradleException("Missing Zstd Windows native for $arch")
+                }
+                if (!entries.contains('com/github/luben/zstd/ZstdInputStream.class') ||
+                        !entries.contains('fabric.mod.json') ||
+                        windowsDistribution.get() == entries.any { it.endsWith('.so') || it.endsWith('.dylib') })
+                    throw new GradleException("Incorrect Zstd package for requested distribution")
+            }
             if (nested.toSet() != names.findAll { it.startsWith('META-INF/jars/') && it.endsWith('.jar') }.toSet())
                 throw new GradleException('Nested JAR metadata mismatch')
             ['arcade-dimensions', 'arcade-event-registry', 'arcade-events-server', 'arcade-extensions', 'arcade-utils',
@@ -717,6 +765,89 @@ tasks.register("playTestRegression", JavaExec) {
     doFirst { workingDir.mkdirs() }
 }
 tasks.named("check") { dependsOn tasks.named("playTestRegression") }
+
+tasks.register("autoAimRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.AutoAimRegression"
+    workingDir layout.buildDirectory.dir("autoaim-regression").get().asFile
+    doFirst { workingDir.mkdirs() }
+}
+tasks.named("check") { dependsOn tasks.named("autoAimRegression") }
+
+tasks.register("sharedSettingsRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.config.SharedSettingsRegression"
+    workingDir layout.buildDirectory.dir("sharedsettingsregression").get().asFile
+    doFirst { workingDir.mkdirs() }
+}
+tasks.named("check") { dependsOn tasks.named("sharedSettingsRegression") }
+
+tasks.register("pictureRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.render.PictureRegression"
+    workingDir layout.buildDirectory.dir("pictureregression").get().asFile
+    doFirst { workingDir.mkdirs() }
+    systemProperty "fabric.remapClasspathFile", file(".gradle/loom-cache/remapClasspath.txt").absolutePath
+}
+tasks.named("check") { dependsOn tasks.named("pictureRegression") }
+
+tasks.register("scoreFingerprintRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.ScoreFingerprintRegression"
+    workingDir layout.buildDirectory.dir("scorefingerprintregression").get().asFile
+    doFirst { workingDir.mkdirs() }
+    maxHeapSize = "192m"
+}
+tasks.named("check") { dependsOn tasks.named("scoreFingerprintRegression") }
+
+tasks.register("projectIntegrityRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.ProjectIntegrityRegression"
+    workingDir layout.buildDirectory.dir("projectintegrityregression").get().asFile
+    doFirst { workingDir.mkdirs() }
+    maxHeapSize = "256m"
+}
+tasks.named("check") { dependsOn tasks.named("projectIntegrityRegression") }
+
+tasks.register("regionScaleRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.RegionScaleRegression"
+    workingDir layout.buildDirectory.dir("regionscaleregression").get().asFile
+    doFirst { workingDir.mkdirs() }
+    maxHeapSize = "160m"
+}
+tasks.named("check") { dependsOn tasks.named("regionScaleRegression") }
+
+tasks.register("sceneVolumeRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneVolumeRegression"
+    workingDir layout.buildDirectory.dir("scenevolumeregression").get().asFile
+    doFirst { workingDir.mkdirs() }
+    maxHeapSize = "384m"
+}
+tasks.named("check") { dependsOn tasks.named("sceneVolumeRegression") }
+
+tasks.register("sceneWorkspaceRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.scene.SceneWorkspaceRegression"
+}
+tasks.named("check") { dependsOn tasks.named("sceneWorkspaceRegression") }
 
 tasks.register("startBeatStyleRegression", JavaExec) {
     group = "verification"

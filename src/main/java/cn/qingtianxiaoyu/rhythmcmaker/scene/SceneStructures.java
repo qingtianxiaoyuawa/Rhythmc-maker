@@ -67,21 +67,29 @@ public final class SceneStructures {
             default -> id+"/";
         };
     }
-    private static String title(String id){
-        if(NAMES.containsKey(id))return NAMES.get(id);
-        String key=id.substring(id.lastIndexOf('/')+1);
+    private static final Map<String,String> PART_LABELS=new LinkedHashMap<>();
+    private static final java.util.regex.Pattern BIOME_PREFIX=java.util.regex.Pattern.compile("^(plains|taiga|desert|snowy|savanna)_");
+    static {
         String[] labels={"cartographer 制图室","shepherd 牧羊屋","tannery 皮匠铺","fletcher 制箭铺","mason 石匠铺","lamp 路灯",
                 "straight 直路","crossroad 路口","turn 转角","terminator 路尾","decor 装饰","weaponsmith 铁匠铺","animal_pen 牲畜围栏","accessory 装饰","tool_smith 工具匠铺","toolsmith 工具匠铺","armorer 盔甲匠铺","temple 神庙","library 图书馆",
                 "small_house 小屋","medium_house 民居","big_house 大屋","farm 农田","butcher 屠夫铺","fisher 渔屋","stable 马厩",
                 "meeting_point 集会点","fountain 喷泉","center 中心","barracks 营房","wall 围墙","tower 塔楼","entrance 入口","bridge 桥梁"};
         for(String pair:labels){
-            String[] a=pair.split(" ");
-            if(key.contains(a[0])){
-                String suffix=key.substring(key.indexOf(a[0])+a[0].length()).replace('_',' ').trim();
-                return (id.contains("/zombie/")?"荒废":"")+a[1]+(suffix.isEmpty()?"":" "+suffix);
+            int split=pair.indexOf(' ');
+            PART_LABELS.put(pair.substring(0,split),pair.substring(split+1));
+        }
+    }
+    private static String title(String id){
+        if(NAMES.containsKey(id))return NAMES.get(id);
+        String key=id.substring(id.lastIndexOf('/')+1);
+        for(var label:PART_LABELS.entrySet()){
+            int at=key.indexOf(label.getKey());
+            if(at>=0){
+                String suffix=key.substring(at+label.getKey().length()).replace('_',' ').trim();
+                return (id.contains("/zombie/")?"荒废":"")+label.getValue()+(suffix.isEmpty()?"":" "+suffix);
             }
         }
-        return key.replaceFirst("^(plains|taiga|desert|snowy|savanna)_","").replace('_',' ');
+        return BIOME_PREFIX.matcher(key).replaceFirst("").replace('_',' ');
     }
     List<String> options(String group,String search){
         if(group.equals(listedGroup) && search.equals(listedSearch))return listing;
@@ -90,12 +98,14 @@ public final class SceneStructures {
         else{
             require(roots.contains(group),"结构不存在");
             ids.add(group);
-            parts().stream().filter(p->p.startsWith(prefix(group)) || group.startsWith("village_") && p.startsWith("village/common/"))
+            String path=prefix(group);
+            boolean village=group.startsWith("village_");
+            parts().stream().filter(p->p.startsWith(path) || village && p.startsWith("village/common/"))
                     .sorted(Comparator.comparingInt(p->p.contains("weaponsmith")&&!p.contains("/zombie/")?0:p.contains("/houses/")?1:2))
                     .forEach(ids::add);
         }
         String filter=search.strip().toLowerCase(Locale.ROOT);
-        ids.removeIf(id->!id.equals(group) && !(title(id)+" "+id).toLowerCase(Locale.ROOT).contains(filter));
+        if(!filter.isEmpty())ids.removeIf(id->!id.equals(group) && !(title(id)+" "+id).toLowerCase(Locale.ROOT).contains(filter));
         listedGroup=group;listedSearch=search;
         listing=List.copyOf(ids);
         return listing;

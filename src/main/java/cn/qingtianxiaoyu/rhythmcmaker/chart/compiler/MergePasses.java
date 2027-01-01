@@ -41,6 +41,9 @@ public final class MergePasses {
         for (ExportIr.IrTrack t : ir.tracks) tracks.put(t.id, t.toTrack());
         Map<String, List<Cell>> groups = new LinkedHashMap<>();
         for (Map.Entry<String, List<ExportIr.IrEffect>> e : DisplaySim.byId(ir.effects).entrySet()) {
+            // Picture planes have their own bottom anchors. Reborn does not
+            // support collapsing them into a FRAME event.
+            if (cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.CanvasPicture.part(e.getKey())) continue;
             Cell c = cell(e.getKey(), e.getValue(), ir, tracks, sim);
             if (c == null) continue;
             String key = c.kind() + "|" + c.a() + "|" + c.b() + "|" + c.removed() + "|" + c.shadow() + "|"

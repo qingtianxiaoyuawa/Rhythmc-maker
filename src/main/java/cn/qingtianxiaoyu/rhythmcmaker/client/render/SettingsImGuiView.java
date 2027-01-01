@@ -31,7 +31,6 @@ public final class SettingsImGuiView {
     private static final int MAX_BEAT_SCORE = 32;
 
     private final Runnable closeAction;
-    private final RhythmcMakerConfig config;
     private final ImDouble autosave = new ImDouble();
     private final ImDouble refresh = new ImDouble();
     private final ImDouble speed = new ImDouble();
@@ -45,8 +44,7 @@ public final class SettingsImGuiView {
 
     public SettingsImGuiView(Runnable closeAction) {
         this.closeAction = closeAction;
-        this.config = ClientChartAccess.config();
-        this.lobbyContent = new ImString(config.lobbySidebarContent, 121);
+        this.lobbyContent = new ImString(481);
         syncFields();
     }
 
@@ -60,6 +58,7 @@ public final class SettingsImGuiView {
         ImGui.setNextWindowSizeConstraints(Math.min(360.0f, width), Math.min(260.0f, height),
                 Math.max(1.0f, displayWidth - 16.0f), Math.max(1.0f, displayHeight - 16.0f));
         if (ImGui.begin("设置##rhythmc-settings", ImGuiWindowFlags.NoCollapse)) {
+            ImGuiRuntime.keepFloatingWindowVisible(displayWidth, displayHeight);
             ImGui.text("RhythMC Maker 设置");
             ImGui.separator();
             float availableWidth = ImGui.getContentRegionAvailX();
@@ -113,7 +112,7 @@ public final class SettingsImGuiView {
                 PlaybackScore.MAX_APPEAR_DISTANCE, this::saveDistance);
         ImGui.textDisabled("10～50 格，默认 25 格。下次播放生效。");
         renderInteger("默认每 beat 分数", beatScore, MIN_BEAT_SCORE, MAX_BEAT_SCORE,
-                value -> { config.defaultDivisionsPerBeat = value; save(); });
+                value -> save(config -> config.defaultDivisionsPerBeat = value));
     }
 
     private void renderSoundPage() {
@@ -131,11 +130,9 @@ public final class SettingsImGuiView {
         ImGui.text("制谱器大厅正文内容");
         ImGui.setNextItemWidth(-1.0f);
         if (ImGui.inputTextMultiline("##lobby-content", lobbyContent, -1.0f, 120.0f, ImGuiInputTextFlags.CallbackResize)) {
-            String value = lobbyContent.get().replace("\r\n", "\n");
-            if (value.length() > 120) value = value.substring(0, 120);
+            String value = RhythmcMakerConfig.limitSidebar(lobbyContent.get().replace("\r\n", "\n"));
             lobbyContent.set(value);
-            config.lobbySidebarContent = value;
-            save();
+            save(config -> config.lobbySidebarContent = value);
         }
         ImGui.text("输入框支持换行，HUD 会按换行显示；文本不会自动折行。");
     }
@@ -192,21 +189,23 @@ public final class SettingsImGuiView {
     private void saveDistance(int value) {
         var client = MinecraftClient.getInstance();
         ClientChartAccess.saveNoteDistance(value).whenCompleteAsync((ignored, error) -> {
-            if (error != null && appearDistance.get() == value) appearDistance.set(config.noteAppearDistance);
+            if (error != null && appearDistance.get() == value) appearDistance.set(ClientChartAccess.config().noteAppearDistance);
             ClientChartAccess.status(error == null ? "设置已保存" : "设置保存失败");
         }, client);
     }
 
     private void applyDouble(String label, double value) {
-        if (label.startsWith("自动保存")) config.autosaveIntervalSeconds = value;
-        else if (label.startsWith("谱面信息")) config.sidebarRefreshIntervalSeconds = value;
-        else if (label.equals("制谱器流速倍率")) config.playerSpeed = value;
-        else if (label.startsWith("音乐音量")) config.musicVolumeMultiplier = value;
-        else if (label.startsWith("音符判定")) config.noteJudgementVolumeMultiplier = value;
-        save();
+        save(config -> {
+            if (label.startsWith("自动保存")) config.autosaveIntervalSeconds = value;
+            else if (label.startsWith("谱面信息")) config.sidebarRefreshIntervalSeconds = value;
+            else if (label.equals("制谱器流速倍率")) config.playerSpeed = value;
+            else if (label.startsWith("音乐音量")) config.musicVolumeMultiplier = value;
+            else if (label.startsWith("音符判定")) config.noteJudgementVolumeMultiplier = value;
+        });
     }
 
     private void syncFields() {
+        var config = ClientChartAccess.config();
         autosave.set(config.autosaveIntervalSeconds);
         refresh.set(config.sidebarRefreshIntervalSeconds);
         speed.set(config.playerSpeed);
@@ -217,11 +216,12 @@ public final class SettingsImGuiView {
         lobbyContent.set(config.lobbySidebarContent);
     }
 
-    private void save() {
+    private void save(java.util.function.Consumer<RhythmcMakerConfig> change) {
         try {
-            ClientChartAccess.saveConfig(config);
+            ClientChartAccess.editConfig(change);
             ClientChartAccess.status("设置已保存");
         } catch (Exception exception) {
+            syncFields();
             ClientChartAccess.status("设置保存失败");
         }
     }

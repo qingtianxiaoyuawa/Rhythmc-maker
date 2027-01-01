@@ -49,7 +49,8 @@ final class PlayTestPanel extends Screen {
                 var chart=RhythmcMaker.activeChartSnapshot(mc.getServer(),menu.id);
                 if(chart==null){ImGui.textDisabled("正在同步谱面…");return;}
                 var root=FabricLoader.getInstance().getConfigDir().resolve("rhythmc_maker/playtest").resolve(mc.player.getUuid().toString());
-                future=new PlayTestRecords(chart,root,ClientChartAccess.activeAudioPath()).load(SceneEditStorage.sceneRoot(mc.getServer(),chart.id));
+                var options=cn.qingtianxiaoyu.rhythmcmaker.config.MakerPaths.root().resolve("playtest").resolve(mc.player.getUuid()+".json");
+                future=new PlayTestRecords(chart,root,ClientChartAccess.activeAudioPath(),options).load(SceneEditStorage.sceneRoot(mc.getServer(),chart.id));
                 beat.set(Math.max(1,chart.selectedStartBeat));
             }catch(Exception failure){future=CompletableFuture.failedFuture(failure);}
             if(future.isCompletedExceptionally()){
@@ -61,7 +62,7 @@ final class PlayTestPanel extends Screen {
             var chart=data.chart;
             action("实机测试","游玩端设置",()->mc.setScreen(new PlayTestPanel(parent,data,Page.SETTINGS)));
             title(chart.title+"   ·   "+chart.difficulty+"  Lv."+chart.level);
-            long count=chart.notes.stream().filter(n->n!=null&&!n.visualOnly).count();
+            int count=data.noteCount();
             ImGui.textDisabled(time(chart.durationSeconds)+"    "+count+" 个音符    "+Math.max(1,chart.tracks.size())+" 条轨道");
             ImGui.spacing();ImGui.separator();
             action("个人最佳","查看历史成绩",()->mc.setScreen(new PlayTestPanel(parent,data,Page.HISTORY)));
@@ -69,8 +70,7 @@ final class PlayTestPanel extends Screen {
             if(best==null)ImGui.textDisabled("当前版本暂无正式成绩");
             else{
                 accent(percent(best.acc())+"    "+PlayTest.rank(best.acc())+"    "+best.clear());
-                int max=data.entries.stream().filter(r->r.ranked()&&r.version().equals(data.version)).mapToInt(Result::maxCombo).max().orElse(0);
-                ImGui.textWrapped(best.date()+"    最高连击 "+max);
+                ImGui.textWrapped(best.date()+"    最高连击 "+data.bestCombo());
             }
             ImGui.spacing();ImGui.separator();ImGui.spacing();
             combo("游玩模式",mode,MODES);
@@ -262,29 +262,44 @@ final class PlayTestPanel extends Screen {
         finally{mat.popMatrix();}
     }
 
+    // The book is immutable while this panel is open, except for a completed
+    // retry being prepended. Rebuild ordering only when that or a filter changes.
+    private int shownMode=-1,shownScope=-1,shownSort=-1,shownCount=-1;
+    private List<Result> historyRows=List.of();
+    private void filterHistory(){
+        if(shownMode==filter.get() && shownScope==scope.get() && shownSort==sort.get() && shownCount==book.entries.size())return;
+        shownMode=filter.get();shownScope=scope.get();shownSort=sort.get();shownCount=book.entries.size();
+        Comparator<Result> order=switch(shownSort){
+            case 1->Comparator.comparingLong(Result::timestamp);case 2->Comparator.comparingDouble(Result::acc).reversed();
+            case 3->Comparator.comparingInt(Result::maxCombo).reversed();default->Comparator.comparingLong(Result::timestamp).reversed();};
+        historyRows=book.entries.stream().filter(r->shownScope!=0||r.version().equals(book.version))
+                .filter(r->switch(shownMode){case 1->r.ranked();case 2->r.setup().auto();case 3->!r.ranked()&&!r.setup().auto();default->true;})
+                .sorted(order).toList();
+    }
+    private final imgui.callback.ImListClipperCallback historyItem=new imgui.callback.ImListClipperCallback(){
+        @Override public void accept(int i){
+            var r=historyRows.get(i);
+            boolean best=r==book.best();
+            ImGui.pushID(i);
+            try{
+                if(ImGui.selectable(r.date()+"     "+percent(r.acc())+"   "+PlayTest.rank(r.acc())+"    "+r.mode()
+                        +(best?"    ★ 个人最佳":""),best)){previous=page;selected=r;resumeRow=-1;resumeScroll=0;page=Page.DETAIL;}
+                ImGui.textDisabled("最高连击 "+r.maxCombo()+"     "+r.clear()+"    "+r.setup().rate()+"×    "+(r.version().equals(book.version)?"当前版本":"历史版本"));
+                ImGui.separator();
+            }finally{ImGui.popID();}
+        }
+    };
+
     private void history(){
         action("历史成绩","返回",this::back);
         float w=(ImGui.getContentRegionAvailX()-22)/3;
         ImGui.setNextItemWidth(w);ImGui.combo("##mode",filter,new String[]{"全部模式","手动游玩","Auto Play","练习测试"});
         ImGui.sameLine();ImGui.setNextItemWidth(w);ImGui.combo("##scope",scope,new String[]{"当前谱面版本","所有版本"});
         ImGui.sameLine();ImGui.setNextItemWidth(w);ImGui.combo("##sort",sort,new String[]{"时间从新到旧","时间从旧到新","ACC 从高到低","最高连击从高到低"});
-        Comparator<Result> order=switch(sort.get()){
-            case 1->Comparator.comparingLong(Result::timestamp);case 2->Comparator.comparingDouble(Result::acc).reversed();
-            case 3->Comparator.comparingInt(Result::maxCombo).reversed();default->Comparator.comparingLong(Result::timestamp).reversed();};
-        var rows=book.entries.stream().filter(r->scope.get()!=0||r.version().equals(book.version))
-                .filter(r->switch(filter.get()){case 1->r.ranked();case 2->r.setup().auto();case 3->!r.ranked()&&!r.setup().auto();default->true;})
-                .sorted(order).toList();
-        var best=book.best();
-        ImGui.textDisabled("共 "+rows.size()+" 条记录   ·   点击成绩查看详情");
+        filterHistory();
+        ImGui.textDisabled("共 "+historyRows.size()+" 条记录   ·   点击成绩查看详情");
         if(ImGui.beginChild("scores",0,0,true)){
-            int i=0;
-            for(var r:rows){
-                ImGui.pushID(i++);
-                if(ImGui.selectable(r.date()+"     "+percent(r.acc())+"   "+PlayTest.rank(r.acc())+"    "+r.mode()
-                        +(r==best?"    ★ 个人最佳":""),r==best)){previous=page;selected=r;resumeRow=-1;resumeScroll=0;page=Page.DETAIL;}
-                ImGui.textDisabled("最高连击 "+r.maxCombo()+"     "+r.clear()+"    "+r.setup().rate()+"×    "+(r.version().equals(book.version)?"当前版本":"历史版本"));
-                ImGui.separator();ImGui.popID();
-            }
+            imgui.ImGuiListClipper.forEach(historyRows.size(),historyItem);
         }
         ImGui.endChild();
     }

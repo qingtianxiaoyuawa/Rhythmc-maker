@@ -43,16 +43,26 @@ public final class HoldGroupModel {
     }
 
     public void reconcile(ChartManifest chart) {
+        reconcileBounded(chart, Integer.MAX_VALUE);
+    }
+
+    /** Enforce the edit budget before allocating fills. A rejected edit leaves the draft intact. */
+    public boolean reconcileBounded(ChartManifest chart, int limit) {
         var groups = indexGroups(chart);
-        if (groups.isEmpty()) return;
-        initializeRoles(groups);
+        if (groups.isEmpty()) return chart.notes == null || chart.notes.size() <= limit;
         var result = new ArrayList<ChartManifest.Note>(chart.notes.size());
         for (var n : chart.notes) {
             if (n == null || !n.visualOnly || !groups.containsKey(new GroupKey(n.trackId, n.holdGroup))) result.add(n);
         }
+        if (result.size() > limit) return false;
         var timing = ChartTiming.prepare(chart);
-        groups.forEach((key, members) -> appendFills(key.trackId(), key.groupId(), members, timing, result));
+        for (var entry : groups.entrySet()) {
+            var key = entry.getKey();
+            if (!appendFills(key.trackId(), key.groupId(), entry.getValue(), timing, result, limit)) return false;
+        }
+        initializeRoles(groups);
         chart.notes = result;
+        return true;
     }
 
     public void reconcileGroup(ChartManifest chart, int trackId, int groupId) {
@@ -60,19 +70,20 @@ public final class HoldGroupModel {
         GroupKey key = new GroupKey(trackId, groupId);
         List<ChartManifest.Note> members = realMembers(chart, key);
         List<ChartManifest.Note> generated = new ArrayList<>();
-        appendFills(trackId, groupId, members, ChartTiming.prepare(chart), generated);
+        appendFills(trackId, groupId, members, ChartTiming.prepare(chart), generated, Integer.MAX_VALUE);
         chart.notes = new ArrayList<>(chart.notes.stream().filter(note -> note == null || !note.visualOnly
                 || note.trackId != trackId || note.holdGroup != groupId).toList());
         chart.notes.addAll(generated);
     }
 
-    private void appendFills(int trackId, int groupId, List<ChartManifest.Note> members,
-                             ChartTiming.Prepared timing, List<ChartManifest.Note> generated) {
+    private boolean appendFills(int trackId, int groupId, List<ChartManifest.Note> members,
+                                ChartTiming.Prepared timing, List<ChartManifest.Note> generated, int limit) {
         for (int pair = 0; pair + 1 < members.size(); pair++) {
             ChartManifest.Note start = members.get(pair);
             ChartManifest.Note end = members.get(pair + 1);
             double span = Math.sqrt(Math.pow(end.x - start.x, 2) + Math.pow(end.y - start.y, 2) + Math.pow(end.z - start.z, 2));
             int count = HoldFillPlanner.fillCount(span, start.scaleZ, end.scaleZ);
+            if (count > limit - generated.size()) return false;
             for (int index = 1; index <= count; index++) {
                 double progress = index / (double) (count + 1);
                 ChartManifest.Note fill = new ChartManifest.Note();
@@ -87,6 +98,7 @@ public final class HoldGroupModel {
                 generated.add(fill);
             }
         }
+        return true;
     }
 
     public void moveInterior(ChartManifest chart, ChartManifest.Note endpoint, double previousHeadBeat, double previousTailBeat) {

@@ -204,6 +204,7 @@ Git 只跟踪工程文件。下表同时列出可选的本机资料目录和工�
 | `src/test/java/cn/qingtianxiaoyu/rhythmcmaker/client/playback/` | 音频格式回归 |
 | `src/test/java/cn/qingtianxiaoyu/rhythmcmaker/client/render/` | HUD 事件队列、特效编辑器、渲染及交互回归 |
 | `src/test/java/cn/qingtianxiaoyu/rhythmcmaker/common/scene/` | 场景包回归 |
+| `src/test/java/cn/qingtianxiaoyu/rhythmcmaker/config/` | 版本实例共享偏好、预设迁移、损坏设置与世界隔离回归 |
 | `src/test/java/cn/qingtianxiaoyu/rhythmcmaker/scene/` | 建筑预设、区块顺序与场景边界回归 |
 | `docs/agents/` | Agent 领域上下文和分诊说明 |
 | `docs/PROJECT_STRUCTURE.md`、`docs/PROJECT_MIGRATION.md` | 目录索引与迁移检查表 |

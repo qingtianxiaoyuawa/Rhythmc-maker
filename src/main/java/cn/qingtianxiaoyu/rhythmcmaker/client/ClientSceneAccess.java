@@ -80,20 +80,16 @@ public final class ClientSceneAccess {
     }
 
     static void importAsync(java.nio.file.Path source, Consumer<String> success, Consumer<String> failure) {
+        addScene(source, null, success, failure);
+    }
+
+    private static void addScene(java.nio.file.Path source, String copyId, Consumer<String> success, Consumer<String> failure) {
         MinecraftClient client = MinecraftClient.getInstance();
-        MinecraftServer server;
-        String chart;
-        java.nio.file.Path root;
-        try { server = server(); chart = chartId(); root = SceneEditStorage.sceneRoot(server, chart); }
-        catch (IOException exception) { failure.accept(exception.getMessage()); return; }
-        Thread.ofPlatform().daemon().name("rhythmc-scene-import").start(() -> {
-            try {
-                SceneEditStorage.importPackageAt(root, source);
-                client.execute(() -> success.accept("场景已导入"));
-            } catch (IOException | RuntimeException exception) {
-                client.execute(() -> failure.accept(exception.getMessage()));
-            }
-        });
+        runSceneTask((server, chart) -> RhythmcMaker.addSceneEditor(server, chart, source, copyId),
+                completion -> completion.whenComplete((name, error) -> client.execute(() -> {
+                    if (error == null) success.accept((copyId == null ? "场景已导入：" : "已复制场景：") + name);
+                    else failure.accept(error.getMessage());
+                })), failure);
     }
 
     static void exportAsync(String sceneId, java.nio.file.Path target, Consumer<String> success, Consumer<String> failure) {
@@ -112,13 +108,16 @@ public final class ClientSceneAccess {
     }
 
     static void copyAsync(String sceneId, Consumer<String> success, Consumer<String> failure) {
-        runSceneTask((server, chart) -> RhythmcMaker.copySceneEditor(server, chart, sceneId),
-                copied -> success.accept("已复制场景：" + copied.displayName), failure);
+        addScene(null, sceneId, success, failure);
     }
 
     static void deleteAsync(int sceneIndex, Consumer<String> success, Consumer<String> failure) {
+        deleteAsync(sceneIndex, null, success, failure);
+    }
+
+    static void deleteAsync(int sceneIndex, String id, Consumer<String> success, Consumer<String> failure) {
         runSceneTask((server, chart) -> {
-            RhythmcMaker.deleteSceneEditorFromClient(server, chart, sceneIndex);
+            RhythmcMaker.deleteSceneEditorFromClient(server, chart, sceneIndex, id);
             return "场景已删除";
         }, success, failure);
     }
@@ -135,50 +134,8 @@ public final class ClientSceneAccess {
                 })), failure);
     }
 
-    static void loadPreviewAsync(String sceneId, java.util.function.Consumer<byte[]> success) {
-        MinecraftClient client = MinecraftClient.getInstance();
-        java.nio.file.Path root;
-        try { root = SceneEditStorage.sceneRoot(server(), chartId()); } catch (IOException exception) { return; }
-        Thread.ofPlatform().daemon().name("rhythmc-scene-preview-read").start(() -> {
-            try { byte[] preview = SceneEditStorage.readPreview(root, sceneId); client.execute(() -> success.accept(preview)); } catch (IOException ignored) { client.execute(() -> success.accept(null)); }
-        });
-    }
-
-    static void loadStructureAsync(String sceneId, java.util.function.Consumer<byte[]> success,
-                                   java.util.function.Consumer<String> failure) {
-        MinecraftClient client = MinecraftClient.getInstance();
-        java.nio.file.Path root;
-        try {
-            root = SceneEditStorage.sceneRoot(server(), chartId());
-        } catch (IOException exception) {
-            failure.accept(exception.getMessage());
-            return;
-        }
-        Thread.ofPlatform().daemon().name("rhythmc-scene-thumb-source").start(() -> {
-            try {
-                byte[] structure = SceneEditStorage.packageStructure(root, sceneId);
-                client.execute(() -> success.accept(structure));
-            } catch (IOException | RuntimeException exception) {
-                client.execute(() -> failure.accept(exception.getMessage()));
-            }
-        });
-    }
-
-    static void savePreviewAsync(String sceneId, byte[] preview, java.util.function.Consumer<String> success, java.util.function.Consumer<String> failure) {
-        MinecraftClient client = MinecraftClient.getInstance();
-        java.nio.file.Path root;
-        try { root = SceneEditStorage.sceneRoot(server(), chartId()); } catch (IOException exception) { failure.accept(exception.getMessage()); return; }
-        Thread.ofPlatform().daemon().name("rhythmc-scene-preview").start(() -> {
-            try {
-                SceneEditStorage.savePreview(root, sceneId, preview);
-                client.execute(() -> {
-                    ScenePreviewTextures.invalidate(sceneId);
-                    success.accept("场景缩略图已保存");
-                });
-            } catch (IOException | RuntimeException exception) {
-                client.execute(() -> failure.accept(exception.getMessage()));
-            }
-        });
+    static java.nio.file.Path previewRoot() throws IOException {
+        return SceneEditStorage.sceneRoot(server(), chartId());
     }
 
     private static <T> void runSceneTask(SceneTask<T> task, Consumer<T> success, Consumer<String> failure) {
@@ -192,7 +149,7 @@ public final class ClientSceneAccess {
         server.execute(() -> {
             try {
                 T result = task.call(targetServer, targetChart);
-                client.execute(() -> success.accept(result));
+                client.execute(() -> { if (client.getServer() == targetServer) success.accept(result); });
             } catch (Exception exception) {
                 client.execute(() -> failure.accept(exception.getMessage() == null ? exception.getClass().getSimpleName() : exception.getMessage()));
             }
