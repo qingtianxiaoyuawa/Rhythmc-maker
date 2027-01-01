@@ -879,3 +879,17 @@ rmcdRegression、checkLocalRmcd exportSAFE 通过（26s）。三档共 27 次实
 gradlew.bat --offline --build-cache --console=plain deploy --continue 通过（4m23s，72 个任务，69 执行）。部署任务自动递增 2.4.197 → 2.4.198。文件名、fabric.mod.json、gradle.properties 一致，SHA-256 AD3DA7BFE4110863F204FAF43116D908A068890D3E80748285575EFFAD777AC3。对比 310 项目录集合无差异。9 份迁移副本的原字段递归核查未见已有值改变，仅补全默认值和 null，有一份早期 sceneInitialized 已被原版 Maker 读取器忽略，旧文件逐字节保留。
 
 部署状态 pending replace。旧版 2.4.197 在用，已备份并逐个验证保留的 10 个发布 JAR 与清单。临时脚本 .local-workspace/deployment/replace-2.4.198-20270101-130254.ps1（PID 12876），日志 replace-2.4.198-20270101-130254..log，标记 replace-2.4.198-20270101-130254..marker.json，最多等待 2 小时。PowerShell 更换扩展名时空扩展会保留点，日志与标记实际有连续两个点。三世界副本切换演练验证了 9 份工程、115 个原文件和索引哈希，独立迁移脚本 rmcd-2.4.198-20270101-130254.ps1（PID 23796）只在部署已校验、世界全解锁和全部原件哈希未变时切换，变更冲突则停止。
+
+### 2.4.199 · TextDisplay 复合片段（基线 39616ce）
+
+- JDK 25.0.1，`gradlew.bat --offline --build-cache --console=plain compileJava testClasses` 成功，18s。
+
+- `gradlew.bat --offline --build-cache --console=plain compoundRegression` 成功，36s。Fabric Knot 下验证嵌套、裁剪、轨道解绑、十个预设、RMCD 重开、ImGui 局部时间轴保存与撤销重做。
+
+- 复合片段复测 `gradlew.bat --offline --build-cache --console=plain compoundRegression studioDurationRegression --continue` 成功，32s。覆盖整体动画、预设跟随重映射、独立组合、损坏层级拒绝写入和隔离预览。复验上版 2.4.198 部署已生效，版本和 SHA-256 匹配，移除对应 done 替换标记。
+
+- 复合片段最终专项 `gradlew.bat --offline --build-cache --console=plain compoundRegression` 成功，29s。密集关键帧采样改用索引，保留局部第 0 拍和裁剪窗口。
+
+- 复合片段发布构建 `gradlew.bat --offline --build-cache --console=plain deploy --continue` 成功，5m 17s。由 deploy 自动递增 2.4.198 → 2.4.199。check 包含 62 项 Regression 任务，发行包检查通过。
+
+- 复合片段部署校验 PCL Rhythmc 3.0 的 `mods/rhythmc-maker-2.4.199.jar` 与构建产物版本和 SHA-256 一致，`82DB1EB19CEC142826766314319C57EA3999A303976F94E90149502BA9D585D4`。旧版 2.4.198 已备份并移除，10 个回滚包及清单校验通过。受管目录前后一致。未启动游戏，未实机验收键鼠、界面和完整播放。

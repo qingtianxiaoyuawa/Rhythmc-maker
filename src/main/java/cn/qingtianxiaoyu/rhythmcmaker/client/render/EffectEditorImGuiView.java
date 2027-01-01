@@ -6,6 +6,7 @@ import cn.qingtianxiaoyu.rhythmcmaker.common.effect.EffectTypeDefinition;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.EffectTypeRegistry;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.animation.EffectAnimationEvaluator;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectClipFrames;
+import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.TextCompound;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectClips;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectEditorLayout;
 
@@ -92,7 +93,9 @@ public final class EffectEditorImGuiView {
         if(!second)return false;
         if(editPopupOpen){dismissEditPopup=true;return true;}
         if(studioLibrary.cancel())return true;
-        return clipInspector.curves.cancel();
+        if(clipInspector.curves.cancel())return true;
+        if(parents.isEmpty())return false;
+        leaveCompound(parents.size()-1,false);return true;
     }
     private int resizeEdge;
     private final Runnable saveAction;
@@ -245,7 +248,7 @@ public final class EffectEditorImGuiView {
         this.saveAndCloseAction = saveAndCloseAction;
         this.chart = chart;
         if(second)parameterEditor.animatedField=(d,field)->clipInspector.fieldControls(d,field,
-                RhythmcMakerClient.isEffectEditorPreviewPrepared()?RhythmcMakerClient.editorPreviewFrameBeat():playhead[0],
+                RhythmcMakerClient.isEffectEditorPreviewPrepared()?localFrame():playhead[0],
                 this::beforeParameterMutation,()->{cachedTimelineRows=null;modified();});
         this.saveAction = saveAction;
         this.closeAction = closeAction;
@@ -324,6 +327,9 @@ public final class EffectEditorImGuiView {
         }
         createRequested = false;
         stagePopupOpen = ImGui.isPopupOpen("关闭特效编辑器") || editPopupOpen || timelinePopupOpen();
+        if(pendingScope!=null){
+            var operation=pendingScope;pendingScope=null;operation.run();
+        }
         applyDefaultDockLayout = false;
     }
 
@@ -441,9 +447,151 @@ public final class EffectEditorImGuiView {
 
     public void setStageMessage(String message) { status = message; }
 
+    private final CompoundInspector compoundPanel = new CompoundInspector();
+    private record Parent(EditorSnapshot scene,int index,List<EditorSnapshot> undo,List<EditorSnapshot> redo,
+                          Set<String> muted,Set<String> solo,double min,double max,int row){
+        JsonObject clip(){return scene.effects().get(index);}
+    }
+    private final Deque<Parent> parents=new ArrayDeque<>();
+    private boolean external=true,inherit=true;
+    private Runnable pendingScope;
+    private double offset(){
+        double total=0;
+        for(var parent:parents)total+=TextCompound.origin(parent.clip());
+        return total;
+    }
+    private double localFrame(){return RhythmcMakerClient.editorPreviewFrameBeat()-offset();}
+    private void changeCompound(boolean create,boolean preserve){
+        if(protectedSelection()) {showDeletionNotice("所选轨道或组合已锁定");return;}
+        try{
+            var change=create?CompoundTimeline.wrap(chart,workingEffects,layoutModel,selectedIndices,parents.size())
+                    :CompoundTimeline.unwrap(chart,workingEffects,layoutModel,selectedIndex,preserve);
+            rememberForUndo();
+            workingEffects.clear();workingEffects.addAll(change.data());
+            layoutModel.restore(change.layout());
+            cachedTimelineRows=null;bufferIndex=Integer.MIN_VALUE;
+            keyframePositions.clear();select(change.first());
+            for(int i=change.first()+1;i<workingEffects.size();i++)selectedIndices.add(i);
+            modified();
+        }catch(IllegalArgumentException|IllegalStateException invalid){showDeletionNotice(invalid.getMessage());}
+    }
+    private void enterCompound(){
+        var d=selectedEvent();
+        if(!TextCompound.is(d)||protectedSelection()||timelineDragSnapshot!=null)return;
+        if(parents.size()>=TextCompound.LIMIT)return;
+        TextCompound.validate(d,parents.size());
+        parents.push(new Parent(snapshot(),selectedIndex,List.copyOf(undoHistory),List.copyOf(redoHistory),
+                Set.copyOf(muted),Set.copyOf(solo),timelineZoomMin,timelineZoomMax,timelineRowOffset));
+        undoHistory.clear();redoHistory.clear();muted.clear();solo.clear();
+        timelineZoomMin=0;timelineZoomMax=1;timelineRowOffset=0;
+        restoreSnapshot(new EditorSnapshot(TextCompound.children(d),TextCompound.layout(d),List.of(),-1,List.of(),null));
+        select(0);
+        double from=EffectClips.number(TextCompound.info(d),"in",0);
+        double local=playhead[0]-TextCompound.origin(d);
+        if(local<from||local>=from+EffectClips.span(d))local=from;
+        playhead[0]=(float)Math.max(0,local);
+        scopeChanged();
+        seekAction.accept(playheadBeat());
+    }
+    private void scopeChanged(){
+        stageRevision++;timelineLastSeekBeat=Double.NaN;
+        parameterEditHistoryArmed=false;parameterEditor.clear();
+        studioLibrary.cancel();studioLibrary.textOnly=!parents.isEmpty();clipInspector.localTime=!parents.isEmpty();
+        status=parents.isEmpty()?"主时间轴":"正在编辑 · "+TextCompound.name(parents.peek().clip());
+    }
+    private void leaveCompound(int target,boolean discard){
+        if(timelineDragSnapshot!=null)return;
+        while(parents.size()>target){
+            var p=parents.peek();
+            var next=p.clip().deepCopy();
+            if(!discard){
+                TextCompound.contents(next,workingEffects,layoutModel.snapshot());
+                try{TextCompound.validate(next,parents.size()-1);EffectClips.compile(chart,next);}
+                catch(RuntimeException ex){showDeletionNotice(ex.getMessage()+" · 可撤销或放弃本层修改");return;}
+            }
+            parents.pop();
+            playhead[0]=(float)Math.max(0,playhead[0]+TextCompound.origin(next));
+            restoreSnapshot(p.scene);
+            undoHistory.clear();undoHistory.addAll(p.undo);redoHistory.clear();redoHistory.addAll(p.redo);
+            muted.clear();muted.addAll(p.muted);solo.clear();solo.addAll(p.solo);
+            timelineZoomMin=p.min;timelineZoomMax=p.max;timelineRowOffset=p.row;
+            if(!next.equals(p.clip())){
+                rememberForUndo();workingEffects.set(p.index,next);bufferIndex=Integer.MIN_VALUE;syncBuffers();modified();
+            }
+            scopeChanged();
+        }
+    }
+    private void breadcrumbs(){
+        if(parents.isEmpty())return;
+        if(ImGui.smallButton("主时间轴"))pendingScope=()->leaveCompound(0,false);
+        var it=parents.descendingIterator();
+        for(int i=1;it.hasNext();i++){
+            int level=i;
+            var title=TextCompound.name(it.next().clip());
+            if(it.hasNext()){
+                if(ImGui.smallButton("› "+title+"##level"+level))pendingScope=()->leaveCompound(level,false);
+            }else ImGui.textWrapped("› "+title);
+        }
+        if(ImGui.smallButton("返回上级"))pendingScope=()->leaveCompound(parents.size()-1,false);
+        if(ImGui.isItemHovered())ImGui.setTooltip("Esc 返回上级 · 右键可放弃本层修改");
+        if(ImGui.beginPopupContextItem("discard-layer")){
+            if(ImGui.menuItem("放弃本层修改并返回"))pendingScope=()->leaveCompound(parents.size()-1,true);
+            ImGui.endPopup();
+        }
+        if(ImGui.checkbox("显示外部特效",external)){external=!external;stageRevision++;}
+        if(ImGui.checkbox("应用上级变换",inherit)){inherit=!inherit;stageRevision++;}
+        var d=parents.peek().clip();
+        double from=EffectClips.number(TextCompound.info(d),"in",0);
+        ImGui.textDisabled(String.format(Locale.ROOT,"显示区间  %.2f – %.2f beat",from,from+EffectClips.span(d)));
+        ImGui.separator();
+    }
+    private record Root(List<JsonObject> edits,EffectEditorLayout layout){}
+    // Rebuild from inner to outer, always on copies. Mutes and isolation only affect previews.
+    private Root root(boolean preview){
+        var data=new ArrayList<>(workingEffects);
+        var rows=layoutModel.snapshot();
+        if(preview)filter(data,rows,muted,solo);
+        for(var p:parents){
+            var clip=p.clip().deepCopy();
+            if(!data.isEmpty()){
+                TextCompound.contents(clip,data,rows);
+                if(preview&&!inherit)TextCompound.reset(clip);
+            }else if(!preview)throw new IllegalArgumentException("复合片段至少需要一个文本图层");
+            var outer=new ArrayList<>(p.scene.effects());
+            rows=new EffectEditorLayout();
+            rows.tracks.addAll(p.scene.layout().tracks);
+            rows.positions.addAll(p.scene.layout().positions);
+            outer.set(p.index,clip);
+            if(preview){
+                for(int i=outer.size()-1;i>=0;i--)if(i==p.index?data.isEmpty():!external){
+                    outer.remove(i);rows.positions.remove(i);
+                }
+                if(external)filter(outer,rows,p.muted,p.solo);
+            }
+            data=outer;
+        }
+        return new Root(data,rows);
+    }
+    private static void filter(List<JsonObject> data,EffectEditorLayout layout,Set<String> mute,Set<String> solo){
+        for(int i=data.size()-1;i>=0;i--){
+            String row=layout.positions.get(i).trackId;
+            if(mute.contains(row)||!solo.isEmpty()&&!solo.contains(row)){
+                data.remove(i);layout.positions.remove(i);
+            }
+        }
+    }
+
     public String stageDraft() {
         muted.removeIf(id->layoutModel.track(id)==null);
         solo.removeIf(id->layoutModel.track(id)==null);
+        if(!parents.isEmpty()){
+            var root=root(true);
+            for(int i=0;i<root.edits.size();i++)if("HIDE_NOTES".equals(eventType(root.edits.get(i)))){
+                var copy=root.edits.get(i).deepCopy();
+                copy.addProperty("hideLane",root.layout.positions.get(i).trackId);root.edits.set(i,copy);
+            }
+            return !external||soloStudio&&!solo.isEmpty()?"{\"studioOnly\":"+root.edits+"}":root.edits.toString();
+        }
         if (!dirty&&muted.isEmpty()&&solo.isEmpty()) return "";
         if (!second && !parameterEditor.errors(workingEffects).isEmpty())
             throw new IllegalArgumentException("预览等待参数有效");
@@ -465,6 +613,13 @@ public final class EffectEditorImGuiView {
     public void saveToChart() {
         if (chart == null) return;
         if (!validateParameters()) throw new IllegalStateException(status);
+        if(!parents.isEmpty()){
+            var root=root(false);
+            EffectClips.save(chart,true,root.edits,root.layout);
+            var outer=parents.getLast().clip();
+            if(outer.has("_effectEditorSlot"))outer.add("_effectEditorSlot",root.edits.get(parents.getLast().index).get("_effectEditorSlot"));
+            return;
+        }
         applyPendingEdits();
         EffectEditorLayout layout = layoutModel.snapshot();
         layout.keyframes = new ArrayList<>();
@@ -560,7 +715,7 @@ public final class EffectEditorImGuiView {
     public boolean validateParameters() {
         List<String> errors = parameterEditor.errors(workingEffects);
         if (errors.isEmpty() && second) try {
-            for (JsonObject d : workingEffects) for (JsonObject part : EffectClips.compile(chart,d)) cn.qingtianxiaoyu.rhythmcmaker.common.chart.Rhythmc3EffectCodec.exportEffect(part);
+            for (JsonObject d : parents.isEmpty()?workingEffects:root(false).edits) for (JsonObject part : EffectClips.compile(chart,d)) cn.qingtianxiaoyu.rhythmcmaker.common.chart.Rhythmc3EffectCodec.exportEffect(part);
         } catch (RuntimeException invalid) { errors = List.of(String.valueOf(invalid.getMessage())); }
         if (errors.isEmpty()) return true;
         status = "参数校验失败：" + errors.get(0);
@@ -705,10 +860,12 @@ public final class EffectEditorImGuiView {
         if (!stacked) { ImGui.sameLine(0, ImGui.getStyle().getItemInnerSpacingX()); ImGui.textUnformatted("每 Beat 分数"); }
         ImGui.textWrapped(status);
         ImGui.separator();
+        breadcrumbs();
         if(second&&studioLibrary.render(chart,workingEffects,layoutModel,selectedIndices,playhead[0],this::applyPaste,this::showDeletionNotice)){
             ImGui.end();return;
         }
         for (EffectTypeDefinition definition : registry.definitions()) {
+            if(!parents.isEmpty()&&!TextCompound.TEXT.equals(definition.eventType()))continue;
             if(second&&!studioLibrary.matches(definition.eventType(),definition.displayName()))continue;
             if (second && !EffectClips.libraryEntry(definition.eventType())) continue;
             ImGui.pushID(definition.eventType());
@@ -735,7 +892,7 @@ public final class EffectEditorImGuiView {
     }
 
     public double playheadBeat() {
-        return Math.max(0.0, playhead[0]);
+        return Math.max(0.0, playhead[0]+offset());
     }
 
     public void presentPreview(MinecraftClient client) {
@@ -782,7 +939,8 @@ public final class EffectEditorImGuiView {
             return;
         }
         EffectTypeDefinition definition = registry.find(eventType(event));
-        if (second && definition != null)
+        if(second&&TextCompound.is(event))ImGui.textColored(CompoundInspector.ACCENT,"复合片段 · "+TextCompound.children(event).size()+" 层");
+        else if (second && definition != null)
             ImGui.textColored(ClipStyle.accent(eventType(event)), definition.displayName());
         else ImGui.text("类型：" + displayText(eventType(event)));
         if (definition == null) {
@@ -796,7 +954,7 @@ public final class EffectEditorImGuiView {
             if(clipInspector.focused(event)) {
                 if(ImGui.smallButton("返回事件"))select(selectedIndex);
                 else {ImGui.sameLine();ImGui.textColored(InspectorPanel.MINT,"关键帧");}
-            } else ImGui.textDisabled("起点  " + layoutModel.position(selectedIndex).label());
+            } else ImGui.textDisabled("起点  " + (parents.isEmpty()?layoutModel.position(selectedIndex).label():formatBeatPosition(eventBeat(event))));
         }
         else ImGui.text("位置：" + layoutModel.position(selectedIndex).label());
         ImGui.separator();
@@ -810,11 +968,14 @@ public final class EffectEditorImGuiView {
             ImGui.pushStyleVar(ImGuiStyleVar.FramePadding, 6, 4);
             try {
                 if (EffectClips.SPANS.contains(eventType(event))) {
-                    if (!clipInspector.focused(event)) {
+                    if(!clipInspector.focused(event)&&TextCompound.is(event)){
+                        compoundPanel.render(event,clipInspector,RhythmcMakerClient.isEffectEditorPreviewPrepared()?localFrame():playhead[0],
+                                this::beforeParameterMutation,()->{cachedTimelineRows=null;modified();},()->pendingScope=this::enterCompound);
+                    }else if (!clipInspector.focused(event)) {
                         parameterChanged =
                                 parameterEditor.render(event, workingEffects, chart, true);
                         if(eventType(event).equals("TEXT_DISPLAY")&&clipInspector.extraFields(event,
-                                RhythmcMakerClient.isEffectEditorPreviewPrepared()?RhythmcMakerClient.editorPreviewFrameBeat():playhead[0],
+                                RhythmcMakerClient.isEffectEditorPreviewPrepared()?localFrame():playhead[0],
                                 this::beforeParameterMutation,()->{cachedTimelineRows=null;modified();}))modified();
                         if (clipInspector.renderBehaviour(event, this::rememberForUndo))
                             modified();
@@ -823,7 +984,7 @@ public final class EffectEditorImGuiView {
                         ImGui.spacing();
                         double activeBeat =
                                 RhythmcMakerClient.isEffectEditorPreviewPrepared()
-                                        ? RhythmcMakerClient.editorPreviewFrameBeat()
+                                        ? localFrame()
                                         : playhead[0];
                         if (clipInspector.render(chart, event, activeBeat, this::rememberForUndo)) {
                             modified();
@@ -846,7 +1007,7 @@ public final class EffectEditorImGuiView {
         if (parameterChanged) modified();
         if (!ImGui.isAnyItemActive()) parameterEditHistoryArmed = false;
         if (!second)
-            EffectAnimationEvaluator.evaluate(event, RhythmcMakerClient.effectEditorCurrentBeat())
+            EffectAnimationEvaluator.evaluate(event, (RhythmcMakerClient.effectEditorCurrentBeat()-offset()))
                     .ifPresent(
                             sample -> {
                                 if (!sample.values().isEmpty()) {
@@ -879,7 +1040,7 @@ public final class EffectEditorImGuiView {
         if(!second)drawTimelineControls();
         double maxBeat = timelineMaxBeat();
         if (RhythmcMakerClient.isEffectEditorPreviewPrepared()) {
-            playhead[0] = (float) Math.max(0.0, Math.min(maxBeat, RhythmcMakerClient.editorPreviewFrameBeat()));
+            playhead[0] = (float) Math.max(0.0, Math.min(maxBeat, localFrame()));
         }
         String positionText = formatBeatPosition(playhead[0]);
         if(second){studioToolbar(positionText);clipInspector.curves.revision(chart,stageRevision);}
@@ -971,7 +1132,7 @@ public final class EffectEditorImGuiView {
         switch (control) {
             case PLAY_PAUSE -> togglePlaybackAction.run();
             case RETURN_TO_START -> {
-                replayAction.run();
+                if(parents.isEmpty())replayAction.run();else seekAction.accept(Math.max(0,offset()));
                 playhead[0] = 0.0f;
                 timelineLastSeekBeat = 0.0;
                 status = "已回到开头";
@@ -1459,6 +1620,12 @@ public final class EffectEditorImGuiView {
         }
         if(second){
             boolean shift=(input.modifiers()&GLFW.GLFW_MOD_SHIFT)!=0;
+            boolean alt=(input.modifiers()&GLFW.GLFW_MOD_ALT)!=0;
+            if(alt&&input.key()==GLFW.GLFW_KEY_G){changeCompound(true,false);return true;}
+            if(alt&&input.key()==GLFW.GLFW_KEY_LEFT&&!parents.isEmpty()){leaveCompound(parents.size()-1,false);return true;}
+            if(input.key()==GLFW.GLFW_KEY_F2&&TextCompound.is(selectedEvent())&&!protectedSelection()){
+                select(selectedIndex);compoundPanel.rename=true;return true;
+            }
             if(control&&input.key()==GLFW.GLFW_KEY_B){split(shift);return true;}
             if(control&&input.key()==GLFW.GLFW_KEY_D){duplicate(Double.NaN);return true;}
             if(control&&input.key()==GLFW.GLFW_KEY_X&&isTimelineKeyboardTarget()){
@@ -1471,7 +1638,7 @@ public final class EffectEditorImGuiView {
         if (control && input.key() == GLFW.GLFW_KEY_C) { copySelectedEffects(); return true; }
         if (control && input.key() == GLFW.GLFW_KEY_V) {
             double target = RhythmcMakerClient.isEffectEditorPlaybackRequested()
-                    ? RhythmcMakerClient.effectEditorCurrentBeat() : playhead[0];
+                    ? (RhythmcMakerClient.effectEditorCurrentBeat()-offset()) : playhead[0];
             if (second && clipboard.hasFrame() && (clipInspector.focused(selectedEvent())
                     || clipboard.prefersFrame(selectedEvent(), target)))
                 pasteFrame(selectedIndex,target);
@@ -1526,7 +1693,7 @@ public final class EffectEditorImGuiView {
 
     private void moveTimelinePlayhead(int direction, boolean fast) {
         double currentBeat = RhythmcMakerClient.isEffectEditorPlaybackRequested()
-                ? RhythmcMakerClient.effectEditorCurrentBeat() : playhead[0];
+                ? (RhythmcMakerClient.effectEditorCurrentBeat()-offset()) : playhead[0];
         double normalStep = 1.0 / Math.max(1, chart == null ? 1 : chart.divisionsPerBeat);
         double beatStep = 1.0;
         seekTimelineBeat(currentBeat + direction * (fast ? beatStep : normalStep), timelineMaxBeat());
@@ -1534,7 +1701,7 @@ public final class EffectEditorImGuiView {
 
     private void moveTimelinePlayhead(int direction, double beatStep) {
         double currentBeat = RhythmcMakerClient.isEffectEditorPlaybackRequested()
-                ? RhythmcMakerClient.effectEditorCurrentBeat() : playhead[0];
+                ? (RhythmcMakerClient.effectEditorCurrentBeat()-offset()) : playhead[0];
         seekTimelineBeat(currentBeat + direction * beatStep, timelineMaxBeat());
     }
 
@@ -1717,9 +1884,7 @@ public final class EffectEditorImGuiView {
                 if (allowTooltip && !dot && Math.abs(ImGui.getMousePosX() - markerX) < 9 && Math.abs(ImGui.getMousePosY() - markerY) < 9) {
                     int denominator = marker.kind() == TimelineMarkerKind.EVENT
                             ? layoutModel.position(marker.eventIndex()).denominator : second ? chart.divisionsPerBeat : keyframePosition(marker).denominator;
-                    ImGui.setTooltip(
-                            new EffectEditorLayout.Position("", marker.beat(), denominator)
-                                    .label());
+                    ImGui.setTooltip(parents.isEmpty()?new EffectEditorLayout.Position("",marker.beat(),denominator).label():formatBeatPosition(marker.beat()));
                 }
             }
             for (DragOrigin origin : timelineDragOrigins) {
@@ -1784,11 +1949,28 @@ public final class EffectEditorImGuiView {
             for (var h : hits) if (h.dot() && selectedIndices.contains(h.marker().eventIndex()))
                 drawTimelineMarker(drawList, h.marker(), h.x(), h.y());
             var hover = findTimelineHit(ImGui.getMousePosX(), ImGui.getMousePosY(), hits);
+            if(allowTooltip&&hover!=null&&!hover.dot()){
+                var d=workingEffects.get(hover.marker().eventIndex());
+                if(TextCompound.is(d))ImGui.setTooltip(String.format(Locale.ROOT,"%s · %d 层 · %.2f beat%n双击进入片段",TextCompound.name(d),TextCompound.children(d).size(),EffectClips.span(d)));
+            }
             if (allowTooltip && hover != null && hover.dot()) {
                 var m = hover.marker();
                 ImGui.setTooltip(clipLabel(workingEffects.get(m.eventIndex())) + "\n"
-                        + new EffectEditorLayout.Position("", m.beat(), layoutModel.position(m.eventIndex()).denominator).label());
+                        + (parents.isEmpty()?new EffectEditorLayout.Position("",m.beat(),layoutModel.position(m.eventIndex()).denominator).label():formatBeatPosition(m.beat())));
             }
+        }
+        if(!parents.isEmpty()){
+            double start=0,end=Double.POSITIVE_INFINITY,base=0;
+            for(var parent:parents){
+                base+=TextCompound.origin(parent.clip());
+                start=Math.max(start,eventBeat(parent.clip())-base);
+                end=Math.min(end,StudioEdit.end(parent.clip())-base);
+            }
+            float a=Math.clamp(timelineBeatToX(start,minBeat,maxVisibleBeat,timelineLeft,timelineWidth),timelineLeft,timelineRight);
+            float b=Math.clamp(timelineBeatToX(end,minBeat,maxVisibleBeat,timelineLeft,timelineWidth),timelineLeft,timelineRight);
+            if(a>timelineLeft)drawList.addRectFilled(timelineLeft,rowsTop,a,rowsBottom,0x8c100d12);
+            if(b<timelineRight)drawList.addRectFilled(b,rowsTop,timelineRight,rowsBottom,0x8c100d12);
+            if(b>a)drawList.addLine(a,rowsTop,b,rowsTop,CompoundInspector.ACCENT,2);
         }
         float playheadX = timelineBeatToX(playhead[0], minBeat, maxVisibleBeat, timelineLeft, timelineWidth);
         playheadX = Math.max(timelineLeft, Math.min(timelineRight, playheadX));
@@ -1986,6 +2168,7 @@ public final class EffectEditorImGuiView {
                     }
                     if(second&&marker.kind()==TimelineMarkerKind.EVENT&&ImGui.isMouseDoubleClicked(0)){
                         select(marker.eventIndex());selectedIndices.clear();selectedIndices.add(selectedIndex);
+                        if(TextCompound.is(selectedEvent())){pendingScope=this::enterCompound;return;}
                         seekExact(marker.beat(),maxBeat);ImGui.setWindowFocus("特效参数设置##effect-inspector");return;
                     }
                     timelineControlSelection =
@@ -2124,7 +2307,7 @@ public final class EffectEditorImGuiView {
         float w = end - x;
         if (w < 1) return;
         String type = eventType(d);
-        int accent = ClipStyle.accent(type);
+        int accent = TextCompound.is(d)?CompoundInspector.ACCENT:ClipStyle.accent(type);
         h=Math.max(10,Math.min(26,h));
         boolean hover=ImGui.getMousePosX()>=x&&ImGui.getMousePosX()<=end&&Math.abs(ImGui.getMousePosY()-y)<=h;
         draw.addRectFilled(x, y - h, end, y + h, ClipStyle.surface(accent), 5);
@@ -2176,14 +2359,17 @@ public final class EffectEditorImGuiView {
             if (w > 32) {
                 float reserve=7;
                 if(w>158){
-                    String duration=String.format(Locale.ROOT,"%.2f b",EffectClips.span(d));
+                    String duration=TextCompound.is(d)?TextCompound.info(d).getAsJsonArray("layers").size()+" 层":String.format(Locale.ROOT,"%.2f b",EffectClips.span(d));
                     ImGui.calcTextSize(toolbarTextSize,duration);
                     reserve=toolbarTextSize.x+14;
                     draw.addText(end-reserve+5,y-ImGui.getTextLineHeight()*.5f-4,0xffdad6ce,duration);
                 }
                 float indent=8;
                 if(w>reserve+75){
-                    EffectLibraryTile.symbol(draw,type,x+6,y-12,17,accent);
+                    if(TextCompound.is(d)){
+                        draw.addRect(x+7,y-11,x+19,y-2,accent,2);
+                        draw.addRectFilled(x+10,y-8,x+22,y+1,accent,2);
+                    }else EffectLibraryTile.symbol(draw,type,x+6,y-12,17,accent);
                     indent=26;
                 }
                 draw.pushClipRect(x + 6, y - h + 1, end - reserve, y + h - 2, true);
@@ -2233,6 +2419,7 @@ public final class EffectEditorImGuiView {
     }
 
     private String clipLabel(JsonObject d) {
+        if(TextCompound.is(d))return TextCompound.name(d);
         String t = eventType(d);
         var p = d.getAsJsonObject("properties");
         if (t.equals("HIDE_NOTES")) return hideScope(d);
@@ -2386,7 +2573,7 @@ public final class EffectEditorImGuiView {
             dirty = timelineDragWasDirty;
             stageRevision++;
             status = failure;
-            if (!RhythmcMakerClient.isEditorStageView()) seekAction.accept((double) playhead[0]);
+            if (!RhythmcMakerClient.isEditorStageView()) seekAction.accept(playheadBeat());
         } else {
             while(undoHistory.size()>=80)undoHistory.removeLast();
             undoHistory.push(timelineDragSnapshot);
@@ -2444,6 +2631,16 @@ public final class EffectEditorImGuiView {
         boolean sameGroup=grouped&&selectedIndices.stream().allMatch(i->
                 StudioEdit.group(d).equals(StudioEdit.group(workingEffects.get(i))));
         if(!sameGroup&&ImGui.menuItem("组合","Ctrl+G",false,!single))group(false);
+        String why=CompoundTimeline.reason(workingEffects,selectedIndices,parents.size());
+        if(ImGui.menuItem("创建复合片段","Alt+G",false,why.isEmpty()))pendingScope=()->changeCompound(true,false);
+        if(!why.isEmpty()&&ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled))ImGui.setTooltip(why);
+        if(single&&TextCompound.is(d)){
+            if(ImGui.menuItem("进入复合片段"))pendingScope=this::enterCompound;
+            if(ImGui.menuItem("重命名","F2"))compoundPanel.rename=true;
+            if(ImGui.menuItem("解除复合片段 · 保留画面"))pendingScope=()->changeCompound(false,true);
+            if(ImGui.menuItem("解除复合片段 · 还原内部"))pendingScope=()->changeCompound(false,false);
+            if(ImGui.menuItem("重置整体变换与动画")){rememberForUndo();TextCompound.reset(d);modified();cachedTimelineRows=null;}
+        }
         if(grouped&&ImGui.menuItem("取消组合","Ctrl+Shift+G"))group(true);
         if(d.has("editGroup")){
             if(single){
@@ -2613,6 +2810,7 @@ public final class EffectEditorImGuiView {
                 if (!source.trackId.equals(trackId)) continue;
                 var cloned=second ? EffectClips.copy(workingEffects.get(index), chart, workingEffects) : workingEffects.get(index).deepCopy();
                 if(second){
+                    if(!parents.isEmpty())TextCompound.freshIds(cloned);
                     StudioEdit.detach(cloned);
                     if(cloned.has("editGroup"))cloned.addProperty("editGroup",groups.computeIfAbsent(StudioEdit.group(cloned),k->java.util.UUID.randomUUID().toString()));
                 }
@@ -2677,7 +2875,8 @@ public final class EffectEditorImGuiView {
         if (cachedTimelineRows != null && cachedTimelineRevision == layoutModel.revision() && cachedSongDuration==chart.durationSeconds) return cachedTimelineRows;
         cachedSongDuration=chart.durationSeconds;
         List<TimelineRow> rows = new ArrayList<>();
-        cachedTimelineMaxBeat = cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.canvas(chart,1);
+        cachedTimelineMaxBeat = parents.isEmpty()?cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.canvas(chart,1):
+                Math.max(1,EffectClips.span(parents.peek().clip())+EffectClips.number(TextCompound.info(parents.peek().clip()),"in",0));
         List<EffectEditorLayout.Track> orderedTracks = new ArrayList<>(layoutModel.tracks());
         List<EffectTypeDefinition> definitions = registry.definitions();
         orderedTracks.sort((left, right) -> Integer.compare(definitionOrder(definitions, left.type), definitionOrder(definitions, right.type)));
@@ -2825,7 +3024,7 @@ public final class EffectEditorImGuiView {
         double target=Math.max(0,Math.min(maxBeat,beat));
         playhead[0] = (float) target;
         if (Double.isNaN(timelineLastSeekBeat) || Math.abs(timelineLastSeekBeat - target) > 0.0001) {
-            seekAction.accept(target);
+            seekAction.accept(Math.max(0,target+offset()));
             timelineLastSeekBeat = target;
         }
         status = "播放头已跳转到 " + formatBeatPosition(target);
@@ -3150,6 +3349,7 @@ public final class EffectEditorImGuiView {
     }
 
     private void addEffect(EffectTypeDefinition definition) {
+        if(!parents.isEmpty()&&!TextCompound.TEXT.equals(definition.eventType()))return;
         if(layoutModel.locked(contextTrackId)){showDeletionNotice("轨道已锁定");return;}
         if(second&&contextProperty!=null){
             for(int i=0;i<workingEffects.size();i++){
@@ -3201,6 +3401,7 @@ public final class EffectEditorImGuiView {
             if ("HIDE_NOTES".equals(definition.eventType()))
                 properties.add("noteTypes",com.google.gson.JsonParser.parseString("[\"TAP\",\"LOOK\",\"HOLD\",\"DODGE\"]"));
         }
+        if(!parents.isEmpty())TextCompound.freshIds(event);
         EffectClips.detachCopy(event);
         workingEffects.add(event);
         layoutModel.addEvent(definition.eventType(), eventBeat(event), chart.divisionsPerBeat, contextTrackId);
@@ -3292,6 +3493,11 @@ public final class EffectEditorImGuiView {
         }catch(RuntimeException invalid){showDeletionNotice("未粘贴："+invalid.getMessage());}
     }
     private void applyPaste(EffectClipboard.Paste plan){
+            if(!parents.isEmpty())try{
+                for(var d:plan.events()){
+                    TextCompound.validate(d,parents.size());TextCompound.freshIds(d);
+                }
+            }catch(RuntimeException invalid){showDeletionNotice(invalid.getMessage());return;}
             rememberForUndo();
             int first = workingEffects.size();
             workingEffects.addAll(plan.events());
@@ -3534,6 +3740,7 @@ public final class EffectEditorImGuiView {
     private static String format(double value) { return String.format(Locale.ROOT, "%.2f", value); }
 
     private String formatBeatPosition(double beat) {
+        if(!parents.isEmpty())return String.format(Locale.ROOT,"片段 %.3f beat",beat);
         return new EffectEditorLayout.Position(
                         "", Math.max(0.0, beat), chart == null ? 1 : chart.divisionsPerBeat)
                 .label();

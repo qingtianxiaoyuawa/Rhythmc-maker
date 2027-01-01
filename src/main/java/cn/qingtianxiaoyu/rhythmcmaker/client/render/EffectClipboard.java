@@ -1,4 +1,5 @@
 package cn.qingtianxiaoyu.rhythmcmaker.client.render;
+import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.TextCompound;
 
 import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.EffectClips;
@@ -95,6 +96,12 @@ final class EffectClipboard {
     }
 
     private void validateBindings(ChartManifest chart, JsonObject event) {
+        if(TextCompound.is(event)){
+            TextCompound.validate(event,0);
+            var meta=TextCompound.info(event);
+            if(meta.has("follow"))validateTrack(chart,meta.get("follow").getAsInt());
+            for(var layer:TextCompound.children(event))validateBindings(chart,layer);
+        }
         var p = event.getAsJsonObject("properties");
         if (p == null) return;
         if (p.has("track")) validateTrack(chart,p.get("track").getAsInt());

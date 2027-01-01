@@ -1,4 +1,5 @@
 package cn.qingtianxiaoyu.rhythmcmaker.client.render;
+import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.TextCompound;
 
 import cn.qingtianxiaoyu.rhythmcmaker.client.StudioPresetFiles;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest;
@@ -12,6 +13,7 @@ import java.util.function.Consumer;
 
 /** Per-screen UI state. Dragging computes a detached plan, never mutates the live timeline. */
 final class StudioLibrary {
+    boolean textOnly;
     private final ImString filter=new ImString(100),name=new ImString(128);
     private JsonObject local,dragging,pending;
     private List<JsonObject> factory;
@@ -80,6 +82,7 @@ final class StudioLibrary {
             String title=value.get("name").getAsString().strip();
             if(title.isEmpty()||title.length()>48||next.has(title))throw new IllegalArgumentException("名称为空、超过 48 字或已存在");
             StudioPresets.check(value,chart);
+            if(textOnly&&!StudioPresets.textOnly(value))throw new IllegalArgumentException("片段内部只能导入文本展示实体预设");
             value.addProperty("name",title);next.add(title,value);
         }
         try{
@@ -141,6 +144,7 @@ final class StudioLibrary {
                 String a=p.get("arena").getAsString();
                 arenas.put(a,new ImString(a,Math.max(256,a.length()*4+8)));
             }
+            if(TextCompound.is(d))StudioPresets.bindLayers(d,id->{binding(id.getAsInt());return id.getAsInt();},false);
             if(p.has("track"))binding(p.get("track").getAsInt());
             if(p.has("tracks"))for(var id:p.getAsJsonArray("tracks"))binding(id.getAsInt());
             if(d.has("frames"))for(var item:d.getAsJsonArray("frames")){
@@ -344,6 +348,7 @@ final class StudioLibrary {
         var all=new ArrayList<JsonObject>();
         if(local!=null)for(var e:local.entrySet())all.add(e.getValue().getAsJsonObject());
         all.addAll(factory);
+        if(textOnly)all.removeIf(p->!StudioPresets.textOnly(p));
         if(!filter.get().isBlank()){
             // A collapsed category must not hide matches. Do not change its saved open state.
             ImGui.pushID("preset-search");

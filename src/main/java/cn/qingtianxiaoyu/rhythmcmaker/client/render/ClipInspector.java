@@ -1,4 +1,5 @@
 package cn.qingtianxiaoyu.rhythmcmaker.client.render;
+import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.TextCompound;
 
 import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.*;
@@ -392,10 +393,11 @@ final class ClipInspector {
         return null;
     }
 
+    boolean localTime;
     boolean create(JsonObject d, double beat, Runnable before) {
         if (!EffectClipFrames.canAuthorKeys(EffectClips.type(d))
                 || atBeat(d, beat - EffectClips.number(d, "beat", 0), null) != null) return false;
-        return insert(d, EffectClipFrames.channels(EffectClips.type(d)).getFirst(), beat, before);
+        return insert(d, EffectClipFrames.editable(d).getFirst(), beat, before);
     }
 
     boolean removeFrame(JsonObject d, Runnable before) {
@@ -407,6 +409,7 @@ final class ClipInspector {
     }
 
     static boolean accepts(JsonObject d, String channel, double absolute, JsonObject except) {
+        if(!TextCompound.allowed(d,channel))return false;
         double at = absolute - EffectClips.number(d, "beat", 0), len = EffectClips.span(d);
         if (!EffectClipFrames.canAuthorKeys(EffectClips.type(d))
                 || !Double.isFinite(at)
@@ -597,9 +600,10 @@ final class ClipInspector {
         double relative = at();
         panel.header(d,selected,channels.stream().map(InspectorPanel::section).toList());
         if(panel.motion())return panel.animations(d,playhead,before);
-        var beat=new ImDouble(1+start+relative);
+        int displayOrigin=localTime?0:1;
+        var beat=new ImDouble(displayOrigin+start+relative);
         ImGui.setNextItemWidth(Math.max(30,ImGui.getContentRegionAvailX()-65));
-        if(ImGui.inputDouble("拍点",beat,0,0,"%.4f")&&Double.isFinite(beat.get())&&shift(d,selected,beat.get()-1,before)){sort(d);return true;}
+        if(ImGui.inputDouble("拍点",beat,0,0,"%.4f")&&Double.isFinite(beat.get())&&shift(d,selected,beat.get()-displayOrigin,before)){sort(d);return true;}
         boolean changed=false;
         for(String ch:channels){
             if(!panel.show(ch))continue;

@@ -68,6 +68,13 @@ final class StudioEdit {
         double shift=from-start(original), length=until-from, ratio=length/span(original);
         if(type(d).equals("TEXT_DISPLAY")){
             d.addProperty("initialState",true);
+            if(cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.TextCompound.is(d)){
+                if(scale)cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.TextCompound.retimeChildren(d,t->t*ratio);
+                else {
+                    var meta=d.getAsJsonObject("compound");
+                    meta.addProperty("in",number(meta,"in",0)+shift);
+                }
+            }
             TextMotion.retime(d,t->scale?t*ratio:t-shift);
             double origin=scale?number(d,"trimOrigin",0)*ratio:number(d,"trimOrigin",0)-shift;
             if(origin< -1e-8)d.addProperty("trimOrigin",origin);else d.remove("trimOrigin");

@@ -120,6 +120,7 @@ public final class EffectClips {
 
     public static JsonObject copy(JsonObject d, ChartManifest chart, List<JsonObject> working) {
         JsonObject c = d.deepCopy();
+        if(TextCompound.is(c)){TextCompound.freshIds(c);return c;}
         if (type(c).equals("HOLOGRAM") || type(c).equals("TEXT_DISPLAY")) {
             List<JsonObject> used = new ArrayList<>(chart.effects);
             used.addAll(working);
@@ -346,6 +347,13 @@ public final class EffectClips {
         for (Packet packet : packets)
             if (packet.draft != null
                     && Set.of("HOLOGRAM", "TEXT_DISPLAY").contains(type(packet.draft))) {
+                if(TextCompound.is(packet.draft)){
+                    for(var part:packet.parts)if(type(part).equals("TEXT_DISPLAY")){
+                        String leaf=part.getAsJsonObject("properties").get("id").getAsString();
+                        if(!reserved.add(leaf))throw new IllegalArgumentException("文本图层编号冲突："+leaf);
+                    }
+                    continue;
+                }
                 String id = packet.draft.getAsJsonObject("properties").get("id").getAsString();
                 if (!reserved.add(id)) throw new IllegalArgumentException("对象编号冲突：" + id);
             }
@@ -442,6 +450,7 @@ public final class EffectClips {
             var d = g.draft.deepCopy();
             double start = number(d, "beat", 0), m = map.applyAsDouble(start);
             if (d.has("span")) d.addProperty("span", map.applyAsDouble(start + span(d)) - m);
+            TextCompound.retimeChildren(d,at->map.applyAsDouble(start+at)-m);
             TextMotion.retime(d,at->map.applyAsDouble(start+at)-m);
             for(String name:List.of("trimOrigin","trimTimeStart","trimTimeEnd"))if(d.has(name))
                 d.addProperty(name,map.applyAsDouble(start+number(d,name,0))-m);
@@ -522,6 +531,7 @@ public final class EffectClips {
     public static List<JsonObject> compile(ChartManifest chart, JsonObject d) {
         String t = type(d);
         double start = number(d, "beat", 0), length = span(d);
+        if(TextCompound.is(d))return TextCompound.expand(chart,d);
         if(d.has("motions"))d=TextMotion.bake(d);
         JsonObject p = d.getAsJsonObject("properties").deepCopy();
         List<JsonObject> out = new ArrayList<>();

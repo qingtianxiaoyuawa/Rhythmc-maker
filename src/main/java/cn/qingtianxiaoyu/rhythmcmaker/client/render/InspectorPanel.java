@@ -1,4 +1,5 @@
 package cn.qingtianxiaoyu.rhythmcmaker.client.render;
+import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.TextCompound;
 
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.*;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.TextMotion.*;
@@ -138,7 +139,9 @@ final class InspectorPanel {
     void header(JsonObject d,JsonObject key,Collection<String> categories){
         var names=new LinkedHashSet<>(categories);
         boolean text=EffectClips.type(d).equals("TEXT_DISPLAY");
-        if(text)names=new LinkedHashSet<>(List.of("内容","变换","外观","跟随","动画"));
+        if(TextCompound.is(d)){
+            if(key==null)names=new LinkedHashSet<>(List.of("变换","外观","跟随","动画","内容"));
+        }else if(text)names=new LinkedHashSet<>(List.of("内容","变换","外观","跟随","动画"));
         if(owner!=d){owner=d;tab="";index=group=0;focused=null;}
         if(key!=null&&key!=focused)tab=section(key.get("channel").getAsString());
         focused=key;
@@ -218,6 +221,7 @@ final class InspectorPanel {
         if(ImGui.beginCombo("##add","添加"+GROUPS[group]+"动画")){
             try{
                 for(var kind:Preset.values())if(kind.group().ordinal()==group){
+                    if(TextCompound.is(d)&&kind==Preset.TYPEWRITER)continue;
                     boolean add=ImGui.selectable(kind.label);
                     if(ImGui.isItemHovered())hint.hover(kind,kind.create(kind.group()==Group.LOOP?span:Math.min(span,1d/divisions())),d);
                     if(add){

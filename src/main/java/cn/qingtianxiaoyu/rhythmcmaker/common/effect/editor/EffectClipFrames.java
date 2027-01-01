@@ -57,6 +57,7 @@ public final class EffectClipFrames {
     public static List<String> editable(JsonObject d){
         List<String> fields=new ArrayList<>();
         for(var field:channels(type(d))){
+            if(!TextCompound.allowed(d,field))continue;
             if(componentMode(d,field))for(char a:new char[]{'X','Y','Z'})fields.add(field+"."+a);
             else fields.add(field);
         }

@@ -745,6 +745,17 @@ tasks.register("studioDurationRegression", JavaExec) {
 }
 tasks.named("check") { dependsOn tasks.named("studioDurationRegression") }
 
+tasks.register("compoundRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.render.CompoundRegression"
+    workingDir layout.buildDirectory.dir("compound-regression").get().asFile
+    doFirst { workingDir.mkdirs() }
+    systemProperty "fabric.remapClasspathFile", file(".gradle/loom-cache/remapClasspath.txt").absolutePath
+}
+tasks.named("check") { dependsOn tasks.named("compoundRegression") }
+
 tasks.register("studioPlaybackRegression", JavaExec) {
     group = "verification"
     dependsOn testClasses

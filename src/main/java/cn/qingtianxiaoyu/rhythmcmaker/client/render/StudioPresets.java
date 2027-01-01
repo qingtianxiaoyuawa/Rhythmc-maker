@@ -95,7 +95,7 @@ final class StudioPresets {
             if(!d.has("properties")||!d.get("properties").isJsonObject()||!d.has("beat")
                     ||!SPANS.contains(t)&&d.has("frames")||d.has("editGroup")&&!d.get("editGroup").isJsonPrimitive())
                 throw new IllegalArgumentException("片段结构无效");
-            if(!Set.of("eventType","beat","properties","span","frames","editGroup","clearEnd","startTime","initialState","motions","fadeInGrid","fadeOutGrid","degreeTransforms","trimBase","trimOrigin","trimKeys").containsAll(d.keySet()))
+            if(!Set.of("eventType","beat","properties","span","frames","editGroup","clearEnd","startTime","initialState","motions","fadeInGrid","fadeOutGrid","degreeTransforms","trimBase","trimOrigin","trimKeys","compound").containsAll(d.keySet()))
                 throw new IllegalArgumentException("预设含未知编辑元数据");
             for(String grid:List.of("fadeInGrid","fadeOutGrid"))
                 if(d.has(grid)&&(!t.equals("TITLE")||!d.get(grid).isJsonPrimitive()||!d.getAsJsonPrimitive(grid).isNumber()
@@ -175,6 +175,7 @@ final class StudioPresets {
             var strip=entry.getAsJsonObject();
             var d=strip.getAsJsonObject("data").deepCopy();
             var p=d.getAsJsonObject("properties");
+            if(TextCompound.is(d))bindLayers(d,id->mapped(tracks,id),true);
             if(p.has("track"))p.addProperty("track",mapped(tracks,p.get("track")));
             if(p.has("tracks")){
                 JsonArray mapped=new JsonArray();
@@ -228,10 +229,40 @@ final class StudioPresets {
         return tracks.getOrDefault(v.getAsInt(),v.getAsInt());
     }
 
+    static boolean textOnly(JsonObject preset){
+        for(var item:preset.getAsJsonArray("strips")){
+            var d=item.getAsJsonObject().getAsJsonObject("data");
+            if(!TextCompound.TEXT.equals(type(d)))return false;
+        }
+        return true;
+    }
+    static void bindLayers(JsonObject d,java.util.function.ToIntFunction<JsonElement> map,boolean write){
+        if(TextCompound.is(d)){
+            var meta=TextCompound.info(d);
+            if(meta.has("follow")){
+                int value=map.applyAsInt(meta.get("follow"));
+                if(write)meta.addProperty("follow",value);
+            }
+            for(var child:TextCompound.children(d))bindLayers(child,map,write);
+            return;
+        }
+        var p=d.getAsJsonObject("properties");
+        if(p.has("track")){
+            int value=map.applyAsInt(p.get("track"));
+            if(write)p.addProperty("track",value);
+        }
+        for(String list:List.of("frames","trimKeys"))if(d.has(list))for(var item:d.getAsJsonArray(list)){
+            var k=item.getAsJsonObject();
+            if(!"track".equals(k.get("channel").getAsString()))continue;
+            int value=map.applyAsInt(k.get("value"));
+            if(write)k.addProperty("value",value);
+        }
+    }
     static String category(JsonObject p){
         if(p.has("category")&&p.get("category").isJsonPrimitive()&&!p.get("category").getAsString().isBlank())
             return p.get("category").getAsString();
         if(p.getAsJsonArray("strips").size()>1)return "组合特效";
+        if(TextCompound.is(p.getAsJsonArray("strips").get(0).getAsJsonObject().getAsJsonObject("data")))return "文本复合片段";
         return switch(icon(p)){
             case "TEXT_DISPLAY"->"文字动画";case "HOLOGRAM"->"全息文字";
             case "TITLE"->"标题";case "TIME","ARENA","WEATHER"->"环境";
@@ -318,6 +349,24 @@ final class StudioPresets {
         list.add(combo(chart,"终场礼花",part(singles,"谢幕",0),burst(1,-4,"STAR",0x36deff,0xffffff),
                 burst(2,4,"STAR",0xff82d8,0xffffff),burst(4,0,"LARGE_BALL",0xffce4f,0xffffff),
                 line(singles,"翻页告别",6,"&f再会",0)));
+        record Duo(String title,String upper,String lower,String a,String b,double delay){}
+        for(var duo:List.of(
+                new Duo("双行序章","微光浮现","横向光幕","&f序 章","&b一切从这里开始",.5),
+                new Duo("隔空对话","左右穿梭","反向滑步","&b你在哪里","&d我在这里",1.5),
+                new Duo("星轨","旋转唱片","流星划过","&e✦","&f沿途星光",.25),
+                new Duo("书信","字里行间","纸飞机","&f致明天","&7寄自昨天",1),
+                new Duo("湖面倒影","深空漂浮","倒影回收","&b镜 湖","&3～  ～  ～",0),
+                new Duo("重音回响","坠落重音","跃动标记","&c砰！","&6回 响",.75),
+                new Duo("折页","折扇开合","翻页告别","&f第二章","&e翻开下一页",.5),
+                new Duo("倒数出发","跃动标记","坠落重音","&e准备","&a出发！",2),
+                new Duo("渐远字幕","横向光幕","深空漂浮","&f制作名单","&bRhythMC",1),
+                new Duo("谢幕双行","微光浮现","翻页告别","&e终 章","&f感谢游玩",1.25))){
+            var parts=List.of(line(singles,duo.upper,0,duo.a,.65),line(singles,duo.lower,duo.delay,duo.b,-.65));
+            var rows=new EffectTrackLayoutModel(null,true);
+            for(var part:parts)rows.addEvent(type(part),StudioEdit.start(part),Math.max(1,chart.divisionsPerBeat),rows.addTrack(type(part)).id);
+            var clip=TextCompound.create(duo.title,0,4+duo.delay,parts,rows.snapshot());
+            list.add(builtin(chart,duo.title,clip));
+        }
         return list;
     }
 

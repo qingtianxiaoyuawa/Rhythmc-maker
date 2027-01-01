@@ -156,7 +156,8 @@ final class SharedEffectClips {
 
     // The upstream sync object keeps updating until explicitly unbound. Never leave an old binding
     // behind.
-    private static List<JsonObject> followPlan(ChartManifest c, JsonObject d) {
+    static List<JsonObject> followPlan(ChartManifest c, JsonObject d) {
+        if(TextCompound.is(d))return null;
         if (!d.has("frames")
                 || number(d.getAsJsonObject("properties"),"track",-1)<0 && d.getAsJsonArray("frames").asList().stream()
                         .noneMatch(

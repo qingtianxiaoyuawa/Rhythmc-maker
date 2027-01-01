@@ -1,5 +1,6 @@
 package cn.qingtianxiaoyu.rhythmcmaker.chart;
 
+import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.TextCompound;
 import cn.qingtianxiaoyu.rhythmcmaker.common.note.HoldGroupModel;
 import cn.qingtianxiaoyu.rhythmcmaker.common.note.NoteEditorDraft;
 import com.google.gson.*;
@@ -18,9 +19,20 @@ public final class MakerRmcd {
     private record Document(String format, int formatVersion, ChartManifest chart, JsonObject fractions,
                             int tracks, int notes, int effects, int speedEvents) {}
 
+    private static void validateCompounds(ChartManifest chart)throws IOException{
+        if(chart.effectEditorLayout==null||chart.effectEditorLayout.groups==null)return;
+        try{
+            for(var group:chart.effectEditorLayout.groups){
+                if(group!=null&&TextCompound.is(group.draft()))
+                    TextCompound.validate(group.draft(),0);
+            }
+        }catch(RuntimeException invalid){throw new IOException("RMCD 文本复合片段无效",invalid);}
+    }
+
     public static String encode(ChartManifest chart, boolean portable) throws IOException {
         if (chart == null || chart.notes == null || chart.effects == null || chart.tracks == null || chart.speedEvents == null)
             throw new IOException("不能保存不完整的工程");
+        validateCompounds(chart);
         // Copy only the metadata. All collections are read from the same frozen snapshot.
         var data = ChartStorage.metadataOnly(chart);
         data.tracks = chart.tracks;
@@ -55,6 +67,7 @@ public final class MakerRmcd {
                     || chart.effects.size() != d.effects() || chart.speedEvents.size() != d.speedEvents()
                     || !Double.isFinite(chart.bpm) || chart.bpm <= 0)
                 throw new IOException("RMCD 版本不支持或工程不完整");
+            validateCompounds(chart);
             chart.notes = new ArrayList<>(chart.notes);
             NoteEditorDraft.apply(d.fractions().toString(), chart);
             HoldGroupModel.getInstance().initializeRoles(chart);
