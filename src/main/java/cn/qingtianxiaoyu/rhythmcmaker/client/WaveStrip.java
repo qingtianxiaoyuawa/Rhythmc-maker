@@ -210,7 +210,7 @@ public final class WaveStrip {
         double beat=Authoring.finite(src.applyAsDouble(at),Authoring.last(c));
         double tol=(hi-lo)/w*6;
         if(hot){
-            ImGui.setTooltip(label(c,beat)+(editor?"\nShift 拖动设区间 · 右键添加书签":"\n滚轮缩放 · 中键拖动平移 · 双击中键复位"));
+            ImGui.setTooltip(label(c,beat)+(editor?"\nShift 拖动设区间 · Alt 暂停吸附 · 右键打开书签和区间菜单":"\n滚轮缩放 · 中键拖动平移 · 双击中键复位\n右键打开书签和区间菜单"));
             if(ImGui.isMouseClicked(1)){
                 mouseBeat=beat;ImGui.openPopup("wave-mark");
             }

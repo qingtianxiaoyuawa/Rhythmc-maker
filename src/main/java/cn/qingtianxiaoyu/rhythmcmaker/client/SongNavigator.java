@@ -34,7 +34,7 @@ final class SongNavigator {
     }
     static void pickMark(ChartManifest c,Consumer<Mark> select){
         if(ImGui.beginCombo("##bookmarkPicker","选择书签")){
-            if(Workstation.data(c).marks.isEmpty())ImGui.textDisabled("在目标位置按 Ctrl + M 添加书签");
+            if(Workstation.data(c).marks.isEmpty())ImGui.textWrapped("关闭菜单后在制谱场景按 Ctrl + M 添加书签，Alt + ← / → 跳转书签。");
             for(var m:Workstation.data(c).marks.stream().sorted(Comparator.comparingDouble(v->v.start(c))).toList()){
                 ImGui.pushID(m.id());
                 if(ImGui.selectable(Workstation.number(m.start(c)+1)+"    "+m.name()))select.accept(m);

@@ -379,8 +379,10 @@ final class RegionScreen extends Screen {
         float start=ImGui.getCursorPosX();
         float unit=scene?(width-64)/4:Math.max(48,(width-44)/4);
         if(ImGui.button("撤销",unit,height))send(Op.UNDO,false);
+        if(ImGui.isItemHovered())ImGui.setTooltip(scene?"Ctrl + Z 撤销场景方块操作":"Ctrl + Z 撤销当前轨道的音符操作，包含手工和区域编辑");
         ImGui.sameLine();
         if(ImGui.button("恢复",unit,height))send(Op.REDO,false);
+        if(ImGui.isItemHovered())ImGui.setTooltip("Ctrl + Y 或 Ctrl + Shift + Z 重做");
         ImGui.sameLine();
         if(ImGui.button(singlePoint()?(scene?"清除 A 点":"清除起点"):"清除选区",unit+20,height))clear();
         if(scene){
@@ -397,6 +399,7 @@ final class RegionScreen extends Screen {
             ImGui.setCursorPosX(Math.max(ImGui.getCursorPosX(),start+width-needed));
         }
         if(ImGui.button("退出",scene?60:unit,height))close();
+        if(ImGui.isItemHovered())ImGui.setTooltip("R 开关面板，Esc 退出。关闭面板后按 Ctrl + 滚轮调距，Alt + 滚轮推拉。");
         if(op==null)return;
         if(scene)ImGui.sameLine();
         boolean position=op==Op.DUPLICATE || op==Op.MOVE;

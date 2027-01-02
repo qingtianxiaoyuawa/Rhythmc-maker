@@ -115,7 +115,7 @@ final class PlaybackMenuScreen extends Screen {
                         if(ImGui.isItemDeactivatedAfterEdit())setSpeed(speed.get(),RhythmcMakerClient.getPlaybackPitchPercent());
                         renderSpeedShortcuts();
                         ImGui.spacing();
-                        ImGui.textWrapped("Shift 拖动设置区间，Alt 暂停吸附。滚轮缩放，双击中键查看全曲。");
+                        ImGui.textWrapped("Shift 拖动设区间，Alt 暂停吸附。右键设书签或端点，滚轮缩放，中键拖动平移，双击中键复位。关闭面板后播放时，I / O 设入点和出点，L 切换循环，Shift + L 清除区间。");
                     }
                     ImGui.endChild();
                     ImGui.separator();

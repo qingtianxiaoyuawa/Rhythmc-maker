@@ -27,22 +27,49 @@ final class SettingsHelpPage {
             new Entry("轨道与特效","用轨道事件控制移动、旋转与缩放。在特效编辑器中加入标题、文字动画、烟花和药水效果。"),
             new Entry("场景与外观","场景编辑用于搭建谱面的播放环境。大厅的外观工坊只改变本机的制谱器轨道与平台样式。")),
         new Section("试听与分享",
-            new Entry("检查与导出","从需要检查的拍点开始播放，确认判定、轨道和特效配合无误。保存后导出 RhythMC 3.0 谱面。"))
+            new Entry("波形显示","在「显示设置」开启制谱器轨道波形。每次打开默认收起，单击标题展开或收起参数。收起后仍显示波形。"),
+            new Entry("循环练习","手持播放物品按 Shift + 右键，在波形上按住 Shift 拖出区间。分段练习单独记录成绩。"),
+            new Entry("操作历史与快照","在工程管理中按编辑环境查看历史。恢复快照前可先恢复为副本，歌曲或场景文件变化后请使用副本。"),
+            new Entry("检查与导出","用谱面检查定位问题，试听确认判定、轨道和特效后保存并导出 RhythMC 3.0 谱面。"))
     };
     private static final Section[] KEYS={
         new Section("制谱时",
             new Entry("H","打开设置。"),
-            new Entry("快捷工具键（默认 Tab）","短按打开最近使用的工具，长按选择，松开确认。在制谱器设置可更改。"),
-            new Entry("Ctrl + M / Alt + ← 或 →","添加书签 / 跳至相邻书签。"),
-            new Entry("Ctrl + Z / Ctrl + Y","撤销 / 重做当前环境的操作。Ctrl + S 保存谱面。"),
-            new Entry("手持播放物品时 Shift + 右键","打开播放设置，按住 Shift 拖动波形设置区间。"),
-            new Entry("I / O / L","播放时设入点、设出点、切换循环。Shift + L 清除区间。"),
-            new Entry("X / Alt + X","正式播放时切换轨道轮廓 / 判定路径。"),
+            new Entry("快捷工具键（默认 Tab）","短按打开最近使用的工具。长按选择，松开确认，移回中心松开取消。"),
+            new Entry("Ctrl + S","在制谱场景中关闭面板后保存当前谱面。"),
+            new Entry("Ctrl + M","在当前位置添加书签。"),
+            new Entry("Alt + ← / Alt + →","传送到上一枚或下一枚书签。"),
             new Entry("按住 B","有多条轨道时打开轨道轮盘。滚轮翻页，松开切换，Esc 取消。"),
             new Entry("左 Alt + 滚轮","调整播放起点。向上增加一拍，向下减少一拍。"),
             new Entry("左 Alt + 右键方块","把人物所在拍设为播放起点。"),
             new Entry("Q","手持 Hold 或 Hold 组时切换工具。已有组头时先取消本次放置。"),
             new Entry("Ctrl + 1 / 2 / 3 / 4","可飞行时切换为 1、2、4、8 倍飞行速度。")),
+        new Section("区域与场景编辑",
+            new Entry("R / G","手持区域工具时按 R 打开或关闭面板。操作可用时按生成键（默认 G）应用，输入文字或打开区域设置时除外。"),
+            new Entry("左键 / 右键","关闭面板后选取 A / B 点。单点模式用左键设起点。潜行时左键清除选区。"),
+            new Entry("Ctrl + 滚轮","调整瞄准距离，范围为 1 至 128 格。"),
+            new Entry("Ctrl + C 或 Ctrl + V","关闭面板后，任一组合键都可进入复制放置模式。右键确认，左键或 Esc 取消。"),
+            new Entry("Delete","关闭面板且未在放置时，请求删除选区内容。"),
+            new Entry("Ctrl + Z","撤销一步。手工音符与同轨区域操作共用历史，场景方块单独记录。"),
+            new Entry("Ctrl + Y / Ctrl + Shift + Z","重做一步。在区域面板中请先结束文本输入并退出设置。"),
+            new Entry("Alt + 滚轮","区域推拉时调整距离，转头切换方向。右键确认，左键取消。")),
+        new Section("播放设置与播放中",
+            new Entry("Shift + 右键","手持播放物品时打开播放设置。"),
+            new Entry("Shift + 左键拖动","在波形上划出区间，拖动两端微调。按住 Alt 暂停吸附。"),
+            new Entry("滚轮 / 中键拖动","缩放或平移波形。双击中键恢复全曲，右键打开书签和区间菜单。"),
+            new Entry("I / O","关闭面板后，在播放中将当前拍设为入点 / 出点。"),
+            new Entry("L / Shift + L","播放中切换循环 / 清除区间并关闭循环。"),
+            new Entry("X / Alt + X","正式播放时分别切换轨道轮廓和判定路径。两项可同时显示。")),
+        new Section("轨道、全谱 BPM 与特效时间轴",
+            new Entry("F1 / Esc","在各时间轴按 F1 查看本页操作，再按 F1 或 Esc 关闭帮助。"),
+            new Entry("空格 / ← / →","播放或暂停预览 / 移动一个分拍。按住 Shift 加方向键移动一拍。"),
+            new Entry("I / O / L / Shift + L","按播放头设入点、设出点、切换循环或清除区间。"),
+            new Entry("Ctrl + M / Alt + ← 或 →","添加书签 / 跳至相邻书签。复合片段内 Alt + ← 返回上级。"),
+            new Entry("Ctrl + Z / Ctrl + Y","撤销 / 重做。轨道按轨记录，全谱 BPM、特效 1.0 和 2.0 各自独立。"),
+            new Entry("B / X / Alt + X","按 B 切换播放区域预览。在预览中按 X 切换轮廓，Alt + X 切换判定路径。"),
+            new Entry("Ctrl + S","全谱 BPM 面板保存 BPM 表。特效 2.0 画布内应用画面后，仍需在时间轴保存。")),
+        new Section("实机测试",
+            new Entry("选中物品后右键","第 5 格重新开始，第 9 格退出测试。自动瞄准时，HOLD 和 DODGE 仍需自己移动。")),
         new Section("外观工坊",
             new Entry("左键 / 右键","挖掘 / 放置装饰方块。播放初始平台只读，自动同步制谱器起点平台。"),
             new Entry("中键 / 第 9 格右键","选取方块 / 打开外观工坊菜单。"),
@@ -52,7 +79,7 @@ final class SettingsHelpPage {
         topic.set(Math.clamp(topic.get(),0,TOPICS.length-1));
         topic.set(InspectorPanel.tabs("settings-guide",TOPICS,topic.get()));
         ImGui.spacing();
-        if(topic.get()==1)ImGui.textWrapped("以下为默认按键，可在 Minecraft 控制设置中查看已修改的绑定。");
+        if(topic.get()==1)ImGui.textWrapped("以下列出默认按键。快捷工具键可在「制谱器设置」中修改。设置键、轨道轮盘键、区域生成键和播放起点键以 Minecraft 控制设置为准。");
         for(var section:topic.get()==0?GUIDE:topic.get()==1?KEYS:COMMANDS){
             TimelineHelp.heading(section.title());
             for(var entry:section.entries()){

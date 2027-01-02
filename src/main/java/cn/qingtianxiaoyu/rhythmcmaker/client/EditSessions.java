@@ -64,7 +64,7 @@ public final class EditSessions {
             Stack stack=history.get(key);
             int back=region?(int)view.entries().stream().filter(e->!e.undone()).count():stack==null?0:stack.undo.size();
             int future=region?view.entries().size()-back:stack==null?0:stack.redo.size();
-            ImGui.textWrapped(region?"当前环境 · "+tab+"，音符和方块的历史相互独立。":"打开编辑器预览历史版本，确认保存后才应用。轨道历史按当前轨道显示。");
+            ImGui.textWrapped(region?"当前环境 · "+tab+"。关闭菜单后按 Ctrl + Z 撤销，Ctrl + Y 或 Ctrl + Shift + Z 重做。音符与方块分别记录。":"打开编辑器后按 Ctrl + Z 撤销，Ctrl + Y 或 Ctrl + Shift + Z 重做。保存后才应用，轨道历史按当前轨道显示。");
             ImGui.beginDisabled(busy||loading);
             ImGui.beginDisabled(back==0);
             if(ImGui.button("撤销##log"))move=-1;

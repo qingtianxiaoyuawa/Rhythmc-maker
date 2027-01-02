@@ -1439,3 +1439,9 @@ gradlew.bat --offline --build-cache --console=plain deploy --continue 通过（4
 - 212专项 · remapSourcesJar 同步更新附带源码归档，校验 ZIP 与两处历史修正均已进入。无重复 bump。
 - 212专项 · 同版修正实机 1.21.11 + Java 21.0.3 + 16 个附加模组 savecrossdeep212h 1440×810 deployed，退出码 0，断言 True。
 - 212专项 · 同版最终交付检查：以 66b7c57 为基线，保留已有 7 项修改。修正只在确认不改音符和时基时推进历史，手工音符编辑入栈，连续拖动按一次提交。安装后的 savecrossdeep212h 再次通过撤销与重做并正常退出。构建脚本只增加回归入口，gradle.properties 由本轮首次发布递增，Java 源码用于五阶段功能，未修改现有回归、元数据或资源。
+
+- 213帮助 · gradlew.bat --offline --build-cache --console=plain settingsHelpRegression workshopHelpRegression editorTimelineControlsRegression uiReadabilityRegression -PmakerWindows=true BUILD SUCCESSFUL in 51s，退出码 0。
+- 213帮助 · gradlew.bat --offline --build-cache --console=plain bumpPatchVersion verifyMakerDistribution deploy -PmakerWindows=true audioFormatSupportRegression playbackHotbarRegression --continue BUILD SUCCESSFUL in 8m 52s，退出码 0。
+- 213帮助 · gradlew.bat --offline --build-cache --console=plain settingsHelpRegression editorTimelineControlsRegression uiReadabilityRegression regionEditorRegression -PmakerWindows=true verifyMakerDistribution remapSourcesJar -I .local-workspace/tmp/qa210/qa212.gradle qaProdJar BUILD SUCCESSFUL in 1m 24s，退出码 0。
+- 213帮助 · 隔离实机 help213a 1280×720 ，退出码 0，断言 True。
+- 213帮助 · 基线 cb0aac0，区域编辑器 3edf168。核对实际按键处理，补充设置、四种时间轴、区域、播放、波形、书签与历史帮助。仅改提示，不改绑定或操作。部署构建 2.4.212 → 2.4.213 单次 bump，84 个回归任务通过，补充区域提示后同版重跑 4 项定向回归。受管目录 313 不变。help213a 使用隔离存档及 16 个附加模组，设置、播放、轨道、BPM 与两代特效的实机截图通过，F1 与 Esc 关闭帮助后编辑器保留，6 帧 GL 错误均 0。原包已备份，10 份清单全通过。PCL Rhythmc 3.0 实例 mods 仅一份 Maker，文件名、版本、CRC、构建与安装 SHA-256 一致 26C1FB4600D37B371326059EB1CB7287708A8A5F971F35E1E4EC8EE036B1D38A。
