@@ -181,7 +181,7 @@ Git 只跟踪工程文件。下表同时列出可选的本机资料目录和工�
 | `src/main/resources/` | Fabric 主资源根；元数据和 Mixin JSON 在此 |
 | `src/main/resources/assets/minecraft/font/` | 有意覆盖/扩展原版字体 |
 | `src/main/resources/assets/rhythmc_maker/` | 模组资源命名空间 |
-| `src/main/resources/assets/rhythmc_maker/font/` | 编辑器字体校验源，发布包与原版界面共用一份 MiSans |
+| `src/main/resources/assets/rhythmc_maker/font/` | 编辑器与原版界面共用 MiSans。画布另含站酷快乐体、马善政楷体和 Rajdhani Bold，随附各自的 OFL 1.1 许可。用户导入的字体保存在实例根目录 `rhythmc maker/fonts/`，谱面只保存字形与字体标识 |
 | `src/main/resources/assets/rhythmc_maker/items/` | 物品定义 JSON。区域编辑器和轨道编辑器分别引用原版钻石斧和矿车 |
 | `src/main/resources/assets/rhythmc_maker/lang/` | 本地化文本 |
 | `src/main/resources/assets/rhythmc_maker/textures/gui/` | GUI/HUD 贴图和动画元数据 |

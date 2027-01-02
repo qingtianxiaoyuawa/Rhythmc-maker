@@ -52,11 +52,12 @@ final class PictureGlyphPreview implements AutoCloseable {
         }
         double unit=scale*quad.h()/10;
         float c=(float)(Math.cos(quad.radians())*unit),s=(float)(Math.sin(quad.radians())*unit);
+        float aspect=(float)(quad.w() * 10 / (Math.max(1,row.width)*quad.h()));
         var p=transformed;
         for(var face:row.faces){
             float[] v=face.xyuv;
             for(int i=0;i<4;i++){
-                float dx=v[i*4]+.5f-row.width*.5f, dy=v[i*4+1]-4;
+                float dx=(v[i*4]+.5f-row.width*.5f)*aspect, dy=v[i*4+1]-4;
                 p[2*i]=x+dx*c+dy*s;
                 p[2*i+1]=y-dx*s+dy*c;
             }

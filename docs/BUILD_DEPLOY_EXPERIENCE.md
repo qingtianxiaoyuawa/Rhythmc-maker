@@ -1241,3 +1241,43 @@ gradlew.bat --offline --build-cache --console=plain deploy --continue 通过（4
 - 208专项 · 只读样谱抽取 50,150 条文字事件到隔离静音谱，复查初期和 663 刻的高峰。`legacyBB` 用 1800 条事件确认空白阶段无可见文字、依次 150、300、450 个。`legacypeakrealBD` 与 `legacypeakBE` 增加 2.4s 停留后分别在原速和 10 倍缩时实测 1331→606→0。`legacypeakrealnativeBF` 取消额外停留、保留原 50ms 间隔，33.238s 读到 1331 个非空字形，33.440s 读到 606 个，退出归零，GL 0，画面可见。10 倍无停留时 663 到 667 仅 20ms，早一轮只采得 1095，不据此宣称每帧必见。未在用户世界运行，未使用歌曲或外部场景包。
 
 - 208专项 · 收尾核验 2a7ca66 → 2.4.208。正式 `deploy -PmakerWindows=true` 7m59s，78 项不同的回归加单独音频与快捷栏 2 项共 80 项。安装包 10 次独立进程验收通过（editAQ、thumbmaxAR、heavyAS、scenequeueAT、recoverAU、prefsAV、legacyBB、legacypeakrealBD、legacypeakBE、legacypeakrealnativeBF），不计中途未达标的诊断轮。自动镜头与画面、共享配置、存储与场景修复需要业务代码和混入实现，Gradle 登记回归及 Windows 定向压缩，版本由 deploy 写入，五份 PNG 同像素压缩。正式安装包与备份校验完成，Git 状态在提交与推送后写入本机发布记录。
+
+- 209专项 · `gradlew.bat --offline --build-cache --console=plain compileJava` BUILD FAILED in 44s。暂不发布，查找首个失败项。
+
+- 209专项 · compileJava 首次失败为画布边框变量 b 与底边重名，改名为 edge，准备增量重验。
+
+- 209专项 · `gradlew.bat --offline --build-cache --console=plain compileJava` BUILD SUCCESSFUL in 25s。0 个 Regression 任务。画布边框命名修正。
+
+- 209专项 · `gradlew.bat --offline --build-cache --console=plain pictureToolsRegression pictureRegression textMotionRegression textDisplayPlaybackRegression captionLifecycleRegression editorStageViewRegression playbackDisplayInterpolationRegression studioPlaybackRegression audioPlaybackSyncRegression effectClipsRegression --continue` BUILD SUCCESSFUL in 2m 12s。10 个 Regression 任务。绘制、字体、关键帧、播放头、字幕、同步定向回归。
+
+- 209专项 · `gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/pictureqa208/qa209.gradle qaProdJar verifyMakerDistribution -PmakerWindows=true` BUILD SUCCESSFUL in 1m 12s。0 个 Regression 任务。隔离客户端探针及候选发行包。
+
+- 209专项 · 隔离实机 canvas209a，1440×810，游戏退出码 0。未通过探针验收，检查首个失败点。
+
+- 209专项 · `gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/pictureqa208/qa209.gradle qaProdJar verifyMakerDistribution -PmakerWindows=true` BUILD SUCCESSFUL in 17s。0 个 Regression 任务。补取客户端与服务端退出区间的对象数量。
+
+- 209专项 · 隔离实机 canvas209b，1440×810，游戏退出码 0。连续跳转、实体存活、往返、画布提交及 GL 清理通过。
+
+- 209专项 · `gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/pictureqa208/qa209.gradle qaProdJar verifyMakerDistribution -PmakerWindows=true playbackWeatherTimeRegression pictureToolsRegression textDisplayPlaybackRegression audioPlaybackSyncRegression` BUILD FAILED in 16s。暂不发布，查找首个失败项。
+
+- 209专项 · 画布行宽计算误用 ImGui 非静态重载，改用现有 ImVec2 输出参数。第一次实机确认 59 次跳转 ID 稳定，首次片尾清理采样未通过。第二次增加双方采样，客户端和服务端均为零，回退重新出现。进一步按服务端 tick 合并跳转。
+
+- 209专项 · `gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/pictureqa208/qa209.gradle qaProdJar verifyMakerDistribution -PmakerWindows=true playbackWeatherTimeRegression pictureToolsRegression textDisplayPlaybackRegression audioPlaybackSyncRegression` BUILD SUCCESSFUL in 44s。4 个 Regression 任务。分类和合流、参数栏宽度修正。
+
+- 209专项 · 隔离实机 install209c，900×565，游戏退出码 0。连续跳转、实体存活、往返、画布提交及 GL 清理通过。
+
+- 209专项 · `gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/pictureqa208/qa209.gradle qaProdJar verifyMakerDistribution -PmakerWindows=true pictureRegression pictureToolsRegression effectClipsRegression` BUILD SUCCESSFUL in 1m 22s。3 个 Regression 任务。加入三组字体及许可的发行包完整性校验，调整窄参数栏分类及暂停时过期实体清理。
+
+- 209专项 · 隔离实机 reload209d，1200×730，游戏退出码 0。连续跳转、实体存活、往返、画布提交及 GL 清理通过。
+
+- 209专项 · 隔离实机 audio209e，1360×768，游戏退出码 0。连续跳转、实体存活、往返、画布提交及 GL 清理通过。
+
+- 209专项 · 基线 17c4508，2.4.208 → 2.4.209 由 deploy 自动增加补丁号。实机使用隔离的 1.21.11 Fabric 客户端和 Rhythmc 3.0 实例的 16 个配套模组，两个测试世界，静音样谱 30 个音符、2942 条事件。场景内 105 个文字实体连续往返 59 次 ID 不变。早期探针在片尾有残留，后续实测 64 个池中实体晚同步，已改成暂停时仅删除出界实体。最终在 1200×730 与 1360×768 确认结束与倒拖、字体重读、八手柄、画布提交、GL 清理，播放中拖动音频请求 true → false → true。未人工操作系统选择框，未打开用户世界。
+
+- 209专项 · `gradlew.bat --offline --build-cache --console=plain deploy -PmakerWindows=true audioFormatSupportRegression playbackHotbarRegression` BUILD SUCCESSFUL in 9m 39s。82 个 Regression 任务。Windows 发行包及额外音频、快捷栏检查。
+
+- 209专项 · 以 Excalidraw packages/element/src/resizeElements.ts 的固定对边、中心缩放及比例约束作交互参考。字体取自 GitHub google/fonts 的 ofl/zcoolkuaile、ofl/mashanzheng、ofl/rajdhani，逐项核对 METADATA.pb、OFL.txt，原始 TTF 和许可文本随包分发。原版字使用现有官方逐字横向渐变，统一透明度，其他字体和图形支持任意方向双色渐变。旧叠加动画读取时保留，主动更换同类时收敛为一个。
+
+- 209专项 · 最终构建日志共 82 行 Regression 任务头，按任务名去重共 81 项，无跳过。构建中途 remapJar 尚在写入，曾观察到通用 Zstd 包，构建结束后重验 Windows 版 22,774,383 字节，SHA-256 52845bc90900fefb7d966de04774dc717ee4cd15900da82c6a49caf8f13608ad，与旧版比较保留全部 43 个 Zstd 文件及其他 17 个依赖。受管目录前后 313 项一致。已核对实例日志 2.4.208，检测到占用，备份清单保留 10 份。占用替换脚本 tools/deployment/replace-2.4.209-20270102-120321.ps1，配套 .marker.json 与 .log，进程 44724，12:03:48 起等待最多 7200 秒。
+
+- 209专项 · 隔离实机 audio209final，1440×810，游戏退出码 0。连续跳转、实体存活、往返、画布提交及 GL 清理通过。

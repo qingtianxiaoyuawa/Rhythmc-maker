@@ -1,6 +1,7 @@
 package cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor;
 
 import com.google.gson.*;
+import cn.qingtianxiaoyu.rhythmcmaker.common.text.EffectGradient;
 
 import java.util.*;
 
@@ -36,16 +37,38 @@ public final class CanvasPicture {
         public Glyphs { runs = List.copyOf(runs); }
         public boolean nativeText() { return runs.isEmpty(); }
     }
-    /** RGBA in 0xRRGGBBAA order. Width is stroke width, or text height for a label. */
-    public record Item(Kind kind, List<Point> points, int rgba, double width, boolean fill, double turn, Glyphs glyphs) {
-        public Item { points = List.copyOf(points); }
-        public Item move(double x, double y) {
-            return new Item(kind, points.stream().map(p -> p.move(x, y)).toList(), rgba, width, fill, turn, glyphs);
+    /** The second colour and the direction of the ramp in object space. */
+    public record Gradient(int end, double degrees) {
+        public Gradient {
+            if(!Double.isFinite(degrees))throw new IllegalArgumentException("渐变角度无效");
         }
-        public Item scale(double factor) {
-            Point c = centre();
-            return new Item(kind, points.stream().map(p -> new Point(c.x + (p.x - c.x) * factor,
-                    c.y + (p.y - c.y) * factor)).toList(), rgba, width * factor, fill, turn, glyphs);
+        public int sample(int start,double at) {
+            double t=Math.clamp(at,0,1);
+            return (EffectGradient.mix(start>>>8,end>>>8,t)<<8) | (int)Math.round((start&255)*(1-t)+(end&255)*t);
+        }
+    }
+    /** RGBA in 0xRRGGBBAA order. Old drawings omit gradient and aspect. */
+    public record Item(Kind kind, List<Point> points, int rgba, double width, boolean fill, double turn,
+                       Glyphs glyphs, Gradient gradient, Double aspect) {
+        public Item {
+            points = List.copyOf(points);
+            if(aspect!=null && !(aspect>=.00001 && aspect<=100000))throw new IllegalArgumentException("宽高比例超出范围");
+        }
+        public Item(Kind kind,List<Point> points,int rgba,double width,boolean fill,double turn,Glyphs glyphs) {
+            this(kind,points,rgba,width,fill,turn,glyphs,null,null);
+        }
+        public double stretch() { return aspect==null?1:aspect; }
+        public Item move(double x, double y) {
+            return new Item(kind, points.stream().map(p -> p.move(x, y)).toList(), rgba, width, fill, turn, glyphs,gradient,aspect);
+        }
+        public Item scale(double factor) { return resize(factor,factor); }
+        public Item resize(double horizontal,double vertical) {
+            if(!(horizontal>0 && vertical>0))throw new IllegalArgumentException("缩放比例必须为正");
+            Point c=centre();
+            double ratio=stretch()*horizontal/vertical;
+            return new Item(kind, points.stream().map(p -> new Point(c.x + (p.x - c.x) * vertical,
+                    c.y + (p.y - c.y) * vertical)).toList(), rgba, width * vertical, fill, turn, glyphs,
+                    gradient,Math.abs(ratio-1)<1e-10?null:ratio);
         }
         public Point centre() {
             double x0 = Double.POSITIVE_INFINITY, y0 = x0, x1 = -x0, y1 = -y0;
@@ -142,12 +165,14 @@ public final class CanvasPicture {
     static List<JsonObject> leaves(JsonObject d) {
         String id = d.getAsJsonObject("properties").get("id").getAsString();
         var result = new ArrayList<JsonObject>(count(d));
-        for (Quad q : plan(items(d)).quads) {
+        var objects=items(d);
+        for (Quad q : plan(objects).quads) {
             var p = new JsonObject();
             p.addProperty("id", ID_PREFIX + id + "_" + result.size());
             // Vanilla adds one background pixel horizontally and vertically.
             boolean nativeText = q.text != null;
-            double sx = nativeText ? q.h / .25 : q.w / PLANE_W, sy = nativeText ? q.h / .25 : q.h / PLANE_H;
+            double sx = nativeText ? q.h / .25 * objects.get(q.owner).stretch() : q.w / PLANE_W;
+            double sy = nativeText ? q.h / .25 : q.h / PLANE_H;
             double dx = .0125 * sx, dy = q.h * .5, cos = Math.cos(q.radians), sin = Math.sin(q.radians);
             p.add("position", vector(q.x - cos * dx + sin * dy, q.y - sin * dx - cos * dy, depth(q.owner)));
             p.add("rotation", vector(0, 0, Math.toDegrees(q.radians)));
@@ -187,7 +212,9 @@ public final class CanvasPicture {
                 throw new IllegalArgumentException("图形参数无效");
             for (Point p : a.points) if (!(Math.abs(p.x) < 30_000_000 && Math.abs(p.y) < 30_000_000))
                 throw new IllegalArgumentException("画面坐标超出游戏范围");
-            new Builder(i, a, quads).draw();
+            var builder=new Builder(i,a,quads);
+            builder.draw();
+            builder.finish();
         }
         return new Plan(List.copyOf(quads), measure(quads, -1));
     }
@@ -249,11 +276,63 @@ public final class CanvasPicture {
             turn = Math.toRadians(item.turn % 360);
             cos = Math.cos(turn); sin = Math.sin(turn);
         }
-        private void quad(double x, double y, double w, double h, double angle, String text) {
-            if (out.size() >= LIMIT) throw new IllegalArgumentException("超过 " + LIMIT + " 个展示实体，请简化图形或选用原版字体");
-            double dx = x - centre.x, dy = y - centre.y;
-            out.add(new Quad(owner, centre.x + cos*dx - sin*dy, centre.y + sin*dx + cos*dy,
-                    w, h, turn + angle, item.rgba, text));
+        private final List<Quad> local=new ArrayList<>();
+        private void quad(double x,double y,double w,double h,double angle,String text) {
+            if(local.size()>=LIMIT)throw capacity();
+            double stretch=item.stretch();
+            double length=Math.hypot(Math.cos(angle)*stretch,Math.sin(angle));
+            if(stretch!=1){
+                x=centre.x+(x-centre.x)*stretch;
+                w*=length;
+                h*=stretch/length;
+                angle=Math.atan2(Math.sin(angle),Math.cos(angle)*stretch);
+            }
+            local.add(new Quad(owner,x,y,w,h,angle,item.rgba,text));
+        }
+        private IllegalArgumentException capacity(){
+            return new IllegalArgumentException("超过 "+LIMIT+" 个展示实体，请简化图形或选用原版字体");
+        }
+        private void emit(double x,double y,double w,double h,double angle,int color,String text){
+            if(out.size()>=LIMIT)throw capacity();
+            double dx=x-centre.x,dy=y-centre.y;
+            out.add(new Quad(owner,centre.x+cos*dx-sin*dy,centre.y+sin*dx+cos*dy,
+                    w,h,turn+angle,color,text));
+        }
+        // Split only along axes crossing a colour band. Thin strokes and glyph runs
+        // spend far fewer entities than a uniform grid over the entire drawing.
+        void finish(){
+            Gradient ramp=item.gradient;
+            if(ramp==null || ramp.end==item.rgba){
+                for(Quad q:local)emit(q.x,q.y,q.w,q.h,q.radians,q.rgba,q.text);
+                return;
+            }
+            double angle=Math.toRadians(ramp.degrees%360),gx=Math.cos(angle),gy=Math.sin(angle);
+            double min=Double.POSITIVE_INFINITY,max=-min;
+            for(Quad q:local){
+                double mid=(q.x-centre.x)*gx+(q.y-centre.y)*gy;
+                double half=(Math.abs(Math.cos(angle-q.radians))*q.w+Math.abs(Math.sin(angle-q.radians))*q.h)*.5;
+                min=Math.min(min,mid-half);max=Math.max(max,mid+half);
+            }
+            double span=Math.max(1e-12,max-min);
+            int bands=Math.clamp(420/Math.max(1,local.size()),2,28);
+            for(Quad q:local){
+                if(q.text!=null){
+                    String text=EffectGradient.markup(q.text,List.of(new EffectGradient.Stop(0,item.rgba>>>8),
+                            new EffectGradient.Stop(1,ramp.end>>>8)));
+                    emit(q.x,q.y,q.w,q.h,q.radians,q.rgba,text);
+                    continue;
+                }
+                double c=Math.cos(q.radians),s=Math.sin(q.radians);
+                int nx=Math.max(1,(int)Math.round(bands*q.w*Math.abs(c*gx+s*gy)/span));
+                int ny=Math.max(1,(int)Math.round(bands*q.h*Math.abs(-s*gx+c*gy)/span));
+                double w=q.w/nx,h=q.h/ny;
+                for(int row=0;row<ny;row++)for(int col=0;col<nx;col++){
+                    double a=(col+.5)*w-q.w*.5,b=(row+.5)*h-q.h*.5;
+                    double x=q.x+a*c-b*s,y=q.y+a*s+b*c;
+                    double t=((x-centre.x)*gx+(y-centre.y)*gy-min)/span;
+                    emit(x,y,w,h,q.radians,ramp.sample(item.rgba,t),null);
+                }
+            }
         }
         private void line(Point p, Point q, boolean join) {
             double l = p.distance(q);
@@ -305,7 +384,7 @@ public final class CanvasPicture {
                 }
                 case TRIANGLE, DIAMOND, OVAL -> {
                     if (item.fill) {
-                        if(item.kind==Kind.DIAMOND && Math.abs(w-h)<1e-8){
+                        if(item.kind==Kind.DIAMOND && item.stretch()==1 && Math.abs(w-h)<1e-8){
                             quad(x,y,w/Math.sqrt(2),h/Math.sqrt(2),Math.PI/4,null);
                             return;
                         }

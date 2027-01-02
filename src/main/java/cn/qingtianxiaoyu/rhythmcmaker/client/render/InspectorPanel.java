@@ -51,15 +51,13 @@ final class InspectorPanel {
         ImGui.pushID(id);
         try {
             float w=ImGui.getContentRegionAvailX(),gap=ImGui.getStyle().getItemSpacingX();
-            float input=Math.min(w,Math.max(64,w*.32f));
+            float input=w<155?w:Math.clamp(w*.31f,70,124);
             var drag=new ImDouble(Math.clamp(value,low,high));
-            String format=precision(value,whole);
-            String label=value<low||value>high?String.format(Locale.ROOT,format,value):format;
-            ImGui.setNextItemWidth(Math.max(1,w>125?w-input-gap:w));
+            ImGui.setNextItemWidth(Math.max(1,w>=155?w-input-gap:w));
             ImGui.beginDisabled(low==high);
-            boolean dragged=ImGui.sliderScalar("##slide",ImGuiDataType.Double,drag,low,high,label,ImGuiSliderFlags.NoInput);
+            boolean dragged=ImGui.sliderScalar("##slide",ImGuiDataType.Double,drag,low,high,"",ImGuiSliderFlags.NoInput);
             ImGui.endDisabled();
-            if(w>125)ImGui.sameLine();
+            if(w>=155)ImGui.sameLine();
             double current=dragged?Math.clamp(snap(drag.get(),whole),low,high):value;
             var text=new ImDouble(current);
             ImGui.setNextItemWidth(Math.max(1,input));
@@ -73,7 +71,11 @@ final class InspectorPanel {
         JsonArray copy=null;
         for(int i=0;i<values.size();i++){
             double v=values.get(i).getAsDouble();
-            ImGui.textDisabled("XYZ".substring(i,i+1)+(angle?" °":""));
+            float width=ImGui.getContentRegionAvailX(),left=ImGui.getCursorPosX();
+            ImGui.alignTextToFramePadding();
+            ImGui.textColored(switch(i){case 0->0xffa4a4fb;case 1->MINT;default->0xffffcf94;},
+                    "XYZ".substring(i,i+1)+(angle?" °":""));
+            if(width>=203)ImGui.sameLine(left+34,0);
             var next=scalar("axis"+i,radians?Math.toDegrees(v):v,angle?-180:scale?0:-10,angle?180:scale?5:10,angle);
             if(next==null)continue;
             if(copy==null)copy=values.deepCopy();
@@ -84,7 +86,7 @@ final class InspectorPanel {
     Double duration(String id,String label,double beats){
         int n=divisions();
         ImGui.textDisabled(label);
-        ImGui.sameLine();
+        if(ImGui.getContentRegionAvailX()>224)ImGui.sameLine();
         ImGui.textColored(MINT,java.math.BigDecimal.valueOf(beats*n).setScale(5,java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()+" / "+n+" beat");
         double units=beats*n;
         var result=scalar(id,units,1,10d*n,true);
@@ -120,8 +122,11 @@ final class InspectorPanel {
         ImGui.pushID(id);
         float w=ImGui.getContentRegionAvailX(),gap=4;
         int columns=Math.max(1,Math.min(labels.length,(int)((w+gap)/(ImGui.getTextLineHeight()*2+17))));
-        float slot=Math.max(1,(w+gap)/columns-gap);
+        int rows=Math.max(1,Math.ceilDiv(labels.length,columns));
+        columns=Math.max(1,Math.ceilDiv(labels.length,rows));
         for(int i=0;i<labels.length;i++){
+            int rowCount=Math.min(columns,labels.length-(i/columns)*columns);
+            float slot=Math.max(1,(w+gap)/rowCount-gap);
             if(i%columns!=0)ImGui.sameLine(0,gap);
             boolean active=current==i;
             ImGui.pushStyleColor(ImGuiCol.Button,active?0xff464738:0xff302b28);
@@ -196,6 +201,27 @@ final class InspectorPanel {
                 .setScale(5,java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
     }
 
+    // Loading an older layered clip is non-destructive. Only an explicit choice
+    // replaces that phase, as one undoable operation, keeping its timing.
+    static void chooseMotion(JsonObject d,Preset kind,int selected,int divisions){
+        var list=d.has("motions")?d.getAsJsonArray("motions"):new JsonArray();
+        var next=kind.create(EffectClips.span(d));
+        if(selected>=0){
+            var previous=list.get(selected).getAsJsonObject();
+            if(previous.get("preset").getAsString().equals(kind.name()))next=previous;
+            else for(String key:List.of("start","end","enabled"))next.add(key,previous.get(key));
+            list.set(selected,next);
+            for(int i=list.size()-1;i>=0;i--){
+                if(i!=selected && Preset.valueOf(list.get(i).getAsJsonObject().get("preset").getAsString()).group()==kind.group())
+                    list.remove(i);
+            }
+        }else{
+            list.add(next);
+            d.add("motions",list);
+            if(kind.group()!=Group.LOOP)setDuration(d,next,Math.min(EffectClips.span(d),1d/divisions));
+        }
+    }
+
     boolean animations(JsonObject d,double playhead,Runnable before){
         var list=d.has("motions")?d.getAsJsonArray("motions"):new JsonArray();
         double span=EffectClips.span(d);
@@ -206,7 +232,8 @@ final class InspectorPanel {
         List<Integer> indices=new ArrayList<>();
         for(int i=0;i<list.size();i++)if(Preset.valueOf(list.get(i).getAsJsonObject().get("preset").getAsString()).group().ordinal()==group)indices.add(i);
         index=Math.clamp(index,0,Math.max(0,indices.size()-1));
-        for(int i=0;i<indices.size();i++){
+        if(indices.size()>1)ImGui.textWrapped("此旧片段叠加了多种动画。重新选择后，本类仅保留一种，可撤销。");
+        for(int i=0;indices.size()>1&&i<indices.size();i++){
             var b=list.get(indices.get(i)).getAsJsonObject();
             var kind=Preset.valueOf(b.get("preset").getAsString());
             String label=(b.get("enabled").getAsBoolean()?"开启":"关闭")+"  "+kind.label;
@@ -216,23 +243,27 @@ final class InspectorPanel {
             hint.hover(kind,b,d);
             ImGui.popStyleColor();
         }
-        ImGui.beginDisabled(list.size()>=32);
-        ImGui.setNextItemWidth(-1);
-        if(ImGui.beginCombo("##add","添加"+GROUPS[group]+"动画")){
+        int selected=indices.isEmpty()?-1:indices.get(index);
+        Preset current=selected<0?null:Preset.valueOf(list.get(selected).getAsJsonObject().get("preset").getAsString());
+        ImGui.beginDisabled(selected<0 && list.size()>=32);
+        ImGui.setNextItemWidth(Math.max(1,ImGui.getContentRegionAvailX()));
+        if(ImGui.beginCombo("##add",current==null?"选择"+GROUPS[group]+"动画":current.label)){
             try{
                 for(var kind:Preset.values())if(kind.group().ordinal()==group){
                     if(TextCompound.is(d)&&kind==Preset.TYPEWRITER)continue;
-                    boolean add=ImGui.selectable(kind.label);
+                    boolean add=ImGui.selectable(kind.label,kind==current);
                     if(ImGui.isItemHovered())hint.hover(kind,kind.create(kind.group()==Group.LOOP?span:Math.min(span,1d/divisions())),d);
-                    if(add){
-                        before.run();var added=kind.create(span);list.add(added);d.add("motions",list);
-                        if(kind.group()!=Group.LOOP)setDuration(d,added,Math.min(span,1d/divisions()));
-                        index=indices.size();return true;
+                    if(add && (kind!=current || indices.size()>1)){
+                        before.run();
+                        chooseMotion(d,kind,selected,divisions());
+                        index=0;
+                        return true;
                     }
                 }
             }finally{ImGui.endCombo();ImGui.endDisabled();}
         }else ImGui.endDisabled();
-        if(indices.isEmpty())ImGui.textWrapped("添加动画后会叠加在关键帧上，关闭即可查看原效果。");
+        if(current!=null && ImGui.isItemHovered())hint.hover(current,list.get(selected).getAsJsonObject(),d);
+        if(indices.isEmpty())ImGui.textWrapped("每类可选一种动画，可与关键帧同时使用。");
         if(indices.isEmpty())return false;
         ImGui.separator();
         var b=list.get(indices.get(index)).getAsJsonObject();

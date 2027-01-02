@@ -5010,7 +5010,9 @@ public final class RhythmcMaker implements ModInitializer {
         ScrollJudgementSession session = SCROLL_JUDGEMENT_SESSIONS.get(player.getUuid());
         var stage = editorStageSession(player);
         if (stage != null && stage.world == player.getEntityWorld() && Double.isFinite(requestedBeat)) {
-            stage.seekEditorStage(player, Math.clamp(requestedBeat, 0, Math.max(0, stage.chart.totalBeats)));
+            // Commands can arrive in bursts after a slow server frame. Only publish
+            // the last cursor position before this tick's visibility pass.
+            stage.pendingEditorBeat=Math.clamp(requestedBeat,0,Math.max(0,stage.chart.totalBeats));
             return 1;
         }
         if (session == null || !session.effectPreview || !(player.getEntityWorld() instanceof ServerWorld world)
@@ -5046,7 +5048,10 @@ public final class RhythmcMaker implements ModInitializer {
     }
     private static int resumeEffectPreview(ServerPlayerEntity player) {
         var stage = editorStageSession(player);
-        if (stage != null) return stage.resumeEditorStage(player, stage.runtime.currentSeconds(System.nanoTime()), playbackPitchRate()) ? 1 : 0;
+        if (stage != null) {
+            stage.flushEditorSeek(player);
+            return stage.resumeEditorStage(player,stage.runtime.currentSeconds(System.nanoTime()),playbackPitchRate())?1:0;
+        }
         ScrollJudgementSession session = SCROLL_JUDGEMENT_SESSIONS.get(player.getUuid());
         if (session == null || !session.effectPreview || session.world != player.getEntityWorld()) return 0;
         session.resume(System.nanoTime());
@@ -5230,6 +5235,7 @@ public final class RhythmcMaker implements ModInitializer {
                 continue;
             }
             try {
+            session.flushEditorSeek(player);
             long nowNanos = System.nanoTime();
             if(session.trial!=null){
                 var link=session.trial;
@@ -6130,7 +6136,12 @@ public final class RhythmcMaker implements ModInitializer {
             applyVisualState();
         }
 
+        private double pendingEditorBeat=Double.NaN;
+        private void flushEditorSeek(ServerPlayerEntity player){
+            if(Double.isFinite(pendingEditorBeat))seekEditorStage(player,pendingEditorBeat);
+        }
         private boolean resumeEditorStage(ServerPlayerEntity player, double seconds, double rate) {
+            flushEditorSeek(player);
             if (!runtime.isPaused()) return false;
             double target = Math.clamp(seconds, 0, endSeconds);
             if (Math.abs(lastStageSample - target) >= .15 || target<lastStageSample-1e-6) {
@@ -6154,6 +6165,7 @@ public final class RhythmcMaker implements ModInitializer {
         }
 
         private void seekEditorStage(ServerPlayerEntity player, double beat) {
+            pendingEditorBeat=Double.NaN;
             double seconds = Math.min(score.secondsAt(beat), endSeconds);
             runtime.seekPaused(seconds);
             editorStartEdge = seconds;
@@ -6251,7 +6263,9 @@ public final class RhythmcMaker implements ModInitializer {
             currentPlaybackBeat = score.beatAt(corrected);
             long rebuildStarted = System.nanoTime();
             clearEditorFireworks();
-            cancelPlaybackSceneImports(this);
+            // queueArenaScene coalesces requests when the target actually changes.
+            // Cancelling a queued scene here also cancels same-scene seeks.
+            if(editorReturnPreview==null)cancelPlaybackSceneImports(this);
             // A pause/seek inside the editor keeps matching note entities alive. The next
             // visibility pass removes only notes outside the sampled range or the new filter.
             if(editorReturnPreview==null){
@@ -6268,49 +6282,74 @@ public final class RhythmcMaker implements ModInitializer {
                 frameTracks.clear();sourceTrackPositions.clear();visualTrackPositions.clear();
             }
             hitNotes.clear();
-            for (ChartManifest.Note note : notes) {
+            // The editor resets its note scheduler to lowerBound(corrected). Notes before
+            // this time cannot become due, so there is no need to reinsert the whole prefix.
+            if(editorReturnPreview==null)for (ChartManifest.Note note : notes) {
                 if (noteTimes.getOrDefault(note.id, Double.POSITIVE_INFINITY) < corrected) hitNotes.add(note.id);
             }
             rebuildPersistentEffectState(player, corrected);
             runtime.resetEventsAfterEffectState(corrected);
             diagnostics.recordSeekRebuild(System.nanoTime() - rebuildStarted);
         }
+        private final List<Integer> stateEvents=new java.util.ArrayList<>();
         private void rebuildPersistentEffectState(ServerPlayerEntity player, double targetSeconds) {
-            resetClientTime(player);
-            resetWorldTime(player);
-            resetWorldWeather();
-            if (!trackOnly) applyInitialChartState();
-            clearTextDisplays();
-            clearGlowTeam();
+            // Skip the potentially very large baked caption stream. Its own channel
+            // index below handles expiry, removals and reverse seeks.
+            Map<String,Integer> latest=new java.util.HashMap<>();
+            for(int index:stateEvents){
+                if(effectTimes.get(index)>targetSeconds)break;
+                String type=effectTypes.get(index);
+                if(PersistentEffectStateFold.seekDisposition(type)
+                        ==PersistentEffectStateFold.SeekDisposition.LATEST_STATE)
+                    latest.put(type.equals("CHANGE_ARENA")?"ARENA":type,index);
+            }
+            var latestStateIndexes=Set.copyOf(latest.values());
+            if(editorReturnPreview==null){
+                resetWorldTime(player);
+                resetWorldWeather();
+                observerGlowColor=Formatting.WHITE;
+                if(!trackOnly)applyInitialChartState();
+            }else{
+                observerGlowColor=initialGlowFormatting(chart.initialGlowColor==null?"":chart.initialGlowColor.trim());
+                if(!latest.containsKey("WEATHER")){
+                    var initial=chart.initialWeather==null?null:WeatherOptions.parse(chart.initialWeather.trim().toUpperCase(java.util.Locale.ROOT));
+                    if(initial==null || !initial.configured())resetWorldWeather();
+                    else applyInitialWeather();
+                }
+                // Defer the time packet until the target beat is known. Sending the
+                // original sky, then the start, then the sampled time makes a flash.
+                if(latest.containsKey("TIME"))worldTime=originalWorldTimeOfDay;
+                else if(chart.initialTime==null || chart.initialTime.isBlank() || chart.initialTime.trim().equals("不设置"))resetWorldTime(player);
+                else worldTime=TimeFade.wrap(openingTime(chart.initialTime,originalWorldTimeOfDay));
+            }
+            if(editorReturnPreview==null) {
+                clearTextDisplays();
+                clearGlowTeam();
+            }
             clearHiddenNoteFilter();
-            observerGlowColor = Formatting.WHITE;
             judgeFrameColor = SceneManifest.DEFAULT_FRAME_COLOR;
             resetChartPotionEffects(player);
-            for (int index = 0; index < effects.size(); index++) {
+            for (int index : stateEvents) {
                 JsonObject effect = effects.get(index);
                 double effectTime = effectTimes.get(index);
                 if (!Double.isFinite(effectTime) || effectTime > targetSeconds) break;
                 String type = effectTypes.get(index);
-                if (cn.qingtianxiaoyu.rhythmcmaker.client.playback.PersistentEffectStateFold.isPotionStateType(type)) {
+                if (PersistentEffectStateFold.isPotionStateType(type)) {
                     if (type.equals("EFFECT")) applyPotionProxy(player, effect, targetSeconds);
                     else clearPotionEffect(player, effect);
                 }
             }
-            Set<Integer> latestStateIndexes = new java.util.HashSet<>(
-                    cn.qingtianxiaoyu.rhythmcmaker.client.playback.PersistentEffectStateFold.latestEventIndexes(
-                            effectTypes, effectTimes, targetSeconds));
-            if (sceneChanged && latestStateIndexes.stream().noneMatch(index ->
-                    cn.qingtianxiaoyu.rhythmcmaker.client.playback.PersistentEffectStateFold.isArenaType(effectTypes.get(index)))) {
+            if (sceneChanged && !latest.containsKey("ARENA")) {
                 try { queueArenaScene(openingSceneId(chart)); }
                 catch (IOException exception) { throw new IllegalStateException("无法恢复初始场景 " + chart.initialArena, exception); }
             }
             JsonObject sampledTitle=null;
-            for (int index = 0; index < effects.size(); index++) {
+            for (int index : stateEvents) {
                 JsonObject effect = effects.get(index);
                 double effectTime = effectTimes.get(index);
                 if (!Double.isFinite(effectTime) || effectTime > targetSeconds) break;
                 String type = effectTypes.get(index);
-                var disposition = cn.qingtianxiaoyu.rhythmcmaker.client.playback.PersistentEffectStateFold
+                var disposition = PersistentEffectStateFold
                         .seekDisposition(type);
                 switch (disposition) {
                     case FOLD_ONLY, SKIP_HISTORY -> {
@@ -6323,7 +6362,9 @@ public final class RhythmcMaker implements ModInitializer {
                     case LATEST_STATE -> {
                         if (latestStateIndexes.contains(index)) {
                             if (type.equals("JUDGE_FRAME_COLOR")) judgeFrameColor = requestedJudgeFrameColor(effect);
-                            else playTrackEffectSafely(this, player, effect, targetSeconds, index);
+                            else if(editorReturnPreview!=null && type.equals("HIDE_NOTES"))updateHiddenNotes(effect);
+                            else if(editorReturnPreview==null || !type.equals("TIME"))
+                                playTrackEffectSafely(this, player, effect, targetSeconds, index);
                         }
                     }
                     case NORMAL -> playTrackEffectSafely(this, player, effect, targetSeconds, index);
@@ -6335,9 +6376,11 @@ public final class RhythmcMaker implements ModInitializer {
                 else applyTitleAt(player,sampledTitle,targetSeconds);
             }
             applyCurrentJudgeFrameColor();
-            restoreWorldWeatherAtBeat(score.beatAt(targetSeconds));
+            if(editorReturnPreview==null)restoreWorldWeatherAtBeat(score.beatAt(targetSeconds));
             updateTimeEffect(player, score.beatAt(targetSeconds));
             initializeTextDisplays(targetSeconds);
+            Team observers=glowTeams.get(1);
+            if(observers!=null && observers.getColor()!=observerGlowColor)observers.setColor(observerGlowColor);
             applyVisualState();
             updateTextDisplays(targetSeconds, targetSeconds, true);
         }
@@ -6376,6 +6419,9 @@ public final class RhythmcMaker implements ModInitializer {
             // Stable sort: simultaneous creation, transform and removal retain chart order.
             ordered.sort(java.util.Comparator.comparingDouble(Timed::seconds));
             effects.clear();
+            scrubIndex=null;
+            stateEvents.clear();
+            sampledCaptions=Map.of();
             stageMasks.clear();
             timeOrigins.clear();
             effectTimes.clear();
@@ -6383,6 +6429,8 @@ public final class RhythmcMaker implements ModInitializer {
             var times = new java.util.ArrayList<JsonObject>();
             for (var item : ordered) {
                 String type = effectType(item.event());
+                if(Double.isFinite(item.seconds()) && !PersistentEffectStateFold.isTextStateType(type)
+                        && !type.equals("FIREWORK") && !type.equals("MESSAGE"))stateEvents.add(effects.size());
                 effects.add(item.event());
                 effectTimes.add(item.seconds());
                 effectTypes.add(type);
@@ -6465,9 +6513,6 @@ public final class RhythmcMaker implements ModInitializer {
                         else stageTitle=null;
                     }
                     case "TEXT" -> {
-                        textDisplays.values().forEach(this::releaseTextDisplay);
-                        textDisplays.clear(); pendingCaptions.clear(); textDisplayAnchors.clear(); textDisplayTracks.clear();
-                        textDisplayLastPoses.clear(); textDisplaySyncUntilSeconds.clear(); textDisplayExpiresAtSeconds.clear();
                         initializeTextDisplays(seconds);
                         updateTextDisplays(seconds,seconds,true);
                     }
@@ -6496,7 +6541,6 @@ public final class RhythmcMaker implements ModInitializer {
                         applyCurrentJudgeFrameColor();
                     }
                     case "ARENA" -> {
-                        cancelPlaybackSceneImports(this);
                         if (last == null) queueArenaScene(openingSceneId(chart)); else applyArena(last);
                     }
                     case "TIME" -> {
@@ -6827,7 +6871,7 @@ public final class RhythmcMaker implements ModInitializer {
         private void applyGlowColor(JsonObject effect) {
             observerGlowColor = effectFormatting(effect, "color", Formatting.WHITE);
             Team observerTeam = glowTeams.get(1);
-            if (observerTeam != null) observerTeam.setColor(observerGlowColor);
+            if (observerTeam != null && observerTeam.getColor()!=observerGlowColor) observerTeam.setColor(observerGlowColor);
             updateGlowTeam();
         }
         private static String requestedJudgeFrameColor(JsonObject effect) {
@@ -7211,24 +7255,61 @@ public final class RhythmcMaker implements ModInitializer {
                 return Double.POSITIVE_INFINITY;
             }
         }
+        private TextDisplayBootstrap.ScrubIndex scrubIndex;
+        private Map<String,TextDisplayEventFold.State> sampledCaptions=Map.of();
+        private PlaybackTextDisplayEntity retainedCaption;
+
         private void initializeTextDisplays(double songTime) {
-            Map<String, TextDisplayEventFold.State> states = TextDisplayBootstrap.foldUntil(effects, effectTimes, songTime, this::textEffectEnd);
+            boolean stage=editorReturnPreview!=null;
+            if(stage && scrubIndex==null)scrubIndex=new TextDisplayBootstrap.ScrubIndex(effects,effectTimes,this::textEffectEnd);
+            var states=stage?scrubIndex.at(songTime):TextDisplayBootstrap.foldUntil(effects,effectTimes,songTime,this::textEffectEnd);
+            if(stage) {
+                Set<String> stale=new java.util.HashSet<>(textDisplays.keySet());
+                stale.addAll(textDisplayAnchors.keySet());
+                stale.addAll(pendingCaptions.keySet());
+                stale.addAll(textDisplayTracks.keySet());
+                stale.removeAll(states.keySet());
+                stale.forEach(this::removeCaption);
+            }
             for (var entry : states.entrySet()) {
-                TextDisplayEventFold.State state = entry.getValue();
-                int baseIndex = state.displayIndex();
-                if (baseIndex >= 0) {
-                    JsonObject base = effects.get(baseIndex);
-                    applyTextEffect(base, true, effectTimes.get(baseIndex), songTime, entry.getKey());
+                String id=entry.getKey();
+                TextDisplayEventFold.State state=entry.getValue();
+                if(stage){
+                    // Static artwork often spans hundreds of primitives. Do not re-send
+                    // their glyphs, poses or interpolation epochs on every pointer sample.
+                    var live=textDisplays.get(id);
+                    if(state==sampledCaptions.get(id) && state.synchronizationIndex()<0
+                            && live!=null && !live.isRemoved())continue;
+                    // Reset logical channels independently of the live entity. A blank base
+                    // may gain glyphs later in this same sample. Never publish a blank frame.
+                    retainedCaption=textDisplays.remove(id);
+                    removeCaption(id);
                 }
-                for (int transformIndex : state.transformIndexes()) {
-                    JsonObject transform = effects.get(transformIndex);
-                    applyTextEffect(transform, true, effectTimes.get(transformIndex), songTime, entry.getKey());
+                try {
+                    restoreCaption(entry,songTime);
+                } finally {
+                    if(retainedCaption!=null)releaseTextDisplay(retainedCaption);
+                    retainedCaption=null;
                 }
-                if (state.synchronizationIndex() >= 0) {
-                    int synchronizationIndex = state.synchronizationIndex();
-                    JsonObject synchronization = effects.get(synchronizationIndex);
-                    applyTextEffect(synchronization, true, effectTimes.get(synchronizationIndex), songTime, entry.getKey());
-                }
+            }
+            if(stage)sampledCaptions=states;
+        }
+
+        private void restoreCaption(Map.Entry<String,TextDisplayEventFold.State> entry,double songTime){
+            var state=entry.getValue();
+            int baseIndex = state.displayIndex();
+            if (baseIndex >= 0) {
+                JsonObject base = effects.get(baseIndex);
+                applyTextEffect(base, true, effectTimes.get(baseIndex), songTime, entry.getKey());
+            }
+            for (int transformIndex : state.transformIndexes()) {
+                JsonObject transform = effects.get(transformIndex);
+                applyTextEffect(transform, true, effectTimes.get(transformIndex), songTime, entry.getKey());
+            }
+            if (state.synchronizationIndex() >= 0) {
+                int synchronizationIndex = state.synchronizationIndex();
+                JsonObject synchronization = effects.get(synchronizationIndex);
+                applyTextEffect(synchronization, true, effectTimes.get(synchronizationIndex), songTime, entry.getKey());
             }
         }
 
@@ -7248,6 +7329,7 @@ public final class RhythmcMaker implements ModInitializer {
                     firstFrame ? null : entity.lastPose, track, noteHorizon());
         }
         private void clearTextDisplays() {
+            sampledCaptions=Map.of();
             if(editorReturnPreview!=null)textDisplays.values().forEach(d->stageCaptionIds.remove(d.getId()));
             for (DisplayEntity.TextDisplayEntity display : textDisplays.values()) display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED);
             textDisplays.clear();
@@ -7369,6 +7451,11 @@ public final class RhythmcMaker implements ModInitializer {
             double[] rotation = effectVector(seed.pose, "rotation", new double[]{0, 0, 0});
             double[] scale = effectVector(seed.pose, "scale", new double[]{1, 1, 1});
             PlaybackTextDisplayEntity display = textDisplays.get(id);
+            if(retainedCaption!=null && !retainedCaption.isRemoved() && display==null) {
+                display=retainedCaption;
+                retainedCaption=null;
+                textDisplays.put(id,display);
+            }
             if (display == null || display.isRemoved()) display = acquireTextDisplay(id, position);
             ensureEffectPreviewDisplayRange(display);
             seed.write(display, value, text);
@@ -7380,6 +7467,7 @@ public final class RhythmcMaker implements ModInitializer {
         }
 
         private void applyTextEffect(JsonObject effect, boolean bootstrap, double effectTime, double targetTime, String id) {
+            if(!bootstrap && !sampledCaptions.isEmpty())sampledCaptions.remove(id);
             String type = effectType(effect);
             try {
                 if (type.equals("TEXT_DISPLAY_REMOVE") || type.equals("REMOVE_HOLOGRAM")) {
@@ -7471,7 +7559,9 @@ public final class RhythmcMaker implements ModInitializer {
         private void releaseTextDisplay(PlaybackTextDisplayEntity display) {
             stageCaptionIds.remove(display.getId());
             if (display.isRemoved()) return;
-            if (textDisplayPool.size() >= MAX_IDLE_CAPTIONS) {
+            // A paused client may otherwise keep drawing the pooled entity until
+            // the next metadata update. In-range captions are retained by ID above.
+            if ((editorReturnPreview!=null && runtime.isPaused()) || textDisplayPool.size() >= MAX_IDLE_CAPTIONS) {
                 display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED);
                 return;
             }

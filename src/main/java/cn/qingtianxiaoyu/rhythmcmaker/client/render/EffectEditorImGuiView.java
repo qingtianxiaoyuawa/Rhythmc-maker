@@ -132,6 +132,7 @@ public final class EffectEditorImGuiView {
         return true;
     }
     private void clearGesture(){
+        if(timelineDraggingPlayhead)RhythmcMakerClient.endStageScrub();
         timelineDragSnapshot=null;
         timelineDragOrigins.clear();timelineDraggedEventIndices.clear();
         timelineDraggingPlayhead=timelineDraggingRange=timelineDraggingScrollBar=selectionDragging=false;
@@ -1320,6 +1321,7 @@ public final class EffectEditorImGuiView {
         timelineDraggedEvent = -1;
         timelineDraggingRange = false;
         timelineDraggingScrollBar = false;
+        if(timelineDraggingPlayhead)RhythmcMakerClient.endStageScrub();
         timelineDraggingPlayhead = false;
         spaceKeyDown = false;
         statusAction.accept(message);
@@ -2593,6 +2595,7 @@ public final class EffectEditorImGuiView {
                 timelineDraggingRange = true;
                 moveTimelineRange(mouseX, timelineLeft, timelineWidth);
             } else if (mouseY >= top && mouseY < rowsTop) {
+                if(second)RhythmcMakerClient.beginStageScrub();
                 timelineDraggingPlayhead = true;
                 seekTimelineBeat(timelineXToBeat(mouseX, timelineLeft, timelineWidth, minBeat, maxVisibleBeat), maxBeat);
             } else if (contentHovered) {

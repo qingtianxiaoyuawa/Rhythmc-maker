@@ -90,6 +90,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     private static boolean effectEditorCameraLocked;
     private static double effectEditorPlayheadBeat;
     private static boolean pendingEffectEditorSeek;
+    private static boolean scrubbingStage, resumeAfterScrub;
     private static float effectEditorFov = -1.0f;
     private static double effectEditorCameraX;
     private static double effectEditorCameraHeight = 74.0;
@@ -353,6 +354,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                 else if (playbackAudioRequested) finishPlayback(client, false);
                 closeEffectEditorCamera();
             }
+            if(scrubbingStage && (!client.isWindowFocused() || !isEditorStageView()))endStageScrub();
             processEffectEditorSeek(client);
             if (isEffectEditorCameraLocked()) applyEffectEditorPerspective();
             if (client.player != null && client.world != null && client.world.getTime() % 5L == 0L
@@ -414,6 +416,10 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         });
     }
 
+    public static void choosePictureFont(java.util.function.Consumer<Path> selected,Runnable dismissed) {
+        GenericFileChooser.choose("导入画面字体|*.ttf;*.otf",null,selected,dismissed);
+    }
+
     static Path transferredAudio(ChartManifest chart) { return CHART_ENTRY_TRANSFER.audioFor(chart); }
 
     static void startConfiguredPlayback() {
@@ -470,6 +476,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     }
 
     static void toggleEffectEditorPlayback() {
+        if(scrubbingStage){resumeAfterScrub=!resumeAfterScrub && effectEditorPlaybackPaused;return;}
         if (effectEditorPlaybackRequested && playbackAudioRequested) {
             pauseEffectEditorPlayback();
             return;
@@ -550,6 +557,35 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         pendingEffectEditorSeek = true;
     }
 
+    public static void beginStageScrub() {
+        if(scrubbingStage || !effectEditorPreviewPrepared || !isEditorStageView())return;
+        scrubbingStage=true;
+        resumeAfterScrub=isEffectEditorPlaybackRequested();
+        if(resumeAfterScrub){
+            audioEngine.pause();
+            pendingPlaybackCommand=null;
+            playbackAudioRequested=effectEditorPlaybackRequested=false;
+            effectEditorPlaybackPaused=true;
+        }
+    }
+
+    public static void endStageScrub() {
+        if(!scrubbingStage)return;
+        flushEffectEditorPreviewSeek();
+        scrubbingStage=false;
+        boolean resume=resumeAfterScrub;
+        resumeAfterScrub=false;
+        if(!effectEditorPreviewPrepared || !effectEditorPlaybackPaused)return;
+        // The stage followed the cursor. Reposition the audio transport only once.
+        audioEngine.seek(playbackStartSeconds,resume,playbackPitchRate());
+        if(resume) {
+            audioTiming=AudioPlaybackTiming.at(0L,playbackStartSeconds,playbackPitchRate());
+            effectEditorPlaybackPaused=false;
+            playbackAudioRequested=effectEditorPlaybackRequested=true;
+            pendingPlaybackCommand="rhythmc_effect_preview_resume";
+        }
+    }
+
     public static void flushEffectEditorPreviewSeek() {
         if (pendingEffectEditorSeek) processEffectEditorSeek(MinecraftClient.getInstance());
     }
@@ -563,7 +599,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         playbackStartSeconds = PlaybackCoordinates.songTimeAtBeat(chart, playbackTimingProfile, playbackStartBeat);
         sendCommand(client, "rhythmc_effect_preview_seek " + String.format(Locale.ROOT, "%.9f", effectEditorPlayheadBeat));
         if (!effectEditorPlaybackRequested || !playbackAudioRequested) {
-            if (effectEditorPlaybackPaused) audioEngine.seek(playbackStartSeconds, false, playbackPitchRate());
+            if (effectEditorPlaybackPaused && !scrubbingStage) audioEngine.seek(playbackStartSeconds, false, playbackPitchRate());
             return;
         }
         audioTiming = AudioPlaybackTiming.at(0L, playbackStartSeconds, playbackPitchRate());
@@ -604,6 +640,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     }
 
     static void stopEffectEditorPreview() {
+        scrubbingStage=resumeAfterScrub=false;
         EditorStageCamera.clear();
         MinecraftClient client = MinecraftClient.getInstance();
         pendingEffectEditorSeek = false;

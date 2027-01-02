@@ -130,6 +130,10 @@ tasks.register("verifyMakerDistribution") {
                 zip.getInputStream(entry).withCloseable { it.bytes }
             }
             def required = [font, 'assets/rhythmc_maker/items/region_editor.json', 'assets/rhythmc_maker/items/track_editor.json']
+            ['zcoolkuaile','mashanzheng','rajdhani'].each { family ->
+                required.add("assets/rhythmc_maker/font/${family}.ttf".toString())
+                required.add("assets/rhythmc_maker/font/${family}-ofl.txt".toString())
+            }
             required.add('assets/rhythmc_maker/icon.png')
             required.add('assets/rhythmc_maker/textures/qingtianxiaoyu_1.png')
             ['vinyl', 'orbit', 'wordmark'].each { artwork ->
@@ -795,7 +799,16 @@ tasks.register("pictureRegression", JavaExec) {
     doFirst { workingDir.mkdirs() }
     systemProperty "fabric.remapClasspathFile", file(".gradle/loom-cache/remapClasspath.txt").absolutePath
 }
-tasks.named("check") { dependsOn tasks.named("pictureRegression") }
+tasks.register("pictureToolsRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.render.PictureToolsRegression"
+    workingDir layout.buildDirectory.dir("picturetoolsregression").get().asFile
+    doFirst { workingDir.mkdirs() }
+    systemProperty "fabric.remapClasspathFile", file(".gradle/loom-cache/remapClasspath.txt").absolutePath
+}
+tasks.named("check") { dependsOn tasks.named("pictureRegression"), tasks.named("pictureToolsRegression") }
 
 tasks.register("scoreFingerprintRegression", JavaExec) {
     group = "verification"

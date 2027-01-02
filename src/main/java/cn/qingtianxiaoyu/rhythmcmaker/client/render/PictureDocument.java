@@ -28,6 +28,45 @@ final class PictureDocument {
         return selectionBounds;
     }
     Bounds bounds() { return plan == null ? null : plan.bounds(); }
+
+    /** Local axes follow the object, including text and rotated strokes. */
+    record Frame(Point centre, Bounds box, double radians) {
+        static Frame of(Item item) {
+            var plain=new Item(item.kind(),item.points(),item.rgba(),item.width(),item.fill(),0,item.glyphs(),null,item.aspect());
+            return new Frame(item.centre(),plan(List.of(plain)).bounds(),Math.toRadians(item.turn()%360));
+        }
+        Point world(double x,double y){
+            double u=x-centre.x(),v=y-centre.y(),c=Math.cos(radians),s=Math.sin(radians);
+            return centre.move(u*c-v*s,u*s+v*c);
+        }
+        Point handle(int x,int y,double margin){
+            double u=(box.left()+box.right())*.5+x*((box.right()-box.left())*.5+margin);
+            double v=(box.top()+box.bottom())*.5+y*((box.top()-box.bottom())*.5+margin);
+            return world(u,v);
+        }
+        Item resize(Item item,int x,int y,double dx,double dy,boolean lock,boolean fromCentre) {
+            double c=Math.cos(radians),s=Math.sin(radians);
+            double w=box.right()-box.left(),h=box.top()-box.bottom();
+            double k=fromCentre?2:1;
+            double sx=1+k*x*(dx*c+dy*s)/w,sy=1+k*y*(dy*c-dx*s)/h;
+            if(lock) sx=sy=x==0?sy:y==0?sx:(sx*w*w+sy*h*h)/(w*w+h*h);
+            sx=Math.clamp(sx,.015,100);sy=Math.clamp(sy,.015,100);
+            Item next=item.resize(sx,sy);
+            if(fromCentre)return next;
+            var fixed=handle(-x,-y,0);
+            var after=of(next).handle(-x,-y,0);
+            return next.move(fixed.x()-after.x(),fixed.y()-after.y());
+        }
+    }
+    private Frame frame;
+    private Item framed;
+    Frame frame(){
+        if(framed!=selected()){
+            framed=selected();
+            frame=framed==null?null:Frame.of(framed);
+        }
+        return frame;
+    }
     int hit(double x, double y, double margin) {
         var quads = quads();
         for (int i = quads.size() - 1; i >= 0; i--) {

@@ -1,5 +1,7 @@
 package cn.qingtianxiaoyu.rhythmcmaker.client.render;
 
+import cn.qingtianxiaoyu.rhythmcmaker.client.RhythmcMakerClient;
+import net.minecraft.client.MinecraftClient;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.CanvasPicture;
 import imgui.ImDrawList;
 import imgui.ImGui;
@@ -52,12 +54,21 @@ final class PictureEditor {
     private boolean space;
     private int panButton;
     private boolean textColorPicked;
-    private double scaleStart;
+    private PictureDocument.Frame resizeFrame;
+    private int gripX,gripY;
+    private Point resizeStart;
+    private Item clipboard;
+    private boolean gradient,importing;
+    private final float[] endColor={.44f,.49f,1,1},angle={0};
+    private String fontNotice="";
+    private Item importTarget;
+    private String importedFont;
 
     PictureEditor(int columns, int rows, double beat, List<Item> items, Consumer<List<Item>> commit) {
         this.columns = Math.max(1, columns); this.rows = Math.max(1, rows);
         this.commit = commit;
         doc = new PictureDocument(items);
+        PictureFonts.prepare();
         setColor(SWATCHES[1]);
         time = String.format(Locale.ROOT, "第 %.2f 拍", beat + 1);
     }
@@ -67,6 +78,11 @@ final class PictureEditor {
         error = ""; invalidText = false;
         if (item == null) return;
         setColor(item.rgba());
+        gradient=item.gradient()!=null;
+        if(gradient){
+            unpack(item.gradient().end(),endColor);
+            angle[0]=(float)item.gradient().degrees();
+        }
         if (item.kind() == Kind.TEXT) {
             font.set(PictureFonts.index(item.glyphs())); text.set(item.glyphs().text());
             textSize[0] = (float)item.width();
@@ -77,12 +93,19 @@ final class PictureEditor {
         turn[0] = (float)item.turn();
         axisX[0] = (float)item.centre().x(); axisY[0] = (float)item.centre().y();
     }
-    private void setColor(int rgba) {
-        for (int i=0; i<4; i++) color[i] = ((rgba >>> (24-i*8)) & 255) / 255f;
+    private void setColor(int rgba) { unpack(rgba,color); }
+    private static void unpack(int rgba,float[] values) {
+        for (int i=0; i<4; i++) values[i] = ((rgba >>> (24-i*8)) & 255) / 255f;
     }
-    private int rgba() {
+    private int rgba() { return pack(color); }
+    private Gradient ramp(boolean nativeText) {
+        if(!gradient)return null;
+        int end=pack(endColor);
+        return new Gradient(nativeText?(end&0xffffff00)|(rgba()&255):end,nativeText?0:angle[0]);
+    }
+    private static int pack(float[] values) {
         int n = 0;
-        for (float value : color) n = (n << 8) | Math.clamp(Math.round(value*255),0,255);
+        for (float value : values) n = (n << 8) | Math.clamp(Math.round(value*255),0,255);
         return n;
     }
     private boolean holdInvalidText() {
@@ -136,6 +159,19 @@ final class PictureEditor {
                 case GLFW.GLFW_KEY_Z -> { if (shift) act(doc::redo); else act(doc::undo); }
                 case GLFW.GLFW_KEY_Y -> act(doc::redo);
                 case GLFW.GLFW_KEY_D -> act(doc::duplicate);
+                case GLFW.GLFW_KEY_C -> {if(doc.selected()!=null)clipboard=doc.selected();}
+                case GLFW.GLFW_KEY_X -> {
+                    if(doc.selected()!=null){clipboard=doc.selected();act(doc::delete);}
+                }
+                case GLFW.GLFW_KEY_V -> {
+                    if(clipboard!=null)act(()->{
+                        var copy=clipboard.move(.12,-.12);
+                        doc.add(copy);
+                        clipboard=copy;
+                    });
+                }
+                case GLFW.GLFW_KEY_LEFT_BRACKET -> act(()->doc.order(-1));
+                case GLFW.GLFW_KEY_RIGHT_BRACKET -> act(()->doc.order(1));
                 case GLFW.GLFW_KEY_0 -> reset();
             }
             return;
@@ -196,8 +232,11 @@ final class PictureEditor {
     }
     private static void tip(String label) { if (ImGui.isItemHovered()) ImGui.setTooltip(label); }
     private static void section(String title) {
-        ImGui.dummy(0,1);
+        ImGui.spacing();
         ImGui.textColored(MUTED,title);
+        float y=ImGui.getItemRectMinY()+ImGui.getTextLineHeight()*.5f;
+        float x=ImGui.getItemRectMaxX()+10,end=ImGui.getCursorScreenPosX()+ImGui.getContentRegionAvailX();
+        if(x<end)ImGui.getWindowDrawList().addLine(x,y,end,y,HAIR);
     }
     private void header(float width) {
         var d=ImGui.getWindowDrawList();
@@ -270,7 +309,7 @@ final class PictureEditor {
                 |ImGuiWindowFlags.NoSavedSettings|ImGuiWindowFlags.NoScrollWithMouse|ImGuiWindowFlags.NoNav;
         ImGui.begin("##maker-picture",flags);
         try {
-            float panel = Math.min(Math.max(191,w*.235f),Math.min(318,Math.max(146,w*.48f)));
+            float panel = Math.min(Math.max(248,w*.25f),Math.min(334,Math.max(164,w*.46f)));
             left=0;top=53;right=Math.max(1,w-panel);bottom=Math.max(top+1,h-39);
             midX=(left+right)*.5f;midY=(top+bottom)*.5f;
             fit=Math.max(.01, Math.min((right-left)*.63/columns,(bottom-top)*.58/rows));
@@ -351,14 +390,21 @@ final class PictureEditor {
                 for(var q:preview) primitive(d,q);
             } finally { d.setImDrawListFlags(flags); }
             if(doc.selected()!=null && drag!=Drag.DRAW) {
-                var box=doc.selectedBounds();
-                float x0=sx(box.left())-4,y0=sy(box.top())-4,x1=sx(box.right())+4,y1=sy(box.bottom())+4;
-                d.addRect(x0,y0,x1,y1,0xaa151112,2,0,3);
-                d.addRect(x0,y0,x1,y1,ACCENT,2,0,1.3f);
+                var frame=doc.frame();
                 for(int i=0;i<4;i++){
-                    float px=(i&1)==0?x0:x1,py=i<2?y0:y1;
-                    d.addRectFilled(px-4,py-4,px+4,py+4,BG,1);
-                    d.addRect(px-4,py-4,px+4,py+4,ACCENT,1);
+                    int ix=(i==0 || i==3)?-1:1,iy=i<2?-1:1;
+                    Point a=frame.handle(ix,iy,5/scale),edge=frame.handle(i%2==0?-ix:ix,i%2==1?-iy:iy,5/scale);
+                    d.addLine(sx(a.x()),sy(a.y()),sx(edge.x()),sy(edge.y()),0xaa151112,3);
+                    d.addLine(sx(a.x()),sy(a.y()),sx(edge.x()),sy(edge.y()),ACCENT,1.3f);
+                }
+                for(int ix=-1;ix<=1;ix++)for(int iy=-1;iy<=1;iy++){
+                    if(ix==0 && iy==0)continue;
+                    Point p=frame.handle(ix,iy,5/scale);
+                    float px=sx(p.x()),py=sy(p.y());
+                    boolean hot=ix==gripX && iy==gripY && (drag==Drag.SIZE || over&&drag==Drag.NONE);
+                    float radius=hot?4:3;
+                    d.addRectFilled(px-radius,py-radius,px+radius,py+radius,hot?ACCENT:BG,1);
+                    d.addRect(px-radius,py-radius,px+radius,py+radius,ACCENT,1);
                 }
             }
             if(over && tool!=null && drag==Drag.NONE) {
@@ -426,8 +472,8 @@ final class PictureEditor {
         draw.pushClipRect(left,bottom,right,bottom+39,true);
         try {
             float width=right-left;
-            if (width>=505) {
-                String hint = tool==null ? "拖动移动  ·  拖角缩放" : tool==Kind.TEXT ? "单击放置  ·  V 选择" :
+            if (width>=546) {
+                String hint = tool==null ? "拖边或角缩放  ·  Shift 等比" : tool==Kind.TEXT ? "单击放置  ·  V 选择" :
                         tool==Kind.BRUSH ? "拖动绘制  ·  V 选择" : "Shift 约束  ·  V 选择";
                 if (width>=835) hint+="     中键平移  ·  滚轮缩放";
                 draw.addText(14,bottom+11,MUTED,hint);
@@ -447,15 +493,33 @@ final class PictureEditor {
             if(button("+##zoom",31,true))zoomAt(1,midX,midY);
         }
     }
-    private boolean handle(float x,float y) {
-        var b=doc.selectedBounds();
-        return b!=null && (Math.abs(x-sx(b.left())+4)<8 || Math.abs(x-sx(b.right())-4)<8)
-                && (Math.abs(y-sy(b.top())+4)<8 || Math.abs(y-sy(b.bottom())-4)<8);
+    private void hoverGrip(Point world,boolean over){
+        gripX=gripY=0;
+        var frame=doc.frame();
+        if(frame==null || !over || tool!=null || space)return;
+        double nearest=Math.min(7/scale,world.distance(frame.centre())*.85);
+        for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++){
+            if(x==0 && y==0)continue;
+            double distance=frame.handle(x,y,5/scale).distance(world);
+            if(distance<nearest){gripX=x;gripY=y;nearest=distance;}
+        }
+    }
+    private void resizeCursor(){
+        var frame=doc.frame();
+        int direction=Math.floorMod((int)Math.round((Math.atan2(gripY,gripX)+frame.radians())/(Math.PI/4)),4);
+        ImGui.setMouseCursor(switch(direction){
+            case 0->ImGuiMouseCursor.ResizeEW;
+            case 1->ImGuiMouseCursor.ResizeNESW;
+            case 2->ImGuiMouseCursor.ResizeNS;
+            default->ImGuiMouseCursor.ResizeNWSE;
+        });
     }
     private void input(float x,float y,boolean over) {
         var io=ImGui.getIO();
         if (over && drag==Drag.NONE && io.getMouseWheel()!=0) zoomAt(io.getMouseWheel(),x,y);
         Point world=from(x,y,false);
+        if(drag==Drag.NONE)hoverGrip(world,over);
+        if(drag==Drag.SIZE || drag==Drag.NONE && (gripX!=0 || gripY!=0))resizeCursor();
         if (over && drag==Drag.NONE && (ImGui.isMouseClicked(2) || space && ImGui.isMouseClicked(0))) {
             panButton=ImGui.isMouseClicked(2)?2:0;drag=Drag.PAN;
         }
@@ -474,7 +538,7 @@ final class PictureEditor {
             error="";doc.finish();
             anchor=from(x,y,true);
             if (tool==null) {
-                boolean resize=handle(x,y);
+                boolean resize=gripX!=0 || gripY!=0;
                 if (!resize) doc.select(doc.hit(world.x(),world.y(),4/scale));
                 sync(); startItem=doc.selected();
                 if (startItem==null) return;
@@ -482,18 +546,18 @@ final class PictureEditor {
                     focusText=true;return;
                 }
                 drag=resize?Drag.SIZE:Drag.MOVE;
-                scaleStart=Math.max(.000001,startItem.centre().distance(world));
+                if(resize){resizeFrame=doc.frame();resizeStart=world;}
                 doc.begin();
             } else if (tool==Kind.TEXT) {
                 try {
                     var glyphs=PictureFonts.make(text.get(),font.get());
-                    if(!textColorPicked) {
+                    if(!textColorPicked && !gradient) {
                         int under=doc.hit(anchor.x(),anchor.y(),0);
                         int background=under<0?SWATCHES[6]:doc.items().get(under).rgba();
                         double light=(.299*(background>>>24)+.587*((background>>>16)&255)+.114*((background>>>8)&255))*(background&255)/255;
                         setColor(light>=134?SWATCHES[6]:SWATCHES[0]);
                     }
-                    doc.add(new Item(tool,List.of(anchor),rgba(),textSize[0],false,0,glyphs));
+                    doc.add(new Item(tool,List.of(anchor),rgba(),textSize[0],false,0,glyphs,ramp(glyphs.nativeText()),null));
                     tool=null;sync();focusText=true;
                 } catch(IllegalArgumentException invalid){error=invalid.getMessage();}
                 return;
@@ -506,8 +570,20 @@ final class PictureEditor {
         try {
             Point p=from(x,y,true);
             if(drag==Drag.MOVE || drag==Drag.SIZE) {
-                if (drag==Drag.MOVE) doc.update(startItem.move(p.x()-anchor.x(),p.y()-anchor.y()));
-                else doc.update(startItem.scale(Math.clamp(startItem.centre().distance(world)/scaleStart,.015,100)));
+                if (drag==Drag.MOVE) {
+                    double dx=p.x()-anchor.x(),dy=p.y()-anchor.y();
+                    if(io.getKeyShift()){if(Math.abs(dx)>=Math.abs(dy))dy=0;else dx=0;}
+                    doc.update(startItem.move(dx,dy));
+                }else {
+                    double dx=world.x()-resizeStart.x(),dy=world.y()-resizeStart.y();
+                    if(snap){dx=Math.rint(dx*8)/8;dy=Math.rint(dy*8)/8;}
+                    doc.update(resizeFrame.resize(startItem,gripX,gripY,dx,dy,io.getKeyShift(),io.getKeyAlt()));
+                }
+                error="";
+                if(!done){
+                    var b=doc.frame().box();
+                    ImGui.setTooltip(String.format(Locale.ROOT,"%.2f × %.2f 格",b.right()-b.left(),b.top()-b.bottom()));
+                }
                 if(done)finishDrag();
                 return;
             }
@@ -530,7 +606,7 @@ final class PictureEditor {
             last=p;
             if(done && tool!=Kind.BRUSH && p.distance(anchor)*scale<2) {cancelDrag();return;}
             List<Point> points = tool==Kind.BRUSH ? simplify(stroke,Math.max(.65/scale,thickness[0]*.14)) : List.of(anchor,p);
-            var item=new Item(tool,points,rgba(),thickness[0],tool.geometric() && fill,0,null);
+            var item=new Item(tool,points,rgba(),thickness[0],tool.geometric() && fill,0,null,ramp(false),null);
             if (done) {
                 doc.add(item);
                 // The brush stays ready for the next stroke. Geometric objects
@@ -604,38 +680,118 @@ final class PictureEditor {
             ImGui.popID();
         }
     }
-    private static boolean slide(String id,float[] data,float lo,float hi,String suffix) {
-        ImGui.setNextItemWidth(-1);
-        return ImGui.sliderFloat(id,data,lo,hi,suffix,ImGuiSliderFlags.AlwaysClamp);
+    private boolean slide(String id,float[] data,float lo,float hi,String suffix) {
+        return slide(id,data,lo,hi,suffix,ImGui.getContentRegionAvailX());
+    }
+    private boolean slide(String id,float[] data,float lo,float hi,String suffix,float width) {
+        String label=String.format(Locale.ROOT,suffix,data[0]);
+        ImGui.calcTextSize(hintSize,String.format(Locale.ROOT,suffix,Math.abs(lo)>=Math.abs(hi)?lo:hi));
+        float valueWidth=hintSize.x+3;
+        ImGui.calcTextSize(hintSize,label);
+        valueWidth=Math.max(valueWidth,hintSize.x+3);
+        boolean inline=width>valueWidth+62;
+        ImGui.alignTextToFramePadding();
+        ImGui.textColored(TEXT,label);
+        if(inline){ImGui.sameLine(0,6);ImGui.setCursorScreenPos(ImGui.getItemRectMinX()+valueWidth+6,ImGui.getCursorScreenPosY());}
+        ImGui.setNextItemWidth(Math.max(1,inline?width-valueWidth-6:width));
+        if(!ImGui.sliderFloat(id,data,lo,hi,"",ImGuiSliderFlags.AlwaysClamp))return false;
+        data[0]=Math.round(data[0]*100f)/100f;
+        return true;
+    }
+    private void importFont(){
+        importing=true;
+        importTarget=doc.selected();
+        fontNotice="";
+        RhythmcMakerClient.choosePictureFont(path->PictureFonts.importFont(path).whenComplete((id,failure)->
+                MinecraftClient.getInstance().execute(()->{
+                    importing=false;
+                    if(failure!=null){
+                        Throwable cause=failure.getCause();
+                        fontNotice=cause instanceof java.io.IOException && cause.getCause()==null
+                                && cause.getMessage()!=null && !cause.getMessage().contains(":")?cause.getMessage():"字体导入失败，请检查文件及读写权限";
+                        return;
+                    }
+                    fontNotice="已加入字体列表，可跨存档使用";
+                    // Do not apply a delayed file dialog result to a different object.
+                    if(tool==Kind.TEXT && doc.selected()==null)font.set(PictureFonts.index(id));
+                    else if(importTarget!=null && importTarget==doc.selected())importedFont=id;
+                })),()->importing=false);
+    }
+    private boolean fontPicker(Item selected){
+        if(font.get()<0 && selected!=null)font.set(PictureFonts.index(selected.glyphs()));
+        float width=ImGui.getContentRegionAvailX();
+        boolean changed=false;
+        if(importedFont!=null){
+            if(selected==importTarget && selected!=null && !selected.glyphs().font().equals(importedFont)){
+                font.set(PictureFonts.index(importedFont));
+                changed=true;
+            }
+            importedFont=null;importTarget=null;
+        }
+        ImGui.setNextItemWidth(Math.max(1,width>=183?width-66:width));
+        if(ImGui.beginCombo("##font",PictureFonts.label(font.get()),ImGuiComboFlags.HeightLarge)){
+            try{
+                int n=PictureFonts.size();
+                for(int i=0;i<n;i++){
+                    if(i==PictureFonts.LABELS.length)ImGui.separator();
+                    if(i==PictureFonts.LABELS.length+3)ImGui.textDisabled("我的字体");
+                    ImGui.pushID(i);
+                    if(ImGui.selectable(PictureFonts.label(i),i==font.get())){
+                        font.set(i);changed=true;fontNotice="";
+                    }
+                    if(i==font.get())ImGui.setItemDefaultFocus();
+                    ImGui.popID();
+                }
+            }finally{ImGui.endCombo();}
+        }
+        tip(PictureFonts.label(font.get())+"  ·  "+(font.get()==0?"原版文字使用一个展示实体":"字形保存在画面内"));
+        if(width>=183)ImGui.sameLine(0,6);
+        if(button(importing?"读取中":"导入",width>=183?60:width,!importing))importFont();
+        tip("从本机导入 TTF / OTF 字体，在本实例所有世界共用");
+        if(!fontNotice.isBlank())ImGui.textWrapped(fontNotice);
+        return changed;
+    }
+    private boolean mode(String first,String second,boolean right){
+        float width=(ImGui.getContentRegionAvailX()-4)*.5f;
+        for(int i=0;i<2;i++){
+            boolean active=(i==1)==right;
+            if(i>0)ImGui.sameLine(0,4);
+            ImGui.pushStyleColor(ImGuiCol.Button,active?ACTIVE:0xff332c26);
+            ImGui.pushStyleColor(ImGuiCol.Text,active?ACCENT:MUTED);
+            boolean click=button(i==0?first:second,width,true);
+            ImGui.popStyleColor(2);
+            if(click&&!active)right=i==1;
+        }
+        return right;
     }
     private void properties(Kind kind) {
         Item selected=doc.selected();
         boolean changed=false,glyphChange=false,instant=false;
         if (kind==Kind.TEXT) {
             section("文字");
-            ImGui.setNextItemWidth(-1);
+            ImGui.setNextItemWidth(Math.max(1,ImGui.getContentRegionAvailX()));
             if (focusText) {ImGui.setKeyboardFocusHere();focusText=false;}
             glyphChange=ImGui.inputTextWithHint("##content","输入文字",text,ImGuiInputTextFlags.AutoSelectAll);
             if (invalidText && selected != null) {
                 if (ImGui.smallButton("恢复原文字")) sync();
             }
-            ImGui.setNextItemWidth(-1);
-            if (ImGui.combo("##font",font,PictureFonts.LABELS)) {glyphChange=true;instant=true;}
-            tip(font.get()==0?"原版字体按一行生成一个实体":"字形合并为矩形，换设备后也能显示");
+            if(fontPicker(selected)){glyphChange=true;instant=true;}
             changed=slide("##height",textSize,.08f,4f,"字高   %.2f 格");
         }
-        section("外观");
-        if (kind.geometric()) {
-            float w=(ImGui.getContentRegionAvailX()-6)*.5f;
-            ImGui.pushStyleColor(ImGuiCol.Button,fill?ACTIVE:0xff39302b);
-            if (button("填充",w,true) && !fill) {fill=true;changed=instant=true;}
-            ImGui.popStyleColor();
-            ImGui.sameLine();
-            ImGui.pushStyleColor(ImGuiCol.Button,!fill?ACTIVE:0xff39302b);
-            if (button("描边",w,true) && fill) {fill=false;changed=instant=true;}
-            ImGui.popStyleColor();
+        if (kind!=Kind.TEXT) {
+            section(kind.geometric()?"形状":"笔触");
+            if(kind.geometric()){
+                boolean nextFill=!mode("填充","描边",!fill);
+                if(nextFill!=fill){fill=nextFill;changed=instant=true;}
+            }
+            if(!kind.geometric()||!fill)changed|=slide("##stroke",thickness,.01f,.65f,"粗细   %.2f 格");
         }
-        if (kind!=Kind.TEXT && (!kind.geometric()||!fill)) changed|=slide("##stroke",thickness,.01f,.65f,"粗细   %.2f 格");
+        section("颜色");
+        if(mode("纯色","渐变",gradient)!=gradient){
+            gradient=!gradient;
+            changed=instant=true;
+            if(kind==Kind.TEXT)textColorPicked=true;
+        }
         int previousColor=rgba();
         float gap=4,diam=Math.max(7,Math.min(32,(ImGui.getContentRegionAvailX()-gap*(SWATCHES.length-1))/SWATCHES.length));
         for (int i=0;i<SWATCHES.length;i++) {
@@ -655,13 +811,41 @@ final class PictureEditor {
             }
             ImGui.popID();
         }
-        ImGui.setNextItemWidth(-1);
-        changed |= ImGui.colorEdit4("##rgba",color,ImGuiColorEditFlags.AlphaBar|ImGuiColorEditFlags.AlphaPreviewHalf
-                |ImGuiColorEditFlags.DisplayHex|ImGuiColorEditFlags.NoLabel);
+        int flags=ImGuiColorEditFlags.AlphaBar|ImGuiColorEditFlags.AlphaPreviewHalf
+                |ImGuiColorEditFlags.DisplayHex|ImGuiColorEditFlags.NoLabel;
+        boolean nativeText=kind==Kind.TEXT && font.get()==0;
+        float width=ImGui.getContentRegionAvailX();
+        boolean inline=gradient && width>=282;
+        float picker=inline?(width-10)*.5f:width;
+        ImGui.setNextItemWidth(Math.max(1,picker));
+        changed|=ImGui.colorEdit4("##rgba",color,flags);
+        tip(gradient?"起始色与不透明度":"点击色块调整颜色与不透明度");
+        if(gradient){
+            if(inline)ImGui.sameLine(0,10);
+            ImGui.setNextItemWidth(Math.max(1,picker));
+            changed|=ImGui.colorEdit4("##end",endColor,flags|(nativeText?ImGuiColorEditFlags.NoAlpha:0));
+            tip(nativeText?"结束色 · 原版文字共用不透明度":"结束色与不透明度");
+            float x=ImGui.getCursorScreenPosX(),y=ImGui.getCursorScreenPosY();
+            int a=Integer.reverseBytes(rgba()|255),b=Integer.reverseBytes(pack(endColor)|255);
+            ImGui.getWindowDrawList().addRectFilledMultiColor(x,y,x+width,y+6,a,b,b,a);
+            ImGui.dummy(width,6);
+            if(!nativeText){
+                if(slide("##direction",angle,-180,180,"方向 %.0f°",width-62)){
+                    angle[0]=Math.round(angle[0]);changed=true;
+                }
+                tip("0° 向右，90° 向上，45° 向右上");
+                ImGui.sameLine(0,6);
+            }
+            if(button("反转",nativeText?width:56,true)){
+                int start=rgba();setColor(ramp(nativeText).end());unpack(start,endColor);
+                changed=instant=true;
+            }
+            if(nativeText)tip("原版文字逐字横向渐变，换用其他字体可旋转渐变");
+        }
         if(kind==Kind.TEXT && previousColor!=rgba())textColorPicked=true;
-        tip("点击色块调整颜色与不透明度");
         if (selected!=null) {
             section("变换");
+            tip("拖动边或角缩放，Shift 等比，Alt 从中心缩放。Shift 拖动对象可沿单轴移动。");
             float w=(ImGui.getContentRegionAvailX()-6)*.5f;
             ImGui.setNextItemWidth(w);
             changed|=ImGui.dragFloat("##x",axisX,.01f,-29999999,29999999,"X %.2f");
@@ -676,7 +860,7 @@ final class PictureEditor {
                 if (selected!=null) {
                     doc.begin();
                     var item=new Item(kind,selected.points(),rgba(),kind==Kind.TEXT?textSize[0]:thickness[0],
-                            kind.geometric()&&fill,turn[0],glyphs);
+                            kind.geometric()&&fill,turn[0],glyphs,ramp(glyphs!=null && glyphs.nativeText()),selected.aspect());
                     var center = selected.centre();
                     double dx=axisX[0]-(float)center.x(),dy=axisY[0]-(float)center.y();
                     doc.update(dx==0 && dy==0 ? item : item.move(dx,dy));
@@ -704,12 +888,13 @@ final class PictureEditor {
             Kind kind=doc.selected()==null?tool:doc.selected().kind();
             if (kind!=null) properties(kind);
             if (doc.selected()!=null) {
+                section("图层");
                 float w=(ImGui.getContentRegionAvailX()-6)*.5f;
                 if(button("上移一层",w,doc.index()+1<doc.items().size()))act(()->doc.order(1));
                 ImGui.sameLine();
                 if(button("下移一层",w,doc.index()>0))act(()->doc.order(-1));
                 if(button("复制",w,true))act(doc::duplicate);
-                tip("Ctrl + D");
+                tip("Ctrl + D 复制副本，Ctrl + C / X / V 复制、剪切、粘贴");
                 ImGui.sameLine();
                 ImGui.pushStyleColor(ImGuiCol.Text,DANGER);
                 if(button("删除",w,true))act(doc::delete);
