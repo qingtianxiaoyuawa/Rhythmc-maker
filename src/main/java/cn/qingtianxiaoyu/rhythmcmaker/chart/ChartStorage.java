@@ -1337,13 +1337,13 @@ public final class ChartStorage {
         synchronized (LocalProject.class) {
             var chart = LocalProject.read(dir);
             if (!chartId.equals(chart.id)) throw new IOException("工程目录与谱面编号不一致");
-            var attributes = Files.readAttributes(dir.resolve(LocalProject.INDEX), java.nio.file.attribute.BasicFileAttributes.class);
+            var attributes = LocalProject.attributes(dir);
             return new RefreshedChart(chart, attributes.lastModifiedTime(), attributes.size());
         }
     }
 
     public static java.nio.file.attribute.BasicFileAttributes manifestAttributes(MinecraftServer server, String chartId) throws IOException {
-        return Files.readAttributes(localManifestPath(server, chartId), java.nio.file.attribute.BasicFileAttributes.class);
+        return LocalProject.attributes(chartDirectory(server, chartId));
     }
 
     public static void delete(MinecraftServer server, ChartManifest chart) throws IOException {

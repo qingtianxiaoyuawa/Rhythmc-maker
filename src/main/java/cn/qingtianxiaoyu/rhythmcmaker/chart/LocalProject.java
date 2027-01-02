@@ -36,6 +36,15 @@ final class LocalProject {
 
     private static Path previous(Path dir) { return dir.resolve("recovery/previous"); }
 
+    static java.nio.file.attribute.BasicFileAttributes attributes(Path dir) throws IOException {
+        var type = java.nio.file.attribute.BasicFileAttributes.class;
+        try {
+            return Files.readAttributes(dir.resolve(INDEX), type);
+        } catch (NoSuchFileException missing) {
+            return Files.readAttributes(previous(dir).resolve(INDEX), type);
+        }
+    }
+
     static boolean exists(Path dir) {
         return Files.isRegularFile(dir.resolve(INDEX), LinkOption.NOFOLLOW_LINKS)
                 || Files.isRegularFile(previous(dir).resolve(INDEX), LinkOption.NOFOLLOW_LINKS);
@@ -63,7 +72,19 @@ final class LocalProject {
     }
 
     static ChartManifest checked(Path dir) throws IOException {
-        var index = index(dir);
+        return checked(dir, index(dir));
+    }
+
+    // A hash identifies the RMCD bytes, but project.json stores its own counts.
+    // Retain only a small immutable signature. Every save still checks all files.
+    private record SourceStamp(String hash, String id, int tracks, int notes, int effects) {
+        SourceStamp(Index index) {
+            this(index.hashes.get(SOURCE), index.summary.id, index.tracks, index.notes, index.effects);
+        }
+    }
+    private static volatile SourceStamp lastVerified;
+
+    private static ChartManifest checked(Path dir, Index index) throws IOException {
         for (String file : CONTENT) {
             if (SOURCE.equals(file)) continue;
             Path path = dir.resolve(file);
@@ -75,6 +96,7 @@ final class LocalProject {
         if (!index.summary.id.equals(chart.id) || index.notes != chart.notes.size()
                 || index.effects != chart.effects.size() || index.tracks != chart.tracks.size())
             throw new IOException("RMCD 与本地工程索引不匹配");
+        lastVerified = new SourceStamp(index);
         return chart;
     }
 
@@ -159,10 +181,15 @@ final class LocalProject {
             Files.createDirectories(dir.resolve("editor"));
             // Index is deliberately published last. A torn save can only open the verified previous generation.
             for (String name : changed) Files.move(stage.resolve(name), dir.resolve(name), ATOMIC_MOVE, REPLACE_EXISTING);
+            lastVerified = new SourceStamp(next);
         } finally { ChartStorage.deleteTree(stage); }
     }
 
     private static void verifyFiles(Path dir, Index index) throws IOException {
+        if (!new SourceStamp(index).equals(lastVerified)) {
+            checked(dir, index);
+            return;
+        }
         for (String name : CONTENT) {
             if (!MakerRmcd.fileHash(dir.resolve(name)).equals(index.hashes.get(name)))
                 throw new IOException("不能覆盖损坏的工程 " + name);

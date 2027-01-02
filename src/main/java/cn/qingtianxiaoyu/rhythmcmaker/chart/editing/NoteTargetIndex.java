@@ -3,6 +3,7 @@ package cn.qingtianxiaoyu.rhythmcmaker.chart.editing;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 public final class NoteTargetIndex {
@@ -10,6 +11,8 @@ public final class NoteTargetIndex {
 
     private final Map<String, ChartManifest.Note> notesById;
     private final Map<BlockKey, ChartManifest.Note> blockNotes;
+    // Allocate additional owner lists only for overlapping block notes.
+    private final Map<BlockKey, LinkedHashMap<String, ChartManifest.Note>> shared = new HashMap<>();
 
     private NoteTargetIndex(Map<String, ChartManifest.Note> notesById, Map<BlockKey, ChartManifest.Note> blockNotes) {
         this.notesById = notesById;
@@ -21,15 +24,16 @@ public final class NoteTargetIndex {
         int capacity = Math.max(16, noteCount + noteCount / 3);
         Map<String, ChartManifest.Note> notesById = new HashMap<>(capacity);
         Map<BlockKey, ChartManifest.Note> blockNotes = new HashMap<>(capacity);
+        var index = new NoteTargetIndex(notesById, blockNotes);
         if (chart != null && chart.notes != null) for (ChartManifest.Note note : chart.notes) {
             if (note == null || note.id == null || note.id.isBlank()) continue;
             if (!HoldGroupRules.isEndpoint(chart, note)) continue;
             notesById.putIfAbsent(note.id, note);
             if (!NoteEditRules.usesDisplayEntity(note)) {
-                blockNotes.putIfAbsent(blockKey(note), note);
+                index.addBlock(note);
             }
         }
-        return new NoteTargetIndex(notesById, blockNotes);
+        return index;
     }
 
     public ChartManifest.Note find(String noteId, int x, int y, int z) {
@@ -52,7 +56,19 @@ public final class NoteTargetIndex {
     public void remove(ChartManifest.Note note) {
         if (note == null || note.id == null) return;
         notesById.remove(note.id);
-        blockNotes.remove(blockKey(note), note);
+        // The caller supplies a detached pre-edit copy. The indexed object
+        // may already have moved or switched to a display entity.
+        var key = blockKey(note);
+        var owner = blockNotes.get(key);
+        if (owner == null) return;
+        var others = shared.get(key);
+        if (note.id.equals(owner.id)) {
+            if (others == null) blockNotes.remove(key);
+            else blockNotes.put(key, others.pollFirstEntry().getValue());
+        } else if (others != null) {
+            others.remove(note.id);
+        }
+        if (others != null && others.isEmpty()) shared.remove(key);
     }
 
     public void add(ChartManifest chart, ChartManifest.Note note) {
@@ -60,8 +76,15 @@ public final class NoteTargetIndex {
         if (!HoldGroupRules.isEndpoint(chart, note)) return;
         notesById.put(note.id, note);
         if (!NoteEditRules.usesDisplayEntity(note)) {
-            blockNotes.putIfAbsent(blockKey(note), note);
+            addBlock(note);
         }
+    }
+
+    private void addBlock(ChartManifest.Note note) {
+        var key = blockKey(note);
+        var owner = blockNotes.putIfAbsent(key, note);
+        if (owner != null && !owner.id.equals(note.id))
+            shared.computeIfAbsent(key, ignored -> new LinkedHashMap<>()).put(note.id, note);
     }
 
     private static BlockKey blockKey(ChartManifest.Note note) {

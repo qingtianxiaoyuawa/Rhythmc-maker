@@ -48,15 +48,13 @@ public final class RegionNotes {
     }
     public void record(String label,Collection<Note> before,Collection<Note> after,long rev){
         if(before.isEmpty()&&after.isEmpty())return;
-        var original = frozen(before);
-        var updated = frozen(after);
-        if (!original.isEmpty() && original.size() == updated.size()
-                && original.values().stream().allMatch(n -> sameNote(n, updated.get(n.id)))) {
-            // A click or a drag back to the starting value keeps the redo branch.
-            revision = rev;
-            return;
-        }
-        remember(label,new Plan(original,updated),last,last);revision=rev;
+        var plan = new Plan(frozen(before), frozen(after));
+        if (!unchanged(plan)) remember(label,plan,last,last);
+        revision=rev;
+    }
+    private static boolean unchanged(Plan plan){
+        return plan.before().size() == plan.after().size()
+                && plan.before().values().stream().allMatch(n -> sameNote(n, plan.after().get(n.id)));
     }
     private void remember(String label,Plan plan,Batch prior,Batch result){
         redo.clear();undo.push(new Entry(plan,prior,result,label,System.currentTimeMillis()));
@@ -357,8 +355,12 @@ public final class RegionNotes {
         long minBeat=Long.MAX_VALUE,maxBeat=Long.MIN_VALUE;
         boolean needsHoldIntervals=false;
         for(var n:candidate){
-            n.trackId=box.track();n.z=-3-n.beat*box.divisions();n.sourceX=n.x;n.sourceY=n.y-(n.type==2?65:66);
-            n.time=timing.beatToSeconds(n.beat);n.editorBeat=null;
+            // Attribute edits leave imported positions and timing intact.
+            if (s.op != Op.ATTR) {
+                n.trackId=box.track();n.z=-3-n.beat*box.divisions();n.sourceX=n.x;n.sourceY=n.y-(n.type==2?65:66);
+                n.time=timing.beatToSeconds(n.beat);
+            }
+            if(n.editorBeat!=null && !n.editorBeat.represents(n.beat))n.editorBeat=null;
             long at=round(n.beat*1e7);
             minBeat=min(minBeat,at);maxBeat=max(maxBeat,at);
             if(n.type==2 && generate)needsHoldIntervals=true;
@@ -413,6 +415,7 @@ public final class RegionNotes {
         if(s.op==Op.UNDO){var entry=undo.pop();redo.push(entry);last=entry.prior;return;}
         if(s.op==Op.REDO){var entry=redo.pop();undo.push(entry);last=entry.latest;return;}
         boolean generated=generation(s.op)||s.op==Op.GENERATE||s.op==Op.REGENERATE;
+        if(!generated && unchanged(p))return;
         var prior=last;
         if(generated)last=Batch.of(p.after().values());
         remember(s.op.label,new Plan(frozen(p.before().values()),frozen(p.after().values())),prior,last);

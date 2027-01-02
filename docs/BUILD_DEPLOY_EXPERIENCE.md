@@ -1476,3 +1476,11 @@ gradlew.bat --offline --build-cache --console=plain deploy --continue 通过（4
 - 216预设 · ui216d 隔离世界自动移动与站位、科技内置外观、双点选择状态验证通过。
 - 216预设 · gradlew -PmakerWindows=true -I .local-workspace/tmp/qa210/stress216.gradle bumpPatchVersion verifyMakerDistribution deploy holdStress audioFormatSupportRegression playbackHotbarRegression --continue --offline --build-cache BUILD SUCCESSFUL in 6m 48s 退出 0
 - 216预设 · Rhythmc 3.0 mods 备份 215 后校验，verified，SHA256 6cedc5d4011c77c9879ddc155170c77ec32b1fc1b57f16cdb0581c9eaf521829。目录集合无变化。
+- 217 压测 · gradlew -PmakerWindows=true editorStressRegression --offline --build-cache BUILD FAILED in 17s 退出 1
+- 217 压测 · 初测 1 和 4096 批量操作丢失分拍、重做，10 万旧位置仍命中。索引计数损坏后再次保存覆盖正常恢复代。补测缺主索引刷新。
+- 217 压测 · gradlew -PmakerWindows=true editorStressRegression --offline --build-cache BUILD FAILED in 8s 退出 1
+- 217 压测 · gradlew -PmakerWindows=true editorStressRegression noteEditingPerformanceRegression regionBatchRegression regionScaleRegression projectIntegrityRegression rmcdRegression workspaceRegression --continue --offline --build-cache BUILD SUCCESSFUL in 45s 退出 0
+- 217 压测 · 第二次复现缺主索引时刷新 NoSuchFileException。修正后分轨旧坐标残留 0/100000，4096 音符 40 轮撤销/重做、双故障恢复和刷新通过。10 万音符快照/保存/加载 15.1/833.2/704.8 ms。
+- 217 压测 · gradlew -PmakerWindows=true editorStressRegression --offline --build-cache BUILD SUCCESSFUL in 11s 退出 0
+- 217 压测 · gradlew -PmakerWindows=true -I .local-workspace/tmp/qa210/stress216.gradle bumpPatchVersion verifyMakerDistribution deploy holdStress audioFormatSupportRegression playbackHotbarRegression --continue --offline --build-cache BUILD SUCCESSFUL in 6m 51s 退出 0
+- 217 压测 · 基线 c40f783 / 2.4.216 → 2.4.217。旧位置按轨道和 ID 解除，保留同格其他音符。属性修改保留分拍和源坐标，等值操作不丢重做。备份轮换校验 RMCD 编号和计数，主索引缺失时刷新读取上一代时间戳。新增 editorStressRegression 挂入 check，双向各百万次变速换算与 100 轮重复写入通过。85 个 Regression 任务和 holdStress 通过，313 个目录无变化。上次启动日志为 215，早于 216 安装，无运行中的 javaw。verify217.py、deploy217.ps1 备份 216 后部署至 Rhythmc 3.0 mods，元数据与 SHA256 C1FFD59588B14ADCB8D86E595E79D6CD271106224F9BAE0431B1C1C379147EF9 一致。未启动游戏实测。

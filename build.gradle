@@ -1061,3 +1061,12 @@ tasks.register("workspaceRegression", JavaExec) {
     mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.WorkspaceRegression"
 }
 tasks.named("check") { dependsOn tasks.named("workspaceRegression") }
+
+tasks.register("editorStressRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.EditorStressRegression"
+    maxHeapSize = "512m"
+}
+tasks.named("check") { dependsOn tasks.named("editorStressRegression") }
