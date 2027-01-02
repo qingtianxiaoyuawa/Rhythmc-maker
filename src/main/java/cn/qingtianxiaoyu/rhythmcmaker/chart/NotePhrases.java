@@ -76,6 +76,8 @@ public final class NotePhrases {
     public static final List<Phrase> BUILTINS=List.of("立体阶梯","高低交错","环形巡回","中心扩散","交叉交替","折返穿梭","对角跳跃","回旋上升",
             "双押展开","双押收束","对角双押","三押轮换","HOLD 穿插","双 HOLD 交接","注视交错","闪避节奏")
             .stream().map(NotePhrases::build).toList();
+    public static final List<Phrase> PRESETS=java.util.stream.Stream.concat(
+            BUILTINS.stream(),java.util.stream.Stream.of(build("大B圈"))).toList();
     private static Phrase build(String name){
         var notes=new ArrayList<Tone>();
         for(int i=0;i<8;i++){
@@ -84,7 +86,10 @@ public final class NotePhrases {
             switch(name){
                 case "立体阶梯" -> {x=i%3-1;y=(i/2)%3;}
                 case "高低交错" -> y=1+side;
-                case "环形巡回" -> {x=round(cos(a));y=1+round(sin(a));}
+                case "大B圈","环形巡回" -> {
+                    x=round(cos(a));y=1+round(sin(a));
+                    if(name.equals("大B圈"))type=1;
+                }
                 case "中心扩散" -> {x=k==0?0:side*k*.5;y=k%3;}
                 case "交叉交替" -> {x=side*(k<2?1:-1);y=k%3;}
                 case "折返穿梭" -> {x=1-abs(2-k);y=i/4;}

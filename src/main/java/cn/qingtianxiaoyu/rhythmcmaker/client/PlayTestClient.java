@@ -240,6 +240,14 @@ public final class PlayTestClient {
         }
         return true;
     }
+    private static double moveToHold(double target){
+        var player=MC.player;
+        double dx=target-player.getX();
+        // World X only. Vanilla resolves collisions and retains the player's own input and velocity.
+        if(Math.abs(dx)>1e-6&&Double.isFinite(dx))
+            player.move(net.minecraft.entity.MovementType.SELF,new Vec3d(Math.clamp(dx,-4.0,4.0),0,0));
+        return player.getX();
+    }
     public static void frame(float tickProgress){
         if(!active() || current.ending || current.paused || MC.player==null || MC.world==null || MC.currentScreen!=null)return;
         var s=current;
@@ -251,6 +259,15 @@ public final class PlayTestClient {
             s.running=true;s.startedPlayback=true;s.link.playing=true;
         }
         double seconds=s.running?s.time():s.link.seconds;
+        double aimTime=s.startedPlayback?seconds:seconds-(s.countdown-now)*1e-9*s.link.setup.rate();
+        if(auto()){
+            var player=MC.player;
+            if(s.running){
+                s.game.followHolds(s.link.seconds,seconds,target->moveToHold(target),player.getX());
+            }else if(!s.startedPlayback){
+                moveToHold(s.game.assistedX(aimTime,player.getX()));
+            }
+        }
         var body=view();
         var camera=body;
         int between=0;
@@ -260,7 +277,7 @@ public final class PlayTestClient {
             var v=new PlayTest.View(eye,body.feet(),body.aim());
             // Preroll is only for a fresh play. Replaying the previous second
             // here used to rewind the path and snap the view when resuming.
-            double t=s.startedPlayback?seconds:seconds-(s.countdown-now)*1e-9*s.link.setup.rate();
+            double t=aimTime;
             if(s.running&&Double.isFinite(s.lastAimTime))
                 between=s.game.advanceAim(body,s.lastEye,eye,Math.max(s.link.start-1e-6,s.lastAimTime),t);
             s.lastEye=eye;s.lastAimTime=t;

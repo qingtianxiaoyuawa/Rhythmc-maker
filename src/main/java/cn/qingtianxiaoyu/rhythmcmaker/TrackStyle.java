@@ -83,7 +83,7 @@ public record TrackStyle(String id, String name, Map<Key, Sample> samples) {
         }
     }
     public static TrackStyle classic() { return Classics.VALUE; }
-    public boolean builtin() { return id.equals("classic"); }
+    public boolean builtin() { return id.equals("classic")||id.equals("technology"); }
     public TrackStyle named(String id,String name) {
         String clean = name.strip();
         if ("classic".equals(id) || clean.isBlank() || clean.length()>32 || clean.equals("经典") || clean.contains("##")
@@ -93,7 +93,7 @@ public record TrackStyle(String id, String name, Map<Key, Sample> samples) {
     }
     public Sample get(Key key) { return samples.get(key); }
     public TrackStyle change(Key key,int index,BlockState state) {
-        if (builtin()) throw new IllegalStateException("请先复制经典外观");
+        if (builtin()) throw new IllegalStateException("请先复制内置外观");
         var old=get(key);
         var base=classic().get(key);
         if (base.blocks.get(index).isAir() || !state.isOf(Blocks.AIR) && !allowed(state)) throw new IllegalArgumentException("请使用安全的完整装饰方块");

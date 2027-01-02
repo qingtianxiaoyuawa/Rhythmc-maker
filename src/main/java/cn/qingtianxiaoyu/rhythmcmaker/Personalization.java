@@ -44,6 +44,9 @@ public final class Personalization {
         for(var s:library) if(s.name().equalsIgnoreCase(name.strip())) return s;
         return null;
     }
+    private static boolean containsName(List<TrackStyle> styles,String name){
+        return styles.stream().anyMatch(style->style.name().equalsIgnoreCase(name));
+    }
     static void load() {
         var all=new ArrayList<TrackStyle>();
         all.add(TrackStyle.classic());
@@ -59,6 +62,14 @@ public final class Personalization {
                 }
             }
         } catch(IOException e) { LOG.warn("Cannot list custom styles"); }
+        try(var input=Personalization.class.getResourceAsStream("/rhythmc_maker/technology.rmstyle")){
+            if(input==null)throw new IOException("Missing bundled style");
+            var tech=StyleArchive.decode(input.readNBytes(2*1024*1024+1),"technology").synchronizedPlatforms();
+            // Keep a previously imported style selectable by its original ID and name.
+            String name=tech.name();
+            for(int i=1;containsName(all,name);i++)name=tech.name()+"（内置"+(i==1?"":i)+"）";
+            all.add(1,new TrackStyle(tech.id(),name,tech.samples()));
+        }catch(IOException|IllegalArgumentException invalid){LOG.warn("Cannot load bundled technology style",invalid);}
         library=List.copyOf(all);
         prefs=new Preferences("classic",0,10);
         if(Files.isRegularFile(SETTINGS)) try {
@@ -84,7 +95,7 @@ public final class Personalization {
     private static Path file(String id){return STYLES.resolve(UUID.fromString(id)+".rmstyle");}
     public static void save(ServerPlayerEntity p,TrackStyle style) throws IOException {
         requireHub(p);
-        if(style.builtin()) throw new IOException("经典外观只读");
+        if(style.builtin()) throw new IOException("内置外观只读");
         var other=byName(style.name());
         if(other!=null && !other.id().equals(style.id())) throw new IOException("外观名称已存在");
         style=style.synchronizedPlatforms();

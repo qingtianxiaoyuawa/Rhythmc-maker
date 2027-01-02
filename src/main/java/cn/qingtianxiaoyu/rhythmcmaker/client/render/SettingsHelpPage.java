@@ -75,7 +75,7 @@ final class SettingsHelpPage {
             new Entry("B / X / Alt + X","按 B 切换播放区域预览。在预览中按 X 切换轮廓，Alt + X 切换判定路径。"),
             new Entry("Alt + S","保存当前轨道、全谱 BPM 表或特效修改。画布内先应用画面，再在时间轴保存。")),
         new Section("实机测试",
-            new Entry("选中物品后右键","第 5 格重新开始，第 9 格退出测试。自动瞄准时，HOLD 和 DODGE 仍需自己移动。")),
+            new Entry("选中物品后右键","第 5 格重新开始，第 9 格退出测试。AUTOPLAY 会跟随 HOLD，结束后自由移动，DODGE 需自行闪避。")),
         new Section("外观工坊",
             new Entry("左键 / 右键","挖掘 / 放置装饰方块。播放初始平台只读，自动同步制谱器起点平台。"),
             new Entry("中键 / 第 9 格右键","选取方块 / 打开外观工坊菜单。"),

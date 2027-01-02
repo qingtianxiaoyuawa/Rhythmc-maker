@@ -140,7 +140,7 @@ final class PlayTestPanel extends Screen {
             var config=new PlayTest.Setup(mode.get()==1,practice==null?0:3,practice==null?1:(int)from+1,
                     RATES[speed.get()],opt.basic,opt.speed/10f,opt.skin==1,practice);
             if(config.auto()){
-                ImGui.textWrapped("自动瞄准和点击，请自行移动完成 HOLD 和 DODGE。");
+                ImGui.textWrapped("AUTOPLAY 自动瞄准、点击并跟随 HOLD 中心。结束后保留站位，可自由移动。DODGE 需自行闪避。");
 
             }
             if(valid)ImGui.textWrapped(PlayTestRecords.eligible(config,false)?"全曲测试 · 未暂停完成后可计入个人最佳":

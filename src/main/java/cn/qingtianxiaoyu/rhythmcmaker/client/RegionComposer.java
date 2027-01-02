@@ -16,7 +16,7 @@ final class RegionComposer {
     static Phrase pendingSave,loaded;
     static String seed="";
     static {
-        config.phrase=NotePhrases.BUILTINS.getFirst();
+        config.phrase=NotePhrases.PRESETS.getFirst();
         random.seed=fresh();
     }
     private static long fresh(){return ThreadLocalRandom.current().nextLong(1_000_000_000);}
@@ -25,7 +25,9 @@ final class RegionComposer {
         do{random.seed=fresh();}while(random.seed==prior);
         if(!seed.isBlank())seed=Long.toString(random.seed);
     }
+    static boolean picking(){return custom&&config.phrase==null;}
     static void select(Phrase phrase,boolean own){
+        if(phrase==null)anchor=null;
         custom=own;pendingSave=null;
         if(own)loaded=phrase;
         config.phrase=phrase;

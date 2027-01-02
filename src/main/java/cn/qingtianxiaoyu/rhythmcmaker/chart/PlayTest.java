@@ -101,6 +101,68 @@ public final class PlayTest {
     public final double end;
     private final double[] times;
     private int first;
+    private final int[] holds;
+    private int holdCursor, holdEnd;
+    private double holdFrom,holdTo,holdStart,holdDue,lastMove=Double.NaN;
+    private Point holdOrigin;
+    private boolean assisting;
+    public boolean assistingHold(){return assisting;}
+    // Reborn judges HOLD on world X. Sample at contact, including the track
+    // rotation and entrance transform, without chasing travel on a turned lane.
+    private double holdX(int index){
+        var n=notes.get(index);
+        var pose=score.track(n.trackId).poseAt(n.beat);
+        return link.center.x()+NotePlaybackPose.sample(n,pose,score.entrance(n,n.beat),0).offset().x;
+    }
+    public double assistedX(double now,double x){
+        assisting=false;
+        if(holds.length==0||link.center==null||!Double.isFinite(now)||!Double.isFinite(x))return x;
+        if(now<lastMove-1e-6||!link.center.equals(holdOrigin)){
+            holdCursor=holdEnd=0;holdOrigin=link.center;
+        }
+        lastMove=now;
+        while(holdCursor<holds.length&&link.judged.contains(notes.get(holds[holdCursor]).id))holdCursor++;
+        if(holdCursor==holds.length)return x;
+        int index=holds[holdCursor];
+        double due=times[index],beat=notes.get(index).beat;
+        if(due-now>.48*link.setup.rate() || now-due>WINDOW)return x;
+        if(beat>=1 && now<score.secondsAt(beat-1))return x;
+        if(holdCursor>=holdEnd){
+            holdStart=now;holdDue=due;holdFrom=x;holdEnd=holdCursor;
+            double best=Double.POSITIVE_INFINITY;
+            while(holdEnd<holds.length&&Math.abs(notes.get(holds[holdEnd]).beat-beat)<1e-6){
+                double candidate=holdX(holds[holdEnd++]);
+                double distance=Math.abs(candidate-x);
+                if(distance<best){best=distance;holdTo=candidate;}
+            }
+            if(!Double.isFinite(best))holdTo=x;
+        }
+        assisting=true;
+        double t=holdDue<=holdStart?1:Math.clamp((now-holdStart)/(holdDue-holdStart),0,1);
+        return holdFrom+(holdTo-holdFrom)*t*t*(3-2*t);
+    }
+    /** Replay missed render samples on the song clock, using the position actually reached after collisions. */
+    public void followHolds(double previous,double now,java.util.function.DoubleUnaryOperator move,double x){
+        if(!link.setup.auto()||holds.length==0||link.center==null)return;
+        for(int step=0;step<64&&holdCursor<holds.length;step++){
+            int index=holds[holdCursor];
+            double due=times[index];
+            if(due>now+1e-8||due<previous-1e-7||link.judged.contains(notes.get(index).id))break;
+            double target=assistedX(due,x);
+            if(!assisting||holdEnd<=holdCursor)break;
+            x=move.applyAsDouble(target);
+            boolean reached=Math.abs(holdTo-x)<=.65;
+            for(int j=holdCursor;j<holdEnd;j++){
+                int k=holds[j];
+                if(!link.judged.contains(notes.get(k).id))
+                    hit(k,reached?CRIT:MISS,due,reached?"":"横向位置偏离");
+            }
+            holdCursor=holdEnd;
+            assisting=false;
+        }
+        double target=assistedX(now,x);
+        if(assisting)move.applyAsDouble(target);
+    }
     public enum Cue { NONE, NOTE, PRESS, RELEASE }
     private record HoldKey(int track,int group) {}
     private final Map<String,Cue> boundaries=new HashMap<>();
@@ -142,6 +204,8 @@ public final class PlayTest {
                 link.setup.origin==0 || score.secondsAt(n.beat)>=link.start-1e-6))
                 .sorted(Comparator.comparingDouble(n->n.beat)).toList();
         times=notes.stream().mapToDouble(n->score.secondsAt(n.beat)).toArray();
+        holds=link.setup.auto()?java.util.stream.IntStream.range(0,notes.size())
+                .filter(i->notes.get(i).type==2).toArray():new int[0];
         double tail=notes.isEmpty()?0:times[times.length-1]+WINDOW+.001;
         end=Math.max(link.setup.practice==null?chart.durationSeconds:Authoring.time(chart,link.setup.practice.until()),tail);
     }
@@ -230,7 +294,10 @@ public final class PlayTest {
                 var n=notes.get(k);
                 if((aimOnly&&n.type>=2)||link.judged.contains(n.id))continue;
                 if(n.type==1 && !look)look=contactTarget(k,now).contains(camera);
-                if(n.type==2 && !hold)hold=Math.abs(target(n,now).point.x-view.eye.x)<=.65;
+                if(n.type==2 && !hold){
+                    double center=link.setup.auto()?holdX(k):target(n,now).point.x;
+                    hold=Math.abs(center-view.eye.x)<=.65;
+                }
             }
             for(int k=i;k<stop;k++){
                 var n=notes.get(k);

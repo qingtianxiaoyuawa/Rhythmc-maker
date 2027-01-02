@@ -481,7 +481,13 @@ final class AutoAimPath {
         else outgoing.zero();
         // Hermite passes through the centres with shared derivatives. Very short
         // jumps retain a linear component to avoid the stop-and-sprint effect.
+        // Preserve a shared tangent through dense runs without easing every short reversal to a stop.
         double cubic=Math.clamp((duration/rate-.055)/.12,0,1);
+        if(previousPoint!=null && duration>EPS && duration<.175*rate){
+            double continuity=Math.min(1,Math.min(incoming.length(),outgoing.length())*duration/
+                    Math.max(1e-6,start.distance(end)));
+            cubic=Math.max(cubic,.22+.58*continuity);
+        }
         if(incoming.dot(outgoing)>EPS && duration>.1*rate) cubic=1;
         double eased=t+cubic*t*(1-t)*(2*t-1);
         var aim=blend(start,end,eased)

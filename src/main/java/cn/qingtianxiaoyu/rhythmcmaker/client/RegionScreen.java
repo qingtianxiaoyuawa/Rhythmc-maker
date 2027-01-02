@@ -404,20 +404,22 @@ final class RegionScreen extends Screen {
         if(scene)ImGui.sameLine();
         boolean position=op==Op.DUPLICATE || op==Op.MOVE;
         boolean begin=position && !placing() && !preciseMove();
+        boolean picking=op==Op.CONFIG&&RegionComposer.picking();
         if(ImGui.button(placing()?"取消":"预览",previewWidth,height)){
-            if(placing())cancelPlacement();
+            if(picking)send(Op.SELECT,true);
+            else if(placing())cancelPlacement();
             else if(begin)send(Op.SELECT,true);
             else send(op,true);
         }
         ImGui.sameLine();
         String label=begin?"开始定位":placing()?"确认":scene?(op==Op.FLIP?"前后镜像":op.label):op==Op.DELETE?"删除":"应用";
-        if(!scene && generation(op))label="生成音符";
+        if(!scene && generation(op))label=picking?"读取选区":"生成音符";
         label+="   ·   "+generateKey();
         ImGui.pushStyleColor(ImGuiCol.Button,op==Op.DELETE?0xff4145aa:scene?0xffab5864:0xff916315);
         ImGui.pushStyleColor(ImGuiCol.ButtonHovered,op==Op.DELETE?0xff5051cc:scene?0xffce6978:0xffb67b21);
         boolean submit=ImGui.button(label+"###apply",primary,height);
         ImGui.popStyleColor(2);
-        if(submit){if(scene || position)applyCurrent();else send(op,false);}
+        if(submit){if(picking)captureSelection(false);else if(scene || position)applyCurrent();else send(op,false);}
     }
     private void section(String label){
         ImGui.spacing();ImGui.separator();ImGui.textColored(accent(),label);
@@ -442,7 +444,7 @@ final class RegionScreen extends Screen {
                 Point next=point("起点",anchor);
                 if(!next.equals(anchor))setAnchor(next);
             }
-            ImGui.textWrapped("起点决定拍点。若要编辑自定义配置的来源选区，请切换到批量编辑。");
+            ImGui.textWrapped("起点决定拍点。自定义配置可用「清除选择」返回双点选区。");
             return;
         }
         float available=ImGui.getContentRegionAvailX();
@@ -705,7 +707,7 @@ final class RegionScreen extends Screen {
         var io=ImGui.getIO();
         float width=Math.min(612,io.getDisplaySizeX()-24);
         int columns=width>=516?4:width>=394?3:2;
-        float height=Math.min(io.getDisplaySizeY()-28,52+76*Math.ceilDiv(NotePhrases.BUILTINS.size(),columns));
+        float height=Math.min(io.getDisplaySizeY()-28,52+76*Math.ceilDiv(NotePhrases.PRESETS.size(),columns));
         float x=Math.min(ImGui.getWindowPosX(),io.getDisplaySizeX()-width-12);
         float y=Math.min(ImGui.getCursorScreenPosY(),io.getDisplaySizeY()-height-14);
         ImGui.setNextWindowPos(Math.max(12,x),Math.max(14,y));
@@ -715,7 +717,7 @@ final class RegionScreen extends Screen {
             ImGui.separator();
             float cell=(ImGui.getContentRegionAvailX()-8*(columns-1))/columns;
             int i=0;
-            for(var p:NotePhrases.BUILTINS){
+            for(var p:NotePhrases.PRESETS){
                 if(i%columns!=0)ImGui.sameLine();
                 ImGui.pushID(i++);
                 if(PhraseView.card(p,!custom && config.phrase==p,cell,skip || NotePhrases.fits(p,bounds,false))){
@@ -738,9 +740,17 @@ final class RegionScreen extends Screen {
         }
         gallery();
         if(custom){
+            if(config.phrase!=null){
+                ImGui.beginDisabled(writing());
+                if(ImGui.button("清除选择",ImGui.getContentRegionAvailX(),0)){
+                    toolChanged();select(null,true);saving=false;presetName.set("");
+                    clear();status="已清除配置，请重新选择 A、B 点";
+                }
+                ImGui.endDisabled();
+            }
             float half=(ImGui.getContentRegionAvailX()-8)/2;
             if(ImGui.button("读取选区",half,0))captureSelection(false);
-            if(ImGui.isItemHovered())ImGui.setTooltip("读取批量编辑中框选的音符和空拍，点击轨道设置放置起点");
+            if(ImGui.isItemHovered())ImGui.setTooltip("读取 A、B 点之间的音符和空拍，再点击轨道设置放置起点");
             ImGui.sameLine();
             if(ImGui.button("保存选区为预设",half,0))captureSelection(true);
             if(ImGui.isItemHovered())ImGui.setTooltip("保存当前选区中的音符，预览中的配置不会被覆盖");
@@ -753,7 +763,7 @@ final class RegionScreen extends Screen {
         }
         var p=config.phrase;
         if(p==null){
-            ImGui.textWrapped("在批量编辑中框选音符，返回此页读取选区。再点击轨道设置起点。");
+            ImGui.textWrapped("关闭面板后左键设置 A 点，右键设置 B 点。返回这里保存选区，或读取后点击轨道设置起点。");
             if(ImGui.button("打开预设管理",ImGui.getContentRegionAvailX(),0)){settingsPage=3;focusSettings=true;}
             return;
         }
@@ -776,7 +786,7 @@ final class RegionScreen extends Screen {
     }
     private void captureSelection(boolean save){
         if(writing()){status="正在处理上一次操作";return;}
-        if(s.a==null || s.b==null){status="请先在批量编辑中框选音符";return;}
+        if(s.a==null || s.b==null){status="请先设置 A、B 点框选音符";return;}
         saving=save;pendingSave=null;presetName.set("");
         send(Op.CAPTURE,false);
     }

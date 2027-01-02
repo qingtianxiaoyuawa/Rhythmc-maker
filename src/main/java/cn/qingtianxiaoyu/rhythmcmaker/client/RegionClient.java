@@ -57,7 +57,7 @@ public final class RegionClient {
     }
     static boolean singlePoint(){
         var action=RegionScreen.currentAction();
-        return scene?action==Op.STRUCTURE || action==Op.LOAD:action==Op.CONFIG;
+        return scene?action==Op.STRUCTURE || action==Op.LOAD:action==Op.CONFIG && !RegionComposer.picking();
     }
     static Point activePoint(){return scene?buildingPoint:RegionComposer.anchor;}
     static void setAnchor(Point point){
@@ -250,6 +250,12 @@ public final class RegionClient {
         Op op=placing()?placement.tool():RegionScreen.currentAction();
         if(!placing() && (op==Op.DUPLICATE || op==Op.MOVE && !RegionScreen.preciseMove())){
             startPlacement(op);
+            return;
+        }
+        if(op==Op.CONFIG&&RegionComposer.picking()){
+            if(s.a==null||s.b==null){status="左键设置 A 点，右键设置 B 点";return;}
+            RegionComposer.saving=false;
+            send(Op.CAPTURE,false);
             return;
         }
         if(op!=null)send(op,false);

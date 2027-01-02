@@ -1465,3 +1465,14 @@ gradlew.bat --offline --build-cache --console=plain deploy --continue 通过（4
 - 215界面 · 最终 HUD 版本 qaProdJar verifyMakerDistribution remapSourcesJar assemble chartMenuExportRegression editorTimelineControlsRegression workspaceRegression settingsHelpRegression uiReadabilityRegression hudEventQueueRegression trackHudFeedbackRegression 通过 2m02s。
 - 215界面 · ui215e 跨帧注入停更第三次计数不符，改用同帧调用 ready 并分别记录两个浏览器。qaProdJar 通过 15s，仅更新临时探针。
 - 215界面 · ui215f 初次注入时页面未就绪，计数为零。改为等待 loaded 和纹理后注入，qaProdJar 退出 0。
+- 216预设 · 开工复核 215，旧标记 failed，实例日志加载 2.4.215 且 verify215.py 与构建哈希 31B3742838CD1B00082DDB03401F167D889B2EE056287C564651E2F0CF040C33 一致。上轮修改逐项独立归档。
+- 216预设 · gradlew compileJava autoAimRegression playTestRegression regionGenerationRegression personalizationRegression settingsHelpRegression regionPlacementRulesRegression --continue BUILD SUCCESSFUL in 54s
+- 216预设 · gradlew -PmakerWindows=true -I .local-workspace/tmp/qa210/stress216.gradle holdStress --offline --build-cache BUILD SUCCESSFUL in 8s 退出 0
+- 216预设 · gradlew -PmakerWindows=true -I .local-workspace/tmp/qa210/qa216.gradle qaProdJar remapJar -Pcandidate212=true --offline --build-cache BUILD SUCCESSFUL in 40s 退出 0
+- 216预设 · gradlew -PmakerWindows=true -I .local-workspace/tmp/qa210/qa216.gradle qaProdJar remapJar -Pcandidate212=true --offline --build-cache BUILD SUCCESSFUL in 12s 退出 0
+- 216预设 · gradlew -PmakerWindows=true -I .local-workspace/tmp/qa210/qa216.gradle qaProdJar remapJar -Pcandidate212=true autoAimRegression playTestRegression --offline --build-cache BUILD SUCCESSFUL in 37s 退出 0
+- 216预设 · ui216a/b 发现交替 HOLD 在音频游标跨过数拍时晚于 220ms，ui216c 隔离导入超时。改按时间顺序经玩家实际碰撞位移返回值检查跨帧 HOLD。统计行下方独立绘制提示。
+- 216预设 · gradlew -PmakerWindows=true -I .local-workspace/tmp/qa210/qa216.gradle qaProdJar remapJar -Pcandidate212=true -I .local-workspace/tmp/qa210/stress216.gradle holdStress autoAimRegression playTestRegression --offline --build-cache BUILD SUCCESSFUL in 37s 退出 0
+- 216预设 · ui216d 隔离世界自动移动与站位、科技内置外观、双点选择状态验证通过。
+- 216预设 · gradlew -PmakerWindows=true -I .local-workspace/tmp/qa210/stress216.gradle bumpPatchVersion verifyMakerDistribution deploy holdStress audioFormatSupportRegression playbackHotbarRegression --continue --offline --build-cache BUILD SUCCESSFUL in 6m 48s 退出 0
+- 216预设 · Rhythmc 3.0 mods 备份 215 后校验，verified，SHA256 6cedc5d4011c77c9879ddc155170c77ec32b1fc1b57f16cdb0581c9eaf521829。目录集合无变化。
