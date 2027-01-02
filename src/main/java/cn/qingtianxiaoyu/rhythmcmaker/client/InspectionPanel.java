@@ -254,7 +254,7 @@ final class InspectionPanel {
     }
     private void performance(ChartManifest c){
         ImGui.text("谱面密度");ImGui.sameLine();wave.modes();
-        wave.overview(c,beat,100,false);
+        wave.overview(c,beat,Math.min(82,WaveStrip.menuHeight()),false);
         if(wave.changed)beat=wave.pick;
         if(wave.doubleClicked)jump(c,wave.pick);
         float x=ImGui.getCursorScreenPosX(),y=ImGui.getCursorScreenPosY(),w=Math.max(1,ImGui.getContentRegionAvailX());

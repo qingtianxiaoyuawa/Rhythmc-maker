@@ -33,7 +33,7 @@ final class PlaybackMenuScreen extends Screen {
             float displayWidth = ImGui.getIO().getDisplaySizeX();
             float displayHeight = ImGui.getIO().getDisplaySizeY();
             float width = Math.min(Math.max(580,displayWidth*.58f),displayWidth-24);
-            float height = Math.min(width<570?544:514,displayHeight-24);
+            float height = Math.min((width<570?514:484)+WaveStrip.menuHeight()-86+(more?40:0),displayHeight-24);
             ImGui.setNextWindowPos((displayWidth-width)*.5f,(displayHeight-height)*.5f,ImGuiCond.Always);
             ImGui.setNextWindowSize(width,height,ImGuiCond.Always);
             if(ImGui.begin("播放设置##playback-menu",ImGuiWindowFlags.NoCollapse|ImGuiWindowFlags.NoResize)){
@@ -48,9 +48,9 @@ final class PlaybackMenuScreen extends Screen {
                             if(i>0)ImGui.sameLine();
                             if(pill(MODES[i],mode.get()==i,third)){mode.set(i);saveMode();}
                         }
-                        ImGui.spacing();ImGui.separator();ImGui.spacing();
+                        ImGui.separator();
                         var d=Workstation.data(chart);
-                        ImGui.textColored(0xfff5cf8c,"播放区间");
+                        ImGui.alignTextToFramePadding();ImGui.textColored(0xfff5cf8c,"播放区间");
                         ImGui.sameLine();wave.modes();ImGui.sameLine();
                         if(ImGui.smallButton("恢复全曲")){d.in=0.;d.out=null;wave.resetView();Workstation.save(chart);}
                         wave.practice(chart,d.start(chart),d.end(chart));
@@ -76,7 +76,7 @@ final class PlaybackMenuScreen extends Screen {
                             Workstation.save(chart);
                         }
                         if(!d.valid(chart))ImGui.textColored(0xff797aff,"出点需晚于入点至少 25 毫秒");
-                        ImGui.spacing();ImGui.separator();ImGui.spacing();
+                        ImGui.separator();
                         ImGui.text("播放倍速");ImGui.sameLine();
                         ImGui.setNextItemWidth(-85);
                         double previousSpeed=speed.get();

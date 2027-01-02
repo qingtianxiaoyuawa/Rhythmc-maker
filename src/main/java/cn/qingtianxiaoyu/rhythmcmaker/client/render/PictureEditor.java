@@ -148,7 +148,7 @@ final class PictureEditor {
             return;
         }
         if (drag != Drag.NONE || popup()) return;
-        if (ctrl && (code==GLFW.GLFW_KEY_ENTER || code==GLFW.GLFW_KEY_S)) {
+        if ((ctrl && code==GLFW.GLFW_KEY_ENTER) || cn.qingtianxiaoyu.rhythmcmaker.client.QuickTools.saveKey(key)) {
             if(!holdInvalidText()) apply=true;
             return;
         }

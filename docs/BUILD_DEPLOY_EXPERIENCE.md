@@ -1453,3 +1453,15 @@ gradlew.bat --offline --build-cache --console=plain deploy --continue 通过（4
 - 214界面 · M 绑定及帮助更新后 workspaceRegression playTestRegression settingsHelpRegression editorTimelineControlsRegression uiReadabilityRegression verifyMakerDistribution remapSourcesJar qaProdJar 成功 2m02s。
 - 214界面 · 特效 M / Shift+M、WebGUI 停更恢复及 Ctrl+F8 修改后，hudEventQueueRegression trackHudFeedbackRegression settingsHelpRegression editorTimelineControlsRegression uiReadabilityRegression verifyMakerDistribution remapSourcesJar qaProdJar 通过。
 - 214界面 · ui214b 隔离存档退出 0，11 帧 GL=0，分拍 1 至 32、计分资格、旧书签转换、M 与 Ctrl+M、特效 2.0 M 与 Shift+M、区间播放停止通过。WebGUI 2.7.1 纹理就绪不保证新帧，原先手动重建被提前返回。模拟通知超时后备用提示与重建通过，原始触发顺序未复现。目录 313 一致。2.4.214 SHA-256 C1357AA19365F8F68C95F6C2295B6F720FD3453F33FE5C9E9D9CE6E6E9AD44F2。已备份 213，10 份校验通过。Rhythmc 3.0 mods 占用，pending replace F:\b晴天小雨awa\project\Rhythmc maker\tools\deployment\replace-2.4.214-20270102-215031.ps1 / .json / .log，PID 14276，上限两小时。
+- 215界面 · b3f851e 基线，已核对实例 214 哈希。JDK 25 gradlew -PmakerWindows=true compileJava settingsHelpRegression uiReadabilityRegression editorTimelineControlsRegression workspaceRegression --offline --build-cache 通过，1m09s。
+- 215界面 · 临时 qa215.gradle qaProdJar remapJar -Pcandidate212=true 通过，59s。仅在隔离游戏进程注入界面探针。
+- 215界面 · 隔离 MC 1.21.11 加载 16 个额外模组，1280×720 和 640×480 各 11 帧 GL=0，ui215a/b PASS。限制新设置窗口默认大小、弹窗期间停止轮波形捕获、窄窗轮盘改左标签后 compileJava settingsHelpRegression uiReadabilityRegression 通过 34s。
+- 215界面 · 发布构建首次 chartMenuExportRegression 报 export not in the chart menu navigation。PAGE_LABELS 由页面 ID 索引，调序需要另建显示数组 NAV_LABELS。恢复 ID 索引，侧栏和下拉共用 NAV_ORDER，保留导出末位。回归不改。
+- 215界面 · gradlew bumpPatchVersion verifyMakerDistribution deploy audioFormatSupportRegression playbackHotbarRegression --continue 递增 214 至 215，10m28s 失败，84 个不同回归中仅上述导出导航失败，未部署。改为同版重打包和受影响回归。
+- 215界面 · 同版 compileJava qaProdJar chartMenuExportRegression workspaceRegression settingsHelpRegression uiReadabilityRegression verifyMakerDistribution remapSourcesJar assemble 1m18s 通过，未重复递增。
+- 215界面 · 追加双时间轴书签。compileJava editorTimelineControlsRegression workspaceRegression settingsHelpRegression 通过 34s。215 先前包尚未安装，已备份 214 且实例占用，合并为一次同版交付。
+- 215界面 · 书签合并包 qaProdJar verifyMakerDistribution remapSourcesJar assemble chartMenuExportRegression editorTimelineControlsRegression workspaceRegression settingsHelpRegression uiReadabilityRegression 通过 1m17s，内嵌依赖 18。
+- 215界面 · ui215d 两代特效与轨道书签 9 帧 GL=0，M、8px 吸附、复合偏移、禁用吸附、弹窗取消 PASS。追加 Alt+S 和 HUD 恢复后 compileJava hudEventQueueRegression trackHudFeedbackRegression settingsHelpRegression editorTimelineControlsRegression trackWorkspaceRegression trackTempoRegression effectEditorPresentationRegression pictureRegression 通过 51s。
+- 215界面 · 最终 HUD 版本 qaProdJar verifyMakerDistribution remapSourcesJar assemble chartMenuExportRegression editorTimelineControlsRegression workspaceRegression settingsHelpRegression uiReadabilityRegression hudEventQueueRegression trackHudFeedbackRegression 通过 2m02s。
+- 215界面 · ui215e 跨帧注入停更第三次计数不符，改用同帧调用 ready 并分别记录两个浏览器。qaProdJar 通过 15s，仅更新临时探针。
+- 215界面 · ui215f 初次注入时页面未就绪，计数为零。改为等待 loaded 和纹理后注入，qaProdJar 退出 0。

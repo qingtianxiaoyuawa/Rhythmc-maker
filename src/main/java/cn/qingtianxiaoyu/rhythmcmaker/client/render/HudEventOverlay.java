@@ -42,7 +42,7 @@ public final class HudEventOverlay {
     public void register() {
         WebBrowser.addListener(new WebBrowser.Listener() {
             @Override public void onLoadStart(WebBrowser source,String url){
-                MinecraftClient.getInstance().execute(()->{if(source==browser){loaded=false;sentEvents=List.of();}});
+                MinecraftClient.getInstance().execute(()->{if(source==browser){readiness.newPage();loaded=false;sentEvents=List.of();}});
             }
             @Override
             public void onLoadEnd(WebBrowser source, String url, int status) {
@@ -118,13 +118,18 @@ public final class HudEventOverlay {
         if(snapshot.isEmpty())return;
         guideFrame=imgui.ImGui.getFrameCount();
         var draw=foreground?imgui.ImGui.getForegroundDrawList():imgui.ImGui.getBackgroundDrawList();
-        if (!readiness.ready(browser,loaded,this::close)) {
+        boolean ready=readiness.ready(browser,loaded,this::close);
+        if (!ready||readiness.fallback()) {
             openBrowser();
             if(browser!=null&&WebBrowser.ready()&&(pixelWidth!=(int)w||pixelHeight!=(int)h)){
                 browser.resize((int)w,(int)h);pixelWidth=(int)w;pixelHeight=(int)h;sentEvents=null;
             }
-            draw.addRectFilled(x,y,x+w,y+30,0xf2261d17,6);
+            draw.pushClipRect(x,y,x+w,y+h,true);
+            draw.addRectFilled(x,y,x+w,y+52,0xf2261d17,6);
             draw.addText(x+10,y+6,0xffffdc8e,snapshot.getFirst().title());
+            draw.addText(x+10,y+28,0xffeee2d6,snapshot.getFirst().detail());
+            draw.popClipRect();
+            if(ready)updateTexture(snapshot,(int)w,(int)h);
             return;
         }
         var image = updateTexture(snapshot,(int)w,(int)h);
@@ -192,7 +197,10 @@ public final class HudEventOverlay {
     public void render(DrawContext context, int sidebarHeight) {
         if (RhythmcMakerClient.isTimelineEditor(MinecraftClient.getInstance().currentScreen)) return;
         List<HudEventQueue.Event> snapshot = withGuide(events.snapshot(true),false);
-        if (snapshot.isEmpty() && browser == null) return;
+        if (snapshot.isEmpty() && browser == null) {
+            readiness.ready(null,false,this::close);
+            return;
+        }
 
         int screenWidth = context.getScaledWindowWidth();
         int screenHeight = context.getScaledWindowHeight();
@@ -207,7 +215,8 @@ public final class HudEventOverlay {
         // Keep the browser viewport unchanged when the number of events changes.
         int height = Math.ceilDiv(rows * CARD_ROW_PIXELS + STACK_PADDING_PIXELS, scale);
         if (rows < snapshot.size()) snapshot = snapshot.subList(0, rows);
-        if(!readiness.ready(browser,loaded,this::close)){
+        boolean ready=readiness.ready(browser,loaded,this::close);
+        if(!ready||readiness.fallback()){
             int y=top;
             for(var event:snapshot){
                 if(y+30>screenHeight)break;
@@ -218,7 +227,7 @@ public final class HudEventOverlay {
             if(browser==null||!WebBrowser.ready())return;
         }
         var image = updateTexture(snapshot,width*scale,height*scale);
-        if (image != null) {
+        if (ready && !readiness.fallback() && image != null) {
             context.drawTexture(RenderPipelines.GUI_TEXTURED, image, screenWidth - width - margin, top,
                     0, 0, width, height, width, height);
         }
@@ -233,9 +242,8 @@ public final class HudEventOverlay {
         }
         if (!loaded || !browser.isTextureReady()) return null;
         if (!snapshot.equals(sentEvents)) {
-            readiness.sent(browser);
-            browser.executeJavaScript("window.rhythmcEvents?.(" + JSON.toJson(snapshot) + ");",
-                    "rhythmc-events.js", 1);
+            readiness.send(browser,"window.rhythmcEvents?.(" + JSON.toJson(snapshot) + ");",
+                    "rhythmc-events.js");
             sentEvents = snapshot;
         }
         return snapshot.isEmpty() ? null : browser.getTextureIdentifier();

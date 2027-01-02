@@ -27,7 +27,10 @@ public final class ChartMenuScreen extends Screen {
     private static final int PAGE_TEST = 3;
     private static final int PAGE_EXPORT = 4;
     private final PlayTestPanel.Entry trial = new PlayTestPanel.Entry();
-    private static final String[] PAGE_LABELS = {"快捷功能", "谱面信息", "修改制谱器轨道", "实机测试", "导出","谱面检查","工程管理","书签管理"};
+    private static final String[] PAGE_LABELS = {"快捷功能", "谱面信息", "修改制谱器轨道", "实机测试", "导出", "谱面检查", "工程管理", "书签管理"};
+    // Shortcut IDs stay stable when navigation is reordered.
+    private static final java.util.List<Integer> NAV_ORDER = java.util.List.of(PAGE_QUICK, 1, PAGE_TRACK, PAGE_TEST, 5, 6, 7, PAGE_EXPORT);
+    private static final String[] NAV_LABELS = NAV_ORDER.stream().map(id -> PAGE_LABELS[id]).toArray(String[]::new);
     private final ProjectPanel project=new ProjectPanel();
     private boolean inspecting,snapOpen;
     private final ImInt divisions = new ImInt();
@@ -64,7 +67,7 @@ public final class ChartMenuScreen extends Screen {
     public ChartMenuScreen() { super(Text.literal("谱面菜单")); }
     @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
         MinecraftClient client = MinecraftClient.getInstance(); if (!ImGuiRuntime.beginFrame(client,()->{
-            if(page==0||page==7)navigator.wave.captureWheel();
+            if(page==0||page==7)navigator.captureWheel();
             else if(page==3)trial.captureWheel();
             else if(page==5)Workstation.inspection.captureWheel();
         })) return;
@@ -131,9 +134,9 @@ public final class ChartMenuScreen extends Screen {
             float availableWidth = ImGui.getContentRegionAvailX();
             boolean narrow = availableWidth < 450.0f;
             if (narrow) {
-                ImInt selected = new ImInt(page);
+                ImInt selected = new ImInt(NAV_ORDER.indexOf(page));
                 ImGui.setNextItemWidth(-1.0f);
-                if (ImGui.combo("##chart-menu-page", selected, PAGE_LABELS)) page = selected.get();
+                if (ImGui.combo("##chart-menu-page", selected, NAV_LABELS)) page = NAV_ORDER.get(selected.get());
             }
             float contentHeight = Math.max(1.0f, ImGui.getContentRegionAvailY() - ImGui.getFrameHeightWithSpacing() - 8.0f);
             if (!narrow) {
@@ -141,7 +144,7 @@ public final class ChartMenuScreen extends Screen {
                 boolean sidebarVisible =
                         ImGui.beginChild("chart-menu-sidebar", side, contentHeight, true);
                 if (sidebarVisible)
-                    for (int i = 0; i < PAGE_LABELS.length; i++) nav(PAGE_LABELS[i], i);
+                    for (int id : NAV_ORDER) nav(PAGE_LABELS[id], id);
                 ImGui.endChild();
                 ImGui.sameLine();
             }
@@ -172,7 +175,7 @@ public final class ChartMenuScreen extends Screen {
     }
     private void nav(String label, int target) { if (ImGuiRuntime.sidebarItem(label, page == target)) page = target; }
     private void quickPage(MinecraftClient client, ChartManifest chart) {
-        ImGui.text("谱面定位"); ImGui.separator(); if (chart == null) { ImGui.text("当前未加载谱面"); return; }
+        if (chart == null) { ImGui.text("当前未加载谱面"); return; }
         navigator.quick(chart);
         ImGui.spacing();ImGui.separator();
         if(WaveStrip.header("轨道吸附",snapOpen))snapOpen=!snapOpen;
@@ -400,6 +403,7 @@ public final class ChartMenuScreen extends Screen {
     }
 
     @Override public boolean shouldPause() { return false; } @Override public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {} @Override public boolean keyPressed(net.minecraft.client.input.KeyInput input) {
+        if(page==7&&input.isEscape()&&navigator.key(input.key()))return true;
         if(ImGuiRuntime.isInitialized()&&!ImGui.getIO().getWantTextInput()){
             if(page==7&&navigator.key(input.key()))return true;
             if(page==5&&Workstation.inspection.key(input.key()))return true;

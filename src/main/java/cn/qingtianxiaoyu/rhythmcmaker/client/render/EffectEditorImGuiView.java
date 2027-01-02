@@ -93,10 +93,12 @@ public final class EffectEditorImGuiView {
     private final ClipInspector clipInspector = new ClipInspector();
     private final TimelineHelp help=new TimelineHelp();
     public boolean helpKey(net.minecraft.client.input.KeyInput input){
+        if(audioWave.bookmarkKey(input))return true;
         return help.key(input,spatial.active()||inputLocked||closeRequested||stagePopupOpen);
     }
     private final StudioLibrary studioLibrary=new StudioLibrary();
     public boolean escapePressed(boolean consumed){
+        if(audioWave.bookmarkActive())return true;
         if (captionEdit!=null){dismissCaption=true;escapeHeld=true;return true;}
         if (spatial.active()) { spatial.finish(spatialHistory,true); escapeHeld=true; return true; }
         if(!second)return consumed || escapeHeld;
@@ -1485,7 +1487,9 @@ public final class EffectEditorImGuiView {
         float waveWidth=Math.max(1,ImGui.getContentRegionAvailX());
         double waveOffset=offset();
         audioWave.display(chart,Math.min(240,Math.max(96,waveWidth*.26f)),waveWidth,ImGui.getContentRegionAvailY()-107,
-                timelineZoomMin*maxBeat,timelineZoomMax*maxBeat,playhead[0],v->v+waveOffset);
+                timelineZoomMin*maxBeat,timelineZoomMax*maxBeat,playhead[0],waveOffset,b->seekExact(b,maxBeat),
+                !inputLocked&&!help.active()&&!timelineGestureActive());
+        audioWave.bookmarkMenu(chart);
         if(second&&!protectedSelection()&&clipInspector.curves.render(selectedEvent(),this::rememberForUndo,this::modified)){
             ImGui.end();return;
         }
@@ -2092,6 +2096,10 @@ public final class EffectEditorImGuiView {
         }
         if (io.getWantTextInput() || ImGui.isMouseDown(0) || blocksStageShortcut()
                 || timelineDragSnapshot!=null || studioLibrary.dragging()) return false;
+        if(cn.qingtianxiaoyu.rhythmcmaker.client.QuickTools.saveKey(input)){
+            if(!timelineGestureActive())saveAction.run();
+            return true;
+        }
         if(input.key()==GLFW.GLFW_KEY_M){
             int mods=input.modifiers()&(GLFW.GLFW_MOD_CONTROL|GLFW.GLFW_MOD_ALT|GLFW.GLFW_MOD_SHIFT|GLFW.GLFW_MOD_SUPER);
             if(second&&mods==GLFW.GLFW_MOD_SHIFT){magnet=!magnet;return true;}
@@ -2458,6 +2466,9 @@ public final class EffectEditorImGuiView {
             if(b<timelineRight)drawList.addRectFilled(b,rowsTop,timelineRight,rowsBottom,0x8c100d12);
             if(b>a)drawList.addLine(a,rowsTop,b,rowsTop,CompoundInspector.ACCENT,2);
         }
+        double origin=offset();
+        audioWave.ruler(chart,timelineLeft,top,timelineWidth,rulerHeight,rowsBottom,minBeat,maxVisibleBeat,
+                b->b+origin,b->b-origin,!inputLocked&&!help.active()&&!timelineGestureActive());
         float playheadX = timelineBeatToX(playhead[0], minBeat, maxVisibleBeat, timelineLeft, timelineWidth);
         playheadX = Math.max(timelineLeft, Math.min(timelineRight, playheadX));
         EditorTimelineControls.playhead(drawList, playheadX, top, rowsBottom);
@@ -2495,7 +2506,7 @@ public final class EffectEditorImGuiView {
                                             float timelineWidth, float footerTop, double maxBeat,
                                             double minBeat, double maxVisibleBeat, List<TimelineHit> hits) {
         // A gesture belongs to the surface where it began, including the release frame.
-        if (inputLocked || (viewport.pointerClaimed() && !timelineGestureActive())
+        if (inputLocked || audioWave.bookmarkActive() || (viewport.pointerClaimed() && !timelineGestureActive())
                 || ImGui.isPopupOpen("关闭特效编辑器")) return;
         float mouseX = ImGui.getMousePosX();
         float mouseY = ImGui.getMousePosY();
@@ -2634,7 +2645,7 @@ public final class EffectEditorImGuiView {
             } else if (mouseY >= top && mouseY < rowsTop) {
                 if(second)RhythmcMakerClient.beginStageScrub();
                 timelineDraggingPlayhead = true;
-                seekTimelineBeat(timelineXToBeat(mouseX, timelineLeft, timelineWidth, minBeat, maxVisibleBeat), maxBeat);
+                seekRuler(timelineXToBeat(mouseX, timelineLeft, timelineWidth, minBeat, maxVisibleBeat), maxBeat, timelineWidth/(maxVisibleBeat-minBeat));
             } else if (contentHovered) {
                 TimelineHit hit = findTimelineHit(mouseX, mouseY, hits);
                 if (hit != null) {
@@ -2718,7 +2729,7 @@ public final class EffectEditorImGuiView {
         if (timelineDraggingScrollBar && ImGui.isMouseDown(0)) moveTimelineScrollBar(mouseY, rowsTop, footerTop);
         if (timelineDraggingRange && ImGui.isMouseDown(0)) moveTimelineRange(mouseX, timelineLeft, timelineWidth);
         if (timelineDraggingPlayhead && ImGui.isMouseDown(0)) {
-            seekTimelineBeat(timelineXToBeat(mouseX, timelineLeft, timelineWidth, minBeat, maxVisibleBeat), maxBeat);
+            seekRuler(timelineXToBeat(mouseX, timelineLeft, timelineWidth, minBeat, maxVisibleBeat), maxBeat, timelineWidth/(maxVisibleBeat-minBeat));
         }
         if (selectionDragging && ImGui.isMouseDown(0)) {
             if(second){
@@ -2741,8 +2752,10 @@ public final class EffectEditorImGuiView {
                 guide=(!isAltPressed()||copyDrag)?StudioEdit.snap(target,7*(maxVisibleBeat-minBeat)/timelineWidth,
                         playhead[0],denominator,workingEffects,layoutModel,timelineDraggedEvent,selectedIndices,
                         timelineDraggedChannel>=0?clipInspector.selection():Set.of(),magnet,quantize,resizeEdge!=0):null;
+                double bookmark=magnet?bookSnap(target,Double.NaN,timelineWidth/(maxVisibleBeat-minBeat)):Double.NaN;
+                if(Double.isFinite(bookmark))guide=new StudioEdit.Snap(bookmark,"书签");
                 if(guide!=null)target=guide.beat();
-            }else target=Math.round(target*denominator)/(double)denominator;
+            }else target=bookSnap(target,Math.round(target*denominator)/(double)denominator,timelineWidth/(maxVisibleBeat-minBeat));
             if(copyDrag){
                 double first=timelineDragOrigins.stream().mapToDouble(DragOrigin::beat).min().orElseThrow();
                 duplicateBeat=Math.max(0,first+target-timelineDragStartBeat);
@@ -3513,6 +3526,14 @@ public final class EffectEditorImGuiView {
         int denominator = Math.max(1, Math.min(32, chart.divisionsPerBeat));
         if(second&&!quantize)return Math.max(0,beat);
         return Math.max(0.0, Math.round(beat * denominator) / (double) denominator);
+    }
+
+    private double bookSnap(double raw,double fallback,double unit){
+        double origin=offset();
+        return audioWave.snapMark(chart,raw,fallback,unit,b->b+origin,b->b-origin);
+    }
+    private void seekRuler(double beat,double maxBeat,double unit){
+        seekExact(bookSnap(beat,beat>=maxBeat?maxBeat:snapPosition(beat),unit),maxBeat);
     }
 
     private void seekTimelineBeat(double beat, double maxBeat) {

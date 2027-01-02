@@ -52,8 +52,8 @@ public final class SettingsImGuiView {
     public void render(MinecraftClient client) {
         float displayWidth = ImGui.getIO().getDisplaySizeX();
         float displayHeight = ImGui.getIO().getDisplaySizeY();
-        float width = Math.max(1.0f, Math.min(displayWidth - 24.0f, Math.max(420.0f, displayWidth * 0.86f)));
-        float height = Math.max(1.0f, Math.min(displayHeight - 24.0f, Math.max(300.0f, displayHeight * 0.86f)));
+        float width = Math.max(1.0f, Math.min(displayWidth - 24.0f, Math.clamp(displayWidth * 0.86f, 420, 890)));
+        float height = Math.max(1.0f, Math.min(displayHeight - 24.0f, Math.clamp(displayHeight * 0.86f, 300, 610)));
         ImGui.setNextWindowPos((displayWidth - width) * 0.5f, (displayHeight - height) * 0.5f, ImGuiCond.FirstUseEver);
         ImGui.setNextWindowSize(width, height, ImGuiCond.FirstUseEver);
         ImGui.setNextWindowSizeConstraints(Math.min(360.0f, width), Math.min(260.0f, height),
@@ -115,10 +115,10 @@ public final class SettingsImGuiView {
         ImGui.text("制谱器设置");
         ImGui.separator();
         renderDouble("制谱器流速倍率", speed, MIN_SPEED, MAX_SPEED, 0.1, "%.2f");
-        ImGui.textWrapped("1.00 按谱面原速显示。倍率只影响音符移动，不改变音乐和判定时间。");
+        ImGui.textWrapped("1.00 为原速。倍率只改变音符流速，不影响音乐和判定时间。");
         renderInteger("音符出现距离（格）", appearDistance, PlaybackScore.MIN_APPEAR_DISTANCE,
                 PlaybackScore.MAX_APPEAR_DISTANCE, this::saveDistance);
-        ImGui.textDisabled("10～50 格，默认 25 格。下次播放生效。");
+        ImGui.textWrapped("10～50 格，默认 25 格。下次播放生效。");
         renderInteger("默认每 beat 分数", beatScore, MIN_BEAT_SCORE, MAX_BEAT_SCORE,
                 value -> save(config -> config.defaultDivisionsPerBeat = value));
 
@@ -126,12 +126,11 @@ public final class SettingsImGuiView {
 
     private void workspaceOptions(){
         var cfg=ClientChartAccess.config();
-        ImGui.separator();
         if(page==PAGE_CONTROLS){
-            ImGui.text("操作");ImGui.spacing();
+            ImGui.text("操作");ImGui.separator();
             if(ImGui.checkbox("吸附当前每 Beat 分数",cfg.snapGrid))save(c->c.snapGrid=!cfg.snapGrid);
             if(ImGui.checkbox("吸附书签",cfg.snapBookmarks))save(c->c.snapBookmarks=!cfg.snapBookmarks);
-            ImGui.textDisabled("波形定位时按住 Alt 可临时关闭吸附。");
+            ImGui.textWrapped("波形定位时按住 Alt 可临时关闭吸附。");
             ImGui.separator();
             if(cn.qingtianxiaoyu.rhythmcmaker.client.WaveStrip.header("快捷工具",wheelOpen))wheelOpen=!wheelOpen;
             if(!wheelOpen)return;
@@ -139,8 +138,8 @@ public final class SettingsImGuiView {
             String[] labels={"Tab","K","分号 ;","反引号 `","反斜杠","F10"};
             var index=new imgui.type.ImInt();
             for(int i=0;i<keys.length;i++)if(cfg.wheelKey==keys[i])index.set(i);
-            ImGui.setNextItemWidth(150);
-            if(ImGui.combo("轮盘快捷键",index,labels))save(c->c.wheelKey=keys[index.get()]);
+            fieldLabel("轮盘快捷键",186,0);
+            if(ImGui.combo("##轮盘快捷键",index,labels))save(c->c.wheelKey=keys[index.get()]);
             ImGui.textWrapped("轻按打开上次使用的工具，按住选择，松开确认。移回中心松开取消。");
             int[] order=cn.qingtianxiaoyu.rhythmcmaker.client.QuickTools.order(cfg.wheelOrder);
             String[] names={"上","右上","右","右下","下","左下","左","左上"};
@@ -152,8 +151,9 @@ public final class SettingsImGuiView {
                 if(wide&&pos%3!=0)ImGui.sameLine();
                 if(i<0){ImGui.dummy(cell,ImGui.getFrameHeight());continue;}
                 index.set(order[i]);
-                ImGui.setNextItemWidth(wide?cell:Math.max(80,ImGui.getContentRegionAvailX()-70));
-                if(ImGui.combo((wide?"":names[i])+"##wheel"+i,index,cn.qingtianxiaoyu.rhythmcmaker.client.QuickTools.LABELS)){
+                if(wide)ImGui.setNextItemWidth(cell);
+                else fieldLabel(names[i],264,0);
+                if(ImGui.combo("##wheel"+i,index,cn.qingtianxiaoyu.rhythmcmaker.client.QuickTools.LABELS)){
                     for(int j=0;j<8;j++)if(order[j]==index.get())order[j]=order[i];
                     order[i]=index.get();
                     String data=java.util.Arrays.toString(order).replaceAll("[^0-9,]","");
@@ -163,9 +163,9 @@ public final class SettingsImGuiView {
             if(ImGui.button("恢复默认轮盘"))save(c->{c.wheelKey=258;c.wheelOrder="0,1,2,3,4,5,6,7";});
         }
         if(page!=PAGE_STORAGE)return;
-        ImGui.text("保存与恢复");ImGui.spacing();
+        ImGui.text("保存与恢复");ImGui.separator();
         renderDouble("自动保存间隔 (s)", autosave, MIN_AUTOSAVE, MAX_AUTOSAVE, 10.0, "%.2f");
-        ImGui.textDisabled("在谱面菜单的工程管理中查看或恢复快照。");
+        ImGui.textWrapped("在谱面菜单的工程管理中查看或恢复快照。");
         if(cn.qingtianxiaoyu.rhythmcmaker.client.WaveStrip.header("工程快照",snapshotOpen))snapshotOpen=!snapshotOpen;
         if(snapshotOpen){
             ImGui.textWrapped("仅在修改后定时创建。间隔设为 0 可关闭定时快照。始终保留最新和已固定的快照。");
@@ -190,7 +190,7 @@ public final class SettingsImGuiView {
         var w=ClientChartAccess.config().waveform.copy();
         ImGui.separator();
         float x=ImGui.getCursorScreenPosX(),y=ImGui.getCursorScreenPosY();
-        float titleWidth=Math.max(40,ImGui.getContentRegionAvailX()-92);
+        float titleWidth=Math.max(40,Math.min(labelWidth()-10,ImGui.getContentRegionAvailX()-78));
         if(ImGui.invisibleButton("##drawer-wave",titleWidth,ImGui.getFrameHeight())&&w.enabled)waveOpen=!waveOpen;
         var draw=ImGui.getWindowDrawList();
         float mid=y+ImGui.getFrameHeight()/2;
@@ -207,32 +207,37 @@ public final class SettingsImGuiView {
         if(!w.enabled)waveOpen=false;
         waveProgress=Math.clamp(waveProgress+(waveOpen?1:-1)*ImGui.getIO().getDeltaTime()*7,0,1);
         if(waveProgress>0){
-            float full=ImGui.getFrameHeightWithSpacing()*8+12;
+            float full=ImGui.getFrameHeightWithSpacing()*(ImGui.getContentRegionAvailX()<labelWidth()+154?15:8)+8;
             if(ImGui.beginChild("##waveOptions",0,Math.max(1,full*waveProgress*(2-waveProgress)),false,
                     ImGuiWindowFlags.NoScrollWithMouse|ImGuiWindowFlags.NoScrollbar)){
                 ImGui.beginDisabled(!waveOpen);
-                ImGui.pushItemWidth(Math.max(60,Math.min(360,ImGui.getContentRegionAvailX()-110)));
                 var n=new ImInt(w.side);
-                if(ImGui.combo("显示位置",n,new String[]{"左侧","右侧","双侧"})){w.side=n.get();dirty=true;}
+                fieldLabel("显示位置",264,0);
+                if(ImGui.combo("##显示位置",n,new String[]{"左侧","右侧","双侧"})){w.side=n.get();dirty=true;}
                 n.set(w.bands?1:0);
-                if(ImGui.combo("波形样式",n,new String[]{"普通波形","分频波形"})){w.bands=n.get()==1;dirty=true;}
+                fieldLabel("波形样式",264,0);
+                if(ImGui.combo("##波形样式",n,new String[]{"普通波形","分频波形"})){w.bands=n.get()==1;dirty=true;}
                 float[] v={w.height};
-                if(ImGui.sliderFloat("波形高度",v,.1f,3,"%.2f 格")){w.height=v[0];dirty=true;}
+                fieldLabel("波形高度",264,0);
+                if(ImGui.sliderFloat("##波形高度",v,.1f,3,"%.2f 格")){w.height=v[0];dirty=true;}
                 v[0]=w.alpha*100;
-                if(ImGui.sliderFloat("不透明度",v,10,100,"%.0f%%")){w.alpha=v[0]/100;dirty=true;}
+                fieldLabel("不透明度",264,0);
+                if(ImGui.sliderFloat("##不透明度",v,10,100,"%.0f%%")){w.alpha=v[0]/100;dirty=true;}
                 v[0]=w.gap;
-                if(ImGui.sliderFloat("外侧间距",v,0,3,"%.2f 格")){w.gap=v[0];dirty=true;}
+                fieldLabel("外侧间距",264,0);
+                if(ImGui.sliderFloat("##外侧间距",v,0,3,"%.2f 格")){w.gap=v[0];dirty=true;}
                 n.set(w.distance);
-                if(ImGui.sliderInt("显示距离",n.getData(),16,128,"%d 格")){w.distance=n.get();dirty=true;}
+                fieldLabel("显示距离",264,0);
+                if(ImGui.sliderInt("##显示距离",n.getData(),16,128,"%d 格")){w.distance=n.get();dirty=true;}
                 float[] rgba=new float[4];
                 for(int i=0;i<4;i++)rgba[i]=((w.color>>>(8*i))&255)/255f;
                 ImGui.beginDisabled(w.bands);
-                if(ImGui.colorEdit4("波形颜色",rgba)){
+                fieldLabel("波形颜色",264,0);
+                if(ImGui.colorEdit4("##波形颜色",rgba)){
                     w.color=0;for(int i=0;i<4;i++)w.color|=Math.round(255*rgba[i])<<(i*8);
                     dirty=true;
                 }
                 ImGui.endDisabled();
-                ImGui.popItemWidth();
                 if(ImGui.button("恢复默认设置##wave")){w=new RhythmcMakerConfig.WaveOptions();w.enabled=true;dirty=true;}
                 ImGui.endDisabled();
             }
@@ -245,8 +250,8 @@ public final class SettingsImGuiView {
     private void renderDisplayPage() {
         ImGui.text("显示设置");ImGui.separator();
         var path=new imgui.type.ImInt(Integer.numberOfTrailingZeros(Integer.highestOneBit(Math.clamp(ClientChartAccess.config().pathBeats,1,8))));
-        ImGui.setNextItemWidth(138);
-        if(ImGui.combo("判定路径预览 · Alt + X",path,new String[]{"1 Beat","2 Beat","4 Beat","8 Beat"}))
+        fieldLabel("判定路径预览 · Alt + X",186,0);
+        if(ImGui.combo("##判定路径预览 · Alt + X",path,new String[]{"1 Beat","2 Beat","4 Beat","8 Beat"}))
             save(c->c.pathBeats=1<<path.get());
         renderDouble("谱面信息刷新间隔 (s)", refresh, MIN_REFRESH, MAX_REFRESH, 0.05, "%.2f");
         ImGui.separator();
@@ -259,18 +264,31 @@ public final class SettingsImGuiView {
             lobbyContent.set(value);
             save(config -> config.lobbySidebarContent = value);
         }
-        ImGui.text("输入框支持换行，HUD 会按换行显示；文本不会自动折行。");
+        ImGui.textWrapped("输入框支持换行，HUD 会按换行显示；文本不会自动折行。");
     }
 
     private void renderHelpPage() {
         help.render();
     }
 
+    private static float labelWidth() {
+        var size = new imgui.ImVec2();
+        ImGui.calcTextSize(size, "判定路径预览 · Alt + X");
+        return size.x + 14;
+    }
+
+    public static void fieldLabel(String label, float width, float trailing) {
+        float column = labelWidth();
+        float left = ImGui.getCursorPosX();
+        boolean inline = ImGui.getContentRegionAvailX() >= column + 154;
+        ImGui.alignTextToFramePadding();
+        ImGui.textUnformatted(label);
+        if (inline) ImGui.sameLine(left + column);
+        ImGui.setNextItemWidth(Math.max(1, Math.min(width, ImGui.getContentRegionAvailX() - trailing)));
+    }
+
     private void renderDouble(String label, ImDouble field, double minimum, double maximum, double step, String format) {
-        float available=ImGui.getContentRegionAvailX();
-        ImGui.text(label);
-        if(available>=465)ImGui.sameLine(ImGui.getCursorPosX()+available-264);
-        ImGui.setNextItemWidth(Math.max(1.0f, Math.min(186.0f, ImGui.getContentRegionAvailX() - 78.0f)));
+        fieldLabel(label, 186, 78);
         double previous = field.get();
         boolean changed = ImGui.inputDouble("##" + label, field, 0.0, 0.0, format);
         double value = Double.isNaN(field.get()) ? previous : Math.max(minimum, Math.min(maximum, field.get()));
@@ -292,10 +310,7 @@ public final class SettingsImGuiView {
     }
 
     private void renderInteger(String label, ImInt field, int minimum, int maximum, java.util.function.IntConsumer apply) {
-        float available=ImGui.getContentRegionAvailX();
-        ImGui.text(label);
-        if(available>=465)ImGui.sameLine(ImGui.getCursorPosX()+available-264);
-        ImGui.setNextItemWidth(Math.max(1.0f, Math.min(186.0f, ImGui.getContentRegionAvailX() - 78.0f)));
+        fieldLabel(label, 186, 78);
         boolean changed = ImGui.inputInt("##" + label, field, 0, 0);
         int value = Math.max(minimum, Math.min(maximum, field.get()));
         if (value != field.get()) {

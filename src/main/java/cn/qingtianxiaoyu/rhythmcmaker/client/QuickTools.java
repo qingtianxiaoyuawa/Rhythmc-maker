@@ -14,6 +14,10 @@ import static org.lwjgl.glfw.GLFW.*;
 /** Press and release are consumed as one gesture. Menus and chat own their own input. */
 public final class QuickTools extends Screen {
     public static final String[] LABELS={"谱面菜单","播放设置","实机测试","书签管理","设置","操作历史","谱面检查","谱面定位","轨道编辑","特效编辑"};
+    public static boolean saveKey(KeyInput input){
+        int modifiers=input.modifiers()&(GLFW_MOD_SHIFT|GLFW_MOD_CONTROL|GLFW_MOD_ALT|GLFW_MOD_SUPER);
+        return input.key()==GLFW_KEY_S&&modifiers==GLFW_MOD_ALT;
+    }
     private static int recent;
     private static long since;
     private static boolean down;
@@ -83,6 +87,7 @@ public final class QuickTools extends Screen {
         if(action==GLFW_RELEASE)return false;
         boolean history=m==GLFW_MOD_CONTROL&&(k==GLFW_KEY_Z||k==GLFW_KEY_Y)||m==(GLFW_MOD_CONTROL|GLFW_MOD_SHIFT)&&k==GLFW_KEY_Z;
         if(mc.currentScreen!=null){
+            if(action==GLFW_REPEAT&&saveKey(input)&&RhythmcMakerClient.isTimelineEditor(mc.currentScreen))return true;
             if(action==GLFW_REPEAT&&RhythmcMakerClient.isTimelineEditor(mc.currentScreen)&&ImGuiRuntime.isInitialized()
                     &&!ImGui.getIO().getWantTextInput()&&(k==GLFW_KEY_M||k==GLFW_KEY_O||k==GLFW_KEY_I))return true;
             if(!(mc.currentScreen instanceof RegionScreen region)||!history||region.editingText()||region.inSettings())return false;
@@ -94,7 +99,7 @@ public final class QuickTools extends Screen {
         if(mc.currentScreen!=null)return false;
         var c=ClientChartAccess.activeChart();
         if(c==null)return false;
-        if(RhythmcMakerClient.chartEditing(mc)&&k==GLFW_KEY_S&&m==GLFW_MOD_CONTROL){
+        if(RhythmcMakerClient.chartEditing(mc)&&saveKey(input)){
             if(action==GLFW_PRESS){
                 var server=mc.getServer();var id=mc.player.getUuid();
                 server.execute(()->RhythmcMaker.flushEditor(server,id,c.id).whenComplete((v,f)->mc.execute(()->{

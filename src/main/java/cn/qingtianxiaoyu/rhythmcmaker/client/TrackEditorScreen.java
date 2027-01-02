@@ -333,6 +333,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         // Use the same ImGui dock and input colours as the effect timeline.
         if (ImGui.begin(TIMELINE, ImGuiWindowFlags.NoScrollWithMouse | ImGuiWindowFlags.NoScrollbar) && draft != null) renderTimeline(!locked);
         else timelineFocused = false;
+        waveform.bookmarkMenu(ClientChartAccess.activeChart());
         ImGui.end();
     }
 
@@ -959,7 +960,10 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         var draw = ImGui.getWindowDrawList();
         EditorTimelineControls.canvas(draw, left, top, axis, rowsTop, right, bottom);
         float mx = ImGui.getMousePosX(), my = ImGui.getMousePosY();
-        double beat = Math.clamp(Math.round((start + (mx - axis) / unit) * divisions) / (double) divisions, 0, total);
+        double rawBeat=start+(mx-axis)/unit;
+        double gridBeat=Math.clamp(Math.round(rawBeat*divisions)/(double)divisions,0,total);
+        double beat=Math.clamp(waveform.snapMark(audioChart,rawBeat,gridBeat,unit,
+                b->tempoOpen?tempoPanel.sourceBeat(b):b,b->tempoOpen?tempoPanel.draftBeat(b):b),0,total);
         draw.pushClipRect(left, rowsTop, right, bottom, true);
         int mouseRow = -1;
         Point hit = null;
@@ -1044,6 +1048,8 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         }
         draw.popClipRect();
         draw.pushClipRect(axis, top, right, bottom, true);
+        waveform.ruler(audioChart,axis,top,right-axis,header,bottom,start,end,
+                b->tempoOpen?tempoPanel.sourceBeat(b):b,b->tempoOpen?tempoPanel.draftBeat(b):b,interactive);
         float head = axis + (float)(timelineHead() - start) * unit;
         if (head >= axis && head <= right) {
             EditorTimelineControls.playhead(draw, head, top, bottom);
@@ -1057,7 +1063,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             draw.addRectFilled(x, top+2, right-4, top+ImGui.getTextLineHeight()+10, 0xf03b291b, 5);
             draw.addText(x+7,top+6,0xfff6efe5,notice);
         }
-        if (!interactive) { dragging = null; drag = null; box = rulerDrag = rangeDrag = false; return; }
+        if (!interactive||waveform.bookmarkActive()) { dragging = null; drag = null; box = rulerDrag = rangeDrag = false; return; }
         var io = ImGui.getIO();
         if(hovered&&ImGui.isMouseDragging(2))range.pan(range.left()-io.getMouseDeltaX()/Math.max(1,right-axis)*range.span());
         if(hovered&&my>=bottom&&ImGui.isMouseDoubleClicked(0)){range.zoom(0,-100,1);rangeDrag=false;return;}
@@ -1144,7 +1150,10 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             }
         }
         if (dragging != null && ImGui.isMouseDragging(0)) {
-            double delta = Math.round((mx - anchorX) / unit * divisions) / (double) divisions;
+            double origin=dragging.beat-appliedDragDelta;
+            double distance=(mx-anchorX)/unit;
+            double delta=waveform.snapMark(audioChart,origin+distance,
+                    origin+Math.round(distance*divisions)/(double)divisions,unit,b->b,b->b)-origin;
             if (delta != appliedDragDelta) {
                 try {
                     if(delta>appliedDragDelta&&selected.stream().anyMatch(p->!p.fixed()&&p.beat+delta-appliedDragDelta>musicEnd+1e-7))
@@ -1310,6 +1319,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
     }
 
     @Override public boolean keyPressed(KeyInput input) {
+        if(waveform.bookmarkKey(input))return true;
         if(help.key(input,popupOpen||closeRequested||converting!=null||pendingConvert!=null||StageFlight.captured()))return true;
         if (EditorStageCamera.control(input)) return true;
         if (converting != null || pendingConvert != null) {
@@ -1326,8 +1336,12 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         boolean control = (mods & GLFW.GLFW_MOD_CONTROL) != 0;
         boolean shift = (mods & GLFW.GLFW_MOD_SHIFT) != 0;
         if(Workstation.key(input,ClientChartAccess.activeChart(),playhead,b->seek(tempoOpen?tempoPanel.draftBeat(b):b)))return true;
+        if(QuickTools.saveKey(input)){
+            if(tempoOpen){if(!savingTempo)saveTempo(false);}
+            else if(!drafts.isEmpty()||dirty)save(false);
+            return true;
+        }
         if(tempoOpen){
-            if(control&&key==GLFW.GLFW_KEY_S){saveTempo(false);return true;}
             if(tempoPanel.key(key,control,shift,timelineHead()))return true;
         }
         if (key == GLFW.GLFW_KEY_R && (mods & (GLFW.GLFW_MOD_CONTROL | GLFW.GLFW_MOD_SUPER | GLFW.GLFW_MOD_ALT | GLFW.GLFW_MOD_SHIFT)) == 0) {

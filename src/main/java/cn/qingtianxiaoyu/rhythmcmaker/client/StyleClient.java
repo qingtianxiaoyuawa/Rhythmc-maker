@@ -121,9 +121,8 @@ public final class StyleClient {
     }
 
     public static void soundControls(double volume) {
-        ImGui.text("音符打击音");
+        cn.qingtianxiaoyu.rhythmcmaker.client.render.SettingsImGuiView.fieldLabel("音符打击音",186,66);
         var selected=new ImInt(Personalization.sound());
-        ImGui.setNextItemWidth(Math.max(50,Math.min(230,ImGui.getContentRegionAvailX()-66)));
         if(ImGui.combo("##hit-preset",selected,Personalization.SOUNDS)){
             int sound=selected.get();
             apply(p->Personalization.audio(sound,Personalization.pitchStep()));
@@ -133,9 +132,8 @@ public final class StyleClient {
             var p=MinecraftClient.getInstance().player;
             if(p!=null)for(var s:Personalization.layers())p.playSound(s,(float)volume,Personalization.pitch());
         }
-        ImGui.text("打击音音高");
+        cn.qingtianxiaoyu.rhythmcmaker.client.render.SettingsImGuiView.fieldLabel("打击音音高",264,0);
         float[] pitch={Personalization.pitch()};
-        ImGui.setNextItemWidth(Math.max(40,Math.min(295,ImGui.getContentRegionAvailX())));
         if(ImGui.sliderFloat("##hit-pitch",pitch,.5f,2f,"%.2f")) {
             int step=Math.round(pitch[0]*20);
             if(step!=Personalization.pitchStep())apply(p->Personalization.audio(Personalization.sound(),step));
@@ -144,8 +142,7 @@ public final class StyleClient {
     public static void styleControls() {
         var mc=MinecraftClient.getInstance();
         boolean disabled=!inHub(mc) || editing(mc)!=null;
-        ImGui.text("制谱器轨道");
-        ImGui.setNextItemWidth(Math.max(40,Math.min(295,ImGui.getContentRegionAvailX())));
+        cn.qingtianxiaoyu.rhythmcmaker.client.render.SettingsImGuiView.fieldLabel("制谱器轨道",264,0);
         ImGui.beginDisabled(disabled);
         if(ImGui.beginCombo("##style-choice",Personalization.current().name())) {
             for(var s:Personalization.library()) if(ImGui.selectable(s.name()+"##"+s.id(),s==Personalization.current()))

@@ -20,7 +20,7 @@ public final class WaveStrip {
         }
     }
     private int mode,drag=-1;
-    private boolean closed,onset,displayOnly;
+    private boolean closed,onset;
     private float height=48;
     private double left,span=1,mouseBeat,visibleFrom,visibleTo;
     private String song;
@@ -35,6 +35,7 @@ public final class WaveStrip {
     private float wheelX,wheelY,wheelW,wheelH,wheel;
     private int frame=-2;
     void captureWheel(){
+        if(bookmarkActive()){wheel=0;return;}
         var io=ImGui.getIO();wheel=0;
         if(frame!=ImGui.getFrameCount()||io.getMouseWheel()==0)return;
         float dx=ImGui.getMousePosX()-wheelX,dy=ImGui.getMousePosY()-wheelY;
@@ -65,14 +66,118 @@ public final class WaveStrip {
     void resetView(){left=0;span=1;}
     double viewStart(){return visibleFrom;}
     double viewEnd(){return visibleTo;}
+    Double addAt;
     void manage(boolean on){managing=on;}
-    public void display(ChartManifest c,float indent,float width,float maxHeight,double from,double to,double head,DoubleUnaryOperator source){
-        if(c==null||width<=indent+1||maxHeight<16)return;
-        float x=ImGui.getCursorScreenPosX(),y=ImGui.getCursorScreenPosY(),h=Math.min(maxHeight,48);
-        ImGui.dummy(width,h);
-        displayOnly=true;
-        try{paint(ImGui.getWindowDrawList(),c,x+indent,y,width-indent,h,from,to,head,source,b->b);}
-        finally{displayOnly=false;}
+    // Both editors work in local beats. Bookmarks are always stored on the song.
+    private SongNavigator editor;
+    private boolean requestMenu, menuVisible, dismissMenu;
+    private List<Authoring.Mark> targets=List.of();
+
+    public boolean bookmarkActive(){
+        return requestMenu||menuVisible||editor!=null&&editor.dialogActive();
+    }
+    public boolean bookmarkKey(net.minecraft.client.input.KeyInput key){
+        if(!bookmarkActive())return false;
+        if(key.isEscape()){
+            if(editor!=null&&editor.dialogActive())editor.key(key.key());
+            else dismissMenu=true;
+        }
+        return true;
+    }
+    private void request(ChartManifest c,double at,double radius){
+        var near=new ArrayList<Authoring.Mark>();
+        for(int i=first(c,at-radius);i<sorted.size();i++){
+            var m=sorted.get(i);
+            if(m.start(c)>at+radius)break;
+            near.add(m);
+        }
+        near.sort(Comparator.comparingDouble(m->Math.abs(at-m.start(c))));
+        targets=near;
+        requestMenu=true;
+    }
+    private void actions(ChartManifest c,Authoring.Mark m){
+        if(ImGui.menuItem("编辑书签"))editor.open(c,m,m.start(c));
+        if(ImGui.menuItem("删除书签"))editor.delete(m);
+    }
+    public void bookmarkMenu(ChartManifest c){
+        if(c==null||!bookmarkActive())return;
+        if(editor==null)editor=new SongNavigator();
+        String id="##timeline-bookmarks";
+        if(requestMenu){ImGui.openPopup(id);requestMenu=false;}
+        menuVisible=ImGui.isPopupOpen(id);
+        if(ImGui.beginPopup(id)){
+            if(dismissMenu)ImGui.closeCurrentPopup();
+            else{
+                if(ImGui.menuItem("在此添加书签"))editor.open(c,null,mouseBeat);
+                if(!targets.isEmpty())ImGui.separator();
+                for(var m:targets){
+                    ImGui.pushID(m.id());
+                    if(targets.size()==1){
+                        ImGui.textUnformatted(m.name());
+                        actions(c,m);
+                    }else if(ImGui.beginMenu(m.name()+" · "+Workstation.number(m.start(c)+1)+" Beat")){
+                        actions(c,m);
+                        ImGui.endMenu();
+                    }
+                    ImGui.popID();
+                }
+            }
+            ImGui.endPopup();
+        }
+        dismissMenu=false;
+        if(editor.dialogActive())editor.dialog(c);
+    }
+    public double snapMark(ChartManifest c,double raw,double fallback,double pixelsPerBeat,
+                           DoubleUnaryOperator source,DoubleUnaryOperator local){
+        if(c==null||pixelsPerBeat<=0||!ClientChartAccess.config().snapBookmarks||ImGui.getIO().getKeyAlt())return fallback;
+        int index=first(c,source.applyAsDouble(raw));
+        double best=8.00001;
+        for(int i=Math.max(0,index-1);i<Math.min(index+1,sorted.size());i++){
+            double b=local.applyAsDouble(sorted.get(i).start(c));
+            double distance=Math.abs(b-raw)*pixelsPerBeat;
+            if(b>=0&&distance<best){best=distance;fallback=b;}
+        }
+        return fallback;
+    }
+    public void ruler(ChartManifest c,float x,float y,float w,float h,float bottom,double from,double to,
+                      DoubleUnaryOperator source,DoubleUnaryOperator local,boolean interactive){
+        if(c==null||w<=1||!(to>from))return;
+        double unit=w/(to-from);
+        var draw=ImGui.getWindowDrawList();
+        draw.pushClipRect(x,y,x+w,bottom,true);
+        float previous=x-5;
+        for(int i=first(c,source.applyAsDouble(from));i<sorted.size();i++){
+            var m=sorted.get(i);
+            float px=x+(float)((local.applyAsDouble(m.start(c))-from)*unit);
+            if(px>x+w)break;
+            if(px<previous+3)continue;
+            previous=px;
+            draw.addLine(px,y+h,px,bottom,(m.color()&0xffffff)|0x55000000);
+            draw.addTriangleFilled(px-5,y+h-8,px+5,y+h-8,px,y+h,m.color());
+        }
+        draw.popClipRect();
+        if(!interactive||bookmarkActive()||!ImGui.isWindowHovered()||!ImGui.isMouseHoveringRect(x,y,x+w,y+h,true))return;
+        double raw=from+(ImGui.getMousePosX()-x)/unit;
+        double pos=source.applyAsDouble(raw);
+        double radius=Math.abs(source.applyAsDouble(raw+8/unit)-pos);
+        if(ImGui.isMouseClicked(1)){
+            double fallback=ClientChartAccess.config().snapGrid&&!ImGui.getIO().getKeyAlt()?grid(pos,Authoring.last(c),c.divisionsPerBeat):pos;
+            mouseBeat=Authoring.finite(source.applyAsDouble(snapMark(c,raw,local.applyAsDouble(fallback),unit,source,local)),Authoring.last(c));
+            request(c,pos,radius);
+        }
+    }
+    public void display(ChartManifest c,float indent,float width,float maxHeight,double from,double to,double head,
+                        double offset,DoubleConsumer seek,boolean enabled){
+        if(c==null||width<=indent+1||maxHeight<16||!(to>from))return;
+        float x=ImGui.getCursorScreenPosX()+indent,y=ImGui.getCursorScreenPosY(),h=Math.min(maxHeight,48);
+        ImGui.invisibleButton("##effect-wave",width,h);
+        DoubleUnaryOperator source=b->b+offset,local=b->b-offset;
+        paint(ImGui.getWindowDrawList(),c,x,y,width-indent,h,from,to,head,source,local);
+        changed=false;
+        if(enabled&&!bookmarkActive()){
+            interact(c,ImGui.isItemHovered()&&ImGui.getMousePosX()>=x,x,width-indent,from,to,source,local,false,true);
+            if(changed)seek.accept(pick-offset);
+        }else drag=-1;
     }
     public static String label(ChartManifest c,double b){
         double bpm=c.bpm,last=-1;
@@ -159,7 +264,7 @@ public final class WaveStrip {
             }
         }else draw.addText(x+9,mid-8,0xffc7b8a7,AudioWave.failed()?"音频分析失败":"正在准备波形…");
         double unit=w/(to-from);
-        if(!displayOnly){
+        {
             float prior=x-200;
             int i=first(c,source.applyAsDouble(from));
             while(i<sorted.size()){
@@ -186,10 +291,13 @@ public final class WaveStrip {
         draw.popClipRect();
     }
 
+    static float menuHeight(){
+        return Math.clamp(ImGui.getIO().getDisplaySizeY()*.12f,72,116);
+    }
     double practiceIn,practiceOut;
     void practice(ChartManifest c,double a,double b){
         practiceIn=a;practiceOut=b;
-        overview(c,Double.NaN,Math.clamp(ImGui.getIO().getDisplaySizeY()*.16f,86,152),true);
+        overview(c,Double.NaN,menuHeight(),true);
     }
     /** Menus use beat coordinates with a zoomable full-song viewport. */
     public void overview(ChartManifest c,double at,float h,boolean handles){
@@ -261,7 +369,7 @@ public final class WaveStrip {
             zoom.accept((double)Math.clamp((ImGui.getMousePosX()-x-pad)/w,0,1),wheel+ImGui.getIO().getMouseWheel());
             ImGui.getIO().setMouseWheel(0);
         }
-        if(editable&&!closed)interact(c,hot,x+pad,w,from,to,source,local,false,true);
+        if(editable&&!bookmarkActive())interact(c,hot,x+pad,w,from,to,source,local,false,true);
         else drag=-1;
         if(changed)seek.accept(local.applyAsDouble(pick));
         options();
@@ -282,7 +390,7 @@ public final class WaveStrip {
             int n=Math.max(1,c.divisionsPerBeat);
             if(cfg.snapGrid)beat=grid(raw,max,n);
             if(editor&&onset&&AudioWave.active()!=null)beat=Authoring.fromTime(c,AudioWave.active().nearest(Authoring.time(c,raw),.045));
-            if(cfg.snapBookmarks&&(managing||raw>1e-8&&raw<max-1e-8)){
+            if(cfg.snapBookmarks&&(editor||managing||raw>1e-8&&raw<max-1e-8)){
                 int index=first(c,raw);
                 double distance=Double.POSITIVE_INFINITY;
                 for(int i=Math.max(0,index-2);i<Math.min(sorted.size(),index+2);i++){
@@ -297,7 +405,7 @@ public final class WaveStrip {
         }
         beat=Authoring.finite(beat,max);
         if(hot){
-            String hint=handles?"左键起点 · 右键终点":editor?"单击定位播放头 · 右键添加书签":"双击传送";
+            String hint=handles?"左键起点 · 右键终点":editor?"单击定位播放头 · 右键管理书签":"双击传送";
             ImGui.setTooltip((snapped==null?"":snapped.name().replace("%","%%")+"  ·  ")+label(c,beat)+"\n"+hint+" · Alt 暂停吸附");
             float px=x+(float)((local.applyAsDouble(beat)-lo)*w/(hi-lo));
             ImGui.getWindowDrawList().addLine(px,ImGui.getItemRectMinY(),px,ImGui.getItemRectMaxY(),0xff87eaff,1.4f);
@@ -308,11 +416,16 @@ public final class WaveStrip {
                 }
             }else if(ImGui.isMouseClicked(1)){
                 if(handles)drag=1;
-                else if(editor||managing){mouseBeat=beat;ImGui.openPopup("wave-mark");}
+                else if(editor){
+                    mouseBeat=beat;
+                    request(c,raw,Math.abs(src.applyAsDouble(at+8*(hi-lo)/w)-src.applyAsDouble(at)));
+                }else if(managing){mouseBeat=beat;ImGui.openPopup("wave-mark");}
             }
         }
-        if((editor||managing)&&ImGui.beginPopup("wave-mark")){
-            if(ImGui.menuItem("在此添加书签"))Workstation.mark(c,mouseBeat);
+        if(managing&&ImGui.beginPopup("wave-mark")){
+            if(ImGui.menuItem("在此添加书签")){
+                addAt=mouseBeat;
+            }
             ImGui.endPopup();
         }
         if(drag<0)return;

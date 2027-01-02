@@ -43,7 +43,7 @@ public final class WebSidebarHud {
         ClientLifecycleEvents.CLIENT_STARTED.register(client -> HudReadiness.onClientStarted());
         WebBrowser.addListener(new WebBrowser.Listener() {
             @Override public void onLoadStart(WebBrowser source,String url){
-                MinecraftClient.getInstance().execute(()->{if(source==browser){loaded=false;sentContent=null;}});
+                MinecraftClient.getInstance().execute(()->{if(source==browser){readiness.newPage();loaded=false;sentContent=null;}});
             }
             @Override
             public void onLoadEnd(WebBrowser source, String url, int status) {
@@ -89,11 +89,12 @@ public final class WebSidebarHud {
         int margin = Math.max(2, 10 / scale);
         int width = width(screenWidth, scale, margin);
         int height = Math.min(screenHeight - 2 * margin, viewportHeight(content.hubContent(), !content.editingTrack().isEmpty(), scale, content.region()!=null));
-        if(!readiness.ready(browser,loaded,this::close)){
-            HudReadiness.card(context,margin,Math.min(screenWidth-2*margin,Math.max(156,width)),margin,
-                    content.region()==null ? content.status()+"  "+content.currentTime()+" / "+content.totalTime()
-                            : "区域编辑器 · "+content.region().distance()+" 格",
-                    readiness.phase(), readiness.progress());
+        boolean ready=readiness.ready(browser,loaded,this::close);
+        if(!ready||readiness.fallback()){
+            if(!WebBrowser.ready()&&readiness.starting()){
+                HudReadiness.card(context,margin,Math.min(screenWidth-2*margin,Math.max(156,width)),margin,
+                        content.status(),readiness.phase(),readiness.progress());
+            }else nativeSidebar(context,content,width,height,margin);
             if(browser==null&&readiness.canOpen()){
                 try {browser=WebBrowser.create(pageUrl(),true);}
                 catch(RuntimeException unavailable){readiness.failed();}
@@ -110,18 +111,43 @@ public final class WebSidebarHud {
         if (!loaded || !browser.isTextureReady()) return;
         if (exiting != sentExit || !Objects.equals(identity, sentIdentity) || !sameContent(content, sentContent)) {
             String state = JSON.toJson(content) + "," + JSON.toJson(identity) + "," + exiting;
-            readiness.sent(browser);
-            browser.executeJavaScript("window.rhythmcHud?.(" + state + ");", "rhythmc-sidebar.js", 1);
+            readiness.send(browser,"window.rhythmcHud?.(" + state + ");", "rhythmc-sidebar.js");
             sentContent = content;
             sentIdentity = identity;
             sentExit = exiting;
         }
         var image = browser.getTextureIdentifier();
-        if (image != null) {
+        if (ready && !readiness.fallback() && image != null) {
             // WebGUI uploads Chromium's physical pixels; DrawContext places the quad in GUI units.
             context.drawTexture(RenderPipelines.GUI_TEXTURED, image, screenWidth - width - margin, margin,
                     0, 0, width, height, width, height);
         }
+    }
+
+    private static void nativeSidebar(DrawContext context,Content c,int width,int height,int margin){
+        var font=MinecraftClient.getInstance().textRenderer;
+        var region=c.region();
+        String title=region==null?c.status()+"  "+c.currentTime()+" / "+c.totalTime()
+                :"区域编辑器 · "+region.distance()+" 格";
+        String[] lines=region==null?c.details():new String[]{region.target(),region.feedback(),
+                region.singlePoint()?region.a():region.a()+"  "+region.b(),region.rule(),region.key(),region.sneak()};
+        int x=context.getScaledWindowWidth()-margin-width;
+        int line=font.fontHeight+2;
+        int bottom=margin+height;
+        context.fill(x,margin,x+width,bottom,0xef122235);
+        context.drawTextWithShadow(font,font.trimToWidth(title,width-10),x+5,margin+3,0xffe7f0fb);
+        int y=margin+line+3;
+        if(region==null&&!c.editingTrack().isEmpty()&&y+line<=bottom){
+            context.drawTextWithShadow(font,font.trimToWidth(c.editingTrack(),width-10),x+5,y,0xff9fcbef);
+            y+=line;
+        }
+        if(lines!=null)for(String value:lines){
+            if(y+line>bottom-2)break;
+            if(value==null||value.isBlank())continue;
+            context.drawTextWithShadow(font,font.trimToWidth(value,width-10),x+5,y,0xff9fcbef);
+            y+=line;
+        }
+        context.fill(x,bottom-2,x+(int)(width*c.progress()),bottom,0xff63bafa);
     }
 
     static int width(int screenWidth, int scale, int margin) {
