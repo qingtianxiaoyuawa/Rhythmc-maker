@@ -26,23 +26,48 @@ final class HudReadiness {
     private long since, retryAt;
     private int attempts;
     private boolean held;
-    void reset(){since=retryAt=0;attempts=0;held=false;}
+    private long pendingAt,revision,probeAt;
+    private WebBrowser waiting;
+    // Only expect a new paint after sending content. Static pages may sleep indefinitely.
+    void sent(WebBrowser browser){
+        if(waiting==browser)return;
+        waiting=browser;revision=browser.paints();pendingAt=System.nanoTime();probeAt=0;
+    }
+    private void clearPending(){waiting=null;pendingAt=probeAt=0;}
+    private boolean stalled(WebBrowser browser,long now){
+        if(waiting!=browser||browser==null)return false;
+        if(browser.paints()!=revision){clearPending();return false;}
+        if(probeAt==0&&now-pendingAt>450_000_000L){
+            // A redundant update need not change any pixels. Force one tiny repaint before recovery.
+            probeAt=now;
+            browser.executeJavaScript("(()=>{let p=document.getElementById('maker-paint');"+
+                    "if(!p){p=document.createElement('i');p.id='maker-paint';document.body.append(p)}"+
+                    "p.style.cssText='position:fixed;right:0;bottom:0;width:1px;height:1px;pointer-events:none;background:rgba(128,160,192,'+"+
+                    "(p.dataset.flip==='1'?0.01:0.04)+')';p.dataset.flip=p.dataset.flip==='1'?'0':'1'})()","maker-paint.js",1);
+        }
+        return probeAt!=0&&now-probeAt>900_000_000L;
+    }
+    void reset(){since=retryAt=0;attempts=0;held=false;clearPending();}
     boolean ready(WebBrowser browser,boolean loaded,Runnable close){
         long now=System.nanoTime();
         var client=MinecraftClient.getInstance();
         long handle=client.getWindow().getHandle();
         boolean retry=client.currentScreen==null&&client.isWindowFocused()&&
-                GLFW.glfwGetKey(handle,GLFW.GLFW_KEY_F8)==1&&GLFW.glfwGetKey(handle,GLFW.GLFW_KEY_LEFT_CONTROL)==1;
+                GLFW.glfwGetKey(handle,GLFW.GLFW_KEY_F8)==1&&(GLFW.glfwGetKey(handle,GLFW.GLFW_KEY_LEFT_CONTROL)==1||GLFW.glfwGetKey(handle,GLFW.GLFW_KEY_RIGHT_CONTROL)==1);
         boolean manual=retry&&!held;held=retry;
+        if(manual){
+            clearPending();since=retryAt=0;attempts=0;
+            if(browser!=null)close.run();
+            return false;
+        }
         if(!WebBrowser.ready())return false;
         if(browser!=null&&loaded&&browser.isTextureReady()&&browser.getTextureIdentifier()!=null){
+            if(stalled(browser,now)){
+                clearPending();close.run();failed();return false;
+            }
             since=retryAt=0;attempts=0;return true;
         }
-        if (manual) {
-            if (browser != null) close.run();
-            since = retryAt = 0;
-            attempts = 0;
-        } else if (browser != null) {
+        if(browser!=null){
             if (since == 0) since = now;
             if (now - since > 12_000_000_000L) {
                 close.run();
@@ -52,6 +77,7 @@ final class HudReadiness {
         return false;
     }
     void failed() {
+        clearPending();
         since = 0;
         retryAt = System.nanoTime() + (1L << Math.min(5, attempts)) * 1_000_000_000L;
         attempts = Math.min(6, attempts + 1);

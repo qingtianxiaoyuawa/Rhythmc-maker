@@ -13,7 +13,7 @@ import static org.lwjgl.glfw.GLFW.*;
 
 /** Press and release are consumed as one gesture. Menus and chat own their own input. */
 public final class QuickTools extends Screen {
-    public static final String[] LABELS={"谱面菜单","播放设置","实机测试","书签管理","设置","操作历史","谱面检查","快捷传送","轨道编辑","特效编辑"};
+    public static final String[] LABELS={"谱面菜单","播放设置","实机测试","书签管理","设置","操作历史","谱面检查","谱面定位","轨道编辑","特效编辑"};
     private static int recent;
     private static long since;
     private static boolean down;
@@ -84,7 +84,7 @@ public final class QuickTools extends Screen {
         boolean history=m==GLFW_MOD_CONTROL&&(k==GLFW_KEY_Z||k==GLFW_KEY_Y)||m==(GLFW_MOD_CONTROL|GLFW_MOD_SHIFT)&&k==GLFW_KEY_Z;
         if(mc.currentScreen!=null){
             if(action==GLFW_REPEAT&&RhythmcMakerClient.isTimelineEditor(mc.currentScreen)&&ImGuiRuntime.isInitialized()
-                    &&!ImGui.getIO().getWantTextInput()&&(k==GLFW_KEY_L||k==GLFW_KEY_M||k==GLFW_KEY_O||k==GLFW_KEY_I))return true;
+                    &&!ImGui.getIO().getWantTextInput()&&(k==GLFW_KEY_M||k==GLFW_KEY_O||k==GLFW_KEY_I))return true;
             if(!(mc.currentScreen instanceof RegionScreen region)||!history||region.editingText()||region.inSettings())return false;
         }
         if(history&&!RhythmcMakerClient.playing()){
@@ -103,8 +103,8 @@ public final class QuickTools extends Screen {
             }
             return true;
         }
-        if((RhythmcMakerClient.playing()&&(k==GLFW_KEY_I||k==GLFW_KEY_O||k==GLFW_KEY_L))
-                ||RhythmcMakerClient.chartEditing(mc)&&(m==GLFW_MOD_CONTROL&&k==GLFW_KEY_M||m==GLFW_MOD_ALT&&(k==GLFW_KEY_LEFT||k==GLFW_KEY_RIGHT))){
+        if((RhythmcMakerClient.playing()&&(k==GLFW_KEY_I||k==GLFW_KEY_O))
+                ||RhythmcMakerClient.chartEditing(mc)&&(m==0&&k==GLFW_KEY_M||m==GLFW_MOD_ALT&&(k==GLFW_KEY_LEFT||k==GLFW_KEY_RIGHT))){
             return action==GLFW_REPEAT||Workstation.key(input,c,RhythmcMakerClient.navigatorBeat(),b->SongNavigator.teleport(c,b));
         }
         return false;

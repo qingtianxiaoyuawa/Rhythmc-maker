@@ -5,16 +5,19 @@ import cn.qingtianxiaoyu.rhythmcmaker.chart.Authoring.Mark;
 import imgui.ImGui;
 import imgui.type.*;
 import java.util.*;
-import java.util.function.Consumer;
+import net.minecraft.client.MinecraftClient;
+import static org.lwjgl.glfw.GLFW.*;
 
 final class SongNavigator {
     final WaveStrip wave=new WaveStrip();
     private double cursor=-1;
     private final ImString search=new ImString(160),title=new ImString(256),memo=new ImString(1604);
     private final ImInt category=new ImInt(),filter=new ImInt();
-    private final ImDouble start=new ImDouble(),end=new ImDouble();
+    private final ImDouble start=new ImDouble();
     private final float[] rgba=new float[4];
-    private boolean manager,editing,clock,reverse;
+    private boolean editing,clock,reverse;
+    private String selected,remove;
+    private int pending;
     private String editId;
     private static final String[] KIND={"音乐段落","普通标记","待完成","问题","已完成","演出节点"};
     private static final int[] COLORS={0xfff1bc6a,0xffede7de,0xff6bddff,0xff7b77ff,0xff91dc72,0xfff298cc};
@@ -32,65 +35,52 @@ final class SongNavigator {
             return Authoring.finite(n.get()-(beat?1:0),max);
         return value;
     }
-    static void pickMark(ChartManifest c,Consumer<Mark> select){
-        if(ImGui.beginCombo("##bookmarkPicker","选择书签")){
-            if(Workstation.data(c).marks.isEmpty())ImGui.textWrapped("关闭菜单后在制谱场景按 Ctrl + M 添加书签，Alt + ← / → 跳转书签。");
-            for(var m:Workstation.data(c).marks.stream().sorted(Comparator.comparingDouble(v->v.start(c))).toList()){
-                ImGui.pushID(m.id());
-                if(ImGui.selectable(Workstation.number(m.start(c)+1)+"    "+m.name()))select.accept(m);
-                ImGui.popID();
-            }
-            ImGui.endCombo();
+    boolean key(int key){
+        if(key==GLFW_KEY_ESCAPE&&(editing||remove!=null)){editing=false;remove=null;return true;}
+        if(!editing&&selected!=null&&(key==GLFW_KEY_F2||key==GLFW_KEY_DELETE)){
+            pending=key;return true;
+        }
+        return false;
+    }
+    private void locate(ChartManifest c,double pos){
+        teleport(c,pos);MinecraftClient.getInstance().setScreen(null);
+    }
+    private void overview(ChartManifest c,boolean manager){
+        if(cursor<0)cursor=Workstation.playerBeat(c);
+        cursor=Authoring.finite(cursor,Authoring.last(c));
+        wave.manage(manager);
+        wave.overview(c,cursor,Math.clamp(ImGui.getIO().getDisplaySizeY()*.19f,100,190),false);
+        if(wave.changed)cursor=wave.pick;
+        if(wave.doubleClicked)locate(c,cursor);
+        ImGui.textDisabled(WaveStrip.label(c,cursor));
+        if(ImGui.getContentRegionAvailX()>348){ImGui.sameLine();ImGui.textDisabled("双击传送");}
+        ImGui.spacing();
+    }
+    void quick(ChartManifest c){
+        overview(c,false);
+        if(ImGui.button("传送至制谱器平台##teleport-editor",-1,32)){
+            RhythmcMakerClient.sendChartCommand("rhythmc_teleport_editor_platform");
+            MinecraftClient.getInstance().setScreen(null);
         }
     }
-    void openManager(){manager=true;}
-    void quick(ChartManifest c,ChartMenuScreen menu){
-        if(cursor<0)cursor=c.playbackStart(c.selectedStartBeat);
-        cursor=Authoring.finite(cursor,Authoring.last(c));
-        ImGui.textColored(0xfff1cf91,WaveStrip.label(c,cursor));
-        if(ImGui.getContentRegionAvailX()>380){ImGui.sameLine();wave.modes();}
-        wave.overview(c,cursor,74,false);
-        if(wave.changed)cursor=wave.pick;
-        if(wave.doubleClicked)teleport(c,cursor);
-        float w=ImGui.getContentRegionAvailX();
-        boolean wide=w>=355;
-        ImGui.text("Beat");ImGui.sameLine();
-        cursor=field("##tpBeat",cursor,Authoring.last(c),true,wide?w*.31f:Math.max(60,w-66));
-        if(wide)ImGui.sameLine();
-        ImGui.text("歌曲时间（秒）");ImGui.sameLine();
-        double sec=Authoring.time(c,cursor),actual=field("##tpTime",sec,c.durationSeconds,false,-1);
-        if(actual!=sec)cursor=Authoring.fromTime(c,actual);
-        float step=column(5);
-        for(int b:new int[]{-10,-1,0,1,10}){
-            if(b!=-10)ImGui.sameLine();
-            if(ImGui.button(b==0?"当前":(b>0?"+":"")+b,step,0))
-                cursor=Authoring.finite(b==0?Workstation.playerBeat(c):cursor+b,Authoring.last(c));
-        }
-        float half=column(2);
-        ImGui.setNextItemWidth(half);pickMark(c,m->cursor=m.start(c));ImGui.sameLine();
-        if(ImGui.button("传送至此处##teleport-selected",-1,0))teleport(c,cursor);
-        if(ImGui.button("传送至制谱器平台##teleport-editor",-1,0))RhythmcMakerClient.sendChartCommand("rhythmc_teleport_editor_platform");
-        ImGui.separator();
-        if(ImGui.button(manager?"收起书签管理":"书签管理"))manager=!manager;
-        ImGui.sameLine();
-        if(ImGui.button("添加书签")){manager=true;open(c,null,cursor,cursor);}
-        if(Workstation.data(c).valid(c)){
-            if(ImGui.getContentRegionAvailX()>350)ImGui.sameLine();
-            if(ImGui.button("保存区间为书签")){manager=true;open(c,null,Workstation.data(c).start(c),Workstation.data(c).end(c));}
-        }
-        if(manager)manage(c,menu);
+    void bookmarks(ChartManifest c){
+        ImGui.text("书签管理");ImGui.sameLine();
+        if(!editing&&remove==null&&ImGui.button("添加当前位置"))open(c,null,Workstation.playerBeat(c));
+        if(!editing&&remove==null){ImGui.sameLine();wave.modes();}
+        overview(c,true);
+        manage(c);
     }
     private void color(int abgr){
         for(int i=0;i<4;i++)rgba[i]=(abgr>>>(i*8)&255)/255f;
     }
-    private void open(ChartManifest c,Mark m,double a,double b){
+    private void open(ChartManifest c,Mark m,double a){
         editId=m==null?null:m.id();editing=true;
         title.set(m==null?"书签 "+(Workstation.data(c).marks.size()+1):m.name());
         memo.set(m==null?"":m.memo());category.set(m==null?1:m.kind());clock=m!=null&&m.clock();
         color(m==null?COLORS[1]:m.color());
-        start.set(clock?Authoring.time(c,a):a+1);end.set(clock?Authoring.time(c,b):b+1);
+        start.set(clock?Authoring.time(c,a):a+1);
     }
-    private void manage(ChartManifest c,ChartMenuScreen menu){
+    private void manage(ChartManifest c){
         var d=Workstation.data(c);
         if(editing){
             ImGui.setNextItemWidth(-1);ImGui.inputText("##name",title);
@@ -101,47 +91,61 @@ final class SongNavigator {
             ImGui.text("备注");ImGui.sameLine();ImGui.setNextItemWidth(-1);ImGui.inputText("##memo",memo);
             if(ImGui.checkbox("绑定歌曲时间（秒）",clock)){
                 clock=!clock;
-                for(var n:new ImDouble[]{start,end})n.set(clock?Authoring.time(c,n.get()-1):Authoring.fromTime(c,n.get())+1);
+                start.set(clock?Authoring.time(c,start.get()-1):Authoring.fromTime(c,start.get())+1);
             }
-            float w=column(2);
-            ImGui.textDisabled(clock?"起始与结束秒数相同表示单点":"起始与结束 Beat 相同表示单点");
-            ImGui.setNextItemWidth(w);ImGui.inputDouble("##begin",start,0,0,"%.3f");ImGui.sameLine();
-            ImGui.setNextItemWidth(w);ImGui.inputDouble("##end",end,0,0,"%.3f");
-            boolean invalid=!Double.isFinite(start.get())||!Double.isFinite(end.get())||start.get()<(clock?0:1)||
-                    end.get()<start.get()||end.get()>(clock?c.durationSeconds:Authoring.last(c)+1)+1e-6;
+            ImGui.text(clock?"歌曲时间（秒）":"Beat");ImGui.sameLine();
+            ImGui.setNextItemWidth(-1);ImGui.inputDouble("##begin",start,0,0,"%.3f");
+            boolean invalid=!Double.isFinite(start.get())||start.get()<(clock?0:1)||
+                    start.get()>(clock?c.durationSeconds:Authoring.last(c)+1)+1e-6;
             ImGui.beginDisabled(invalid);
             if(ImGui.button("保存书签")){
                 int col=0;for(int i=0;i<4;i++)col|=Math.clamp(Math.round(rgba[i]*255),0,255)<<(8*i);
                 var mark=new Mark(editId,title.get(),memo.get(),category.get(),col,clock,
-                        start.get()-(clock?0:1),end.get()-(clock?0:1));
-                d.marks.removeIf(m->m.id().equals(editId));d.marks.add(mark);editing=false;Workstation.save(c);
+                        start.get()-(clock?0:1),start.get()-(clock?0:1));
+                d.marks.removeIf(m->m.id().equals(editId));d.marks.add(mark);selected=mark.id();editing=false;Workstation.save(c);
             }
             ImGui.endDisabled();ImGui.sameLine();
             if(ImGui.button("取消##mark"))editing=false;
-            if(invalid)ImGui.textDisabled("检查起止位置，不能超出歌曲时长");
+            if(invalid)ImGui.textDisabled("检查书签位置，不能超出歌曲时长");
             return;
         }
         ImGui.setNextItemWidth(112);ImGui.combo("##filter",filter,FILTER);ImGui.sameLine();
         if(ImGui.button(reverse?"降序":"升序"))reverse=!reverse;
         ImGui.text("搜索");ImGui.sameLine();ImGui.setNextItemWidth(-1);ImGui.inputText("##find",search);
         String q=search.get().strip().toLowerCase(Locale.ROOT);
-        Comparator<Mark> cmp=Comparator.comparingDouble(m->m.start(c));
-        for(var m:d.marks.stream().sorted(reverse?cmp.reversed():cmp).toList()){
+        if(remove!=null){
+            String label=d.marks.stream().filter(m->m.id().equals(remove)).map(Mark::name).findFirst().orElse("所选书签");
+            ImGui.textUnformatted("确认删除「"+label+"」？");ImGui.sameLine();
+            if(ImGui.button("删除")){d.marks.removeIf(m->m.id().equals(remove));Workstation.save(c);remove=selected=null;}
+            ImGui.sameLine();if(ImGui.button("取消"))remove=null;
+            return;
+        }
+        var items=wave.marks(c);
+        if(items.isEmpty())ImGui.textDisabled("在波形上右键添加书签，或在制谱时按 M。");
+        for(var m:reverse?items.reversed():items){
             if(filter.get()!=0&&filter.get()!=1+m.kind()||!(m.name()+" "+m.memo()).toLowerCase(Locale.ROOT).contains(q))continue;
             ImGui.pushID(m.id());
-            double a=m.start(c),b=m.end(c);
-            ImGui.textColored(m.color(),(a==b?Workstation.number(a+1)+" Beat":Workstation.rangeName(a,b))+"   "+KIND[m.kind()]);
-            ImGui.textWrapped(m.name()+(m.memo().isBlank()?"":"   ·   "+m.memo()));
-            if(ImGui.smallButton("传送"))teleport(c,a);ImGui.sameLine();
-            if(ImGui.smallButton("编辑"))open(c,m,a,b);ImGui.sameLine();
-            if(ImGui.smallButton("删除")){d.marks.remove(m);Workstation.save(c);}
-            if(a!=b){
-                if(ImGui.getContentRegionAvailX()>310)ImGui.sameLine();
-                if(ImGui.smallButton("循环")){Workstation.setRange(c,a,b);Workstation.enable(c,true);}
-                ImGui.sameLine();
-                if(ImGui.smallButton("测试")){Workstation.setRange(c,a,b);menu.openTrialRange();}
+            double a=m.start(c);
+            boolean active=m.id().equals(selected);
+            ImGui.textColored(m.color(),"◆");ImGui.sameLine();
+            if(ImGui.selectable(Workstation.number(a+1)+" Beat    "+Workstation.clock(Authoring.time(c,a))+"    "+m.name(),active)){
+                selected=m.id();cursor=a;wave.center(c,a);
             }
-            ImGui.separator();ImGui.popID();
+            if(ImGui.isItemHovered()){
+                if(ImGui.isMouseDoubleClicked(0))locate(c,a);
+                if(!m.memo().isBlank())ImGui.setTooltip(m.memo().replace("%","%%"));
+            }
+            if(ImGui.beginPopupContextItem("mark-actions")){
+                selected=m.id();
+                if(ImGui.menuItem("传送至此处"))locate(c,a);
+                if(ImGui.menuItem("编辑名称、位置和颜色"))open(c,m,a);
+                if(ImGui.menuItem("删除书签"))remove=m.id();
+                ImGui.endPopup();
+            }
+            if(active&&pending==GLFW_KEY_F2)open(c,m,a);
+            if(active&&pending==GLFW_KEY_DELETE)remove=m.id();
+            ImGui.popID();
         }
+        pending=0;
     }
 }

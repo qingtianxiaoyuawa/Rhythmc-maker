@@ -439,11 +439,10 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         var chart=ClientChartAccess.activeChart();
         if(!playing()||chart==null||mc.player==null)return;
         var d=Workstation.data(chart);
-        boolean loop=Workstation.looping(chart);
-        if((loop||(!effectEditorPreviewPrepared&&d.out!=null))&&d.valid(chart)){
-            double start=cn.qingtianxiaoyu.rhythmcmaker.chart.Authoring.time(chart,Math.max(0,d.start(chart)-(loop?d.lead:0)));
+        if(!effectEditorPreviewPrepared&&d.out!=null&&d.valid(chart)){
+            double start=cn.qingtianxiaoyu.rhythmcmaker.chart.Authoring.time(chart,d.start(chart));
             double end=cn.qingtianxiaoyu.rhythmcmaker.chart.Authoring.time(chart,d.end(chart));
-            audioEngine.region(new cn.qingtianxiaoyu.rhythmcmaker.chart.playback.PlaybackRegion(mc.player.getUuid(),chart.id,start,end,d.gap,loop));
+            audioEngine.region(new cn.qingtianxiaoyu.rhythmcmaker.chart.playback.PlaybackRegion(mc.player.getUuid(),chart.id,start,end,0,false));
         }else audioEngine.region(null);
     }
     static double navigatorBeat(){
@@ -480,8 +479,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         playbackStartBeat = activeChart == null ? 0.0 : activeChart.playbackStart(startBeat);
         if(activeChart!=null){
             var region=Workstation.data(activeChart);
-            boolean loop=Workstation.looping(activeChart);
-            if(region.in!=null||loop)playbackStartBeat=Math.max(0,region.start(activeChart)-(loop?region.lead:0));
+            if(region.in!=null)playbackStartBeat=region.start(activeChart);
             startBeat=playbackStartBeatIndex=Math.max(1,(int)Math.floor(playbackStartBeat)+1);
         }
         playbackStartSeconds = activeChart == null ? 0.0 : PlaybackCoordinates.songTimeAtBeat(activeChart, ChartTiming.prepare(activeChart), playbackStartBeat);
@@ -527,10 +525,6 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         if (!effectEditorPreviewPrepared) prepareEffectEditorPreview();
         if (!effectEditorPreviewPrepared || !EditorStageCamera.beforePlay()) return;
         boolean resuming = effectEditorPlaybackPaused;
-        if(Workstation.looping(chart)&&!resuming){
-            var range=Workstation.data(chart);
-            seekEffectEditorPreview(Math.max(0,range.start(chart)-range.lead));
-        }
         flushEffectEditorPreviewSeek();
         startEffectEditorPlayback(effectEditorPlayheadBeat);
         HudEventOverlay.getInstance().showToast(resuming ? "继续预览" : "播放预览",

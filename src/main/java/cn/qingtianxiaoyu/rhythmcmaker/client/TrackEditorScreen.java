@@ -195,7 +195,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
     @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
         if (client == null || !RhythmcMakerClient.canEditTracks(client)) { super.close(); return; }
         if (chartId != null && !TrackEditorClient.matches(client, chartId)) { super.close(); return; }
-        if (!ImGuiRuntime.beginFrame(client)) return;
+        if (!ImGuiRuntime.beginFrame(client,waveform::captureWheel)) return;
         try {
             sync();
             if (client.currentScreen == this) renderEditor();

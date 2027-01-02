@@ -38,16 +38,25 @@ final class PlayTestPanel extends Screen {
 
     static final class Entry {
         private CompletableFuture<PlayTestRecords> future;
-        void invalidate(){future=null;}
-        private final ImInt mode=new ImInt(),origin=new ImInt(),beat=new ImInt(1),speed=new ImInt(2);
+        void captureWheel(){audioWave.captureWheel();}
+        void invalidate(){future=null;more=false;}
+        private final ImInt mode=new ImInt(),speed=new ImInt(2);
         private final WaveStrip audioWave=new WaveStrip();
-        private final ImInt attempts=new ImInt(3),goalRuns=new ImInt(1);
-        private final ImDouble gap=new ImDouble(1),lead=new ImDouble(2),goal=new ImDouble(0);
-        private boolean repeat,miss,results=true;
-        private int lastSource=-1,intervalNotes;
-        private double countedFrom=Double.NaN,countedUntil=Double.NaN;
+        private final ImDouble lead=new ImDouble(2);
+        private boolean more,results=true;
+        private int intervalNotes;
+        private double[] noteBeats;
+
         private ChartManifest countedChart;
         private double from,until;
+        static boolean fullSong(double from,double until,double limit){
+            return from==0&&until>=limit-1e-8;
+        }
+        private int lower(double at){
+            int l=0,r=noteBeats.length;
+            while(l<r){int m=(l+r)>>>1;if(noteBeats[m]<at)l=m+1;else r=m;}
+            return l;
+        }
         private static final double[] RATES={.5,.75,1,1.25,1.5,2};
         void draw(ChartMenuScreen parent,ChartManifest menu,boolean saving){
             var mc=MinecraftClient.getInstance();
@@ -59,7 +68,7 @@ final class PlayTestPanel extends Screen {
                 var root=FabricLoader.getInstance().getConfigDir().resolve("rhythmc_maker/playtest").resolve(mc.player.getUuid().toString());
                 var options=cn.qingtianxiaoyu.rhythmcmaker.config.MakerPaths.root().resolve("playtest").resolve(mc.player.getUuid()+".json");
                 future=new PlayTestRecords(chart,root,ClientChartAccess.activeAudioPath(),options).load(SceneEditStorage.sceneRoot(mc.getServer(),chart.id));
-                beat.set(Math.max(1,chart.selectedStartBeat));
+                if(countedChart==null||fullSong(from,until,Authoring.last(countedChart)))until=Authoring.last(chart);
             }catch(Exception failure){future=CompletableFuture.failedFuture(failure);}
             if(future.isCompletedExceptionally()){
                 ImGui.textWrapped("无法读取歌曲或成绩，请检查当前谱面的音频与本机存储。");
@@ -92,76 +101,50 @@ final class PlayTestPanel extends Screen {
             if(wide){ImGui.setNextItemWidth(width*.5f-96);ImGui.combo("游玩模式",mode,MODES);ImGui.sameLine(second);}
             else combo("游玩模式",mode,MODES);
             combo("播放倍率",speed,new String[]{"0.50×","0.75×","1.00×","1.25×","1.50×","2.00×"});
-            if(Workstation.testMark==1){origin.set(4);lastSource=-1;Workstation.testMark=-1;}
-            combo("测试范围",origin,new String[]{"从头开始","当前起始 Beat  ·  "+chart.selectedStartBeat,"指定 Beat","指定区间","当前循环区间","书签区间","选中范围"});
+            ImGui.spacing();ImGui.text("指定区间");ImGui.sameLine();
+            if(ImGui.smallButton("恢复全曲")){from=0;until=Authoring.last(chart);audioWave.resetView();}
+            double limit=Authoring.last(chart);
+            until=Math.min(until,limit);
             PlayTest.Practice practice=null;
-            boolean valid=true;
-            if(origin.get()>=3){
-                var d=Workstation.data(chart);
-                double limit=Authoring.last(chart);
-                if(lastSource!=origin.get()){
-                    from=origin.get()==3?chart.playbackStart(chart.selectedStartBeat):d.start(chart);
-                    until=origin.get()==3?Math.min(limit,from+8):d.end(chart);
-                    if(origin.get()==4)lead.set(d.lead);
-                    if(origin.get()==5)until=from;
-                    if(origin.get()==6){
-                        var box=Workstation.selection(chart);
-                        if(box==null)until=from;
-                        else{from=box[0];until=Math.min(limit,box[1]);}
-                    }
-                }
-                if(origin.get()==5){
-                    ImGui.setNextItemWidth(-1);
-                    SongNavigator.pickMark(chart,m->{from=m.start(chart);until=m.end(chart);});
-                }
-                if(origin.get()==6&&Workstation.selection(chart)==null)ImGui.textDisabled("没有选中范围，可在下方拖动设置");
+            boolean valid;
+            {
                 audioWave.practice(chart,from,until);
                 if(audioWave.changed){from=audioWave.practiceIn;until=audioWave.practiceOut;}
                 float w=SongNavigator.column(2);
                 ImGui.text("入点");ImGui.sameLine();from=SongNavigator.field("##testIn",from,limit,true,Math.max(45,w-48));
                 ImGui.sameLine();ImGui.text("出点");ImGui.sameLine();until=SongNavigator.field("##testOut",until,limit,true,-1);
-                ImGui.text("提前播放（Beat）");ImGui.sameLine();ImGui.setNextItemWidth(105);
-                if(ImGui.inputDouble("##lead",lead,1,4,"%.2f"))lead.set(Authoring.finite(lead.get(),128));
-                if(wide)ImGui.sameLine(second);
+                ImGui.textDisabled("左键起点 · 右键终点 · 书签仅用于快速定位");
                 valid=until>from&&Authoring.time(chart,until)-Authoring.time(chart,from)>=.025;
                 if(valid){
-                    if(countedChart!=chart||countedFrom!=from||countedUntil!=until){
-                        countedChart=chart;countedFrom=from;countedUntil=until;intervalNotes=0;
-                        for(var n:chart.notes)if(n!=null&&!n.visualOnly&&n.type>=0&&n.type<=3&&n.beat>=from&&n.beat<until)intervalNotes++;
+                    if(countedChart!=chart){
+                        countedChart=chart;
+                        noteBeats=chart.notes.stream().filter(n->n!=null&&!n.visualOnly&&n.type>=0&&n.type<=3)
+                                .mapToDouble(n->n.beat).sorted().toArray();
                     }
+                    intervalNotes=from==0&&until==limit?count:lower(until)-lower(from);
                     count=intervalNotes;
                     ImGui.textDisabled(count+" 个音符   ·   "+time((Authoring.time(chart,until)-Authoring.time(chart,from))/RATES[speed.get()])+"   ·   不含出点");
-                }else ImGui.textDisabled("请拖动波形选择有效的测试区间");
-                if(ImGui.checkbox("显示成绩",results))results=!results;
-                ImGui.sameLine();
-                if(ImGui.checkbox("连续练习",repeat))repeat=!repeat;
-                if(repeat){
-                    if(width>=360)ImGui.sameLine();
-                    if(ImGui.checkbox("MISS 时重开",miss))miss=!miss;
-                    ImGui.setNextItemWidth(112);ImGui.inputInt("最多测试次数",attempts);attempts.set(Math.clamp(attempts.get(),1,1000));
-                    if(wide)ImGui.sameLine(second);
-                    ImGui.setNextItemWidth(112);if(ImGui.inputDouble("间隔（秒）",gap,.5,1,"%.1f"))gap.set(Authoring.finite(gap.get(),60));
-                    ImGui.setNextItemWidth(112);if(ImGui.inputDouble("目标准确率（0 关闭）",goal,1,5,"%.1f%%"))goal.set(Authoring.finite(goal.get(),100));
-                    if(goal.get()>0){
+                }else ImGui.textDisabled("终点需晚于起点至少 25 毫秒");
+                if(valid&&!fullSong(from,until,limit)){
+                    if(WaveStrip.header("测试参数",more))more=!more;
+                    if(more){
+                        ImGui.text("提前播放（Beat）");ImGui.sameLine();ImGui.setNextItemWidth(105);
+                        if(ImGui.inputDouble("##lead",lead,1,4,"%.2f"))lead.set(Authoring.finite(lead.get(),128));
                         if(wide)ImGui.sameLine(second);
-                        ImGui.setNextItemWidth(112);ImGui.inputInt("连续达标次数",goalRuns);goalRuns.set(Math.clamp(goalRuns.get(),1,attempts.get()));}
+                        if(ImGui.checkbox("显示成绩",results))results=!results;
+                    }
+                    practice=new PlayTest.Practice(from,until,lead.get(),0,false,1,0,1,results);
                 }
-                if(valid)practice=new PlayTest.Practice(from,until,lead.get(),gap.get(),repeat&&miss,repeat?attempts.get():1,
-                        repeat?goal.get():0,goalRuns.get(),results);
-            }
-            lastSource=origin.get();
-            if(origin.get()==2){
-                ImGui.setNextItemWidth(-90);ImGui.inputInt("起始 Beat",beat);
-                beat.set(Math.clamp(beat.get(),1,Math.max(1,chart.beatCount)));
             }
             var opt=data.options;
-            var config=new PlayTest.Setup(mode.get()==1,origin.get(),origin.get()==0?1:origin.get()==1?chart.selectedStartBeat:practice==null?beat.get():(int)from+1,
+            var config=new PlayTest.Setup(mode.get()==1,practice==null?0:3,practice==null?1:(int)from+1,
                     RATES[speed.get()],opt.basic,opt.speed/10f,opt.skin==1,practice);
             if(config.auto()){
                 ImGui.textWrapped("自动瞄准和点击，请自行移动完成 HOLD 和 DODGE。");
-                if(width>=645)ImGui.sameLine();
+
             }
-            if(!PlayTestRecords.eligible(config,false))ImGui.textDisabled("保留历史记录，不计入个人最佳");
+            if(valid)ImGui.textWrapped(PlayTestRecords.eligible(config,false)?"全曲测试 · 未暂停完成后可计入个人最佳":
+                    practice==null?"全曲练习 · 仅记录历史成绩":"区间练习 · 仅记录历史成绩");
             ImGui.spacing();
             ImGui.beginDisabled(!valid||count==0||TrackEditorClient.busy());
             if(ImGui.button(!valid?"请选择有效范围":count==0?"当前范围暂无音符":"开始测试",-1,34))PlayTestClient.start(data,config);
@@ -405,7 +388,7 @@ final class PlayTestPanel extends Screen {
     }
     private void practiceLabel(Result r){
         var p=r.setup().practice();if(p==null)return;
-        ImGui.textWrapped(Workstation.rangeName(p.from(),p.until())+"  ·  "+Math.max(1,r.rounds().size())+" 次尝试  ·  本轮成绩");
+        ImGui.textWrapped(Workstation.rangeName(p.from(),p.until())+(r.rounds().size()>1?"  ·  "+r.rounds().size()+" 次尝试":"  ·  区间练习"));
         if(r.rounds().size()>1)ImGui.textDisabled("最高准确率 "+percent(r.rounds().stream().mapToDouble(Double::doubleValue).max().orElse(0))+
                 "    提前重开 "+r.rounds().stream().filter(v->v<0).count()+" 次");
     }

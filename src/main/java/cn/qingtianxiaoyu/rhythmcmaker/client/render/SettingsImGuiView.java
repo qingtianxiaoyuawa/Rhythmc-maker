@@ -14,9 +14,10 @@ import net.minecraft.client.MinecraftClient;
 
 public final class SettingsImGuiView {
     private static final int PAGE_EDITOR = 0;
-    private static final int PAGE_SOUND = 1;
-    private static final int PAGE_DISPLAY = 2;
-    private static final int PAGE_HELP = 3;
+    private static final int PAGE_SOUND = 2;
+    private static final int PAGE_DISPLAY = 1;
+    private static final int PAGE_HELP = 5, PAGE_CONTROLS=3, PAGE_STORAGE=4;
+    private boolean wheelOpen,snapshotOpen;
     private static final double MIN_AUTOSAVE = 0.05;
     private static final double MAX_AUTOSAVE = 86400.0;
     private static final double MIN_REFRESH = 0.05;
@@ -59,30 +60,35 @@ public final class SettingsImGuiView {
                 Math.max(1.0f, displayWidth - 16.0f), Math.max(1.0f, displayHeight - 16.0f));
         if (ImGui.begin("设置##rhythmc-settings", ImGuiWindowFlags.NoCollapse)) {
             ImGuiRuntime.keepFloatingWindowVisible(displayWidth, displayHeight);
-            ImGui.text("RhythMC Maker 设置");
-            ImGui.separator();
+
             float availableWidth = ImGui.getContentRegionAvailX();
             float sidebarWidth = Math.min(190.0f, Math.max(140.0f, availableWidth * 0.25f));
             boolean narrow = availableWidth < 430.0f;
             if (narrow) {
                 ImInt selected = new ImInt(page);
                 ImGui.setNextItemWidth(-1.0f);
-                if (ImGui.combo("##settings-page", selected, new String[]{"制谱器设置", "声音设置", "显示设置", "帮助"})) page = selected.get();
+                if (ImGui.combo("##settings-page", selected, new String[]{"制谱器设置", "显示设置", "声音设置", "操作", "保存与恢复", "帮助"})) page = selected.get();
             }
             float contentHeight = Math.max(1.0f, ImGui.getContentRegionAvailY() - ImGui.getFrameHeightWithSpacing() - 8.0f);
             if (!narrow) {
                 boolean sidebarVisible = ImGui.beginChild("settings-sidebar", sidebarWidth, contentHeight, true);
                 if (sidebarVisible) {
                     sidebarButton("制谱器设置", PAGE_EDITOR);
-                    sidebarButton("声音设置", PAGE_SOUND);
                     sidebarButton("显示设置", PAGE_DISPLAY);
+                    sidebarButton("声音设置", PAGE_SOUND);
+                    sidebarButton("操作", PAGE_CONTROLS);
+                    sidebarButton("保存与恢复", PAGE_STORAGE);
                     sidebarButton("帮助", PAGE_HELP);
                 }
                 ImGui.endChild();
                 ImGui.sameLine();
             }
-            boolean contentVisible = ImGui.beginChild("settings-content", 0.0f, contentHeight, true);
-            if (contentVisible) renderPage();
+            boolean contentVisible = ImGui.beginChild("settings-content"+page, 0.0f, contentHeight, true);
+            if (contentVisible) {
+                ImGui.pushStyleVar(imgui.flag.ImGuiStyleVar.ItemSpacing,10,8);
+                renderPage();
+                ImGui.popStyleVar();
+            }
             ImGui.endChild();
             ImGui.separator();
             if (ImGui.button("关闭##settings-close")) closeAction.run();
@@ -95,18 +101,19 @@ public final class SettingsImGuiView {
     }
 
     private void renderPage() {
+        if(page!=PAGE_STORAGE)snapshotOpen=false;
+        if(page!=PAGE_CONTROLS)wheelOpen=false;
         if(page!=PAGE_DISPLAY){waveOpen=false;waveProgress=0;}
         if (page == PAGE_EDITOR) renderEditorPage();
         else if (page == PAGE_SOUND) renderSoundPage();
         else if (page == PAGE_DISPLAY) renderDisplayPage();
+        else if(page==PAGE_CONTROLS||page==PAGE_STORAGE)workspaceOptions();
         else renderHelpPage();
     }
 
     private void renderEditorPage() {
         ImGui.text("制谱器设置");
         ImGui.separator();
-        renderDouble("自动保存间隔 (s)", autosave, MIN_AUTOSAVE, MAX_AUTOSAVE, 10.0, "%.2f");
-        renderDouble("谱面信息刷新间隔 (s)", refresh, MIN_REFRESH, MAX_REFRESH, 0.05, "%.2f");
         renderDouble("制谱器流速倍率", speed, MIN_SPEED, MAX_SPEED, 0.1, "%.2f");
         ImGui.textWrapped("1.00 按谱面原速显示。倍率只影响音符移动，不改变音乐和判定时间。");
         renderInteger("音符出现距离（格）", appearDistance, PlaybackScore.MIN_APPEAR_DISTANCE,
@@ -114,13 +121,20 @@ public final class SettingsImGuiView {
         ImGui.textDisabled("10～50 格，默认 25 格。下次播放生效。");
         renderInteger("默认每 beat 分数", beatScore, MIN_BEAT_SCORE, MAX_BEAT_SCORE,
                 value -> save(config -> config.defaultDivisionsPerBeat = value));
-        workspaceOptions();
+
     }
 
     private void workspaceOptions(){
         var cfg=ClientChartAccess.config();
         ImGui.separator();
-        if(ImGui.collapsingHeader("快捷工具")){
+        if(page==PAGE_CONTROLS){
+            ImGui.text("操作");ImGui.spacing();
+            if(ImGui.checkbox("吸附当前每 Beat 分数",cfg.snapGrid))save(c->c.snapGrid=!cfg.snapGrid);
+            if(ImGui.checkbox("吸附书签",cfg.snapBookmarks))save(c->c.snapBookmarks=!cfg.snapBookmarks);
+            ImGui.textDisabled("波形定位时按住 Alt 可临时关闭吸附。");
+            ImGui.separator();
+            if(cn.qingtianxiaoyu.rhythmcmaker.client.WaveStrip.header("快捷工具",wheelOpen))wheelOpen=!wheelOpen;
+            if(!wheelOpen)return;
             int[] keys={258,75,59,96,92,299};
             String[] labels={"Tab","K","分号 ;","反引号 `","反斜杠","F10"};
             var index=new imgui.type.ImInt();
@@ -130,12 +144,16 @@ public final class SettingsImGuiView {
             ImGui.textWrapped("轻按打开上次使用的工具，按住选择，松开确认。移回中心松开取消。");
             int[] order=cn.qingtianxiaoyu.rhythmcmaker.client.QuickTools.order(cfg.wheelOrder);
             String[] names={"上","右上","右","右下","下","左下","左","左上"};
-            boolean wide=ImGui.getContentRegionAvailX()>444;
-            for(int i=0;i<8;i++){
-                if(wide&&i%2==1)ImGui.sameLine(224);
+            boolean wide=ImGui.getContentRegionAvailX()>418;
+            float cell=(ImGui.getContentRegionAvailX()-2*ImGui.getStyle().getItemSpacingX())/3;
+            int[] slots=wide?new int[]{7,0,1,6,-1,2,5,4,3}:new int[]{0,1,2,3,4,5,6,7};
+            for(int pos=0;pos<slots.length;pos++){
+                int i=slots[pos];
+                if(wide&&pos%3!=0)ImGui.sameLine();
+                if(i<0){ImGui.dummy(cell,ImGui.getFrameHeight());continue;}
                 index.set(order[i]);
-                ImGui.setNextItemWidth(140);
-                if(ImGui.combo(names[i]+"##wheel"+i,index,cn.qingtianxiaoyu.rhythmcmaker.client.QuickTools.LABELS)){
+                ImGui.setNextItemWidth(wide?cell:Math.max(80,ImGui.getContentRegionAvailX()-70));
+                if(ImGui.combo((wide?"":names[i])+"##wheel"+i,index,cn.qingtianxiaoyu.rhythmcmaker.client.QuickTools.LABELS)){
                     for(int j=0;j<8;j++)if(order[j]==index.get())order[j]=order[i];
                     order[i]=index.get();
                     String data=java.util.Arrays.toString(order).replaceAll("[^0-9,]","");
@@ -144,7 +162,12 @@ public final class SettingsImGuiView {
             }
             if(ImGui.button("恢复默认轮盘"))save(c->{c.wheelKey=258;c.wheelOrder="0,1,2,3,4,5,6,7";});
         }
-        if(ImGui.collapsingHeader("工程快照")){
+        if(page!=PAGE_STORAGE)return;
+        ImGui.text("保存与恢复");ImGui.spacing();
+        renderDouble("自动保存间隔 (s)", autosave, MIN_AUTOSAVE, MAX_AUTOSAVE, 10.0, "%.2f");
+        ImGui.textDisabled("在谱面菜单的工程管理中查看或恢复快照。");
+        if(cn.qingtianxiaoyu.rhythmcmaker.client.WaveStrip.header("工程快照",snapshotOpen))snapshotOpen=!snapshotOpen;
+        if(snapshotOpen){
             ImGui.textWrapped("仅在修改后定时创建。间隔设为 0 可关闭定时快照。始终保留最新和已固定的快照。");
             renderInteger("间隔（分钟）",new imgui.type.ImInt(cfg.snapshotMinutes),0,120,v->save(c->c.snapshotMinutes=v));
             renderInteger("最近保留（份）",new imgui.type.ImInt(cfg.snapshotCount),1,200,v->save(c->c.snapshotCount=v));
@@ -220,11 +243,12 @@ public final class SettingsImGuiView {
     }
 
     private void renderDisplayPage() {
+        ImGui.text("显示设置");ImGui.separator();
         var path=new imgui.type.ImInt(Integer.numberOfTrailingZeros(Integer.highestOneBit(Math.clamp(ClientChartAccess.config().pathBeats,1,8))));
         ImGui.setNextItemWidth(138);
         if(ImGui.combo("判定路径预览 · Alt + X",path,new String[]{"1 Beat","2 Beat","4 Beat","8 Beat"}))
             save(c->c.pathBeats=1<<path.get());
-        ImGui.text("显示设置");
+        renderDouble("谱面信息刷新间隔 (s)", refresh, MIN_REFRESH, MAX_REFRESH, 0.05, "%.2f");
         ImGui.separator();
         cn.qingtianxiaoyu.rhythmcmaker.client.StyleClient.styleControls();
         waveform();
@@ -243,8 +267,10 @@ public final class SettingsImGuiView {
     }
 
     private void renderDouble(String label, ImDouble field, double minimum, double maximum, double step, String format) {
+        float available=ImGui.getContentRegionAvailX();
         ImGui.text(label);
-        ImGui.setNextItemWidth(Math.max(1.0f, Math.min(190.0f, ImGui.getContentRegionAvailX() - 76.0f)));
+        if(available>=465)ImGui.sameLine(ImGui.getCursorPosX()+available-264);
+        ImGui.setNextItemWidth(Math.max(1.0f, Math.min(186.0f, ImGui.getContentRegionAvailX() - 78.0f)));
         double previous = field.get();
         boolean changed = ImGui.inputDouble("##" + label, field, 0.0, 0.0, format);
         double value = Double.isNaN(field.get()) ? previous : Math.max(minimum, Math.min(maximum, field.get()));
@@ -266,8 +292,10 @@ public final class SettingsImGuiView {
     }
 
     private void renderInteger(String label, ImInt field, int minimum, int maximum, java.util.function.IntConsumer apply) {
+        float available=ImGui.getContentRegionAvailX();
         ImGui.text(label);
-        ImGui.setNextItemWidth(Math.max(1.0f, Math.min(190.0f, ImGui.getContentRegionAvailX() - 76.0f)));
+        if(available>=465)ImGui.sameLine(ImGui.getCursorPosX()+available-264);
+        ImGui.setNextItemWidth(Math.max(1.0f, Math.min(186.0f, ImGui.getContentRegionAvailX() - 78.0f)));
         boolean changed = ImGui.inputInt("##" + label, field, 0, 0);
         int value = Math.max(minimum, Math.min(maximum, field.get()));
         if (value != field.get()) {

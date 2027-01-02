@@ -30,6 +30,7 @@ public final class RhythmcMakerConfig {
     public int snapshotDaily=14;
     public int snapshotMiB=1024;
     public int pathBeats=4;
+    public boolean snapGrid=true,snapBookmarks=true;
     public int wheelKey=258;
     public String wheelOrder="0,1,2,3,4,5,6,7";
 
@@ -68,6 +69,7 @@ public final class RhythmcMakerConfig {
         draft.waveform=waveform==null?new WaveOptions():waveform.copy();
         draft.snapshotMinutes=snapshotMinutes;draft.snapshotCount=snapshotCount;
         draft.snapshotDaily=snapshotDaily;draft.snapshotMiB=snapshotMiB;
+        draft.snapGrid=snapGrid;draft.snapBookmarks=snapBookmarks;
         draft.pathBeats=pathBeats;draft.wheelKey=wheelKey;draft.wheelOrder=wheelOrder;
         draft.lobbySidebarContent = lobbySidebarContent;
         return draft;

@@ -5,6 +5,8 @@ import cn.qingtianxiaoyu.rhythmcmaker.chart.*;
 import cn.qingtianxiaoyu.rhythmcmaker.client.playback.PlaybackProfile;
 import imgui.ImGui;
 import imgui.type.ImInt;
+import imgui.type.ImString;
+import static org.lwjgl.glfw.GLFW.*;
 import net.minecraft.client.MinecraftClient;
 import java.util.*;
 
@@ -12,7 +14,17 @@ final class InspectionPanel {
     private static final String[] CATEGORY={"全部分类","音符","轨道","特效","场景","游玩","性能","BPM"};
     private static final String[] LEVEL={"全部级别","错误","警告","建议"};
     private static final int[] COLORS={0xff8b83ff,0xff75c9ff,0xffcce7a6};
-    private static final int PAGE=32;
+    private record Group(int severity,int category,String name){}
+    private final Map<Group,List<ChartInspection.Issue>> groups=new LinkedHashMap<>();
+    private final Set<Group> open=new HashSet<>();
+    private final int[] counts=new int[4];
+    private final ImString query=new ImString(160);
+    private String selected,metrics;
+    private float scroll;
+    private long stamp=-1;
+    private boolean first=true,restore,details,hot,slow=true;
+    private boolean jumpToSelection;
+    private int key;
     private final WaveStrip wave=new WaveStrip();
     private final ImInt type=new ImInt(),level=new ImInt();
     private boolean busy,loaded,confirm,ignored;
@@ -20,32 +32,38 @@ final class InspectionPanel {
     private ChartInspection.Report report;
     private List<PlaybackProfile.Sample> trace=List.of(),worst=List.of();
     private List<ChartInspection.Issue> filtered=List.of();
-    private int page,tab;
+    private int tab;
     private double beat;
     private long revision=-1;
     private void run(ChartManifest c,boolean repair){
         var mc=MinecraftClient.getInstance();var server=mc.getServer();
         if(busy||mc.player==null||server==null)return;
         var id=c.id;var uuid=mc.player.getUuid();
-        busy=loaded=true;confirm=false;page=0;status=repair?"正在保存快照并清理…":"正在检查完整谱面…";
+        busy=loaded=true;confirm=false;status=repair?"正在保存快照并清理…":"正在检查完整谱面…";
         if(repair){
             int track=report.active(),count=report.duplicates();
-            server.execute(()->RhythmcMaker.removeDuplicates(server,uuid,id,track,count,msg->mc.execute(()->{
+            long expected=stamp;
+            server.execute(()->{
+                if(RhythmcMaker.inspectionRevision(server,id)!=expected){
+                    mc.execute(()->{busy=false;status="谱面已修改，请重新检查后再清理。";});return;
+                }
+                RhythmcMaker.removeDuplicates(server,uuid,id,track,count,msg->mc.execute(()->{
                 if(mc.getServer()!=server)return;
                 busy=false;Workstation.toast("谱面检查",msg);
                 if(msg.startsWith("已移除"))run(c,false);
                 else status=msg;
-            })));
+                }));
+            });
             return;
         }
         server.execute(()->{
             try{
+                long checked=RhythmcMaker.inspectionRevision(server,id);
                 RhythmcMaker.inspect(server,id).whenComplete((r,f)->mc.execute(()->{
                     if(mc.getServer()!=server)return;
                     if(f!=null){failed();return;}
                     report=r;busy=false;revision=-1;status="";
-                    trace=PlaybackProfile.report(id);
-                    worst=trace.stream().sorted(Comparator.comparingDouble(InspectionPanel::weight).reversed()).limit(24).toList();
+                    stamp=checked;samples(id);
                 }));
             }catch(Exception e){mc.execute(this::failed);}
         });
@@ -56,103 +74,235 @@ final class InspectionPanel {
         beat=Authoring.finite(value,Authoring.last(c));
         SongNavigator.teleport(c,beat);MinecraftClient.getInstance().setScreen(null);
     }
-    void draw(ChartManifest c){
-        if(c==null)return;
+    void captureWheel(){if(tab==1)wave.captureWheel();}
+    private void samples(String id){
+        trace=PlaybackProfile.report(id);
+        double fps=Double.POSITIVE_INFINITY,tps=20,ms=0;
+        var peaks=new ArrayList<PlaybackProfile.Sample>();
+        boolean previous=false;
+        for(var v:trace){
+            fps=Math.min(fps,v.fps());tps=Math.min(tps,v.tps());ms=Math.max(ms,v.slowestFrame());
+            boolean delayed=v.slowestFrame()>33.34||v.updateMs()>50||v.tps()<18;
+            if(delayed){
+                if(!previous)peaks.add(v);
+                else if(weight(v)>weight(peaks.getLast()))peaks.set(peaks.size()-1,v);
+            }
+            previous=delayed;
+        }
+        worst=peaks.stream().sorted(Comparator.comparingDouble(InspectionPanel::weight).reversed()).limit(24).toList();
+        metrics=String.format(Locale.ROOT,"最低 FPS  %.0f     最低 TPS  %.1f     最大帧耗时  %.1f ms",fps,tps,ms);
+    }
+    void draw(ChartManifest c,boolean entering){
         if(!loaded)run(c,false);
+        else if(entering&&!busy){
+            confirm=false;restore=true;samples(c.id);
+            var mc=MinecraftClient.getInstance();var server=mc.getServer();String id=c.id;
+            if(server!=null)server.execute(()->{
+                long checked=RhythmcMaker.inspectionRevision(server,id);
+                mc.execute(()->{if(mc.getServer()==server&&checked!=stamp&&!busy&&Workstation.inspection==this)run(c,false);});
+            });
+        }
         ImGui.beginDisabled(busy);
+        for(int i=0;i<2;i++){
+            boolean active=i==tab;
+            if(active)ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button,0xff91602c);
+            if(ImGui.button(i==0?"检查结果":"性能分析")){tab=i;confirm=false;}
+            if(active)ImGui.popStyleColor();
+            ImGui.sameLine();
+        }
         if(ImGui.button("重新检查"))run(c,false);
-        ImGui.sameLine();var n=new ImInt(tab);ImGui.setNextItemWidth(128);
-        if(ImGui.combo("##report",n,new String[]{"检查结果","性能分析"})){tab=n.get();confirm=false;}
+        ImGui.separator();
         if(!status.isEmpty())ImGui.textWrapped(status);
-        if(report!=null){
-            if(ImGui.getContentRegionAvailX()>560)ImGui.sameLine();
-            ImGui.textDisabled(report.notes()+" 个音符    "+report.effects()+" 个特效    "+report.total()+" 条提示");
-            ImGui.separator();
+        if(report!=null&&!busy){
             if(tab==0)problems(c);else performance(c);
         }
         ImGui.endDisabled();
     }
+    boolean key(int k){
+        if(tab!=0||busy||report==null)return false;
+        if(k==GLFW_KEY_ESCAPE){
+            if(confirm){confirm=false;return true;}
+            if(selected!=null){selected=null;return true;}
+        }
+        if(k==GLFW_KEY_ENTER||k==GLFW_KEY_UP||k==GLFW_KEY_DOWN){key=k;return true;}
+        return false;
+    }
+    private void rebuild(ChartManifest c){
+        var hidden=Workstation.data(c).ignored;
+        String q=query.get().strip().toLowerCase(Locale.ROOT);
+        groups.clear();Arrays.fill(counts,0);
+        var seen=new HashSet<String>();
+        for(int j=0;j<3;j++)for(var issue:report.issues()){
+            if(issue.severity()!=j||hidden.contains(issue.token())!=ignored||!seen.add(issue.token()))continue;
+            if(type.get()!=0&&issue.category()!=type.get()-1)continue;
+            if(!q.isEmpty()&&!issue.reason().toLowerCase(Locale.ROOT).contains(q))continue;
+            counts[0]++;counts[j+1]++;
+            if(level.get()!=0&&level.get()!=j+1)continue;
+            String name=issue.reason().startsWith("事件密集 ·")?"事件密集":issue.reason();
+            var g=new Group(j,issue.category(),name);
+            groups.computeIfAbsent(g,k->new ArrayList<>()).add(issue);
+            if(first&&j==0){open.add(g);first=false;}
+        }
+        groups.values().forEach(v->v.sort(Comparator.comparingDouble(ChartInspection.Issue::beat)));
+        revision=Workstation.generation;
+    }
+    private boolean repairable(Group g){
+        return !ignored&&report.duplicates()>0&&g.name.equals("属性完全相同的重复音符");
+    }
+    private static boolean locatable(ChartInspection.Issue row){
+        return !row.reason().startsWith("基础 BPM")&&!row.reason().startsWith("找不到初始场景")
+                &&!row.reason().startsWith("场景文件")&&!row.reason().startsWith("轨道缺失");
+    }
+    private void locate(ChartManifest c,ChartInspection.Issue row){
+        if(!locatable(row))return;
+        if(row.hit()!=null&&row.track()>=0&&row.category()!=1)PlayTestClient.locateIssue(c.id,row.hit());
+        else jump(c,row.beat());
+    }
     private void problems(ChartManifest c){
+        if(report.total()==0){ImGui.spacing();ImGui.text("未发现已知问题");summary();return;}
+        if(revision!=Workstation.generation)rebuild(c);
         boolean changed=false;
-        ImGui.setNextItemWidth(118);changed|=ImGui.combo("##category",type,CATEGORY);
-        ImGui.sameLine();ImGui.setNextItemWidth(100);changed|=ImGui.combo("##severity",level,LEVEL);
-        if(ImGui.getContentRegionAvailX()>348)ImGui.sameLine();
-        if(ImGui.checkbox("已忽略",ignored)){ignored=!ignored;changed=true;}
-        var data=Workstation.data(c);
-        if(changed||revision!=Workstation.generation){
-            filtered=report.issues().stream().filter(i->data.ignored.contains(i.token())==ignored
-                    &&(level.get()==0||level.get()==i.severity()+1)&&(type.get()==0||type.get()==i.category()+1)).toList();
-            revision=Workstation.generation;page=0;
+        for(int i=0;i<4;i++){
+            if(i>0)ImGui.sameLine();
+            boolean active=i==level.get();
+            if(active)ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button,0xff91602c);
+            if(ImGui.button((i==0?"全部":LEVEL[i])+" "+counts[i])){level.set(i);changed=true;}
+            if(active)ImGui.popStyleColor();
         }
-        if(report.duplicates()>0){
-            if(!confirm){
-                if(ImGui.button("清理当前轨道的完全重复音符  ("+report.duplicates()+")"))confirm=true;
-            }else{
-                ImGui.textWrapped("仅移除轨道 "+report.active()+" 上属性、位置和拍点完全相同的重复音符，保留一份。跳过 HOLD，自动保存快照。");
-                if(ImGui.button("确认清理"))run(c,true);
-                ImGui.sameLine();if(ImGui.button("取消##fix"))confirm=false;
+        ImGui.setNextItemWidth(116);changed|=ImGui.combo("##category",type,CATEGORY);
+        ImGui.sameLine();if(ImGui.checkbox("已忽略",ignored)){ignored=!ignored;changed=true;}
+        if(ImGui.getContentRegionAvailX()>370)ImGui.sameLine();
+        ImGui.setNextItemWidth(-1);changed|=ImGui.inputTextWithHint("##issue-search","搜索问题",query);
+        if(changed){confirm=false;selected=null;rebuild(c);scroll=0;restore=true;}
+        if(report.total()>report.issues().size())ImGui.textDisabled("仅列出 10 000 条，优先显示错误。");
+        if(groups.isEmpty()){
+            ImGui.textDisabled("没有匹配的问题");
+            if(ImGui.button("重置筛选")){type.set(0);level.set(0);ignored=false;query.set("");revision=-1;}
+            return;
+        }
+        if(key!=0){
+            filtered=groups.entrySet().stream().filter(e->open.contains(e.getKey())||e.getValue().size()==1&&!repairable(e.getKey()))
+                    .flatMap(e->e.getValue().stream()).toList();
+            int i=0;while(i<filtered.size()&&!filtered.get(i).token().equals(selected))i++;
+            if(key==GLFW_KEY_ENTER){if(i<filtered.size())locate(c,filtered.get(i));}
+            else if(!filtered.isEmpty()){jumpToSelection=true;selected=filtered.get(i==filtered.size()?0:Math.clamp(i+(key==GLFW_KEY_DOWN?1:-1),0,filtered.size()-1)).token();}
+        }
+        if(ImGui.beginChild("issues",0,Math.max(90,ImGui.getContentRegionAvailY()-ImGui.getFrameHeightWithSpacing()),false)){
+            if(restore){ImGui.setScrollY(scroll);restore=false;}else scroll=ImGui.getScrollY();
+            for(var entry:groups.entrySet()){
+                var g=entry.getKey();var v=entry.getValue();
+                String name=LEVEL[g.severity]+" · "+ChartInspection.GROUPS[g.category]+"    "+g.name;
+                if(v.size()==1&&!repairable(g)){
+                    if(jumpToSelection&&v.getFirst().token().equals(selected))scrollTo(0);
+                    row(c,v.getFirst(),name+"    ");continue;
+                }
+                ImGui.pushID(g.hashCode());
+                if(WaveStrip.header(name+"    ("+v.size()+")",open.contains(g))){
+                    if(!open.add(g))open.remove(g);confirm=false;
+                }
+                if(open.contains(g)){
+                    if(repairable(g))repair(c);
+                    if(jumpToSelection)for(int i=0;i<v.size();i++)if(v.get(i).token().equals(selected)){scrollTo(i);break;}
+                    imgui.ImGuiListClipper.forEach(v.size(),new imgui.callback.ImListClipperCallback(){
+                        @Override public void accept(int i){row(c,v.get(i),"");}
+                    });
+                }
+                ImGui.popID();
             }
         }
-        if(report.total()>report.issues().size())ImGui.textWrapped("提示较多，仅列出前 10 000 条。");
-        int pages=(filtered.size()+PAGE-1)/PAGE;
-        if(pages>1){
-            if(ImGui.smallButton("上一页")&&page>0)page--;
-            ImGui.sameLine();ImGui.text((page+1)+" / "+pages);
-            ImGui.sameLine();if(ImGui.smallButton("下一页")&&page+1<pages)page++;
-        }
-        if(filtered.isEmpty())ImGui.textWrapped(report.total()==0?"本轮未发现已知问题。建议再进行实机测试。":"当前条件下没有匹配的提示。");
-        for(int i=page*PAGE;i<Math.min(filtered.size(),(page+1)*PAGE);i++){
-            var row=filtered.get(i);ImGui.pushID(i);
-            ImGui.separator();
-            ImGui.textColored(COLORS[row.severity()],LEVEL[row.severity()+1]+" · "+ChartInspection.GROUPS[row.category()]);
-            ImGui.sameLine();ImGui.textDisabled(Workstation.number(row.beat()+1)+" Beat"+(row.track()<0?"":"    轨道 "+row.track()));
-            if(ImGui.getContentRegionAvailX()>335)ImGui.sameLine();
-            if(ImGui.smallButton("定位")){
-                if(row.hit()!=null&&row.track()>=0&&row.category()!=1)PlayTestClient.locateIssue(c.id,row.hit());
-                else jump(c,row.beat());
-            }
-            ImGui.sameLine();
-            if(ImGui.smallButton(ignored?"恢复提示":"忽略")){
-                if(ignored)data.ignored.remove(row.token());else data.ignored.add(row.token());
-                Workstation.save(c);
-            }
-            ImGui.textWrapped(row.reason());
-            ImGui.popID();
+        ImGui.endChild();key=0;summary();
+    }
+    private void scrollTo(int i){
+        float y=ImGui.getCursorPosY()+i*ImGui.getTextLineHeightWithSpacing();
+        if(y<scroll||y+ImGui.getFrameHeight()>scroll+ImGui.getWindowHeight())
+            ImGui.setScrollY(Math.max(0,y-ImGui.getWindowHeight()*.4f));
+        jumpToSelection=false;
+    }
+    private void summary(){ImGui.textDisabled("已检查  "+report.notes()+" 个音符    "+report.effects()+" 个特效");}
+    private void repair(ChartManifest c){
+        if(!confirm){
+            if(ImGui.button("清理当前轨道的重复音符 ("+report.duplicates()+")"))confirm=true;
+        }else{
+            ImGui.textWrapped("将保存快照，移除轨道 "+report.active()+" 上 "+report.duplicates()+" 个完全重复的音符。每组保留一个，跳过 HOLD。");
+            if(ImGui.button("确认清理"))run(c,true);
+            ImGui.sameLine();if(ImGui.button("取消"))confirm=false;
         }
     }
+    private void row(ChartManifest c,ChartInspection.Issue issue,String prefix){
+        var hit=issue.hit();
+        String pos=!locatable(issue)?"":Workstation.number(issue.beat()+1)+" Beat"+(issue.track()<0?"":"    轨道 "+issue.track())+
+                (hit==null?"":"    X "+Workstation.number(hit.x())+"   Y "+Workstation.number(hit.y()));
+        ImGui.pushID(issue.token());
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Text,COLORS[issue.severity()]);
+        if(ImGui.selectable(prefix+pos,issue.token().equals(selected)))selected=issue.token();
+        ImGui.popStyleColor();
+        if(ImGui.isItemHovered()){
+            if(ImGui.isMouseDoubleClicked(0))locate(c,issue);
+            ImGui.setTooltip((issue.reason()+" · "+pos).replace("%","%%"));
+        }
+        if(ImGui.beginPopupContextItem("issue-options")){
+            if(locatable(issue)&&ImGui.menuItem("定位至此处"))locate(c,issue);
+            if(ImGui.menuItem("复制问题信息"))ImGui.setClipboardText(issue.reason()+"  "+pos);
+            if(ImGui.menuItem(ignored?"恢复提示":"忽略此问题")){
+                var data=Workstation.data(c);
+                if(ignored)data.ignored.remove(issue.token());else data.ignored.add(issue.token());
+                Workstation.save(c);
+            }
+            ImGui.endPopup();
+        }
+        ImGui.popID();
+    }
     private void performance(ChartManifest c){
-        wave.modes();ImGui.sameLine();ImGui.textDisabled("双击波形或点击列表定位");
-        wave.overview(c,beat,64,false);
+        ImGui.text("谱面密度");ImGui.sameLine();wave.modes();
+        wave.overview(c,beat,100,false);
         if(wave.changed)beat=wave.pick;
         if(wave.doubleClicked)jump(c,wave.pick);
-        float x=ImGui.getCursorScreenPosX(),y=ImGui.getCursorScreenPosY(),width=Math.max(1,ImGui.getContentRegionAvailX());
-        var draw=ImGui.getWindowDrawList();var a=report.heat();float step=width/a.length;
-        int max=Arrays.stream(a).max().orElse(1);
+        float x=ImGui.getCursorScreenPosX(),y=ImGui.getCursorScreenPosY(),w=Math.max(1,ImGui.getContentRegionAvailX());
+        var draw=ImGui.getWindowDrawList();var a=report.heat();
+        int max=Math.max(1,Arrays.stream(a).max().orElse(1));
+        double start=wave.viewStart(),span=wave.viewEnd()-start;
         for(int i=0;i<a.length;i++){
-            float intensity=(float)Math.sqrt(a[i]/(double)Math.max(1,max));
-            draw.addRectFilled(x+i*step,y,x+(i+1)*step,y+14,intensity>.8?0xff7871e9:intensity>.5?0xff66bbe6:intensity>.18?0xff9fc792:0xff443b30);
+            float l=(float)((i*report.end()/a.length-start)/span),r=(float)(((i+1)*report.end()/a.length-start)/span);
+            if(r<=0||l>=1)continue;
+            float intensity=(float)Math.sqrt(a[i]/(double)max);
+            draw.addRectFilled(x+Math.max(0,l)*w,y,x+Math.min(1,r)*w,y+12,intensity>.8?0xff7871e9:intensity>.5?0xff9fc792:intensity>.18?0xffd2af69:0xff443b30);
         }
-        if(ImGui.invisibleButton("##heat",width,14))jump(c,(ImGui.getMousePosX()-x)/width*report.end());
-        if(ImGui.isItemHovered())ImGui.setTooltip("全曲事件密度 · "+Workstation.number(1+(ImGui.getMousePosX()-x)/width*report.end())+" Beat");
-        ImGui.textWrapped("上方色条按整首歌曲统计。颜色越暖，每拍音符、轨道变化、特效起点与估计同时可见的文本越密集。");
-        if(!trace.isEmpty()){
-            ImGui.separator();ImGui.text("上次播放实测  ·  "+trace.size()+" 次采样");
+        ImGui.invisibleButton("##heat",w,12);
+        if(ImGui.isItemHovered()){
+            double at=start+Math.clamp((ImGui.getMousePosX()-x)/w,0,1)*span;
+            ImGui.setTooltip("相对事件密度 · "+WaveStrip.label(c,at)+" · 双击定位");
+            if(ImGui.isMouseDoubleClicked(0))jump(c,at);
+        }
+        ImGui.spacing();
+        if(trace.isEmpty())ImGui.textWrapped("完成一次正式播放或实机测试后，可查看实际运行性能。");
+        else{
+            ImGui.text("上次播放实测");ImGui.textWrapped(metrics);
+            if(!worst.isEmpty()){
+                if(WaveStrip.header("慢帧与更新延迟",slow))slow=!slow;
+                if(slow)for(var v:worst)sample(c,v,false);
+            }
+        }
+        if(WaveStrip.header("高密度拍点",hot))hot=!hot;
+        if(hot)for(var h:report.hot()){
+            if(ImGui.selectable(Workstation.number(h.beat()+1)+" Beat    音符 "+h.notes()+"    特效 "+h.starts()+"    文本约 "+h.captions()+"    轨道变化 "+h.tracks()))
+                jump(c,h.beat());
+        }
+        if(trace.isEmpty())return;
+        if(WaveStrip.header("详细性能数据",details))details=!details;
+        if(details){
             var last=trace.getLast().diagnostics();
             long total=last.poolHits()+last.poolMisses();
             ImGui.textWrapped("实体池命中 "+(total==0?"暂无":String.format(Locale.ROOT,"%.1f%%",100d*last.poolHits()/total))
                     +"    创建 "+last.generatedEntities()+"    回收 "+last.recycledEntities()+"    跳转重建 "+last.seekRebuilds()+" 次");
-            ImGui.textWrapped("下方按慢帧与服务端耗时排序。音画偏差为采样时钟差，含帧间隔。");
-            for(int i=0;i<Math.min(8,worst.size());i++){
-                var s=worst.get(i);
-                if(ImGui.selectable(String.format(Locale.ROOT,"%.2f Beat    %.0f FPS    %.1f TPS    慢帧 %.1f ms##p%d",1+s.beat(),s.fps(),s.tps(),s.slowestFrame(),i)))jump(c,s.beat());
-                ImGui.textDisabled(String.format(Locale.ROOT,"音符 %d   文本 %d   池内 %d   更新 %.1f ms   偏差 %s",s.notes(),s.texts(),s.pool(),s.updateMs(),
-                        Double.isFinite(s.drift())?String.format(Locale.ROOT,"%+.1f ms",s.drift()):"—"));
-            }
-        }else ImGui.textWrapped("进行正式播放或实机测试后，这里会列出慢帧、TPS、音画偏差和实体池统计。");
-        ImGui.separator();ImGui.text("静态估计 · 高密度拍点");
-        for(var h:report.hot()){
-            if(ImGui.selectable(Workstation.number(h.beat()+1)+" Beat     音符 "+h.notes()+"    特效起点 "+h.starts()+"    文本约 "+h.captions()+"    轨道变化 "+h.tracks()))
-                jump(c,h.beat());
+            imgui.ImGuiListClipper.forEach(trace.size(),new imgui.callback.ImListClipperCallback(){
+                @Override public void accept(int i){ImGui.pushID(i);sample(c,trace.get(i),true);ImGui.popID();}
+            });
         }
+    }
+    private void sample(ChartManifest c,PlaybackProfile.Sample v,boolean details){
+        String text=String.format(Locale.ROOT,"%.2f Beat    %.0f FPS    %.1f TPS    %.1f ms",1+v.beat(),v.fps(),v.tps(),v.slowestFrame());
+        if(ImGui.selectable(text))jump(c,v.beat());
+        if(details)ImGui.textDisabled(String.format(Locale.ROOT,"音符 %d   文本 %d   池内 %d   更新 %.1f ms   偏差 %s",v.notes(),v.texts(),v.pool(),v.updateMs(),
+                        Double.isFinite(v.drift())?String.format(Locale.ROOT,"%+.1f ms",v.drift()):"—"));
     }
 }

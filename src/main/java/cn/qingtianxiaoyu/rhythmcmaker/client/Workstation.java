@@ -13,24 +13,33 @@ import static org.lwjgl.glfw.GLFW.*;
 public final class Workstation {
     private Workstation(){}
     private static String chartId;
+    static InspectionPanel inspection=new InspectionPanel();
     private static Authoring draft;
-    private static boolean repeat;
     private static double[] selected;
-    static int testMark=-1;
     static long generation;
     public static ChartManifest chart(){return ClientChartAccess.activeChart();}
     public static void reset(){
-        EditSessions.clear();chartId=null;draft=null;selected=null;repeat=false;testMark=-1;generation++;
+        inspection=new InspectionPanel();
+        EditSessions.clear();chartId=null;draft=null;selected=null;generation++;
     }
     public static Authoring data(ChartManifest c){
         if(draft==null||!Objects.equals(c.id,chartId)){
             reset();chartId=c.id;draft=Authoring.copy(c.authoring);
+            var points=new ArrayList<Authoring.Mark>();
+            for(var m:draft.marks){
+                if(m.until()<=m.at()){points.add(m);continue;}
+                String name=m.name();
+                if(name.codePointCount(0,name.length())>58)name=name.substring(0,name.offsetByCodePoints(0,58));
+                points.add(new Authoring.Mark(m.id(),name+" · 起始",m.memo(),m.kind(),m.color(),m.clock(),m.at(),m.at()));
+                points.add(new Authoring.Mark(null,name+" · 结束",m.memo(),m.kind(),m.color(),m.clock(),m.until(),m.until()));
+            }
+            draft.marks=points;
         }
         return draft;
     }
     static void startMoved(ChartManifest c){
         if(data(c).in==null&&draft.valid(c))return;
-        draft.in=null;if(!draft.valid(c)){draft.out=null;repeat=false;}
+        draft.in=null;if(!draft.valid(c)){draft.out=null;}
         save(c);
     }
     static void save(ChartManifest c){
@@ -46,15 +55,6 @@ public final class Workstation {
                 if(generation==request)toast("书签或区间尚未保存","请等待谱面就绪后重试");
             });}
         });
-    }
-    public static boolean looping(ChartManifest c){
-        return c!=null&&repeat&&Objects.equals(c.id,chartId)&&draft!=null&&draft.valid(c);
-    }
-    public static void enable(ChartManifest c,boolean on){
-        var d=data(c);
-        if(on&&!d.valid(c)) {toast("区间过短","请将出点移到入点之后");return;}
-        repeat=on;RhythmcMakerClient.updateRegion();
-        toast(on?"循环播放已开启":"循环播放已关闭",on?rangeName(d.start(c),d.end(c)):"按 L 重新开启");
     }
     static void toast(String title,String detail){
         var hud=HudEventOverlay.getInstance();
@@ -109,17 +109,13 @@ public final class Workstation {
         if(c==null||!Double.isFinite(beat))return false;
         int mods=input.modifiers()&(GLFW_MOD_ALT|GLFW_MOD_SHIFT|GLFW_MOD_CONTROL|GLFW_MOD_SUPER);
         int key=input.key();
-        if(mods==GLFW_MOD_CONTROL&&key==GLFW_KEY_M){mark(c,beat);return true;}
+        if(mods==0&&key==GLFW_KEY_M){mark(c,beat);return true;}
         if(mods==GLFW_MOD_ALT&&(key==GLFW_KEY_LEFT||key==GLFW_KEY_RIGHT)){
             double to=jump(c,beat,key==GLFW_KEY_RIGHT);if(to!=beat)seek.accept(to);
-            else toast("没有更多书签","Ctrl + M 可以添加书签");
+            else toast("没有更多书签","按 M 添加书签");
             return true;
         }
-        if(mods==GLFW_MOD_SHIFT&&key==GLFW_KEY_L){
-            var d=data(c);repeat=false;d.in=null;d.out=null;save(c);toast("循环区间已清除","将从谱面起始 Beat 播放");return true;
-        }
         if(mods!=0)return false;
-        if(key==GLFW_KEY_L){enable(c,!looping(c));return true;}
         if(key!=GLFW_KEY_I&&key!=GLFW_KEY_O)return false;
         var d=data(c);double at=Authoring.finite(beat,Authoring.last(c));
         if(key==GLFW_KEY_I){

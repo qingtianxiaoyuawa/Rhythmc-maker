@@ -27,16 +27,15 @@ public final class ChartMenuScreen extends Screen {
     private static final int PAGE_TEST = 3;
     private static final int PAGE_EXPORT = 4;
     private final PlayTestPanel.Entry trial = new PlayTestPanel.Entry();
-    private static final String[] PAGE_LABELS = {"快捷功能", "谱面信息", "修改制谱器轨道", "实机测试", "导出","谱面检查","工程管理"};
+    private static final String[] PAGE_LABELS = {"快捷功能", "谱面信息", "修改制谱器轨道", "实机测试", "导出","谱面检查","工程管理","书签管理"};
     private final ProjectPanel project=new ProjectPanel();
-    private final InspectionPanel inspection=new InspectionPanel();
+    private boolean inspecting,snapOpen;
     private final ImInt divisions = new ImInt();
     private final ImInt lanes = new ImInt();
     private final ImInt height = new ImInt();
     private final SongNavigator navigator = new SongNavigator();
     private int page = PAGE_QUICK;
-    void openTrialRange(){page=PAGE_TEST;Workstation.testMark=1;}
-    ChartMenuScreen(int start,boolean bookmarks){this();page=start;if(bookmarks)navigator.openManager();}
+    ChartMenuScreen(int start,boolean bookmarks){this();page=bookmarks?7:start;}
     private final ImInt laneSelection = new ImInt();
     private ChartManifest chartSnapshot;
     private boolean hasFractional;
@@ -64,7 +63,11 @@ public final class ChartMenuScreen extends Screen {
     private double maximumAbsoluteX;
     public ChartMenuScreen() { super(Text.literal("谱面菜单")); }
     @Override public void render(DrawContext context, int mouseX, int mouseY, float delta) {
-        MinecraftClient client = MinecraftClient.getInstance(); if (!ImGuiRuntime.beginFrame(client)) return;
+        MinecraftClient client = MinecraftClient.getInstance(); if (!ImGuiRuntime.beginFrame(client,()->{
+            if(page==0||page==7)navigator.wave.captureWheel();
+            else if(page==3)trial.captureWheel();
+            else if(page==5)Workstation.inspection.captureWheel();
+        })) return;
         try {
             renderMenu(client);
         } finally {
@@ -124,8 +127,7 @@ public final class ChartMenuScreen extends Screen {
                 Math.max(1.0f, displayWidth - 16.0f), Math.max(1.0f, displayHeight - 16.0f));
         if (ImGui.begin("谱面菜单##chart-menu", ImGuiWindowFlags.NoCollapse)) {
             ImGuiRuntime.keepFloatingWindowVisible(displayWidth - 8, displayHeight - 8);
-            ImGui.text("谱面菜单");
-            ImGui.separator();
+
             float availableWidth = ImGui.getContentRegionAvailX();
             boolean narrow = availableWidth < 450.0f;
             if (narrow) {
@@ -144,17 +146,22 @@ public final class ChartMenuScreen extends Screen {
                 ImGui.sameLine();
             }
             boolean contentVisible =
-                    ImGui.beginChild("chart-menu-content", 0.0f, contentHeight, true);
+                    ImGui.beginChild("chart-menu-content"+page, 0.0f, contentHeight, true);
             if (contentVisible) {
+                boolean spaced=page==0||page==3||page==5||page==6||page==7;
+                if(spaced)ImGui.pushStyleVar(imgui.flag.ImGuiStyleVar.ItemSpacing,10,8);
+                if(page!=5)inspecting=false;
                 if (page != PAGE_TEST) trial.invalidate();
                 if (page == PAGE_QUICK) quickPage(client, chart);
                 else if (page == PAGE_TRACK) trackPage(client, chart);
                 else if (page == PAGE_TEST) trial.draw(this,chart,infoSaveQueued || infoSaveInFlight);
-                else if(page==5)inspection.draw(chart);
+                else if(page==5&&chart!=null){Workstation.data(chart);Workstation.inspection.draw(chart,!inspecting);inspecting=true;}
+                else if(page==7&&chart!=null)navigator.bookmarks(chart);
                 else if(page==6)project.draw(chart,infoSaveQueued||infoSaveInFlight);
                 else if (page == PAGE_EXPORT)
                     ChartExportPage.render(chart, infoSaveQueued || infoSaveInFlight);
                 else infoPage(chart);
+                if(spaced)ImGui.popStyleVar();
             }
             ImGui.endChild();
             flushPendingInfo(chart);
@@ -165,9 +172,12 @@ public final class ChartMenuScreen extends Screen {
     }
     private void nav(String label, int target) { if (ImGuiRuntime.sidebarItem(label, page == target)) page = target; }
     private void quickPage(MinecraftClient client, ChartManifest chart) {
-        ImGui.text("快捷传送"); ImGui.separator(); if (chart == null) { ImGui.text("当前未加载谱面"); return; }
-        navigator.quick(chart,this);
-        ImGui.separator(); ImGui.text("轨道吸附"); ImGui.textWrapped("吸附轨道可能导致音符时机改变，请确认操作");
+        ImGui.text("谱面定位"); ImGui.separator(); if (chart == null) { ImGui.text("当前未加载谱面"); return; }
+        navigator.quick(chart);
+        ImGui.spacing();ImGui.separator();
+        if(WaveStrip.header("轨道吸附",snapOpen))snapOpen=!snapOpen;
+        if(!snapOpen)return;
+        ImGui.textWrapped("吸附轨道可能导致音符时机改变，请确认操作");
         if (!hasFractional) ImGui.beginDisabled();
         if (ImGui.button("确认吸附##snap")) client.setScreen(new SnapConfirmScreen(this));
         if (!hasFractional) ImGui.endDisabled();
@@ -389,5 +399,10 @@ public final class ChartMenuScreen extends Screen {
         super.removed();
     }
 
-    @Override public boolean shouldPause() { return false; } @Override public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {} @Override public boolean keyPressed(net.minecraft.client.input.KeyInput input) { if (input.isEscape()) { MinecraftClient.getInstance().setScreen(null); return true; } return true; }
+    @Override public boolean shouldPause() { return false; } @Override public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {} @Override public boolean keyPressed(net.minecraft.client.input.KeyInput input) {
+        if(ImGuiRuntime.isInitialized()&&!ImGui.getIO().getWantTextInput()){
+            if(page==7&&navigator.key(input.key()))return true;
+            if(page==5&&Workstation.inspection.key(input.key()))return true;
+        }
+        if (input.isEscape()) { MinecraftClient.getInstance().setScreen(null); return true; } return true; }
 }

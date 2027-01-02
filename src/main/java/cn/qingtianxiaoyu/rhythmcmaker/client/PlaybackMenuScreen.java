@@ -16,7 +16,7 @@ final class PlaybackMenuScreen extends Screen {
     private static final String[] MODES = {"滚动播放", "正式播放", "轨道播放"};
     private final ImInt mode = new ImInt();
     private final WaveStrip wave=new WaveStrip();
-    private boolean clock,pendingRange;
+    private boolean clock,pendingRange,more;
     private static final double[] RATES={25,50,75,100,150,200};
     private final ImDouble speed = new ImDouble();
 
@@ -28,12 +28,12 @@ final class PlaybackMenuScreen extends Screen {
     @Override
     public void render(DrawContext context, int mouseX, int mouseY, float delta) {
         MinecraftClient client = MinecraftClient.getInstance();
-        if (!ImGuiRuntime.beginFrame(client)) return;
+        if (!ImGuiRuntime.beginFrame(client,wave::captureWheel)) return;
         try {
             float displayWidth = ImGui.getIO().getDisplaySizeX();
             float displayHeight = ImGui.getIO().getDisplaySizeY();
-            float width = Math.min(Math.max(530,displayWidth*.54f),displayWidth-24);
-            float height = Math.min(width<570?514:468,displayHeight-24);
+            float width = Math.min(Math.max(580,displayWidth*.58f),displayWidth-24);
+            float height = Math.min(width<570?544:514,displayHeight-24);
             ImGui.setNextWindowPos((displayWidth-width)*.5f,(displayHeight-height)*.5f,ImGuiCond.Always);
             ImGui.setNextWindowSize(width,height,ImGuiCond.Always);
             if(ImGui.begin("播放设置##playback-menu",ImGuiWindowFlags.NoCollapse|ImGuiWindowFlags.NoResize)){
@@ -41,6 +41,8 @@ final class PlaybackMenuScreen extends Screen {
                 if(chart==null)ImGui.textDisabled("当前未加载谱面");
                 else{
                     if(ImGui.beginChild("player-content",0,Math.max(40,ImGui.getContentRegionAvailY()-51),false)){
+                        ImGui.pushStyleVar(imgui.flag.ImGuiStyleVar.ItemSpacing,10,8);
+                        ImGui.text("播放方式");
                         float third=SongNavigator.column(3);
                         for(int i=0;i<3;i++){
                             if(i>0)ImGui.sameLine();
@@ -49,15 +51,13 @@ final class PlaybackMenuScreen extends Screen {
                         ImGui.spacing();ImGui.separator();ImGui.spacing();
                         var d=Workstation.data(chart);
                         ImGui.textColored(0xfff5cf8c,"播放区间");
-                        if(ImGui.getContentRegionAvailX()>320){ImGui.sameLine();ImGui.textDisabled(Workstation.rangeName(d.start(chart),d.end(chart)));}
-                        if(ImGui.getContentRegionAvailX()>435){ImGui.sameLine();wave.modes();}
-                        wave.overview(chart,d.start(chart),75,true);
+                        ImGui.sameLine();wave.modes();ImGui.sameLine();
+                        if(ImGui.smallButton("恢复全曲")){d.in=0.;d.out=null;wave.resetView();Workstation.save(chart);}
+                        wave.practice(chart,d.start(chart),d.end(chart));
                         if(wave.changed){
-                            d.in=wave.pick;
-                            if(d.end(chart)<=d.in)d.out=null;
-                            pendingRange=true;
+                            d.in=wave.practiceIn;d.out=wave.practiceOut;pendingRange=true;
                         }
-                        if(pendingRange&&!ImGui.isMouseDown(0)){Workstation.save(chart);pendingRange=false;}
+                        if(pendingRange&&!ImGui.isMouseDown(0)&&!ImGui.isMouseDown(1)){Workstation.save(chart);pendingRange=false;}
                         ImGui.textDisabled(Workstation.clock(cn.qingtianxiaoyu.rhythmcmaker.chart.Authoring.time(chart,d.start(chart)))+
                                 "   –   "+Workstation.clock(cn.qingtianxiaoyu.rhythmcmaker.chart.Authoring.time(chart,d.end(chart))));
                         ImGui.sameLine();
@@ -75,34 +75,6 @@ final class PlaybackMenuScreen extends Screen {
                             d.out=clock?cn.qingtianxiaoyu.rhythmcmaker.chart.Authoring.fromTime(chart,end):end;
                             Workstation.save(chart);
                         }
-                        float size=SongNavigator.column(4);
-                        if(ImGui.button("当前位置",size,0)){d.in=Workstation.playerBeat(chart);if(!d.valid(chart))d.out=null;Workstation.save(chart);}
-                        ImGui.sameLine();
-                        var range=Workstation.selection(chart);
-                        ImGui.beginDisabled(range==null);
-                        if(ImGui.button("选中范围",size,0)&&range!=null)Workstation.setRange(chart,range[0],range[1]);
-                        ImGui.endDisabled();
-                        ImGui.sameLine();ImGui.setNextItemWidth(size);
-                        SongNavigator.pickMark(chart,m->{d.in=m.start(chart);d.out=m.until()>m.at()?Double.valueOf(m.end(chart)):null;Workstation.save(chart);});
-                        ImGui.sameLine();
-                        if(ImGui.button("全曲",size,0)){d.in=0.;d.out=null;Workstation.save(chart);}
-                        boolean repeat=Workstation.looping(chart);
-                        ImGui.spacing();
-                        if(ImGui.checkbox("循环播放   L",repeat))Workstation.enable(chart,!repeat);
-                        if(repeat){
-                            if(ImGui.getContentRegionAvailX()>510)ImGui.sameLine();
-                            ImGui.text("提前 Beat");ImGui.sameLine();
-                            var lead=new ImDouble(d.lead);ImGui.setNextItemWidth(74);
-                            if(ImGui.inputDouble("##lead",lead,0,0,"%.2f")&&Double.isFinite(lead.get())){
-                                d.lead=Math.clamp(lead.get(),0,128);Workstation.save(chart);
-                            }
-                            if(ImGui.getContentRegionAvailX()>325)ImGui.sameLine();
-                            ImGui.text("间隔（秒）");ImGui.sameLine();
-                            var gap=new ImDouble(d.gap);ImGui.setNextItemWidth(74);
-                            if(ImGui.inputDouble("##gap",gap,0,0,"%.2f")&&Double.isFinite(gap.get())){
-                                d.gap=Math.clamp(gap.get(),0,60);Workstation.save(chart);
-                            }
-                        }
                         if(!d.valid(chart))ImGui.textColored(0xff797aff,"出点需晚于入点至少 25 毫秒");
                         ImGui.spacing();ImGui.separator();ImGui.spacing();
                         ImGui.text("播放倍速");ImGui.sameLine();
@@ -115,14 +87,28 @@ final class PlaybackMenuScreen extends Screen {
                         if(ImGui.isItemDeactivatedAfterEdit())setSpeed(speed.get(),RhythmcMakerClient.getPlaybackPitchPercent());
                         renderSpeedShortcuts();
                         ImGui.spacing();
-                        ImGui.textWrapped("Shift 拖动设区间，Alt 暂停吸附。右键设书签或端点，滚轮缩放，中键拖动平移，双击中键复位。关闭面板后播放时，I / O 设入点和出点，L 切换循环，Shift + L 清除区间。");
+                        if(WaveStrip.header("更多设置",more))more=!more;
+                        if(more){
+                            if(ImGui.button("从当前位置开始")){d.in=Workstation.playerBeat(chart);if(!d.valid(chart))d.out=null;Workstation.save(chart);}
+                            ImGui.sameLine();
+                            var range=Workstation.selection(chart);
+                            ImGui.beginDisabled(range==null);
+                            if(ImGui.button("使用选中范围")&&range!=null)Workstation.setRange(chart,range[0],range[1]);
+                            ImGui.endDisabled();
+                        }
+                        ImGui.popStyleVar();
                     }
                     ImGui.endChild();
                     ImGui.separator();
+                    var region=Workstation.data(chart);
+                    double duration=cn.qingtianxiaoyu.rhythmcmaker.chart.Authoring.time(chart,region.end(chart))-
+                            cn.qingtianxiaoyu.rhythmcmaker.chart.Authoring.time(chart,region.start(chart));
+                    ImGui.textDisabled("时长  "+Workstation.clock(duration*100/Math.max(1,speed.get())));
+                    ImGui.sameLine();
                     float w=SongNavigator.column(3);
                     if(ImGui.button("重置",w,32)){
                         var d=Workstation.data(chart);d.in=d.out=null;d.gap=d.lead=0;
-                        Workstation.enable(chart,false);Workstation.save(chart);mode.set(1);saveMode();setSpeed(100,speed.get());
+                        Workstation.save(chart);mode.set(1);saveMode();setSpeed(100,speed.get());
                     }
                     ImGui.sameLine();
                     if(ImGui.button("关闭##playback-close",w,32))client.setScreen(null);

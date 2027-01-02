@@ -41,6 +41,9 @@ public final class HudEventOverlay {
 
     public void register() {
         WebBrowser.addListener(new WebBrowser.Listener() {
+            @Override public void onLoadStart(WebBrowser source,String url){
+                MinecraftClient.getInstance().execute(()->{if(source==browser){loaded=false;sentEvents=List.of();}});
+            }
             @Override
             public void onLoadEnd(WebBrowser source, String url, int status) {
                 MinecraftClient.getInstance().execute(() -> {
@@ -54,7 +57,7 @@ public final class HudEventOverlay {
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(() -> {
             events.clear();
             guide = null;
-            close();
+            close();readiness.reset();
         }));
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
             events.clear();
@@ -67,7 +70,7 @@ public final class HudEventOverlay {
     }
 
     public void showToast(String title, String detail) {
-        if (!timelineOpen()) events.toast(title, detail);
+        if(timelineOpen())editorNotice(title,detail);else events.toast(title, detail);
     }
 
     public void editorNotice(String title,String detail) {
@@ -117,6 +120,9 @@ public final class HudEventOverlay {
         var draw=foreground?imgui.ImGui.getForegroundDrawList():imgui.ImGui.getBackgroundDrawList();
         if (!readiness.ready(browser,loaded,this::close)) {
             openBrowser();
+            if(browser!=null&&WebBrowser.ready()&&(pixelWidth!=(int)w||pixelHeight!=(int)h)){
+                browser.resize((int)w,(int)h);pixelWidth=(int)w;pixelHeight=(int)h;sentEvents=null;
+            }
             draw.addRectFilled(x,y,x+w,y+30,0xf2261d17,6);
             draw.addText(x+10,y+6,0xffffdc8e,snapshot.getFirst().title());
             return;
@@ -223,9 +229,11 @@ public final class HudEventOverlay {
             pixelWidth = width;
             pixelHeight = height;
             browser.resize(pixelWidth, pixelHeight);
+            sentEvents = null;
         }
         if (!loaded || !browser.isTextureReady()) return null;
         if (!snapshot.equals(sentEvents)) {
+            readiness.sent(browser);
             browser.executeJavaScript("window.rhythmcEvents?.(" + JSON.toJson(snapshot) + ");",
                     "rhythmc-events.js", 1);
             sentEvents = snapshot;

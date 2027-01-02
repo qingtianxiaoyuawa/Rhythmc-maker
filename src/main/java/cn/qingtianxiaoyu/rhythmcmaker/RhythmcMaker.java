@@ -3467,7 +3467,7 @@ public final class RhythmcMaker implements ModInitializer {
     private static int teleportToPlaybackScene(net.minecraft.server.command.ServerCommandSource source) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayerEntity player = source.getPlayerOrThrow();
         if (hasPlaybackSession(player.getUuid())) {
-            sendEditorFeedback(player, Text.literal("播放中不能使用快捷传送"));
+            sendEditorFeedback(player, Text.literal("播放中不能使用谱面定位"));
             return 0;
         }
         if (!(player.getEntityWorld() instanceof ServerWorld world) || !isEditorWorld(world) || loadActiveChart(player, source.getServer()) == null) {
@@ -3481,7 +3481,7 @@ public final class RhythmcMaker implements ModInitializer {
     private static int teleportToEditorPlatform(net.minecraft.server.command.ServerCommandSource source) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayerEntity player = source.getPlayerOrThrow();
         if (hasPlaybackSession(player.getUuid())) {
-            sendEditorFeedback(player, Text.literal("播放中不能使用快捷传送"));
+            sendEditorFeedback(player, Text.literal("播放中不能使用谱面定位"));
             return 0;
         }
         if (!(player.getEntityWorld() instanceof ServerWorld world) || !isEditorWorld(world) || loadActiveChart(player, source.getServer()) == null) {
@@ -4755,6 +4755,11 @@ public final class RhythmcMaker implements ModInitializer {
         for(var p:BlockPos.iterate(target.add(-1,-1,-1),target.add(1,1,1)))
             if(session.nativeBounds.inside(p.getX(),p.getY(),p.getZ()))session.nativeBefore.putIfAbsent(p.toImmutable(),world.getBlockState(p));
     }
+    public static long inspectionRevision(MinecraftServer server,String id){
+        if(!server.isOnThread())throw new IllegalStateException("server thread");
+        var state=CHART_CACHE_BY_ID.get(id);
+        return state==null?-1:state.revision;
+    }
     public static CompletableFuture<ChartInspection.Report> inspect(MinecraftServer server,String id) throws IOException{
         if(!server.isOnThread())throw new IllegalStateException("server thread");
         var state=CHART_CACHE_BY_ID.get(id);if(state==null)throw new IOException("谱面已关闭");
@@ -5581,17 +5586,8 @@ public final class RhythmcMaker implements ModInitializer {
             if(session.trial==null&&session.runtime.isRunning()){
                 var sample=cn.qingtianxiaoyu.rhythmcmaker.chart.playback.PlaybackRegion.sample(player.getUuid(),session.chart.id);
                 if(sample!=null){
-                    if(session.window==sample.region()&&session.pass!=sample.cycle()){
-                        session.loopReset=true;
-                        try{
-                            double edge=sample.region().from();
-                            session.rebuildAtSongTime(player,Math.nextDown(edge));
-                            session.runtime.resetEvents(edge);
-                        }finally{session.loopReset=false;}
-                    }
-                    session.window=sample.region();session.pass=sample.cycle();
                     session.runtime.rebase(sample.seconds(),nowNanos);
-                }else session.window=null;
+                }
             }
             // Scrubbing a frozen stage samples visuals, without consuming or sounding due notes.
             boolean frozenPreview = session.editorReturnPreview != null && !session.runtime.isRunning();
@@ -5703,10 +5699,8 @@ public final class RhythmcMaker implements ModInitializer {
             if (!session.runtime.isRunning() || !session.runtime.hasStarted(nowNanos)) continue;
             var sample=cn.qingtianxiaoyu.rhythmcmaker.chart.playback.PlaybackRegion.sample(player.getUuid(),session.chart.id);
             if(sample!=null){
-                if(session.window==sample.region()&&session.pass!=sample.cycle())session.runtime.resetEvents(sample.region().from());
-                session.window=sample.region();session.pass=sample.cycle();
                 session.runtime.rebase(sample.seconds(),nowNanos);
-            }else session.window=null;
+            }
             var runtimeStep = session.runtime.advance(
                     nowNanos, PLAYBACK_MAX_PRELOADS_PER_TICK, PLAYBACK_MAX_PRELOADS_PER_TICK);
             double songTime = runtimeStep.sourceSeconds();
@@ -6294,8 +6288,6 @@ public final class RhythmcMaker implements ModInitializer {
         }
     }
     private static final class ScrollJudgementSession {
-        private cn.qingtianxiaoyu.rhythmcmaker.chart.playback.PlaybackRegion window;
-        private long pass;
         private final ServerWorld world;
         private final ChartManifest chart;
         private final PlaybackScore score;
@@ -6460,9 +6452,6 @@ public final class RhythmcMaker implements ModInitializer {
         return value!=null && value.owner().equals(player)?value:null;
     }
     private static final class PlaybackSession {
-        private cn.qingtianxiaoyu.rhythmcmaker.chart.playback.PlaybackRegion window;
-        private boolean loopReset;
-        private long pass;
         private final PlayTest.Link trial;
         private int savedSlot;
         private boolean wasFlying,couldFly,trialPrimed;
@@ -6637,10 +6626,10 @@ public final class RhythmcMaker implements ModInitializer {
             clearEditorFireworks();
             // queueArenaScene coalesces requests when the target actually changes.
             // Cancelling a queued scene here also cancels same-scene seeks.
-            if(editorReturnPreview==null&&!loopReset)cancelPlaybackSceneImports(this);
+            if(editorReturnPreview==null)cancelPlaybackSceneImports(this);
             // A pause/seek inside the editor keeps matching note entities alive. The next
             // visibility pass removes only notes outside the sampled range or the new filter.
-            if(editorReturnPreview==null&&!loopReset){
+            if(editorReturnPreview==null){
                 for (var display : displays.values()) recycle(display);
                 displays.clear();
                 clearHoldDisplays();
@@ -6656,7 +6645,7 @@ public final class RhythmcMaker implements ModInitializer {
             hitNotes.clear();
             // The editor resets its note scheduler to lowerBound(corrected). Notes before
             // this time cannot become due, so there is no need to reinsert the whole prefix.
-            if(editorReturnPreview==null&&!loopReset)for (ChartManifest.Note note : notes) {
+            if(editorReturnPreview==null)for (ChartManifest.Note note : notes) {
                 if (noteTimes.getOrDefault(note.id, Double.POSITIVE_INFINITY) < corrected) hitNotes.add(note.id);
             }
             rebuildPersistentEffectState(player, corrected);
@@ -6694,7 +6683,7 @@ public final class RhythmcMaker implements ModInitializer {
                 else worldTime=TimeFade.wrap(openingTime(chart.initialTime,originalWorldTimeOfDay));
             }
             if(editorReturnPreview==null) {
-                if(!loopReset)clearTextDisplays();
+                clearTextDisplays();
                 clearGlowTeam();
             }
             clearHiddenNoteFilter();

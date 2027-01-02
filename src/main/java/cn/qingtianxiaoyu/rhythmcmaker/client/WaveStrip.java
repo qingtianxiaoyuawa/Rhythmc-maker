@@ -20,17 +20,78 @@ public final class WaveStrip {
         }
     }
     private int mode,drag=-1;
-    private boolean closed,onset,bookSnap;
+    private boolean closed,onset,displayOnly;
     private float height=48;
-    private double anchor,left,span=1,mouseBeat;
+    private double left,span=1,mouseBeat,visibleFrom,visibleTo;
     private String song;
     public boolean doubleClicked,changed,scrollFocus;
     public double pick;
-    private boolean rangeDrag;
+    private boolean managing;
+    private Authoring.Mark snapped,moving;
+    private long indexed=-1;
+    private List<Authoring.Mark> sorted=List.of();
+    private ChartManifest indexedChart;
+    private double moveTo;
+    private float wheelX,wheelY,wheelW,wheelH,wheel;
+    private int frame=-2;
+    void captureWheel(){
+        var io=ImGui.getIO();wheel=0;
+        if(frame!=ImGui.getFrameCount()||io.getMouseWheel()==0)return;
+        float dx=ImGui.getMousePosX()-wheelX,dy=ImGui.getMousePosY()-wheelY;
+        if(dx>=0&&dy>=0&&dx<wheelW&&dy<wheelH){
+            wheel=io.getMouseWheel();io.setMouseWheel(0);
+        }
+    }
+    private void bounds(float x,float y,float w,float h){
+        wheelX=x;wheelY=y;wheelW=w;wheelH=h;frame=ImGui.getFrameCount();
+    }
+    public List<Authoring.Mark> marks(ChartManifest c){
+        var data=Workstation.data(c);
+        if(indexedChart!=c||indexed!=Workstation.generation){
+            sorted=data.marks.stream().sorted(Comparator.comparingDouble(m->m.start(c))).toList();
+            indexedChart=c;indexed=Workstation.generation;
+        }
+        return sorted;
+    }
+    private int first(ChartManifest c,double beat){
+        var items=marks(c);
+        int l=0,r=items.size();
+        while(l<r){int mid=(l+r)>>>1;if(items.get(mid).start(c)<beat)l=mid+1;else r=mid;}
+        return l;
+    }
+    void center(ChartManifest c,double beat){
+        left=Math.clamp(beat/Authoring.last(c)-span/2,0,1-span);
+    }
+    void resetView(){left=0;span=1;}
+    double viewStart(){return visibleFrom;}
+    double viewEnd(){return visibleTo;}
+    void manage(boolean on){managing=on;}
+    public void display(ChartManifest c,float indent,float width,float maxHeight,double from,double to,double head,DoubleUnaryOperator source){
+        if(c==null||width<=indent+1||maxHeight<16)return;
+        float x=ImGui.getCursorScreenPosX(),y=ImGui.getCursorScreenPosY(),h=Math.min(maxHeight,48);
+        ImGui.dummy(width,h);
+        displayOnly=true;
+        try{paint(ImGui.getWindowDrawList(),c,x+indent,y,width-indent,h,from,to,head,source,b->b);}
+        finally{displayOnly=false;}
+    }
     public static String label(ChartManifest c,double b){
         double bpm=c.bpm,last=-1;
         if(c.bpms!=null)for(var event:c.bpms)if(event!=null&&event.beat<=b&&event.beat>last){bpm=event.bpm;last=event.beat;}
         return Workstation.number(1+b)+" Beat    "+Workstation.clock(Authoring.time(c,b))+"    "+Workstation.number(bpm)+" BPM";
+    }
+    public static boolean header(String title,boolean open){
+        float x=ImGui.getCursorScreenPosX(),y=ImGui.getCursorScreenPosY();
+        float w=Math.max(1,ImGui.getContentRegionAvailX()),h=ImGui.getFrameHeight()+6;
+        boolean click=ImGui.invisibleButton("##fold"+title,w,h);
+        var draw=ImGui.getWindowDrawList();
+        if(ImGui.isItemHovered())draw.addRectFilled(x,y,x+w,y+h,0x185fbcff,4);
+        float mid=y+h/2;
+        if(open)draw.addTriangleFilled(x+4,mid-3,x+14,mid-3,x+9,mid+3,0xffefc888);
+        else draw.addTriangleFilled(x+6,mid-5,x+6,mid+5,x+12,mid,0xffefc888);
+        draw.pushClipRect(x,y,x+w,y+h,true);
+        draw.addText(x+22,mid-ImGui.getTextLineHeight()/2,0xfff7eee2,title);
+        draw.popClipRect();
+        return click;
     }
     public void modes(){
         var n=new ImInt(mode);
@@ -43,7 +104,7 @@ public final class WaveStrip {
             for(int i=0;i<MODES.length;i++)if(ImGui.menuItem(MODES[i],"",mode==i))mode=i;
             ImGui.separator();
             if(ImGui.menuItem("吸附音乐瞬态","",onset))onset=!onset;
-            if(ImGui.menuItem("吸附书签","",bookSnap))bookSnap=!bookSnap;
+
             float[] v={height};
             ImGui.setNextItemWidth(135);
             if(ImGui.sliderFloat("高度",v,24,120,"%.0f"))height=v[0];
@@ -98,73 +159,75 @@ public final class WaveStrip {
             }
         }else draw.addText(x+9,mid-8,0xffc7b8a7,AudioWave.failed()?"音频分析失败":"正在准备波形…");
         double unit=w/(to-from);
-        var d=Workstation.data(c);
-        if(d.in!=null||d.out!=null||Workstation.looping(c)||rangeDrag){
-            float lo=x+(float)((local.applyAsDouble(d.start(c))-from)*unit);
-            float hi=x+(float)((local.applyAsDouble(d.end(c))-from)*unit);
-            int color=Workstation.looping(c)?0xffb0e36d:0xffc9ae6a;
-            if(hi>lo){
-                draw.addRectFilled(lo,y,hi,bottom,(color&0xffffff)|0x26000000);
-                draw.addRectFilled(lo,y,hi,y+2,color);
-            }
-            for(float edge:new float[]{lo,hi}){
-                draw.addLine(edge,y,edge,bottom,color,1.6f);
-                draw.addRectFilled(edge-3,y,edge+3,y+10,color,2);
-            }
-        }
-        float prior=Float.NEGATIVE_INFINITY;
-        for(var mark:d.marks){
-            float pos=x+(float)((local.applyAsDouble(mark.start(c))-from)*unit);
-            float tail=x+(float)((local.applyAsDouble(mark.end(c))-from)*unit);
-            if(pos>x+w||tail<x)continue;
-            if(tail>pos+.5f)draw.addRectFilled(pos,bottom-3,tail,bottom,mark.color());
-            draw.addTriangleFilled(pos-4,y+2,pos+4,y+2,pos,y+9,mark.color());
-            if(pos-x>=0&&pos>prior+12&&h>=34){
-                String name=mark.name();
-                var measured=new ImVec2();ImGui.calcTextSize(measured,name);float tw=measured.x;
-                draw.addRectFilled(pos+3,y+1,pos+10+tw,y+ImGui.getTextLineHeight()+3,0xdb221a13,2);
-                draw.addText(pos+6,y+1,mark.color(),name);prior=pos+tw;
+        if(!displayOnly){
+            float prior=x-200;
+            int i=first(c,source.applyAsDouble(from));
+            while(i<sorted.size()){
+                var mark=sorted.get(i++);
+                float pos=x+(float)((local.applyAsDouble(mark.start(c))-from)*unit);
+                if(pos>x+w)break;
+                int count=1;
+                while(i<sorted.size()&&x+(local.applyAsDouble(sorted.get(i).start(c))-from)*unit<pos+8){count++;i++;}
+                int color=mark==snapped?0xff72eeff:mark.color();
+                draw.addLine(pos,y,pos,bottom,0x6689a9ef);
+                draw.addTriangleFilled(pos-4,y+2,pos+4,y+2,pos,y+10,color);
+                if(pos>prior+10&&h>=34){
+                    String name=count>1?"×"+count:mark.name();
+                    var size=new ImVec2();ImGui.calcTextSize(size,name);
+                    if(pos+size.x+10>x+w)continue;
+                    draw.addRectFilled(pos+4,y,pos+10+size.x,y+ImGui.getTextLineHeight()+3,0xe6221a13,2);
+                    draw.addText(pos+7,y+1,color,name);prior=pos+size.x;
+                }
             }
         }
+        if(!Double.isFinite(head)){draw.popClipRect();return;}
         float p=x+(float)((head-from)*unit);
-        draw.addLine(p,y,p,bottom,0xff7fceff,1.7f);
+        draw.addLine(p,y,p,bottom,0xffffffff,1.5f);
         draw.popClipRect();
     }
 
     double practiceIn,practiceOut;
     void practice(ChartManifest c,double a,double b){
-        float x=ImGui.getCursorScreenPosX(),y=ImGui.getCursorScreenPosY(),w=Math.max(1,ImGui.getContentRegionAvailX());
-        float h=ImGui.getIO().getDisplaySizeY()<820?48:64;
-        ImGui.invisibleButton("##practice",w,h);
-        var draw=ImGui.getWindowDrawList();double end=Authoring.last(c);
-        paint(draw,c,x,y,w,h,0,end,a,v->v,v->v);
-        float p=x+(float)(a/end*w),q=x+(float)(b/end*w);
-        draw.addRectFilled(p,y,Math.max(p,q),y+h,0x3692ef72);
-        draw.addRect(p,y,Math.max(p,q),y+h,0xff9adf79);
-        double at=Math.clamp((ImGui.getMousePosX()-x)/w,0,1)*end;
-        if(!ImGui.getIO().getKeyAlt())at=Math.min(end,Math.round(at*c.divisionsPerBeat)/(double)Math.max(1,c.divisionsPerBeat));
-        if(ImGui.isItemHovered())ImGui.setTooltip(label(c,at)+"\n拖动选择测试范围，不改变全局循环区间");
-        if(ImGui.isItemClicked(0)){anchor=at;drag=4;}
-        changed=false;
-        if(!ImGui.isMouseDown(0))drag=-1;
-        if(drag==4&&Math.abs(at-anchor)>.000001){
-            practiceIn=Math.min(at,anchor);practiceOut=Math.max(at,anchor);changed=true;
-        }
+        practiceIn=a;practiceOut=b;
+        overview(c,Double.NaN,Math.clamp(ImGui.getIO().getDisplaySizeY()*.16f,86,152),true);
     }
     /** Menus use beat coordinates with a zoomable full-song viewport. */
     public void overview(ChartManifest c,double at,float h,boolean handles){
-        if(!Objects.equals(c.id,song)){left=0;span=1;song=c.id;}
+        if(!Objects.equals(c.id,song)){left=0;span=1;song=c.id;drag=-1;moving=null;}
         double max=Authoring.last(c);
         double begin=max*left,finish=max*(left+span);
         float x=ImGui.getCursorScreenPosX(),y=ImGui.getCursorScreenPosY(),w=Math.max(1,ImGui.getContentRegionAvailX());
+        bounds(x,y,w,h);
         ImGui.invisibleButton("##audioOverview",w,h);
         scrollFocus=ImGui.isItemHovered();changed=doubleClicked=false;pick=at;
-        paint(ImGui.getWindowDrawList(),c,x,y,w,h,begin,finish,at,b->b,b->b);
+        visibleFrom=begin;visibleTo=finish;
+        var draw=ImGui.getWindowDrawList();
+        paint(draw,c,x,y,w,h,begin,finish,at,b->b,b->b);
+        draw.pushClipRect(x,y,x+w,y+h,true);
+        draw.addRectFilled(x,y+h-ImGui.getTextLineHeight()-6,x+w,y+h,0xe2241b15);
+        double tick=Math.pow(2,Math.ceil(Math.log((finish-begin)*120/w)/Math.log(2)));
+        for(double b=Math.ceil(begin/tick)*tick;b<finish&&b+tick>b;b+=tick){
+            float px=x+(float)((b-begin)*w/(finish-begin));
+            draw.addLine(px,y+22,px,y+h,0x33555555);
+            if(px+78<x+w)draw.addText(px+4,y+h-ImGui.getTextLineHeight()-3,0xffdfd2c4,Workstation.number(b+1)+" Beat");
+        }
+        if(handles){
+            float a=x+(float)((practiceIn-begin)*w/(finish-begin)),b=x+(float)((practiceOut-begin)*w/(finish-begin));
+            if(a<b){
+                draw.addRectFilled(x,y,Math.max(x,a),y+h,0x690f0c09);
+                draw.addRectFilled(Math.min(x+w,b),y,x+w,y+h,0x690f0c09);
+                draw.addRectFilled(a,y,b,y+h,0x249f8541);
+            }
+            draw.addLine(a,y,a,y+h,0xff9ce86a,3);
+            draw.addLine(b,y,b,y+h,0xff66bbff,3);
+        }
+        draw.popClipRect();
         var io=ImGui.getIO();
         if(scrollFocus){
             double frac=Math.clamp((ImGui.getMousePosX()-x)/w,0,1);
-            if(io.getMouseWheel()!=0){
-                double size=Math.clamp(span*Math.pow(.76,io.getMouseWheel()),Math.min(1,.25/max),1);
+            float delta=wheel+io.getMouseWheel();
+            if(delta!=0){
+                double size=Math.clamp(span*Math.pow(.76,delta),Math.min(1,.25/max),1);
                 left=Math.clamp(left+frac*(span-size),0,1-size);span=size;io.setMouseWheel(0);
             }
             if(ImGui.isMouseDragging(2))left=Math.clamp(left-io.getMouseDeltaX()/w*span,0,1-span);
@@ -188,65 +251,93 @@ public final class WaveStrip {
         draw.popClipRect();
         ImGui.sameLine(0,0);
         float w=width-pad;
+        bounds(x+pad,y,w,h);
         ImGui.invisibleButton("##waveTime",w,h);
         boolean hot=editable&&ImGui.isItemHovered();
         if(!closed)paint(draw,c,x+pad,y,w,h,from,to,head,source,local);
         else draw.addLine(x+pad,y+8,x+width,y+8,0xff44372d);
         changed=doubleClicked=false;
-        if(hot&&ImGui.getIO().getMouseWheel()!=0){
-            zoom.accept((double)Math.clamp((ImGui.getMousePosX()-x-pad)/w,0,1),ImGui.getIO().getMouseWheel());
+        if(hot&&wheel+ImGui.getIO().getMouseWheel()!=0){
+            zoom.accept((double)Math.clamp((ImGui.getMousePosX()-x-pad)/w,0,1),wheel+ImGui.getIO().getMouseWheel());
             ImGui.getIO().setMouseWheel(0);
         }
-        if(editable&&!closed)interact(c,hot,x+pad,w,from,to,source,local,true,true);
+        if(editable&&!closed)interact(c,hot,x+pad,w,from,to,source,local,false,true);
         else drag=-1;
         if(changed)seek.accept(local.applyAsDouble(pick));
         options();
         ImGui.popID();
     }
+    static double grid(double raw,double max,int divisions){
+        int n=Math.max(1,divisions);
+        return raw>=max-1e-8?max:Authoring.finite(Math.round(raw*n)/(double)n,max);
+    }
     private void interact(ChartManifest c,boolean hot,float x,float w,double lo,double hi,
                           DoubleUnaryOperator src,DoubleUnaryOperator local,boolean handles,boolean editor){
-        var d=Workstation.data(c);
         double at=lo+Math.clamp((ImGui.getMousePosX()-x)/w,0,1)*(hi-lo);
-        double beat=Authoring.finite(src.applyAsDouble(at),Authoring.last(c));
-        double tol=(hi-lo)/w*6;
-        if(hot){
-            ImGui.setTooltip(label(c,beat)+(editor?"\nShift 拖动设区间 · Alt 暂停吸附 · 右键打开书签和区间菜单":"\n滚轮缩放 · 中键拖动平移 · 双击中键复位\n右键打开书签和区间菜单"));
-            if(ImGui.isMouseClicked(1)){
-                mouseBeat=beat;ImGui.openPopup("wave-mark");
-            }
-            if(ImGui.isMouseClicked(0)){
-                drag=0;
-                if(handles&&ImGui.getIO().getKeyShift())drag=3;
-                else if(handles&&(d.in!=null||d.out!=null||Workstation.looping(c))){
-                    if(Math.abs(local.applyAsDouble(d.start(c))-at)<tol)drag=1;
-                    else if(Math.abs(local.applyAsDouble(d.end(c))-at)<tol)drag=2;
+        double max=Authoring.last(c),raw=Authoring.finite(src.applyAsDouble(at),max),beat=raw;
+        var cfg=ClientChartAccess.config();
+        var prior=snapped;snapped=null;
+        if(!hot&&drag<0)snapped=null;
+        if((hot||drag>=0)&&!ImGui.getIO().getKeyAlt()){
+            int n=Math.max(1,c.divisionsPerBeat);
+            if(cfg.snapGrid)beat=grid(raw,max,n);
+            if(editor&&onset&&AudioWave.active()!=null)beat=Authoring.fromTime(c,AudioWave.active().nearest(Authoring.time(c,raw),.045));
+            if(cfg.snapBookmarks&&(managing||raw>1e-8&&raw<max-1e-8)){
+                int index=first(c,raw);
+                double distance=Double.POSITIVE_INFINITY;
+                for(int i=Math.max(0,index-2);i<Math.min(sorted.size(),index+2);i++){
+                    var m=sorted.get(i);
+                    if(m==moving)continue;
+                    double delta=Math.abs(local.applyAsDouble(m.start(c))-at)*w/(hi-lo);
+                    if(delta<distance&&delta<=(m==prior?11:8)){
+                        distance=delta;snapped=m;beat=m.start(c);
+                    }
                 }
-                doubleClicked=ImGui.isMouseDoubleClicked(0);
             }
         }
-        if(ImGui.beginPopup("wave-mark")){
+        beat=Authoring.finite(beat,max);
+        if(hot){
+            String hint=handles?"左键起点 · 右键终点":editor?"单击定位播放头 · 右键添加书签":"双击传送";
+            ImGui.setTooltip((snapped==null?"":snapped.name().replace("%","%%")+"  ·  ")+label(c,beat)+"\n"+hint+" · Alt 暂停吸附");
+            float px=x+(float)((local.applyAsDouble(beat)-lo)*w/(hi-lo));
+            ImGui.getWindowDrawList().addLine(px,ImGui.getItemRectMinY(),px,ImGui.getItemRectMaxY(),0xff87eaff,1.4f);
+            if(ImGui.isMouseClicked(0)){
+                drag=0;doubleClicked=ImGui.isMouseDoubleClicked(0);
+                if(managing&&snapped!=null&&!doubleClicked&&ImGui.getMousePosY()<ImGui.getItemRectMinY()+22){
+                    moving=snapped;moveTo=beat;
+                }
+            }else if(ImGui.isMouseClicked(1)){
+                if(handles)drag=1;
+                else if(editor||managing){mouseBeat=beat;ImGui.openPopup("wave-mark");}
+            }
+        }
+        if((editor||managing)&&ImGui.beginPopup("wave-mark")){
             if(ImGui.menuItem("在此添加书签"))Workstation.mark(c,mouseBeat);
-            if(ImGui.menuItem("设为入点")){d.in=mouseBeat;if(d.end(c)<=mouseBeat)d.out=null;Workstation.save(c);}
-            if(ImGui.menuItem("设为出点")){d.out=mouseBeat;if(d.start(c)>=mouseBeat)d.in=0.;Workstation.save(c);}
-            if(d.valid(c)&&ImGui.menuItem(Workstation.looping(c)?"关闭循环":"循环播放此区间"))Workstation.enable(c,!Workstation.looping(c));
             ImGui.endPopup();
         }
         if(drag<0)return;
-        if(!ImGui.isMouseDown(0)){
-            if(drag>0)Workstation.save(c);
-            rangeDrag=false;drag=-1;return;
+        if(!ImGui.isMouseDown(drag)&&!ImGui.isMouseClicked(drag)){
+            if(moving!=null){
+                var data=Workstation.data(c);int i=data.marks.indexOf(moving);
+                if(i>=0&&moveTo!=moving.start(c)){data.marks.set(i,moving.move(moveTo,c));Workstation.save(c);}
+                moving=null;
+            }
+            drag=-1;return;
         }
-        if(!ImGui.getIO().getKeyAlt()){
-            if(handles)beat=Math.rint(beat*Math.max(1,c.divisionsPerBeat))/Math.max(1,c.divisionsPerBeat);
-            if(onset&&AudioWave.active()!=null)beat=Authoring.fromTime(c,AudioWave.active().nearest(Authoring.time(c,beat),.045));
-            if(bookSnap)for(var m:d.marks)if(Math.abs(m.start(c)-beat)<tol)beat=m.start(c);
+        if(!editor&&span<1&&ImGui.isMouseDragging(drag)){
+            double direction=ImGui.getMousePosX()<x+5?-1:ImGui.getMousePosX()>x+w-5?1:0;
+            left=Math.clamp(left+direction*span*ImGui.getIO().getDeltaTime()*.7,0,1-span);
         }
-        beat=Authoring.finite(beat,Authoring.last(c));
-        if(drag==3&&ImGui.isMouseClicked(0))anchor=beat;
-        rangeDrag=drag>0;
-        if(drag==3)d.range(c,anchor,beat);
-        else if(drag==1)d.in=Math.max(0,Math.min(beat,d.end(c)-.001));
-        else if(drag==2)d.out=Math.min(Authoring.last(c),Math.max(beat,d.start(c)+.001));
+        if(moving!=null){
+            if(!ImGui.isMouseDragging(0)){pick=moveTo;changed=true;return;}
+            moveTo=beat;
+        }
+        if(handles){
+            if(drag==0&&beat<practiceOut)practiceIn=beat;
+            else if(drag==1&&beat>practiceIn)practiceOut=beat;
+            else return;
+            changed=true;
+        }
         else{pick=beat;changed=true;}
     }
 }

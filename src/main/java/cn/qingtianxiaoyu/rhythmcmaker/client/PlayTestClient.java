@@ -233,8 +233,7 @@ public final class PlayTestClient {
         }
         if(MC.currentScreen==null && s.link.ready && !s.paused && !s.running && s.countdown==0){
             if(!s.wasPaused)MC.player.getInventory().setSelectedSlot(0);
-            s.countdown=System.nanoTime()+(s.rounds.isEmpty()||s.link.setup.practice()==null?1_000_000_000L:
-                    Math.max(1L,Math.round(s.link.setup.practice().waitSeconds()*1e9)));
+            s.countdown=System.nanoTime()+1_000_000_000L;
         }
         if(s.running && MC.currentScreen!=null && !(MC.currentScreen instanceof PlayTestPanel)){
             if(!s.paused){s.pauseAudio();s.link.playing=false;s.wasPaused=true;s.running=false;s.countdown=0;}
@@ -279,24 +278,13 @@ public final class PlayTestClient {
         s.emit(camera,seconds);
         var practice=s.link.setup.practice();
         boolean done=s.game.hits.size()==s.game.total()&&seconds>=s.game.end&&(practice!=null||audio.isAtEnd());
-        if(practice!=null&&!s.ending){
-            boolean miss=practice.retryMiss()&&s.game.miss>0;
-            if(done||miss){
-                if(done||s.rounds.size()+1<practice.attempts()){
-                    s.rounds.add(done?s.game.acc():-1.);
-                    s.streak=done&&!miss&&practice.target()>0&&s.game.acc()>=practice.target()?s.streak+1:0;
-                    if(s.rounds.size()<practice.attempts()&&s.streak<practice.consecutive()){
-                        s.stop(true,false,null);return;
-                    }
-                }
-            }
-        }
+        if(done&&practice!=null&&!s.ending)s.rounds.add(s.game.acc());
         if(done)s.stop(false,true,null);
     }
     private Vector3d lastEye;
     private double lastAimTime=Double.NaN;
     private final java.util.List<Double> rounds=new java.util.ArrayList<>();
-    private int streak;
+
     private long pointerAt;
     private void emit(PlayTest.View view,double time){
         var opt=book.options;
@@ -359,7 +347,7 @@ public final class PlayTestClient {
                 if(error!=null){ClientChartAccess.status(error);return;}
                 if(retry){
                     startTrial(book,link.setup);
-                    if(current!=null&&link.setup.practice()!=null){current.rounds.addAll(rounds);current.streak=streak;}
+
                     return;
                 }
                 if(finished){

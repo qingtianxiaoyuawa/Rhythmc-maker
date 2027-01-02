@@ -1484,10 +1484,8 @@ public final class EffectEditorImGuiView {
         else ImGui.text(positionText);
         float waveWidth=Math.max(1,ImGui.getContentRegionAvailX());
         double waveOffset=offset();
-        audioWave.timeline(chart,Math.min(240,Math.max(96,waveWidth*.26f)),waveWidth,ImGui.getContentRegionAvailY()-107,
-                timelineZoomMin*maxBeat,timelineZoomMax*maxBeat,playhead[0],v->v+waveOffset,v->v-waveOffset,
-                b->seekExact(b,maxBeat),(pos,wheel)->zoomTimelineAt(pos.floatValue(),0,1,wheel),
-                !inputLocked&&!timelinePopupOpen()&&!spatial.active());
+        audioWave.display(chart,Math.min(240,Math.max(96,waveWidth*.26f)),waveWidth,ImGui.getContentRegionAvailY()-107,
+                timelineZoomMin*maxBeat,timelineZoomMax*maxBeat,playhead[0],v->v+waveOffset);
         if(second&&!protectedSelection()&&clipInspector.curves.render(selectedEvent(),this::rememberForUndo,this::modified)){
             ImGui.end();return;
         }
@@ -1735,7 +1733,7 @@ public final class EffectEditorImGuiView {
                 draw.addLine(x-3,y+i*3,x+7,y-i*5,color,1.5f);
             }
         }
-        if(ImGui.isItemHovered())ImGui.setTooltip(snap?(magnet?"磁吸已开启":"磁吸已关闭")+" · M 切换 / Alt 自由裁边":"剪辑与更多 · 时间轴导航与吸附");
+        if(ImGui.isItemHovered())ImGui.setTooltip(snap?(magnet?"磁吸已开启":"磁吸已关闭")+" · Shift + M 切换 / Alt 自由裁边":"剪辑与更多 · 时间轴导航与吸附");
         return hit;
     }
 
@@ -2094,8 +2092,16 @@ public final class EffectEditorImGuiView {
         }
         if (io.getWantTextInput() || ImGui.isMouseDown(0) || blocksStageShortcut()
                 || timelineDragSnapshot!=null || studioLibrary.dragging()) return false;
-        if((parents.isEmpty()||(input.modifiers()&GLFW.GLFW_MOD_ALT)==0)
-                &&cn.qingtianxiaoyu.rhythmcmaker.client.Workstation.key(input,chart,playhead[0]+offset(),b->seekExact(b-offset(),timelineMaxBeat())))return true;
+        if(input.key()==GLFW.GLFW_KEY_M){
+            int mods=input.modifiers()&(GLFW.GLFW_MOD_CONTROL|GLFW.GLFW_MOD_ALT|GLFW.GLFW_MOD_SHIFT|GLFW.GLFW_MOD_SUPER);
+            if(second&&mods==GLFW.GLFW_MOD_SHIFT){magnet=!magnet;return true;}
+            if(mods==0&&chart!=null){
+                double at=RhythmcMakerClient.isEffectEditorPlaybackRequested()
+                        ?RhythmcMakerClient.effectEditorCurrentBeat():playhead[0]+offset();
+                cn.qingtianxiaoyu.rhythmcmaker.client.Workstation.mark(chart,at);
+                return true;
+            }
+        }
         if (input.key() == GLFW.GLFW_KEY_R && (input.modifiers() & (GLFW.GLFW_MOD_ALT | GLFW.GLFW_MOD_SHIFT | GLFW.GLFW_MOD_CONTROL | GLFW.GLFW_MOD_SUPER)) == 0) {
             if (!createHeld) createRequested = true;
             createHeld = true;
@@ -2110,7 +2116,7 @@ public final class EffectEditorImGuiView {
                 cutSelection();return true;
             }
             if(control&&input.key()==GLFW.GLFW_KEY_G){group(shift);return true;}
-            if(input.key()==GLFW.GLFW_KEY_M&&!control){magnet=!magnet;return true;}
+
             if(shift&&input.key()==GLFW.GLFW_KEY_DELETE){rippleRequest=true;return true;}
         }
         if (control && input.key() == GLFW.GLFW_KEY_C) { copySelectedEffects(); return true; }

@@ -42,6 +42,9 @@ public final class WebSidebarHud {
     public void register() {
         ClientLifecycleEvents.CLIENT_STARTED.register(client -> HudReadiness.onClientStarted());
         WebBrowser.addListener(new WebBrowser.Listener() {
+            @Override public void onLoadStart(WebBrowser source,String url){
+                MinecraftClient.getInstance().execute(()->{if(source==browser){loaded=false;sentContent=null;}});
+            }
             @Override
             public void onLoadEnd(WebBrowser source, String url, int status) {
                 MinecraftClient.getInstance().execute(() -> {
@@ -52,7 +55,7 @@ public final class WebSidebarHud {
                 });
             }
         });
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(this::close));
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(()->{close();readiness.reset();}));
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> close());
     }
 
@@ -107,6 +110,7 @@ public final class WebSidebarHud {
         if (!loaded || !browser.isTextureReady()) return;
         if (exiting != sentExit || !Objects.equals(identity, sentIdentity) || !sameContent(content, sentContent)) {
             String state = JSON.toJson(content) + "," + JSON.toJson(identity) + "," + exiting;
+            readiness.sent(browser);
             browser.executeJavaScript("window.rhythmcHud?.(" + state + ");", "rhythmc-sidebar.js", 1);
             sentContent = content;
             sentIdentity = identity;
