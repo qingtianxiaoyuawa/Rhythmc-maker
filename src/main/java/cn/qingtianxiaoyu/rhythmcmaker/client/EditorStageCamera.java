@@ -12,7 +12,7 @@ import org.lwjgl.glfw.GLFW;
 /** Screen-scoped B toggle. A late server reply cannot resurrect a closed editor's camera. */
 final class EditorStageCamera {
     private static int serial;
-    private static boolean held, wanted, active;
+    private static boolean held, outlineHeld, wanted, active;
     private static String lastDraft;
     private static long sentRevision = -1, nextUpdate, sentAt;
     private static boolean pending, editing;
@@ -32,6 +32,7 @@ final class EditorStageCamera {
     static boolean requested() { return wanted || active; }
     static void clear() {
         origin = null;
+        outlineHeld = false;
         ++serial; active = wanted = pending = editing = held = false;
         lastDraft = null; sentRevision = -1; nextUpdate = 0; interval = 33_000_000L;
         StageFlight.close();
@@ -43,8 +44,10 @@ final class EditorStageCamera {
     static void frame(cn.qingtianxiaoyu.rhythmcmaker.client.render.EffectPreviewViewport view,
                       boolean locked, long revision) {
         if(held&&!down(MinecraftClient.getInstance(),GLFW.GLFW_KEY_B))held=false;
+        if(outlineHeld&&!down(MinecraftClient.getInstance(),GLFW.GLFW_KEY_X))outlineHeld=false;
         if (!active || !wanted) return;
         StageFlight.frame(view,locked,revision);
+        cn.qingtianxiaoyu.rhythmcmaker.client.render.HudEventOverlay.getInstance().renderGuide(view);
         boolean continuous = ImGui.isMouseDown(0) || ImGui.getIO().getWantTextInput();
         boolean finished = editing && !continuous;
         editing = continuous;
@@ -58,9 +61,21 @@ final class EditorStageCamera {
             nextUpdate=now+500_000_000L;
         }
     }
-    static void release(int key) { if (key == GLFW.GLFW_KEY_B) held = false; }
+    static void release(int key) {
+        if (key == GLFW.GLFW_KEY_B) held = false;
+        if (key == GLFW.GLFW_KEY_X) outlineHeld = false;
+    }
 
     static boolean press(KeyInput key, boolean locked) {
+        if (active && TrackGuideRenderer.shortcut(key)) {
+            if (outlineHeld) return true;
+            outlineHeld = true;
+            var player = MinecraftClient.getInstance().player;
+            if (!locked && player != null && ImGuiRuntime.isInitialized() && !ImGui.getIO().getWantTextInput()
+                    && (!ImGui.isMouseDown(0) || StageFlight.captured()))
+                TrackGuideRenderer.toggle(true);
+            return true;
+        }
         if (key.key() != GLFW.GLFW_KEY_B || (key.modifiers() & GLFW.GLFW_MOD_CONTROL)!=0) return false;
         if (held) return true;
         held = true;

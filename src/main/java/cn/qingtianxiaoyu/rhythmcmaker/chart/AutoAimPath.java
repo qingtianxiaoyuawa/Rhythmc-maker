@@ -22,9 +22,10 @@ final class AutoAimPath {
     // the camera-independent geometry only at the exact judgement time.
     private final Target[] upcoming = new Target[512];
     private final int[] upcomingIndices = new int[upcoming.length];
+    private cn.qingtianxiaoyu.rhythmcmaker.common.scene.SceneManifest.Point origin;
     private Target targetAt(int index, double now) {
         double due = times[index];
-        if (now > due + EPS) return game.target(game.notes.get(index), now);
+        if (now > due + EPS) return game.contactTarget(index, now);
         int slot = index & (upcoming.length - 1);
         if (upcoming[slot] == null || upcomingIndices[slot] != index) {
             upcoming[slot] = game.target(game.notes.get(index), due);
@@ -138,10 +139,6 @@ final class AutoAimPath {
 
     private List<Box> chord(int start,int end,Vector3d eye,double now){
         var boxes=new ArrayList<Box>(Math.min(MAX_ALTERNATIVES,end-start));
-        if(end-start==1){
-            if(available(start,now))boxes.add(new Box(start,targetAt(start,now),game.notes.get(start).type==1));
-            return boxes;
-        }
         var retained=new HashSet<Shape>();
         var inputs=end-start>MAX_ALTERNATIVES?new HashSet<PoseKey>():null;
         PriorityQueue<Option> best=null;
@@ -320,8 +317,18 @@ final class AutoAimPath {
         for(;i<times.length && times[i]<=now+2.4*rate && steps.size()<16;){
             int start=i;
             do{i++;}while(i<times.length && Math.abs(game.notes.get(start).beat-game.notes.get(i).beat)<1e-6);
-            var boxes=chord(start,i,view.eye(),now);
-            if(!boxes.isEmpty())steps.add(choices(boxes,view.eye(),times[start]));
+            int only=nextAimed[start];
+            while(only<i && !available(only,now))only=nextAimed[only+1];
+            if(only<i && nextAimed[only+1]>=i){
+                boolean look=game.notes.get(only).type==1;
+                steps.add(List.of(new Shot(times[only],new int[]{only},targetAt(only,now).aimPoint(view.eye()),look?1:0,look?0:1)));
+            }else if(only<i){
+                var boxes=chord(start,i,view.eye(),now);
+                if(!boxes.isEmpty())steps.add(choices(boxes,view.eye(),times[start]));
+            }
+            // A forced waypoint separates the route into independent shortest paths.
+            // Anything beyond it adds the same cost to every preceding alternative.
+            if(steps.size()>=2 && steps.getLast().size()==1)break;
             // Include the full next chord, even if it starts with a body note.
             if(i<times.length && nextAimed[i]>i){
                 int at=nextAimed[i];
@@ -329,6 +336,8 @@ final class AutoAimPath {
                 i=at;
             }
         }
+        if(steps.getFirst().size()==1 && (steps.size()==1 || steps.get(1).size()==1))
+            return new Plan(steps.getFirst().getFirst(),steps.size()==1?null:steps.get(1).getFirst());
         double[] cost=null;
         Vector3d[] rays=null;
         int best=0,exit=0;
@@ -406,6 +415,11 @@ final class AutoAimPath {
     }
 
     Vector3d steer(View view,double now,int first){
+        if(!Objects.equals(origin,game.link.center)){
+            origin=game.link.center;
+            Arrays.fill(upcoming,null);
+            plan=null;
+        }
         if(output==null || now<last-1e-5){
             output=new Vector3d(view.aim()).normalize();
             last=now;passed=track=0;plan=null;idle=false;
@@ -436,25 +450,33 @@ final class AutoAimPath {
             idle=false;
             boolean continuous=prior!=null && plan.shot.time>prior.shot.time+EPS
                     && Math.abs(arrive-now)<.1*rate;
-            depart=continuous?Math.min(now,arrive):now;
+            // At low FPS the last contact was sampled after its nominal beat.
+            // Start from that rendered frame instead of replaying the overrun.
+            depart=continuous?Math.min(now,Math.max(arrive,now-elapsed)):now;
             arrive=plan.shot.time;
             previousPoint=continuous?prior.shot.point:null;
             startRay=new Vector3d(output);
             if(continuous)incoming.set(outgoing);else incoming.zero();
-            if(arrive<=depart && prior!=null && prior.shot.time==plan.shot.time)
-                arrive=depart+Math.min(.066*rate,Math.max(.012,plan.shot.time+.098-now));
+            if(arrive<=depart && prior!=null && prior.shot.time==plan.shot.time){
+                // A split chord starts as soon as the previous click lands. Reserve
+                // the return trip to the next LOOK, including the current frame.
+                depart=now-Math.min(elapsed,.066*rate);
+                double budget=plan.exit==null?.066*rate:Math.clamp((plan.exit.time-depart)*.5,.012*rate,.066*rate);
+                arrive=depart+Math.min(budget,Math.max(.012,plan.shot.time+.098-depart));
+            }
         }
         var end=ray(view.eye(),contact(plan.shot,view,now),output);
         var start=previousPoint==null?startRay:ray(view.eye(),previousPoint,startRay);
         double duration=arrive-depart;
         double t=duration<=EPS?1:Math.clamp((now-depart)/duration,0,1);
         var exit=plan.exit;
-        if(exit!=null && exit.time-arrive<=LINK_SECONDS*rate)
+        if(exit!=null && exit.time>arrive+EPS && exit.time-arrive<=LINK_SECONDS*rate)
             outgoing.set(tangent(start,end,ray(view.eye(),exit.point,end),duration,exit.time-arrive));
         else outgoing.zero();
         // Hermite passes through the centres with shared derivatives. Very short
         // jumps retain a linear component to avoid the stop-and-sprint effect.
-        double cubic=Math.clamp((duration/rate-.045)/.14,.18,1);
+        double cubic=Math.clamp((duration/rate-.055)/.12,0,1);
+        if(incoming.dot(outgoing)>EPS && duration>.1*rate) cubic=1;
         double eased=t+cubic*t*(1-t)*(2*t-1);
         var aim=blend(start,end,eased)
                 .fma(cubic*duration*t*(1-t)*(1-t),incoming)
@@ -466,9 +488,9 @@ final class AutoAimPath {
     private Vector3d follow(Vector3d ray,double dt){
         if(!ray.isFinite()||ray.lengthSquared()<1e-12)return new Vector3d(output);
         ray.normalize();
-        double angle=output.angle(ray);
         double maxTurn=18*Math.min(.080,dt/rate);
-        if(angle>maxTurn && angle>1e-8){
+        if(output.dot(ray)<Math.cos(maxTurn)){
+            double angle=output.angle(ray);
             var axis=new Vector3d(output).cross(ray);
             if(axis.lengthSquared()<1e-12){
                 if(output.dot(ray)>0)ray.set(output);

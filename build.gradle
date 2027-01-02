@@ -1045,3 +1045,11 @@ tasks.register("firstPlaybackRegression", JavaExec) {
     mainClass = "cn.qingtianxiaoyu.rhythmcmaker.chart.FirstPlaybackRegression"
 }
 tasks.named("check") { dependsOn tasks.named("firstPlaybackRegression") }
+
+tasks.register("playbackGuideRegression", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "cn.qingtianxiaoyu.rhythmcmaker.client.PlaybackGuideRegression"
+}
+tasks.named("check") { dependsOn tasks.named("playbackGuideRegression") }

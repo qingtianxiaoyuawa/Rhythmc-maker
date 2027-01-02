@@ -63,7 +63,7 @@ public final class PlayTest {
         public Vector3d intersection(View view){
             double d=view.aim.dot(axis);
             if(Math.abs(d)<1e-7)return null;
-            double t=new Vector3d(point).sub(view.eye).dot(axis)/d;
+            double t=((point.x-view.eye.x)*axis.x+(point.y-view.eye.y)*axis.y+(point.z-view.eye.z)*axis.z)/d;
             return t>0?new Vector3d(view.eye).fma(t,view.aim):null;
         }
         public boolean contains(View view){
@@ -133,6 +133,24 @@ public final class PlayTest {
     private static Vector3d world(Point c,Vector3f offset,double dy){
         return new Vector3d(c.x()+offset.x,c.y()+offset.y+dy,c.z()-offset.z);
     }
+    // Aimed contacts are queried by the camera, click and judgement in the same frame.
+    // Keep the cache private to this trial and invalidate on time or scene changes.
+    private final Target[] contacts=new Target[32];
+    private final int[] contactIndices=new int[32];
+    private double contactTime=Double.NaN;
+    private Point contactOrigin;
+    Target contactTarget(int index,double now){
+        if(now!=contactTime || !Objects.equals(contactOrigin,link.center)){
+            Arrays.fill(contacts,null);
+            contactTime=now;contactOrigin=link.center;
+        }
+        int slot=index & (contacts.length-1);
+        if(contacts[slot]==null || contactIndices[slot]!=index){
+            contacts[slot]=target(notes.get(index),now);
+            contactIndices[slot]=index;
+        }
+        return contacts[slot];
+    }
     public Target target(Note n,double seconds){
         double beat=score.beatAt(seconds);
         var track=score.track(n.trackId).poseAt(beat);
@@ -190,7 +208,7 @@ public final class PlayTest {
             for(int k=i;k<stop;k++){
                 var n=notes.get(k);
                 if(link.judged.contains(n.id))continue;
-                if(n.type==1 && !look)look=target(n,now).contains(camera);
+                if(n.type==1 && !look)look=contactTarget(k,now).contains(camera);
                 if(n.type==2 && !hold)hold=Math.abs(target(n,now).point.x-view.eye.x)<=.65;
             }
             for(int k=i;k<stop;k++){
@@ -228,7 +246,7 @@ public final class PlayTest {
             var n=notes.get(i);
             if(n.type!=0 || link.judged.contains(n.id) || now-times[i]>WINDOW+1e-8)continue;
             if(cameraPath!=null && !cameraPath.readyToClick(now,times[i]))continue;
-            if(target(n,now).contains(view)){
+            if(contactTarget(i,now).contains(view)){
                 hit(i,tapGrade(Math.round((now-times[i])*1000)),now,"");
                 count++;
             }

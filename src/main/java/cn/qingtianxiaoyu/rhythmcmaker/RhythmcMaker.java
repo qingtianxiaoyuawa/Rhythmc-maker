@@ -39,6 +39,7 @@ import cn.qingtianxiaoyu.rhythmcmaker.client.playback.PlaybackFrameScheduler;
 import cn.qingtianxiaoyu.rhythmcmaker.client.playback.PlaybackDemandProfile;
 import cn.qingtianxiaoyu.rhythmcmaker.client.playback.PlaybackDiagnostics;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.playback.CaptionFrames;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.playback.TrackGuides;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.playback.StageNotePool;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.playback.StageNoteFrame;
 import cn.qingtianxiaoyu.rhythmcmaker.client.playback.DisplayPose;
@@ -992,7 +993,7 @@ public final class RhythmcMaker implements ModInitializer {
         PLAYBACK_SESSIONS.clear(); SCROLL_JUDGEMENT_SESSIONS.clear();
         STAGE_FOOTPRINTS.clear(); STAGE_RESERVES.clear(); EFFECT_PREVIEW_PLAYERS.clear();
         PLAYBACK_CHUNK_TICKETS_BY_PLAYER.clear(); PLAYBACK_CHUNK_TICKET_REFERENCES.clear();
-        CaptionFrames.clear(); stageTitle = null;
+        CaptionFrames.clear(); TrackGuides.clear(); stageTitle = null;
         EDITOR_TRACK_ADJUSTMENTS.clear(); EDITOR_TRACK_ADJUSTMENT_NOTICES.clear();
         SAVED_HOTBARS.clear(); SAVED_PLAYBACK_HOTBARS.clear(); SAVED_SCENE_INVENTORIES.clear();
         REGIONS.clear(); REGION_SCENES.clear(); ACTIVE_SCENE_EDITORS.clear(); ACTIVE_SCENE_CHARTS.clear();
@@ -4840,6 +4841,7 @@ public final class RhythmcMaker implements ModInitializer {
             }
             PlaybackSession session = new PlaybackSession(player.getUuid(), world, returnX, returnY, returnZ, returnYaw, returnPitch, chart, startSeconds, startNanos, trackOnly ? "track" : "formal", rate, originalEffects);
             PLAYBACK_SESSIONS.put(player.getUuid(), session);
+            TrackGuides.open(player.getUuid(), false);
             session.rebuildPersistentEffectState(player, Math.nextDown(startSeconds));
             session.runtime.resetEventsAfterEffectState(Math.nextDown(startSeconds));
             session.teleportToOpeningStage(player);
@@ -4933,6 +4935,7 @@ public final class RhythmcMaker implements ModInitializer {
                         next.editorViewSerial = request.serial();
                         SCROLL_JUDGEMENT_SESSIONS.remove(id);
                         PLAYBACK_SESSIONS.put(id, next);
+                        TrackGuides.open(id, true);
                         player.changeGameMode(GameMode.SPECTATOR);
                         next.teleportToOpeningStage(player);
                         next.seekEditorStage(player, beat);
@@ -5303,6 +5306,14 @@ public final class RhythmcMaker implements ModInitializer {
                 // Match the target pose to the interpolation horizon. A frozen preview has no lead.
                 displaySongTime = frozenPreview ? songTime : session.runtime.displaySeconds(nowNanos, session.noteHorizon());
                 session.frameBeat = session.score.beatAt(displaySongTime);
+                var guides = TrackGuides.requested(session.ownerId);
+                if (guides != null) {
+                    double nextBeat = session.runtime.isRunning()
+                            ? session.score.beatAt(session.runtime.currentSeconds(nowNanos + 50_000_000L))
+                            : session.currentPlaybackBeat;
+                    guides.sample(session.chart, session.score, session.judgeCenter,
+                            session.trackOnly ? session.playbackTrackId : -1, session.currentPlaybackBeat, nextBeat, nowNanos);
+                }
                 session.frameTracks.clear();
                 session.sourceTrackPositions.clear(); session.visualTrackPositions.clear();
                 session.advanceHoldPlayback(session.currentPlaybackBeat, player);
@@ -5835,6 +5846,7 @@ public final class RhythmcMaker implements ModInitializer {
             return;
         }
         PlaybackSession session = PLAYBACK_SESSIONS.remove(player.getUuid());
+        TrackGuides.close(player.getUuid());
         if (session == null) return;
         if(session.trial!=null){
             session.trial.closed=true;

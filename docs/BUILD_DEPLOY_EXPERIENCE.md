@@ -1331,3 +1331,31 @@ gradlew.bat --offline --build-cache --console=plain deploy --continue 通过（4
 - 210专项 · python -B -X utf8 game210.py hellolocalstressfinal 1152 648，使用 Java 21.0.3 与 PCL 实例库、16 个附加模组和隔离探针，退出码 0。
 - 210专项 · hellolocalstressfinal 成品第二次本地 MP3 全曲结束 143.777959 秒，4503/4503 个判定、成绩 1 条、2954 个 GL 样本零异常，文字进入提交 2483 次、过期 0，提取时拦截 413 次。两次都未加载录屏悬浮层，模拟风险提示 Esc 返回有效。尚未验证实际载入 AQ_Record 时稳定性，未操作用户录屏软件，未启动独立 Paper 端。
 - 210专项 · 部署核验通过。Rhythmc 3.0 上次启动加载 2.4.209，部署前按规则归档至 backups/releases，维护十份清单。2.4.210 构建与实例 mods 下的 Windows 成品均为 22,780,428 字节、元数据版本一致，SHA-256 43611c01eb693e5c457772832068f1831b444342b1e4798e4796713083fc51ef。旧包移除成功。仅新增回归任务到 check，未改变现有编辑界面布局。
+
+- 211专项 · Bench211 base211，Java 25 只读 Hello 测试副本，退出码 0。
+- 211专项 · Bench211 detail211，Java 25 只读 Hello 测试副本，退出码 0。
+- 211专项 · 基准首轮 javac 参数文件编码错误。javac 使用 UTF-8、java 启动器使用 936。2.4.210 同一 4503 节点 MP3 导入谱模拟移动，在 144fps 有 2 个 LOOK 未命中、30fps 有 2 个 TAP 偏晚。
+- 211专项 · gradlew.bat --offline --build-cache --console=plain autoAimRegression playTestRegression，BUILD SUCCESSFUL in 22s，退出码 0。
+- 211专项 · Bench211 aim211，Java 25 只读 Hello 测试副本，退出码 0。
+- 211专项 · 增量 javac / AutoAimRegression / Bench211 smooth211，退出码 1。
+- 211专项 · 增量 javac / AutoAimRegression / Bench211 smooth211b，退出码 0。
+- 211专项 · 增量 javac / AutoAimRegression / Bench211 smooth211c，退出码 0。
+- 211专项 · gradlew.bat --offline --build-cache --console=plain compileJava，BUILD SUCCESSFUL in 10s，退出码 0。
+- 211专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa211.gradle qaProdJar runClient -PqaRun=guide1 -PqaW=1280 -PqaH=720，BUILD SUCCESSFUL in 2m 42s，退出码 0。
+- 211专项 · gradlew.bat --offline --build-cache --console=plain playbackGuideRegression autoAimRegression playTestRegression hudEventQueueRegression stageInteractionRegression，BUILD SUCCESSFUL in 39s，退出码 0。
+- 211专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa211.gradle qaProdJar playbackGuideRegression hudEventQueueRegression stageInteractionRegression runClient -PqaRun=guide2 -PqaW=1280 -PqaH=720，BUILD SUCCESSFUL in 2m 57s，退出码 0。
+- 211专项 · 544989f 基线；时间轴帮助 17c4508，右上 WebGUI 07899d9。对应官方 Charter V2 的 TrackBoundsRenderer 在 BEFORE_DEBUG_RENDER 中用 gizmo 绘制。首轮实机发现标签偏大且向右偏，核对 1.21.11 GizmoDrawerImpl.Division 字节码，空 adjustLeft 才按字宽居中。第二轮正式播放、轨道与特效编辑器 B 预览暂停、继续、X 提示、隐藏与清理通过。按轨道数降低填充并改善小预览字号。javac 隔离检查参数文件含 Windows 反斜线导致类路径失效，换相对路径通过。
+- 211专项 · javac 编译 544989f 的 AutoAimPath 和 PlayTest 用于本机隔离基线对照，退出码 0。
+- 211专项 · Bench211 线程 CPU 检查 base211，10 轮预热后 7 轮中位数，退出码 0。
+- 211专项 · Bench211 线程 CPU 检查 j，10 轮预热后 7 轮中位数，退出码 0。
+- 211专项 · Hello 固定移动路径，30/60/144 FPS，10 次预热后 7 次中位数。TAP 和 LOOK 均为 217+3419 CRIT，基线 30 FPS 有 2 TAP LATE，144 FPS 有 2 LOOK MISS。HOLD/DODGE 走位未接管。60 FPS 每帧分配 4937→1685 字节、线程 CPU 7.183→5.387 微秒（本机计时粒度有限），相邻帧转角变化均值 .008250→.005909 弧度。非全客户端性能。
+- 211专项 · gradlew.bat --offline --build-cache --console=plain bumpPatchVersion verifyMakerDistribution deploy -PmakerWindows=true audioFormatSupportRegression playbackHotbarRegression，BUILD SUCCESSFUL in 8m 16s，退出码 0。
+- 211专项 · 完整回归 83 项，无跳过。目录 313 项不变，verify211.py 核对 Windows 版结构、CRC、元数据、18 个内置依赖、3 个轨道模板与 4 个区域文件，隔离测试探针未入包。
+- 211专项 · python -B -X utf8 game211.py guidefinal211 1280 720，使用 Java 21.0.3 与 PCL 实例库、16 个附加模组和隔离探针，退出码 3。
+- 211专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa211.gradle qaProdJar，BUILD SUCCESSFUL in 11s，退出码 0。
+- 211专项 · guidefinal211 隔离测试在后台世界落后 247 tick 时按固定客户端时刻发 X，尚未出现首个服务端播放样本，触发 not opened，游戏正常关服。改测试工具等待服务端实际开始及预览就绪，产品代码不变。
+- 211专项 · python -B -X utf8 game211.py guide211b 1280 720，使用 Java 21.0.3 与 PCL 实例库、16 个附加模组和隔离探针，退出码 0。
+- 211专项 · guide211b 成品实机通过。正式播放、跳播、停止清理、轨道及特效编辑器 B 预览暂停/继续、X 切换与快捷键保护通过，1280×720 截图可见右上 WebGUI 独立弹窗、远端框、同轨合并和位移分离。未修改常驻信息卡。
+- 211专项 · python -B -X utf8 game211.py hellolocal211 1280 720，使用 Java 21.0.3 与 PCL 实例库、16 个附加模组和隔离探针，退出码 0。
+- 211专项 · hellolocal211 成品隔离实机 PASS，143.78 秒 4503 次判定，成绩写入 1 次，GLerr=0，2657 次提交无过期绘制。TAP 206 CRIT、10 LATE、1 MISS，LOOK 3360 CRIT、59 MISS。固定帧率测试结果不能替代实机精准度，实际漏判原因仍需跟踪。
+- 211专项 · deploy211.ps1 部署核验通过，PCL Rhythmc 3.0/mods/rhythmc-maker-2.4.211.jar 与构建产物 SHA-256 均为 11ab190221dcbec68062634954454b47db390730d216b0a20c518ad077eefff2。已轮转 10 份备份。此时尚未提交推送。

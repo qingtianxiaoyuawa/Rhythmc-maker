@@ -23,6 +23,9 @@ public final class HudEventOverlay {
     private static final int CARD_ROW_PIXELS = 74;
     private static final int STACK_PADDING_PIXELS = 4;
     private final HudEventQueue events = new HudEventQueue();
+    private HudEventQueue.Event guide;
+    private long guideId, guideStart;
+    private boolean guideInEditor;
     private WebBrowser browser;
     private final HudReadiness readiness=new HudReadiness();
     private boolean loaded;
@@ -50,6 +53,7 @@ public final class HudEventOverlay {
         });
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(() -> {
             events.clear();
+            guide = null;
             close();
         }));
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
@@ -64,6 +68,56 @@ public final class HudEventOverlay {
 
     public void showToast(String title, String detail) {
         if (!timelineOpen()) events.toast(title, detail);
+    }
+
+    public void guideChanged(boolean shown, boolean editor) {
+        guideInEditor = editor;
+        guideStart = System.nanoTime();
+        guide = new HudEventQueue.Event(--guideId,shown ? "轨道轮廓已显示" : "轨道轮廓已隐藏",
+                shown ? "再按 X 隐藏轨道轮廓" : "按 X 重新显示轨道轮廓",-1,false);
+    }
+
+    private List<HudEventQueue.Event> withGuide(List<HudEventQueue.Event> items, boolean editor) {
+        if (guide == null) return items;
+        long age = System.nanoTime()-guideStart;
+        if (age>=1_860_000_000L || guideInEditor != editor) {
+            guide = null;
+            return items;
+        }
+        if (age>=1_600_000_000L && !guide.exiting())
+            guide = new HudEventQueue.Event(guide.id(),guide.title(),guide.detail(),-1,true);
+        var result = new java.util.ArrayList<HudEventQueue.Event>(items.size()+1);
+        result.add(guide);
+        result.addAll(items);
+        return result;
+    }
+
+    /** Timeline screens hide the regular HUD. Reuse the same WebGUI texture inside the stage. */
+    public void renderGuide(EffectPreviewViewport view) {
+        if (guide == null || view.width()<170 || view.height()<126) return;
+        var snapshot = withGuide(List.of(),true);
+        if (snapshot.isEmpty()) return;
+        float w = Math.min(244,view.width()-16), h = 78;
+        float x = view.right()-w-6, y = view.top()+46;
+        var draw = imgui.ImGui.getBackgroundDrawList();
+        if (!readiness.ready(browser,loaded,this::close)) {
+            openBrowser();
+            draw.addRectFilled(x,y,x+w,y+30,0xf2261d17,6);
+            draw.addText(x+10,y+6,0xffffdc8e,snapshot.getFirst().title());
+            return;
+        }
+        var image = updateTexture(snapshot,(int)w,(int)h);
+        if (image == null) return;
+        var texture = MinecraftClient.getInstance().getTextureManager().getTexture(image).getGlTexture();
+        if (texture instanceof net.minecraft.client.texture.GlTexture gl && !gl.isClosed())
+            draw.addImage(gl.getGlId(),x,y,x+w,y+h,0,0,1,1);
+    }
+
+    private void openBrowser() {
+        if(browser==null&&readiness.canOpen()){
+            try {browser=WebBrowser.create(pageUrl(),true);}
+            catch(RuntimeException unavailable){readiness.failed();}
+        }
     }
 
     public void notifySaveStatus(String message) {
@@ -116,7 +170,7 @@ public final class HudEventOverlay {
 
     public void render(DrawContext context, int sidebarHeight) {
         if (RhythmcMakerClient.isTimelineEditor(MinecraftClient.getInstance().currentScreen)) return;
-        List<HudEventQueue.Event> snapshot = events.snapshot(true);
+        List<HudEventQueue.Event> snapshot = withGuide(events.snapshot(true),false);
         if (snapshot.isEmpty() && browser == null) return;
 
         int screenWidth = context.getScaledWindowWidth();
@@ -139,29 +193,29 @@ public final class HudEventOverlay {
                 HudReadiness.card(context,y,Math.min(screenWidth-2*margin,Math.max(156,width)),margin,
                         event.title(),event.detail(),event.progress()/100d);y+=32;
             }
-            if(browser==null&&readiness.canOpen()){
-                try {browser=WebBrowser.create(pageUrl(),true);}
-                catch(RuntimeException unavailable){readiness.failed();}
-            }
+            openBrowser();
             if(browser==null||!WebBrowser.ready())return;
         }
-        if (pixelWidth != width * scale || pixelHeight != height * scale) {
-            pixelWidth = width * scale;
-            pixelHeight = height * scale;
+        var image = updateTexture(snapshot,width*scale,height*scale);
+        if (image != null) {
+            context.drawTexture(RenderPipelines.GUI_TEXTURED, image, screenWidth - width - margin, top,
+                    0, 0, width, height, width, height);
+        }
+    }
+
+    private net.minecraft.util.Identifier updateTexture(List<HudEventQueue.Event> snapshot,int width,int height) {
+        if (pixelWidth != width || pixelHeight != height) {
+            pixelWidth = width;
+            pixelHeight = height;
             browser.resize(pixelWidth, pixelHeight);
         }
-        if (!loaded || !browser.isTextureReady()) return;
+        if (!loaded || !browser.isTextureReady()) return null;
         if (!snapshot.equals(sentEvents)) {
             browser.executeJavaScript("window.rhythmcEvents?.(" + JSON.toJson(snapshot) + ");",
                     "rhythmc-events.js", 1);
             sentEvents = snapshot;
         }
-        if (snapshot.isEmpty()) return;
-        var image = browser.getTextureIdentifier();
-        if (image != null) {
-            context.drawTexture(RenderPipelines.GUI_TEXTURED, image, screenWidth - width - margin, top,
-                    0, 0, width, height, width, height);
-        }
+        return snapshot.isEmpty() ? null : browser.getTextureIdentifier();
     }
 
     private void close() {
