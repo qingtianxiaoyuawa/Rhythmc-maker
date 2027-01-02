@@ -27,18 +27,23 @@ final class PlayTestRecords {
         }
     }
     record Result(long timestamp,String title,String difficulty,String version,PlayTest.Setup setup,
-                  boolean paused,boolean best,int maxCombo,int[][] counts,List<PlayTest.Hit> issues) {
+                  boolean paused,boolean best,int maxCombo,int[][] counts,List<PlayTest.Hit> issues,List<Double> rounds) {
+        Result(long timestamp,String title,String difficulty,String version,PlayTest.Setup setup,
+               boolean paused,boolean best,int maxCombo,int[][] counts,List<PlayTest.Hit> issues){
+            this(timestamp,title,difficulty,version,setup,paused,best,maxCombo,counts,issues,List.of());
+        }
+        Result{rounds=rounds==null?List.of():List.copyOf(rounds);}
         int sum(int grade){int n=0;for(var row:counts)n+=row[grade];return n;}
         int total(){return sum(0)+sum(1)+sum(2)+sum(3);}
         double acc(){return PlayTest.acc(sum(0),sum(1)+sum(2),total());}
         String clear(){return PlayTest.clear(sum(0),sum(3),total(),acc());}
         boolean ranked(){return eligible(setup,paused)&&total()>0;}
-        String mode(){return setup.auto()?"AUTO":ranked()?"手动":"练习";}
+        String mode(){return setup.practice()!=null?(setup.auto()?"区间 AUTO":"区间练习"):setup.auto()?"AUTO":ranked()?"手动":"练习";}
         String date(){return Instant.ofEpochMilli(timestamp).atZone(ZoneId.systemDefault())
                 .format(DATE);}
     }
     static boolean eligible(PlayTest.Setup s,boolean paused){
-        return !paused && !s.auto() && s.origin()==0 && !s.basic() && s.rate()==1;
+        return s.practice()==null && !paused && !s.auto() && s.origin()==0 && !s.basic() && s.rate()==1;
     }
     final ChartManifest chart;
     final Path root,history,audio,optionsFile;
@@ -163,12 +168,13 @@ final class PlayTestRecords {
         },IO);
     }
     Result best(){return personalBest;}
-    Result finish(PlayTest game,boolean paused){
+    Result finish(PlayTest game,boolean paused){return finish(game,paused,List.of());}
+    Result finish(PlayTest game,boolean paused,List<Double> rounds){
         Result prior=best();
         boolean pb=eligible(game.link.setup,paused)&&game.total()>0&&(prior==null||game.acc()>prior.acc());
         var counts=Arrays.stream(game.counts).map(int[]::clone).toArray(int[][]::new);
         var result=new Result(System.currentTimeMillis(),chart.title,chart.difficulty,version,game.link.setup,paused,pb,
-                game.maxCombo,counts,game.hits.stream().filter(h->h.result()!=0).toList());
+                game.maxCombo,counts,game.hits.stream().filter(h->h.result()!=0).toList(),rounds);
         entries.addFirst(result);
         consider(result);
         return result;

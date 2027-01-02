@@ -35,7 +35,14 @@ final class TempoTimeline {
     void open(List<BpmEvent> data) {
         original=copy(data); source=ChartTiming.prepare(original,original.getFirst().bpm); undo.clear();redo.clear();notice="";
         restore(copy(data)); select(points.getFirst());
+        int delta=EditSessions.restore("BPM",key(data),undo,redo);
+        while(delta<0&&!undo.isEmpty()){history(true);delta++;}
+        while(delta>0&&!redo.isEmpty()){history(false);delta--;}
     }
+    private static Object key(List<BpmEvent> data){
+        return data.stream().map(p->List.of(p.beat,p.bpm)).toList();
+    }
+    void acknowledged(){EditSessions.saved("BPM",key(points),undo,redo);}
     private void restore(List<BpmEvent> data) {
         points=data;selected.clear();editing=null;moving=boxing=false;delta=0;
         timing=ChartTiming.prepare(data,data.getFirst().bpm);
@@ -149,8 +156,8 @@ final class TempoTimeline {
     }
     void row(ImDrawList draw,float left,float axis,float right,float top,float bottom,double start,
              float unit,double beat,boolean hovered,boolean create,int div){
-        float y=top+32,mx=ImGui.getMousePosX(),my=ImGui.getMousePosY();
-        draw.addRectFilled(left,top+12,right,y+20,0x66544142,4);
+        float y=top+Math.min(32,Math.max(12,(bottom-top)*.5f)),mx=ImGui.getMousePosX(),my=ImGui.getMousePosY();
+        draw.addRectFilled(left,Math.max(top,y-20),right,Math.min(bottom,y+20),0x66544142,4);
         draw.addText(left+11,y-9,PURPLE,"全谱 BPM");
         boolean over=hovered&&my>=top&&my<bottom&&mx>=axis-12&&mx<=right+12;
         BpmEvent hit=null; double nearest=12;

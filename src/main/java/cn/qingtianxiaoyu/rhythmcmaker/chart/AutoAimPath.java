@@ -44,6 +44,12 @@ final class AutoAimPath {
     private int track, passed;
     private boolean idle,atCentre;
     private double frameStep;
+    // Schedule the second contact of a separated chord between two frames,
+    // reserving the same amount of time for the return to the next LOOK.
+    double splitTime(int end,double due){
+        int next=nextAimed[end];
+        return due+(next==times.length?.066*rate:Math.clamp((times[next]-due)*.5,.012*rate,.066*rate));
+    }
     boolean readyToClick(double now,double due) {
         // During a split TAP jump keep aiming through the centre. If the next rendered
         // frame could already fall outside CRIT, take the last available legal click.
@@ -481,14 +487,23 @@ final class AutoAimPath {
         var aim=blend(start,end,eased)
                 .fma(cubic*duration*t*(1-t)*(1-t),incoming)
                 .fma(-cubic*duration*t*t*(1-t),outgoing);
-        var direction=follow(aim,elapsed);
+        // A close judge plane produces larger visual angles on the same beat grid.
+        // Allow a short, connected jump its measured angular speed. Keep idle
+        // turns, teleportation and the initial approach under the usual limit.
+        double turn=18;
+        if(duration>EPS && duration<.12*rate && (previousPoint!=null || plan.shot.time<=now+EPS)){
+            double arc=start.angle(end);
+            if(arc<1.8)turn=Math.clamp(1.20*arc*rate/duration,18,76);
+        }
+        var direction=follow(aim,elapsed,turn);
         atCentre=t>=1-EPS && direction.dot(end)>.99996;
         return direction;
     }
-    private Vector3d follow(Vector3d ray,double dt){
+    private Vector3d follow(Vector3d ray,double dt){return follow(ray,dt,18);}
+    private Vector3d follow(Vector3d ray,double dt,double turn){
         if(!ray.isFinite()||ray.lengthSquared()<1e-12)return new Vector3d(output);
         ray.normalize();
-        double maxTurn=18*Math.min(.080,dt/rate);
+        double maxTurn=Math.min(1.44,turn*dt/rate);
         if(output.dot(ray)<Math.cos(maxTurn)){
             double angle=output.angle(ray);
             var axis=new Vector3d(output).cross(ray);

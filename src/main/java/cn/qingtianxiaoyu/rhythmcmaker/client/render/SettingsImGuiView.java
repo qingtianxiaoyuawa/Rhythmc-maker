@@ -95,6 +95,7 @@ public final class SettingsImGuiView {
     }
 
     private void renderPage() {
+        if(page!=PAGE_DISPLAY){waveOpen=false;waveProgress=0;}
         if (page == PAGE_EDITOR) renderEditorPage();
         else if (page == PAGE_SOUND) renderSoundPage();
         else if (page == PAGE_DISPLAY) renderDisplayPage();
@@ -113,6 +114,43 @@ public final class SettingsImGuiView {
         ImGui.textDisabled("10～50 格，默认 25 格。下次播放生效。");
         renderInteger("默认每 beat 分数", beatScore, MIN_BEAT_SCORE, MAX_BEAT_SCORE,
                 value -> save(config -> config.defaultDivisionsPerBeat = value));
+        workspaceOptions();
+    }
+
+    private void workspaceOptions(){
+        var cfg=ClientChartAccess.config();
+        ImGui.separator();
+        if(ImGui.collapsingHeader("快捷工具")){
+            int[] keys={258,75,59,96,92,299};
+            String[] labels={"Tab","K","分号 ;","反引号 `","反斜杠","F10"};
+            var index=new imgui.type.ImInt();
+            for(int i=0;i<keys.length;i++)if(cfg.wheelKey==keys[i])index.set(i);
+            ImGui.setNextItemWidth(150);
+            if(ImGui.combo("轮盘快捷键",index,labels))save(c->c.wheelKey=keys[index.get()]);
+            ImGui.textWrapped("轻按打开上次使用的工具，按住选择，松开确认。移回中心松开取消。");
+            int[] order=cn.qingtianxiaoyu.rhythmcmaker.client.QuickTools.order(cfg.wheelOrder);
+            String[] names={"上","右上","右","右下","下","左下","左","左上"};
+            boolean wide=ImGui.getContentRegionAvailX()>444;
+            for(int i=0;i<8;i++){
+                if(wide&&i%2==1)ImGui.sameLine(224);
+                index.set(order[i]);
+                ImGui.setNextItemWidth(140);
+                if(ImGui.combo(names[i]+"##wheel"+i,index,cn.qingtianxiaoyu.rhythmcmaker.client.QuickTools.LABELS)){
+                    for(int j=0;j<8;j++)if(order[j]==index.get())order[j]=order[i];
+                    order[i]=index.get();
+                    String data=java.util.Arrays.toString(order).replaceAll("[^0-9,]","");
+                    save(c->c.wheelOrder=data);
+                }
+            }
+            if(ImGui.button("恢复默认轮盘"))save(c->{c.wheelKey=258;c.wheelOrder="0,1,2,3,4,5,6,7";});
+        }
+        if(ImGui.collapsingHeader("工程快照")){
+            ImGui.textWrapped("仅在修改后定时创建。间隔设为 0 可关闭定时快照。始终保留最新和已固定的快照。");
+            renderInteger("间隔（分钟）",new imgui.type.ImInt(cfg.snapshotMinutes),0,120,v->save(c->c.snapshotMinutes=v));
+            renderInteger("最近保留（份）",new imgui.type.ImInt(cfg.snapshotCount),1,200,v->save(c->c.snapshotCount=v));
+            renderInteger("每日保留（天）",new imgui.type.ImInt(cfg.snapshotDaily),0,90,v->save(c->c.snapshotDaily=v));
+            renderInteger("每张谱面（MiB）",new imgui.type.ImInt(cfg.snapshotMiB),64,16384,v->save(c->c.snapshotMiB=v));
+        }
     }
 
     private void renderSoundPage() {
@@ -123,10 +161,73 @@ public final class SettingsImGuiView {
         cn.qingtianxiaoyu.rhythmcmaker.client.StyleClient.soundControls(noteVolume.get());
     }
 
+    private boolean waveOpen;
+    private float waveProgress;
+    private void waveform(){
+        var w=ClientChartAccess.config().waveform.copy();
+        ImGui.separator();
+        float x=ImGui.getCursorScreenPosX(),y=ImGui.getCursorScreenPosY();
+        float titleWidth=Math.max(40,ImGui.getContentRegionAvailX()-92);
+        if(ImGui.invisibleButton("##drawer-wave",titleWidth,ImGui.getFrameHeight())&&w.enabled)waveOpen=!waveOpen;
+        var draw=ImGui.getWindowDrawList();
+        float mid=y+ImGui.getFrameHeight()/2;
+        if(w.enabled){
+            if(waveOpen)draw.addTriangleFilled(x+1,mid-3,x+11,mid-3,x+6,mid+3,0xffefc888);
+            else draw.addTriangleFilled(x+3,mid-5,x+3,mid+5,x+9,mid,0xffefc888);
+        }
+        draw.addText(x+(w.enabled?17:0),mid-ImGui.getTextLineHeight()*.5f,0xfff7eee2,"制谱器轨道波形");
+        ImGui.sameLine();
+        boolean dirty=false;
+        if(ImGui.checkbox(w.enabled?"开启##waveOn":"关闭##waveOn",w.enabled)){
+            dirty=true;w.enabled=!w.enabled;waveOpen=false;
+        }
+        if(!w.enabled)waveOpen=false;
+        waveProgress=Math.clamp(waveProgress+(waveOpen?1:-1)*ImGui.getIO().getDeltaTime()*7,0,1);
+        if(waveProgress>0){
+            float full=ImGui.getFrameHeightWithSpacing()*8+12;
+            if(ImGui.beginChild("##waveOptions",0,Math.max(1,full*waveProgress*(2-waveProgress)),false,
+                    ImGuiWindowFlags.NoScrollWithMouse|ImGuiWindowFlags.NoScrollbar)){
+                ImGui.beginDisabled(!waveOpen);
+                ImGui.pushItemWidth(Math.max(60,Math.min(360,ImGui.getContentRegionAvailX()-110)));
+                var n=new ImInt(w.side);
+                if(ImGui.combo("显示位置",n,new String[]{"左侧","右侧","双侧"})){w.side=n.get();dirty=true;}
+                n.set(w.bands?1:0);
+                if(ImGui.combo("波形样式",n,new String[]{"普通波形","分频波形"})){w.bands=n.get()==1;dirty=true;}
+                float[] v={w.height};
+                if(ImGui.sliderFloat("波形高度",v,.1f,3,"%.2f 格")){w.height=v[0];dirty=true;}
+                v[0]=w.alpha*100;
+                if(ImGui.sliderFloat("不透明度",v,10,100,"%.0f%%")){w.alpha=v[0]/100;dirty=true;}
+                v[0]=w.gap;
+                if(ImGui.sliderFloat("外侧间距",v,0,3,"%.2f 格")){w.gap=v[0];dirty=true;}
+                n.set(w.distance);
+                if(ImGui.sliderInt("显示距离",n.getData(),16,128,"%d 格")){w.distance=n.get();dirty=true;}
+                float[] rgba=new float[4];
+                for(int i=0;i<4;i++)rgba[i]=((w.color>>>(8*i))&255)/255f;
+                ImGui.beginDisabled(w.bands);
+                if(ImGui.colorEdit4("波形颜色",rgba)){
+                    w.color=0;for(int i=0;i<4;i++)w.color|=Math.round(255*rgba[i])<<(i*8);
+                    dirty=true;
+                }
+                ImGui.endDisabled();
+                ImGui.popItemWidth();
+                if(ImGui.button("恢复默认设置##wave")){w=new RhythmcMakerConfig.WaveOptions();w.enabled=true;dirty=true;}
+                ImGui.endDisabled();
+            }
+            ImGui.endChild();
+        }
+        if(dirty){var next=w.copy();save(config->config.waveform=next);}
+        ImGui.separator();
+    }
+
     private void renderDisplayPage() {
+        var path=new imgui.type.ImInt(Integer.numberOfTrailingZeros(Integer.highestOneBit(Math.clamp(ClientChartAccess.config().pathBeats,1,8))));
+        ImGui.setNextItemWidth(138);
+        if(ImGui.combo("判定路径预览 · Alt + X",path,new String[]{"1 Beat","2 Beat","4 Beat","8 Beat"}))
+            save(c->c.pathBeats=1<<path.get());
         ImGui.text("显示设置");
         ImGui.separator();
         cn.qingtianxiaoyu.rhythmcmaker.client.StyleClient.styleControls();
+        waveform();
         ImGui.text("制谱器大厅正文内容");
         ImGui.setNextItemWidth(-1.0f);
         if (ImGui.inputTextMultiline("##lobby-content", lobbyContent, -1.0f, 120.0f, ImGuiInputTextFlags.CallbackResize)) {

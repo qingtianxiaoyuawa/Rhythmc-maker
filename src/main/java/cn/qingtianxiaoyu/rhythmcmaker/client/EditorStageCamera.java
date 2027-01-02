@@ -67,13 +67,14 @@ final class EditorStageCamera {
     }
 
     static boolean press(KeyInput key, boolean locked) {
-        if (active && TrackGuideRenderer.shortcut(key)) {
+        if (active && (TrackGuideRenderer.shortcut(key)||TrackGuideRenderer.pathShortcut(key))) {
             if (outlineHeld) return true;
             outlineHeld = true;
             var player = MinecraftClient.getInstance().player;
             if (!locked && player != null && ImGuiRuntime.isInitialized() && !ImGui.getIO().getWantTextInput()
                     && (!ImGui.isMouseDown(0) || StageFlight.captured()))
-                TrackGuideRenderer.toggle(true);
+                if(TrackGuideRenderer.pathShortcut(key))TrackGuideRenderer.togglePath(true);
+                else TrackGuideRenderer.toggle(true);
             return true;
         }
         if (key.key() != GLFW.GLFW_KEY_B || (key.modifiers() & GLFW.GLFW_MOD_CONTROL)!=0) return false;

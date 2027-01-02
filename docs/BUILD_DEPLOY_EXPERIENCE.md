@@ -1359,3 +1359,83 @@ gradlew.bat --offline --build-cache --console=plain deploy --continue 通过（4
 - 211专项 · python -B -X utf8 game211.py hellolocal211 1280 720，使用 Java 21.0.3 与 PCL 实例库、16 个附加模组和隔离探针，退出码 0。
 - 211专项 · hellolocal211 成品隔离实机 PASS，143.78 秒 4503 次判定，成绩写入 1 次，GLerr=0，2657 次提交无过期绘制。TAP 206 CRIT、10 LATE、1 MISS，LOOK 3360 CRIT、59 MISS。固定帧率测试结果不能替代实机精准度，实际漏判原因仍需跟踪。
 - 211专项 · deploy211.ps1 部署核验通过，PCL Rhythmc 3.0/mods/rhythmc-maker-2.4.211.jar 与构建产物 SHA-256 均为 11ab190221dcbec68062634954454b47db390730d216b0a20c518ad077eefff2。已轮转 10 份备份。此时尚未提交推送。
+
+- 212专项 · gradlew.bat --offline --build-cache --console=plain compileJava BUILD FAILED in 17s，退出码 1。
+- 212专项 · 66b7c57 基线，播放/设置/谱面菜单最后调整 17c4508、轨道 e9d4700、特效 bf25691。默认 java.exe 指向无效 Oracle 旧路径，Gradle 使用 epsilon 25.0.1 --release 21，客户端 delta 21.0.3。首次编译发现 imgui-java 1.86.1 需通过 calcTextSize(ImVec2,String) 传出宽度，已改。受管目录 313 项不变。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain compileJava BUILD SUCCESSFUL in 40s，退出码 0。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain compileJava BUILD SUCCESSFUL in 39s，退出码 0。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain compileJava BUILD SUCCESSFUL in 17s，退出码 0。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain compileJava BUILD SUCCESSFUL in 9s，退出码 0。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain compileJava BUILD SUCCESSFUL in 9s，退出码 0。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa212.gradle -Pcandidate212 -PmakerWindows=true qaProdJar remapJar BUILD SUCCESSFUL in 30s，退出码 0。
+- 212专项 · 隔离 Minecraft 1.21.11 全模组环境 workA 1440×810 candidate，退出码 0。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa212.gradle bench212 BUILD SUCCESSFUL in 13s，退出码 0。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain workspaceRegression playbackGuideRegression BUILD FAILED in 15s，退出码 1。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain workspaceRegression playbackGuideRegression BUILD SUCCESSFUL in 18s，退出码 0。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa212.gradle -Pcandidate212 -PmakerWindows=true qaProdJar remapJar workspaceRegression playbackGuideRegression BUILD SUCCESSFUL in 39s，退出码 0。
+- 212专项 · 首次基准 Gradle 通过，外层读日志命令的 exit 缺少分隔符，已改用换行并重新读取原日志。首次新增用例缺少零拍 BPM，原 ChartTiming 依首个变速点向前推算。补齐测试零拍后，专项检查 42 项通过，加入全谱吸附保护后 44 项通过。workA 验证正式播放循环三次、两个 B 预览、固定快照、恢复为副本和原位恢复。
+- 212专项 · 隔离 Minecraft 1.21.11 全模组环境 trialB 1280×720 candidate，退出码 0。
+- 212专项 · 隔离 Minecraft 1.21.11 全模组环境 hellolocal212a 1440×810 candidate，退出码 0。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa212.gradle -Pcandidate212 -PmakerWindows=true qaProdJar remapJar --continue noteEditingRegression regionBatchRegression regionGenerationRegression sceneWorkspaceRegression trackEditingRegression trackTempoRegression playTestRegression autoAimRegression sharedSettingsRegression scoreFingerprintRegression projectIntegrityRegression playbackGuideRegression firstPlaybackRegression audioPlaybackSyncRegression compoundOperationsRegression editorTimelineControlsRegression uiReadabilityRegression settingsHelpRegression studioPlaybackRegression rmcdRegression workspaceRegression BUILD SUCCESSFUL in 1m 55s，退出码 0。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa212.gradle bench212 BUILD SUCCESSFUL in 24s，退出码 0。
+- 212专项 · 隔离 Minecraft 1.21.11 全模组环境 workC 1440×810 candidate，退出码 0。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa212.gradle -Pcandidate212 -PmakerWindows=true qaProdJar remapJar bench212 autoAimRegression workspaceRegression BUILD SUCCESSFUL in 39s，退出码 0。
+- 212专项 · 隔离 Minecraft 1.21.11 全模组环境 workD 1440×810 candidate，退出码 -1073740791。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa212.gradle -Pcandidate212 -PmakerWindows=true qaProdJar remapJar bench212 autoAimRegression workspaceRegression BUILD SUCCESSFUL in 49s，退出码 0。
+- 212专项 · 隔离 Minecraft 1.21.11 全模组环境 hellolocal212b 1440×810 candidate，退出码 0。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa212.gradle -Pcandidate212 -PmakerWindows=true qaProdJar remapJar workspaceRegression autoAimRegression audioPlaybackSyncRegression --continue BUILD SUCCESSFUL in 39s，退出码 0。
+- 212专项 · 隔离 Minecraft 1.21.11 全模组环境 moreE 1280×720 candidate，退出码 0。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa212.gradle -Pcandidate212 -PmakerWindows=true qaProdJar remapJar workspaceRegression autoAimRegression audioPlaybackSyncRegression editorTimelineControlsRegression --continue BUILD SUCCESSFUL in 42s，退出码 0。
+- 212专项 · 隔离 Minecraft 1.21.11 全模组环境 moreF 1280×720 candidate，退出码 0。
+- 212专项 · 隔离 Minecraft 1.21.11 全模组环境 hellolocal212c 1440×810 candidate，退出码 0。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa212.gradle -Pcandidate212 -PmakerWindows=true qaProdJar remapJar workspaceRegression autoAimRegression audioPlaybackSyncRegression playTestRegression settingsHelpRegression --continue BUILD SUCCESSFUL in 56s，退出码 0。
+- 212专项 · 66b7c57 之后的五阶段实施。基线播放、谱面菜单和设置 17c4508，轨道 e9d4700，特效 bf25691。初始七项本机修改独立保护。工作区历史、音频、预览和检查等受控改动同时新增 workspaceRegression、注册 check。
+- 212专项 · 隔离客户端 workA、trialB 验证循环、书签、恢复、去重和两轮区间成绩。workC 确认经典轨道墙遮挡，改为分内侧与俯视面绘制。workD 完成断言后在退出时返回 0xc0000409，未找到同时段崩溃报告，根因未定。改为客户端退出时关闭音频输出，moreE、moreF 已正常退出。
+- 212专项 · Hello 近判定面跑分暴露密集跳转和卡帧。按跳转距离调整速度上限，在两帧之间按真实眼位插值采样，身体判定仍用玩家当前位置。离线 30/60/144 FPS 近场 TAP 217、LOOK 3419 全 CRIT，新增长卡顿及十万音符回归。moreF 720p 验证各次滚动、轨道和编辑器预览循环独立跨过两次边界、0.35s 间隔、BPM 和特效 1.0 波形。
+- 212专项 · 隔离 Minecraft 1.21.11 全模组环境 hellolocal212d 1440×810 candidate，退出码 0。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa212.gradle jitter212 BUILD SUCCESSFUL in 28s，退出码 0。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa212.gradle jitter212 BUILD SUCCESSFUL in 8s，退出码 0。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain bumpPatchVersion verifyMakerDistribution deploy -PmakerWindows=true audioFormatSupportRegression playbackHotbarRegression BUILD FAILED in 6m 20s，退出码 1。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa212.gradle jitter212 BUILD SUCCESSFUL in 11s，退出码 0。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa212.gradle jitter212 BUILD SUCCESSFUL in 10s，退出码 0。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa212.gradle jitter212 BUILD SUCCESSFUL in 9s，退出码 0。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa212.gradle jitter212 BUILD SUCCESSFUL in 10s，退出码 0。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa212.gradle jitter212 BUILD SUCCESSFUL in 13s，退出码 0。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain regionEditorRegression workspaceRegression autoAimRegression regionBatchRegression regionGenerationRegression --continue BUILD SUCCESSFUL in 30s，退出码 0。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain regionEditorRegression workspaceRegression regionGenerationRegression regionBatchRegression autoAimRegression playTestRegression --continue BUILD SUCCESSFUL in 20s，退出码 0。
+- 212专项 · 首轮发布在 RegionEditorRegression 第 73 行失败，回退为 2.4.211，未部署。修复未明版本变化后仍可重做的问题，仅确认过的元数据变更延续历史；原有测试未动。补测 90 组不规则帧间隔，在近判定面按转角和真实时距缩短分离和弦转向，TAP 和 LOOK 均无漏判。最初独立计时脚本未过滤起始拍之前的音符，已按指定起点并预留预瞄时间更正。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain bumpPatchVersion verifyMakerDistribution deploy -PmakerWindows=true audioFormatSupportRegression playbackHotbarRegression --continue BUILD SUCCESSFUL in 10m 46s，退出码 0。
+- 212专项 · 2.4.211 → 2.4.212 只 bump 一次。Windows 发布 84 个回归任务，JDK 25.0.1 构建，verify212 核验 JAR CRC、版本、模板、关键类及内嵌依赖。SHA-256 C6BA2CEB6588B43B1D94E2249300258FDCAB074A09C38FD277D9682CA253709B，受管目录前后均为 313。
+- 212专项 · 隔离 Minecraft 1.21.11 全模组环境 workfinal212 1440×810 ，退出码 0，功能断言 True。
+- 212专项 · 隔离 Minecraft 1.21.11 全模组环境 hellolocalfinal212 1440×810 ，退出码 0，功能断言 True。
+- 212专项 · 隔离 Minecraft 1.21.11 全模组环境 trialfinal212 1280×720 ，退出码 0，功能断言 True。
+- 212专项 · 隔离 Minecraft 1.21.11 全模组环境 morefinal212 1280×720 ，退出码 0，功能断言 True。
+- 212专项 · 2.4.212 成品，4 轮 Java 21.0.3 隔离 Minecraft 1.21.11，全模组 16 项加 Maker 和独立探针。workfinal212 正式循环 3 圈、X 与 Alt+X、B 双预览、书签、固定快照、复制和原位恢复通过。hellolocalfinal212 用本地 MP3 跑完 4503 判定，TAP 217、LOOK 3419 全 CRIT，仅 1 条成绩，GL 错误 0。trialfinal212 去重 555 → 撤销 556 → 重做 555，区间 5 个音符、连续 2 轮 100%，未覆盖个人最佳。morefinal212 在 720p 验证短按 Tab、书签、Ctrl+S、滚动和轨道各两次带 0.35 秒间隔的循环、BPM、特效 1.0 预览循环两次，四轮均存档退出 0。
+- 212专项 · 部署核验：deploy212.ps1 对 Rhythmc 3.0 实例 mods 安装 2.4.212，旧版 2.4.211 移入 backups/releases 的版本备份，轮换后 10 个 SHA-256 全部复核。实例只有 1 个 Maker，文件名、fabric.mod.json、gradle.properties 及构建和部署哈希一致 C6BA2CEB6588B43B1D94E2249300258FDCAB074A09C38FD277D9682CA253709B。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa212.gradle -PmakerWindows=true qaProdJar BUILD SUCCESSFUL in 17s，退出码 0。
+- 212专项 · 隔离 Minecraft 1.21.11 全模组环境 history212a 1440×810 deployed，退出码 3，功能断言 False。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa212.gradle -PmakerWindows=true qaProdJar BUILD SUCCESSFUL in 5s，退出码 0。
+- 212专项 · 隔离 Minecraft 1.21.11 全模组环境 history212b 1440×810 deployed，退出码 3，功能断言 False。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa212.gradle -PmakerWindows=true qaProdJar BUILD SUCCESSFUL in 14s，退出码 0。
+- 212专项 · 隔离 Minecraft 1.21.11 全模组环境 history212c 1440×810 deployed，退出码 3，功能断言 False。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa212.gradle -PmakerWindows=true qaProdJar BUILD SUCCESSFUL in 11s，退出码 0。
+- 212专项 · 隔离 Minecraft 1.21.11 全模组环境 history212d 1440×810 deployed，退出码 0，功能断言 True。
+- 212专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa212.gradle -PmakerWindows=true qaProdJar BUILD SUCCESSFUL in 13s，退出码 0。
+- 212专项 · 隔离 Minecraft 1.21.11 全模组环境 savecross212e 1440×810 deployed，退出码 3，功能断言 False。
+- 212专项 · history212a/b 测试入口用具体 Screen 子类，独立探针重映射失败。改为 Screen 入口后，history212c 发现二代测试谱的 1.0 草稿为空。history212d 用编辑器新建 TITLE，实际删除和 Ctrl+Z/Y 通过（2.0 有 82 组、1.0 从 0 新建 1 条）。轨道和 BPM 按键互不串栈，未保存的特效草稿未改变 2034 条原事件，Tab 长按与松开通过。savecross212e 在安装包复现特效保存递增全谱修订，操作历史有 1 条但撤销失效。测试用隔离世界。
+- 212专项 · 同版 gradlew.bat --offline --build-cache --console=plain compileJava workspaceRegression regionEditorRegression noteEditingRegression trackEditingRegression trackTempoRegression trackWorkspaceRegression -PmakerWindows=true BUILD FAILED in 35s，退出码 1。
+- 212专项 · historyTarget1 的 NoteSliderDrag 增加初始音符组后，世界投影仍调用三参构造。改为按世界、谱面与音符 ID 比较拖动状态。
+- 212专项 · 同版 gradlew.bat --offline --build-cache --console=plain compileJava workspaceRegression regionEditorRegression noteEditingRegression trackEditingRegression trackTempoRegression trackWorkspaceRegression -PmakerWindows=true BUILD SUCCESSFUL in 1m 19s，退出码 0。
+- 212专项 · 同版 gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa212.gradle -PmakerWindows=true qaProdJar BUILD SUCCESSFUL in 55s，退出码 0。
+- 212专项 · historyTarget2 的 6 个定向回归通过，新增用例计入 WorkspaceRegression 59 项。Windows remapJar 未完成时 28913849 字节的中间结果仍含其他系统的原生库，提前校验失败。等 remapJar 结束后以 verify212.py 再次确认版本、CRC、模板、依赖、Windows Zstd 及测试隔离，成品 22957678 字节、SHA-256 641DA307DDDED55B3235821DA63E682C03D3B12B74E73D21903C384B063EB536。
+- 212专项 · 同版修正实机 1.21.11 + Java 21.0.3 + 16 个附加模组 savecrossdeep212g 1440×810 build/libs，退出码 0，断言 True。
+- 212专项 · 同版修正实机 1.21.11 + Java 21.0.3 + 16 个附加模组 history212g 1440×810 build/libs，退出码 0，断言 True。
+- 212专项 · 同版修正实机 1.21.11 + Java 21.0.3 + 16 个附加模组 work212g 1440×810 build/libs，退出码 0，断言 True。
+- 212专项 · savecrossdeep212g、history212g、work212g 在修正包通过。去重后保存 TITLE 和轨道名称，音符 555 → 556 → 555，特效维持 2035，轨道名保留。入场拖动 4 次更新合成 1 条记录，未变化的单击不增加记录，延迟撤销到 0 后重做到 0.5。校验两代特效、BPM 和轨道操作分离，以及循环、书签、轨道波形和版本恢复。
+- 212专项 · 同版 gradlew.bat --offline --build-cache --console=plain verifyMakerDistribution check -PmakerWindows=true audioFormatSupportRegression playbackHotbarRegression --continue BUILD SUCCESSFUL in 18m 33s，退出码 0。
+- 212专项 · 修正后的 check 与 verifyMakerDistribution 通过，84 个回归任务与首轮发布任务逐名一致，工作区检查 59 项，受管目录 313。核对 work212g 的显示设置默认收起、展开参数及 Alt+X 和 X 的独立反馈截图。
+- 212专项 · 部署核验：同版本更新 2.4.212，原 2.4.211 的发布备份保留，清单 10 项逐一通过。F 盘同卷原子替换 Rhythmc 3.0 实例 mods 内本轮初包，未再轮换历史版本。仅 1 份 Maker。verify212.py 校验 CRC、产物与安装版本、文件名和 SHA-256 全部一致，最终 641DA307DDDED55B3235821DA63E682C03D3B12B74E73D21903C384B063EB536。
+- 212专项 · 同版 gradlew.bat --offline --build-cache --console=plain remapSourcesJar -PmakerWindows=true BUILD SUCCESSFUL in 2m 55s，退出码 0。
+- 212专项 · remapSourcesJar 同步更新附带源码归档，校验 ZIP 与两处历史修正均已进入。无重复 bump。
+- 212专项 · 同版修正实机 1.21.11 + Java 21.0.3 + 16 个附加模组 savecrossdeep212h 1440×810 deployed，退出码 0，断言 True。
+- 212专项 · 同版最终交付检查：以 66b7c57 为基线，保留已有 7 项修改。修正只在确认不改音符和时基时推进历史，手工音符编辑入栈，连续拖动按一次提交。安装后的 savecrossdeep212h 再次通过撤销与重做并正常退出。构建脚本只增加回归入口，gradle.properties 由本轮首次发布递增，Java 源码用于五阶段功能，未修改现有回归、元数据或资源。

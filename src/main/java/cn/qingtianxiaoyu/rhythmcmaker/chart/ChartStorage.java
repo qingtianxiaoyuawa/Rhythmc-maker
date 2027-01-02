@@ -1538,6 +1538,7 @@ public final class ChartStorage {
         metadata.dimensionId = source.dimensionId;
         metadata.selectedStartBeat = source.selectedStartBeat;
         metadata.preciseStartBeat = source.preciseStartBeat;
+        metadata.authoring = Authoring.copy(source.authoring);
         metadata.noteDisplayRevision = source.noteDisplayRevision;
         metadata.noteDisplayCleanupTrackLength = source.noteDisplayCleanupTrackLength;
         metadata.noteDisplayCleanupLaneCount = source.noteDisplayCleanupLaneCount;

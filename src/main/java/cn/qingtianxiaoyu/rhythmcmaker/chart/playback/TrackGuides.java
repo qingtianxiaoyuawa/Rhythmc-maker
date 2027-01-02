@@ -11,7 +11,65 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class TrackGuides {
     private static final Map<UUID, TrackGuides> sessions = new ConcurrentHashMap<>();
     private final boolean editor;
-    private volatile boolean enabled;
+    private volatile boolean enabled,path;
+    private volatile List<Contact> contacts=List.of();
+    private Point lastOrigin;
+    private int lo=-1,hi=-1;
+    private PlaybackScore pathScore;
+    private List<ChartManifest.Note> previousNotes;
+    public record Contact(Point at,Point right,Point up,int type,double beat,boolean alternative){}
+    public static boolean togglePath(UUID owner,boolean editor){
+        var s=sessions.get(owner);
+        if(s==null||s.editor!=editor)return false;
+        s.path=!s.path;
+        return true;
+    }
+    public static TrackGuides requestedPath(UUID owner){
+        var s=sessions.get(owner);
+        return s!=null&&s.path?s:null;
+    }
+    public static List<Contact> path(UUID owner){
+        var s=requestedPath(owner);
+        return s==null?List.of():s.contacts;
+    }
+    private static Point point(org.joml.Vector3d p){return new Point(p.x,p.y,p.z);}
+    /** The sorted playback list already includes solo filtering. Sample judgement geometry at impact,
+     * never the approach position. No entity creation, mutation of the score or change to inputs. */
+    public void samplePath(List<ChartManifest.Note> notes,PlaybackScore score,Point center,double beat,int lookahead){
+        int first=0,last=notes.size();
+        while(first<last){
+            int mid=(first+last)>>>1;
+            if(notes.get(mid).beat<beat-1e-6)first=mid+1;else last=mid;
+        }
+        while(last<notes.size()&&notes.get(last).beat<=beat+lookahead&&last-first<256)last++;
+        if(previousNotes==notes&&pathScore==score&&first==lo&&last==hi&&center.equals(lastOrigin))return;
+        previousNotes=notes;pathScore=score;lo=first;hi=last;lastOrigin=center;
+        var result=new ArrayList<Contact>();
+        var prior=new org.joml.Vector3d(center.x(),center.y()+1.5,center.z());
+        for(int i=first;i<last&&result.size()<128;){
+            int j=i,start=result.size(),best=-1;double cost=Double.POSITIVE_INFINITY;
+            do{
+                var n=notes.get(j++);
+                if(n.visualOnly||n.type<0||n.type>3)continue;
+                var target=cn.qingtianxiaoyu.rhythmcmaker.chart.PlayTest.atBeat(n,n.beat,score,center);
+                var pos=target.point();
+                if(!pos.isFinite())continue;
+                double d=pos.distanceSquared(prior);
+                if(n.type==1&&d<cost){cost=d;best=result.size();}
+                result.add(new Contact(point(pos),point(target.right()),point(target.up()),n.type,n.beat,n.type==1));
+            }while(j<last&&notes.get(j).beat-notes.get(i).beat<1e-7);
+            if(best>=0){
+                var c=result.get(best);
+                result.set(best,new Contact(c.at,c.right,c.up,c.type,c.beat,false));
+                prior.set(c.at.x(),c.at.y(),c.at.z());
+            }else for(int p=start;p<result.size();p++){
+                var c=result.get(p);
+                if(c.type==0)prior.set(c.at.x(),c.at.y(),c.at.z());
+            }
+            i=j;
+        }
+        contacts=List.copyOf(result);
+    }
     private volatile Frame frame;
     private PlaybackScore lastScore;
     private double lastBeat;

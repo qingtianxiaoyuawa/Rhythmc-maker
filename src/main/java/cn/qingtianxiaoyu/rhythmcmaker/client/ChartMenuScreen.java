@@ -27,14 +27,16 @@ public final class ChartMenuScreen extends Screen {
     private static final int PAGE_TEST = 3;
     private static final int PAGE_EXPORT = 4;
     private final PlayTestPanel.Entry trial = new PlayTestPanel.Entry();
-    private static final String[] PAGE_LABELS = {"快捷功能", "谱面信息", "修改制谱器轨道", "实机测试", "导出"};
+    private static final String[] PAGE_LABELS = {"快捷功能", "谱面信息", "修改制谱器轨道", "实机测试", "导出","谱面检查","工程管理"};
+    private final ProjectPanel project=new ProjectPanel();
+    private final InspectionPanel inspection=new InspectionPanel();
     private final ImInt divisions = new ImInt();
     private final ImInt lanes = new ImInt();
     private final ImInt height = new ImInt();
-    private final ImDouble teleportBeat = new ImDouble();
+    private final SongNavigator navigator = new SongNavigator();
     private int page = PAGE_QUICK;
-    private int teleportMode;
-    private final ImInt teleportModeSelection = new ImInt();
+    void openTrialRange(){page=PAGE_TEST;Workstation.testMark=1;}
+    ChartMenuScreen(int start,boolean bookmarks){this();page=start;if(bookmarks)navigator.openManager();}
     private final ImInt laneSelection = new ImInt();
     private ChartManifest chartSnapshot;
     private boolean hasFractional;
@@ -82,7 +84,7 @@ public final class ChartMenuScreen extends Screen {
             divisions.set(layout.divisionsPerBeat());
             lanes.set(layout.laneCount());
             height.set(layout.trackHeight());
-            teleportBeat.set(Math.max(1, Math.min(Math.max(1, chart.beatCount), chart.selectedStartBeat)));
+
             infoInitialTime.set(java.util.Objects.toString(chart.initialTime, ""));
             initialTimeValue.set(StartChartWorkspaceScreen.parseInitialTime(infoInitialTime.get()));
             infoInitialWeather.set(java.util.Objects.toString(chart.initialWeather, ""));
@@ -121,7 +123,7 @@ public final class ChartMenuScreen extends Screen {
         ImGui.setNextWindowSizeConstraints(Math.min(360.0f, width), Math.min(260.0f, windowHeight),
                 Math.max(1.0f, displayWidth - 16.0f), Math.max(1.0f, displayHeight - 16.0f));
         if (ImGui.begin("谱面菜单##chart-menu", ImGuiWindowFlags.NoCollapse)) {
-            ImGuiRuntime.keepFloatingWindowVisible(displayWidth, displayHeight);
+            ImGuiRuntime.keepFloatingWindowVisible(displayWidth - 8, displayHeight - 8);
             ImGui.text("谱面菜单");
             ImGui.separator();
             float availableWidth = ImGui.getContentRegionAvailX();
@@ -148,6 +150,8 @@ public final class ChartMenuScreen extends Screen {
                 if (page == PAGE_QUICK) quickPage(client, chart);
                 else if (page == PAGE_TRACK) trackPage(client, chart);
                 else if (page == PAGE_TEST) trial.draw(this,chart,infoSaveQueued || infoSaveInFlight);
+                else if(page==5)inspection.draw(chart);
+                else if(page==6)project.draw(chart,infoSaveQueued||infoSaveInFlight);
                 else if (page == PAGE_EXPORT)
                     ChartExportPage.render(chart, infoSaveQueued || infoSaveInFlight);
                 else infoPage(chart);
@@ -162,32 +166,7 @@ public final class ChartMenuScreen extends Screen {
     private void nav(String label, int target) { if (ImGuiRuntime.sidebarItem(label, page == target)) page = target; }
     private void quickPage(MinecraftClient client, ChartManifest chart) {
         ImGui.text("快捷传送"); ImGui.separator(); if (chart == null) { ImGui.text("当前未加载谱面"); return; }
-        String[] modes = {"按 Beat 传送", "按歌曲时间传送"};
-        ImGui.text("传送方式");
-        ImGui.setNextItemWidth(Math.max(1.0f, ImGui.getContentRegionAvailX()));
-        teleportModeSelection.set(teleportMode);
-        if (ImGui.combo("##teleport-mode", teleportModeSelection, modes))
-            teleportMode = Math.max(0, Math.min(modes.length - 1, teleportModeSelection.get()));
-        double maxValue = teleportMode == 0 ? Math.max(1.0, chart.beatCount) : chart.durationSeconds > 0.0 ? chart.durationSeconds : Math.max(1, chart.beatCount) * 60.0 / Math.max(1.0, chart.bpm);
-        double minValue = teleportMode == 0 ? 1.0 : 0.0;
-        ImGui.text(teleportMode == 0 ? "Beat（1 - " + (int) maxValue + "）" : "歌曲时间（秒）");
-        ImGui.setNextItemWidth(Math.max(1.0f, ImGui.getContentRegionAvailX()));
-        ImGui.sliderScalar(
-                "##teleport-value",
-                ImGuiDataType.Double,
-                teleportBeat,
-                minValue,
-                maxValue,
-                teleportMode == 0 ? "%.0f" : "%.2f");
-        teleportBeat.set(Math.max(minValue, Math.min(maxValue, teleportBeat.get())));
-        if (ImGui.button("传送##teleport-selected", -1.0f, 30.0f)) {
-            if (teleportMode == 0)
-                RhythmcMakerClient.sendChartCommand(
-                        "rhythmc_teleport_beat " + (int) Math.round(teleportBeat.get()));
-            else RhythmcMakerClient.sendChartCommand("rhythmc_teleport_time " + teleportBeat.get());
-        }
-        if (ImGui.button("传送至制谱器平台##teleport-editor", -1.0f, 30.0f))
-            RhythmcMakerClient.sendChartCommand("rhythmc_teleport_editor_platform");
+        navigator.quick(chart,this);
         ImGui.separator(); ImGui.text("轨道吸附"); ImGui.textWrapped("吸附轨道可能导致音符时机改变，请确认操作");
         if (!hasFractional) ImGui.beginDisabled();
         if (ImGui.button("确认吸附##snap")) client.setScreen(new SnapConfirmScreen(this));

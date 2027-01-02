@@ -332,6 +332,11 @@ public final class EffectEditorImGuiView {
         }
         this.playhead[0] = 0.0f;
         syncBuffers();
+        if(chart!=null&&chart.id!=null){
+            int steps=cn.qingtianxiaoyu.rhythmcmaker.client.EditSessions.restore(historyKey(),historySource(),undoHistory,redoHistory);
+            while(steps<0&&!undoHistory.isEmpty()){undo();steps++;}
+            while(steps>0&&!redoHistory.isEmpty()){redo();steps--;}
+        }
     }
 
     private PictureEditor picture, releasedPicture;
@@ -1138,8 +1143,25 @@ public final class EffectEditorImGuiView {
         parents.clear();parents.addAll(saved);
     }
 
+    private String historyKey(){return second?"特效 2.0":"特效 1.0";}
+    private Object historySource(){
+        var layout = chart.effectEditorLayout;
+        if (second && layout != null) layout = layout.second;
+        var ownLayout = new EffectEditorLayout();
+        if (layout != null) {
+            ownLayout.tracks = layout.tracks;
+            ownLayout.positions = layout.positions;
+            ownLayout.keyframes = layout.keyframes;
+        }
+        // Include slot numbers so a reordered mixed timeline cannot replay against stale offsets.
+        var events = chart.effects == null ? List.of() : EffectClips.read(chart, second, true);
+        return java.util.List.of(chart.id, chart.divisionsPerBeat, events,
+                new com.google.gson.Gson().toJsonTree(ownLayout));
+    }
     public void markSaved(String message) {
         checkpointParents();
+        if(chart!=null&&chart.id!=null&&parents.isEmpty())
+            cn.qingtianxiaoyu.rhythmcmaker.client.EditSessions.saved(historyKey(),historySource(),undoHistory,redoHistory);
         dirty = false;
         status = message;
         statusAction.accept(message);
@@ -1441,6 +1463,7 @@ public final class EffectEditorImGuiView {
         ImGui.end();
     }
 
+    private final cn.qingtianxiaoyu.rhythmcmaker.client.WaveStrip audioWave=new cn.qingtianxiaoyu.rhythmcmaker.client.WaveStrip();
     private void drawTimeline(float x, float y, float width, float height) {
         ImGui.setNextWindowPos(x, y, ImGuiCond.FirstUseEver);
         ImGui.setNextWindowSize(width, height, ImGuiCond.FirstUseEver);
@@ -1459,6 +1482,12 @@ public final class EffectEditorImGuiView {
         String positionText = formatBeatPosition(playhead[0]);
         if(second){studioToolbar(positionText);clipInspector.curves.revision(chart,stageRevision);}
         else ImGui.text(positionText);
+        float waveWidth=Math.max(1,ImGui.getContentRegionAvailX());
+        double waveOffset=offset();
+        audioWave.timeline(chart,Math.min(240,Math.max(96,waveWidth*.26f)),waveWidth,ImGui.getContentRegionAvailY()-107,
+                timelineZoomMin*maxBeat,timelineZoomMax*maxBeat,playhead[0],v->v+waveOffset,v->v-waveOffset,
+                b->seekExact(b,maxBeat),(pos,wheel)->zoomTimelineAt(pos.floatValue(),0,1,wheel),
+                !inputLocked&&!timelinePopupOpen()&&!spatial.active());
         if(second&&!protectedSelection()&&clipInspector.curves.render(selectedEvent(),this::rememberForUndo,this::modified)){
             ImGui.end();return;
         }
@@ -2065,6 +2094,8 @@ public final class EffectEditorImGuiView {
         }
         if (io.getWantTextInput() || ImGui.isMouseDown(0) || blocksStageShortcut()
                 || timelineDragSnapshot!=null || studioLibrary.dragging()) return false;
+        if((parents.isEmpty()||(input.modifiers()&GLFW.GLFW_MOD_ALT)==0)
+                &&cn.qingtianxiaoyu.rhythmcmaker.client.Workstation.key(input,chart,playhead[0]+offset(),b->seekExact(b-offset(),timelineMaxBeat())))return true;
         if (input.key() == GLFW.GLFW_KEY_R && (input.modifiers() & (GLFW.GLFW_MOD_ALT | GLFW.GLFW_MOD_SHIFT | GLFW.GLFW_MOD_CONTROL | GLFW.GLFW_MOD_SUPER)) == 0) {
             if (!createHeld) createRequested = true;
             createHeld = true;

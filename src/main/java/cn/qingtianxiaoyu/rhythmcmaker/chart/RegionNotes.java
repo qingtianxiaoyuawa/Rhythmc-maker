@@ -31,7 +31,78 @@ public final class RegionNotes {
                     && group.stream().allMatch(this::untouched);
         }
     }
-    private record Entry(Plan plan,Batch prior,Batch latest){}
+    private record Entry(Plan plan,Batch prior,Batch latest,String label,long date){
+        int weight(){return plan.before().size()+plan.after().size();}
+    }
+    public record Row(String label,long date,int count,boolean undone){}
+    public List<Row> rows(){
+        var result=new ArrayList<Row>();
+        for(var i=undo.descendingIterator();i.hasNext();){var e=i.next();result.add(new Row(e.label,e.date,max(e.plan.before().size(),e.plan.after().size()),false));}
+        for(var e:redo)result.add(new Row(e.label,e.date,max(e.plan.before().size(),e.plan.after().size()),true));
+        return List.copyOf(result);
+    }
+    private static Map<String,Note> frozen(Collection<Note> notes){
+        Map<String,Note> map=new LinkedHashMap<>();
+        for(var n:notes)if(n!=null&&n.id!=null)map.put(n.id,NoteChanges.copy(n));
+        return map;
+    }
+    public void record(String label,Collection<Note> before,Collection<Note> after,long rev){
+        if(before.isEmpty()&&after.isEmpty())return;
+        var original = frozen(before);
+        var updated = frozen(after);
+        if (!original.isEmpty() && original.size() == updated.size()
+                && original.values().stream().allMatch(n -> sameNote(n, updated.get(n.id)))) {
+            // A click or a drag back to the starting value keeps the redo branch.
+            revision = rev;
+            return;
+        }
+        remember(label,new Plan(original,updated),last,last);revision=rev;
+    }
+    private void remember(String label,Plan plan,Batch prior,Batch result){
+        redo.clear();undo.push(new Entry(plan,prior,result,label,System.currentTimeMillis()));
+        long notes=0;
+        for(Entry entry:undo)notes+=entry.weight();
+        while(undo.size()>1&&(undo.size()>200||notes>300_000))notes-=undo.removeLast().weight();
+    }
+    private static final String SNAP="全谱吸附";
+    /** One atomic operation across all tracks. The world projection only updates the visible track. */
+    public void recordSnap(List<Note> before,List<Note> after,long rev){
+        // Preserve visual HOLD fillers and their IDs along with the real endpoints.
+        if(before.stream().anyMatch(n->n==null||n.id==null)||after.stream().anyMatch(n->n==null||n.id==null)
+                ||before.stream().map(n->n.id).distinct().count()!=before.size()
+                ||after.stream().map(n->n.id).distinct().count()!=after.size()){
+            reset();return;
+        }
+        record(SNAP,before,after,rev);
+    }
+    public void snappedBack(long rev){
+        if(!undo.isEmpty()&&undo.peek().label.equals(SNAP)){
+            var entry=undo.pop();redo.push(entry);last=entry.prior;revision=rev;
+        }else reset();
+    }
+    private static boolean sameNote(Note expected, Note actual) {
+        return actual != null && expected.trackId == actual.trackId && expected.visualOnly == actual.visualOnly
+                && Math.abs(expected.z - actual.z) < 1e-6
+                && Objects.equals(expected.sourceX,actual.sourceX) && Objects.equals(expected.sourceY,actual.sourceY)
+                && Objects.equals(expected.sourceZ,actual.sourceZ) && Objects.equals(expected.editorBeat,actual.editorBeat)
+                && NotePhrases.snapshot(expected,0).equals(NotePhrases.snapshot(actual,0));
+    }
+    private static void checkCurrent(ChartManifest c,Plan p){
+        int verified=0;
+        var occupied=new HashSet<String>();
+        for(var n:c.notes){
+            if(n==null||n.id==null)continue;
+            var expected=p.before().get(n.id);
+            if(expected==null){
+                require(!p.after().containsKey(n.id),"音符编号已被使用，历史记录失效");
+                continue;
+            }
+            require(sameNote(expected,n)&&occupied.add(n.id),
+                    "该音符已被其他操作改变，历史记录失效");
+            verified++;
+        }
+        require(verified==p.before().size(),"所需音符已被移除，历史记录失效");
+    }
     public void reset(){revision=-1;clipboard=null;last=Batch.of(List.of());undo.clear();redo.clear();}
     private Batch last=Batch.of(List.of());
     private final Deque<Entry> undo=new ArrayDeque<>(), redo=new ArrayDeque<>();
@@ -46,7 +117,10 @@ public final class RegionNotes {
         return result;
     }
     public static boolean valid(Bounds box,Note n){
-        return n.trackId==box.track() && n.type>=0 && n.type<=3 && (n.type==2?n.y==65:n.y>=66)
+        return n.trackId==box.track() && validPosition(box,n);
+    }
+    private static boolean validPosition(Bounds box,Note n){
+        return n.type>=0 && n.type<=3 && (n.type==2?n.y==65:n.y>=66)
             && box.inside(n.x,n.y,n.z) && n.beat>=0 && n.beat<=box.limit()
             && abs(n.z+3+n.beat*box.divisions())<1e-5;
     }
@@ -146,14 +220,24 @@ public final class RegionNotes {
             return collision;
         }
     }
+    /** Only the owner of a live, per-track session can carry a log across
+     * revisions. A plain plan call must reject an unobserved external revision. */
+    public void advanceUnchanged(long expected,long next){
+        if(revision==expected && next>=expected)revision=next;
+    }
     public Plan plan(ChartManifest chart,Bounds box,Settings s,Feedback f,long rev,boolean preview,Map<String,Clip> presets){
         s.check();
         if(rev!=revision){undo.clear();redo.clear();revision=rev;}
         if(s.op==Op.UNDO || s.op==Op.REDO){
             var entry=s.op==Op.UNDO?undo.peek():redo.peek();require(entry!=null,"没有可撤销或恢复的操作");
             var p=s.op==Op.UNDO?NoteChanges.reverse(entry.plan):entry.plan;
-            for(var map:List.of(p.before(),p.after()))for(var n:map.values())require(valid(box,n),"历史记录已超出当前边界");
-            f.changed=max(p.before().size(),p.after().size());return p;
+            boolean whole=entry.label.equals(SNAP);
+            if(whole)require(chart.notes.size()==p.before().size(),"其他轨道已编辑，请先撤销对应操作");
+            for(var map:List.of(p.before(),p.after()))for(var n:map.values()){
+                require(whole?validPosition(box,n):valid(box,n),"历史记录已超出当前边界");
+            }
+            checkCurrent(chart,p);
+            f.changed=max(p.before().size(),p.after().size());return new Plan(frozen(p.before().values()),frozen(p.after().values()));
         }
         var chosen=new ArrayList<Note>();
         var before=new LinkedHashMap<String,Note>();
@@ -331,7 +415,7 @@ public final class RegionNotes {
         boolean generated=generation(s.op)||s.op==Op.GENERATE||s.op==Op.REGENERATE;
         var prior=last;
         if(generated)last=Batch.of(p.after().values());
-        redo.clear();undo.push(new Entry(p,prior,last));if(undo.size()>20)undo.removeLast();
+        remember(s.op.label,new Plan(frozen(p.before().values()),frozen(p.after().values())),prior,last);
         // Give a single-point generation a concrete range, including its final subdivision.
         if(generated && !last.values.isEmpty() && s.a==null && s.b==null){
             var notes=p.after().values();

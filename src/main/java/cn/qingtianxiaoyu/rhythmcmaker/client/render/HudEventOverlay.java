@@ -70,6 +70,11 @@ public final class HudEventOverlay {
         if (!timelineOpen()) events.toast(title, detail);
     }
 
+    public void editorNotice(String title,String detail) {
+        guideInEditor=true;
+        guideStart=System.nanoTime();
+        guide=new HudEventQueue.Event(--guideId,title,detail,-1,false);
+    }
     public void guideChanged(boolean shown, boolean editor) {
         guideInEditor = editor;
         guideStart = System.nanoTime();
@@ -93,13 +98,23 @@ public final class HudEventOverlay {
     }
 
     /** Timeline screens hide the regular HUD. Reuse the same WebGUI texture inside the stage. */
+    private int guideFrame=-1;
+    void timelineNotice(){
+        if(guide==null||!guideInEditor||!timelineOpen()||guideFrame==imgui.ImGui.getFrameCount())return;
+        float width=imgui.ImGui.getIO().getDisplaySizeX();
+        float w=Math.min(244,width-16);
+        if(w>=140)paintNotice(width-w-8,12,w,78,true);
+    }
     public void renderGuide(EffectPreviewViewport view) {
         if (guide == null || view.width()<170 || view.height()<126) return;
-        var snapshot = withGuide(List.of(),true);
-        if (snapshot.isEmpty()) return;
-        float w = Math.min(244,view.width()-16), h = 78;
-        float x = view.right()-w-6, y = view.top()+46;
-        var draw = imgui.ImGui.getBackgroundDrawList();
+        float w = Math.min(244,view.width()-16);
+        paintNotice(view.right()-w-6,view.top()+46,w,78,false);
+    }
+    private void paintNotice(float x,float y,float w,float h,boolean foreground){
+        var snapshot=withGuide(List.of(),true);
+        if(snapshot.isEmpty())return;
+        guideFrame=imgui.ImGui.getFrameCount();
+        var draw=foreground?imgui.ImGui.getForegroundDrawList():imgui.ImGui.getBackgroundDrawList();
         if (!readiness.ready(browser,loaded,this::close)) {
             openBrowser();
             draw.addRectFilled(x,y,x+w,y+30,0xf2261d17,6);

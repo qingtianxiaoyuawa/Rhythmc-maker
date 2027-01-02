@@ -41,6 +41,27 @@ public final class InternalAudioEngine implements AutoCloseable {
     private final Thread outputWorker;
 
     private volatile byte[] pcm = EMPTY_PCM;
+    private volatile cn.qingtianxiaoyu.rhythmcmaker.chart.playback.PlaybackRegion region;
+    private final java.util.ArrayDeque<Boundary> boundaries = new java.util.ArrayDeque<>();
+    private record Boundary(long tail,long restart,long last){}
+    private long loopSerial;
+    private boolean inGap,rangeEnded;
+    public void region(cn.qingtianxiaoyu.rhythmcmaker.chart.playback.PlaybackRegion next){
+        synchronized(lock){
+            if(java.util.Objects.equals(region,next))return;
+            boolean live=requestedPlaying&&loaded;
+            double at=live?currentSecondsLocked():0;
+            region=next;rangeEnded=false;inGap=false;
+            loopSerial=0;
+            if(next==null)cn.qingtianxiaoyu.rhythmcmaker.chart.playback.PlaybackRegion.clear();
+            else next.publish(loopSerial,at);
+            if(live)seek(next!=null&&at>=next.until()?next.from():at,true,playbackRate);
+        }
+    }
+    private void stopRange(){
+        rangeEnded=false;inGap=false;
+        if(region!=null){region=null;cn.qingtianxiaoyu.rhythmcmaker.chart.playback.PlaybackRegion.clear();}
+    }
     private volatile boolean loaded;
     private volatile float sampleRate = 44_100.0f;
     private volatile int channels = 2;
@@ -75,7 +96,10 @@ public final class InternalAudioEngine implements AutoCloseable {
     private volatile boolean outputActive;
     private volatile boolean running = true;
 
-    public InternalAudioEngine() {
+    private final boolean analyzeWaveform;
+    public InternalAudioEngine(){this(false);}
+    public InternalAudioEngine(boolean analyzeWaveform) {
+        this.analyzeWaveform=analyzeWaveform;
         outputWorker = new Thread(this::runOutputLoop, "rhythmc-maker-audio-output");
         outputWorker.setDaemon(true);
         outputWorker.start();
@@ -90,6 +114,7 @@ public final class InternalAudioEngine implements AutoCloseable {
         synchronized (lock) {
             playbackRate = normalizedRate(rate);
             volumeMultiplier = Math.max(0.01, Math.min(4.0, volume));
+            rangeEnded=false;inGap=false;
             requestedPlaying = play;
             frozenSeconds = Math.max(0.0, startSeconds);
             seekFrame = 0L;
@@ -114,6 +139,7 @@ public final class InternalAudioEngine implements AutoCloseable {
             if (decodingFuture == null || decodingFuture.isCompletedExceptionally()
                     || !normalizedPath.equals(decodingPath)
                     || decodingFileSize != fileSize || decodingModifiedMillis != modifiedMillis) {
+                if(analyzeWaveform)AudioWave.reset();
                 decodingPath = normalizedPath;
                 decodingFileSize = fileSize;
                 decodingModifiedMillis = modifiedMillis;
@@ -128,6 +154,8 @@ public final class InternalAudioEngine implements AutoCloseable {
                 submitted.whenComplete((decoded, failure) -> {
                     if (failure != null) return;
                     synchronized (lock) {
+                        if (!running || submitted != decodingFuture) return;
+                        if(analyzeWaveform)AudioWave.request(decoded);
                         cachedPath = normalizedPath;
                         cachedFileSize = fileSize;
                         cachedModifiedMillis = modifiedMillis;
@@ -157,6 +185,7 @@ public final class InternalAudioEngine implements AutoCloseable {
     public void seek(double seconds, boolean play, double rate) {
         synchronized (lock) {
             playbackRate = normalizedRate(rate);
+            rangeEnded=false;inGap=false;
             requestedPlaying = play;
             frozenSeconds = Double.isFinite(seconds) ? Math.max(0.0, seconds) : 0.0;
             if (loaded) frozenSeconds = clampSeconds(frozenSeconds);
@@ -173,6 +202,7 @@ public final class InternalAudioEngine implements AutoCloseable {
     public void stop() {
         synchronized (lock) {
             ++decodeGeneration;
+            stopRange();
             requestedPlaying = false;
             frozenSeconds = 0.0;
             seekFrame = 0L;
@@ -233,7 +263,7 @@ public final class InternalAudioEngine implements AutoCloseable {
 
     public boolean isAtEnd() {
         synchronized (lock) {
-            return loaded && !requestedPlaying && frozenSeconds >= durationSeconds();
+            return loaded && !requestedPlaying && (rangeEnded||frozenSeconds >= durationSeconds());
         }
     }
 
@@ -286,10 +316,11 @@ public final class InternalAudioEngine implements AutoCloseable {
 
     private double currentSecondsLocked() {
         if (!requestedPlaying || audibleSnapshotNanos <= 0L) return frozenSeconds;
+        if(inGap&&region!=null)return region.until();
         long elapsed = Math.max(0L, Math.min(100_000_000L, System.nanoTime() - audibleSnapshotNanos));
         long extrapolatedFrame = audibleFrame
                 + Math.round(elapsed / 1.0e9 * sampleRate * playbackRate);
-        return Math.min(durationSeconds(), secondsAtFrame(extrapolatedFrame, sampleRate));
+        return Math.min(region==null?durationSeconds():Math.min(region.until(),durationSeconds()), secondsAtFrame(extrapolatedFrame, sampleRate));
     }
 
     private double audibleSecondsLocked() {
@@ -303,6 +334,7 @@ public final class InternalAudioEngine implements AutoCloseable {
         float openRate = -1.0f;
         long activeGeneration = Long.MIN_VALUE;
         long generationOutputFrames = 0L;
+        long silenceLeft=0;
         byte[] buffer = new byte[BLOCK_FRAMES * 4 * 2];
 
         while (running) {
@@ -322,7 +354,7 @@ public final class InternalAudioEngine implements AutoCloseable {
             }
 
             if (!play) {
-                if (currentOutput != null) {
+                if (currentOutput != null && activeGeneration != Long.MIN_VALUE) {
                     stopAndFlush(currentOutput);
                 }
                 activeGeneration = Long.MIN_VALUE;
@@ -335,7 +367,7 @@ public final class InternalAudioEngine implements AutoCloseable {
                 continue;
             }
             if (!loaded) {
-                if (currentOutput != null) stopAndFlush(currentOutput);
+                if (currentOutput != null && activeGeneration != Long.MIN_VALUE) stopAndFlush(currentOutput);
                 activeGeneration = Long.MIN_VALUE;
                 generationOutputFrames = 0L;
                 audibleStarted = false;
@@ -359,6 +391,7 @@ public final class InternalAudioEngine implements AutoCloseable {
                 if (activeGeneration != requestedGeneration) {
                     stopAndFlush(currentOutput);
                     activeGeneration = requestedGeneration;
+                    boundaries.clear();silenceLeft=0;
                     generationOutputFrames = 0L;
                     audibleStarted = false;
                     outputActive = false;
@@ -390,7 +423,26 @@ public final class InternalAudioEngine implements AutoCloseable {
                         continue;
                     }
                 }
-                int availableSourceFrames = (int) Math.max(0L, frameCount - requestedFrame);
+                var window=region;
+                long limit=window==null?frameCount:Math.min(frameCount,frameAtSeconds(window.until(),rateHz));
+                if(silenceLeft>0){
+                    int n=(int)Math.min(framesToWrite,silenceLeft);
+                    java.util.Arrays.fill(buffer,0,n*frameBytes,(byte)0);
+                    int wrote=currentOutput.write(buffer,0,n);
+                    if(wrote<=0){sleep(2L);continue;}
+                    silenceLeft-=wrote;generationOutputFrames+=wrote;
+                    publishTransportState(currentOutput,activeGeneration,requestedGeneration,generationOutputFrames);
+                    continue;
+                }
+                int availableSourceFrames = (int) Math.max(0L, limit - requestedFrame);
+                if(availableSourceFrames==0&&window!=null&&window.loop()&&frameAtSeconds(window.from(),rateHz)<limit){
+                    long start=frameAtSeconds(window.from(),rateHz);
+                    silenceLeft=Math.round(window.gap()*rateHz);
+                    boundaries.addLast(new Boundary(generationOutputFrames,generationOutputFrames+silenceLeft,limit));
+                    synchronized(lock){if(activeGeneration==generation)seekFrame=start;}
+                    if(stretched)timeStretcher.reset(start);
+                    continue;
+                }
                 if (availableSourceFrames <= 0) {
                     finishAfterDrain(currentOutput, activeGeneration, generationOutputFrames);
                     sleep(5L);
@@ -402,12 +454,20 @@ public final class InternalAudioEngine implements AutoCloseable {
                 if (stretched) {
                     framesPrepared = timeStretcher.produce(buffer, framesToWrite, rate);
                     nextSourceFrame = timeStretcher.sourcePosition();
+                    if(window!=null&&nextSourceFrame>=limit){
+                        framesPrepared=Math.min(framesPrepared,Math.max(1,(int)Math.round(availableSourceFrames/rate)));
+                        nextSourceFrame=limit;
+                    }
                 } else {
                     framesPrepared = copyPcmBlock(buffer, requestedFrame, framesToWrite,
                             Math.min(framesToWrite, availableSourceFrames));
                     nextSourceFrame = requestedFrame + framesPrepared;
                 }
                 if (framesPrepared <= 0) {
+                    if(window!=null&&window.loop()&&requestedFrame<limit){
+                        synchronized(lock){if(activeGeneration==generation)seekFrame=limit;}
+                        continue;
+                    }
                     finishAfterDrain(currentOutput, activeGeneration, generationOutputFrames);
                     sleep(5L);
                     continue;
@@ -461,7 +521,15 @@ public final class InternalAudioEngine implements AutoCloseable {
         synchronized (lock) {
             if (activeGeneration != generation || !requestedPlaying || generationOutputFrames <= pendingFrames) return;
             audibleStarted = settled = outputActive = true;
-            audibleFrame = audibleSourceFrame(seekFrame, pendingFrames, playbackRate);
+            long played=generationOutputFrames-pendingFrames;
+            while(!boundaries.isEmpty()&&played>=boundaries.peekFirst().restart()){
+                boundaries.removeFirst();++loopSerial;
+            }
+            var next=boundaries.peekFirst();
+            inGap=next!=null&&played>=next.tail();
+            audibleFrame=next==null?audibleSourceFrame(seekFrame,pendingFrames,playbackRate)
+                    :audibleSourceFrame(next.last(),Math.max(0,next.tail()-played),playbackRate);
+            if(region!=null)region.publish(loopSerial,secondsAtFrame(audibleFrame,sampleRate));
             audibleSnapshotNanos = System.nanoTime();
         }
     }
@@ -475,8 +543,9 @@ public final class InternalAudioEngine implements AutoCloseable {
         synchronized (lock) {
             if (activeGeneration == generation) {
                 requestedPlaying = false;
-                frozenSeconds = durationSeconds();
-                seekFrame = frameCount;
+                rangeEnded=region!=null;
+                frozenSeconds=region==null?durationSeconds():Math.min(region.until(),durationSeconds());
+                seekFrame=frameAtSeconds(frozenSeconds,sampleRate);
             }
         }
     }
@@ -681,8 +750,10 @@ public final class InternalAudioEngine implements AutoCloseable {
     @Override
     public void close() {
         synchronized (lock) {
+            if(!running)return;
             running = false;
             stop();
+            if(analyzeWaveform)AudioWave.reset();
         }
         outputWorker.interrupt();
         decodeWorker.shutdownNow();

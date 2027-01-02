@@ -61,7 +61,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
     private static int selectedPlaybackBeat = 1;
     private static String selectedPlaybackChartId;
     private static long selectedTempoEpoch;
-    private static final InternalAudioEngine audioEngine = new InternalAudioEngine();
+    private static final InternalAudioEngine audioEngine = new InternalAudioEngine(true);
 
     private static volatile AudioPlaybackTiming audioTiming = AudioPlaybackTiming.at(0L, 0.0, 1.0);
     private static long lastAudioSyncNanos;
@@ -134,7 +134,12 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> cn.qingtianxiaoyu.rhythmcmaker.client.render.ImGuiRuntime.dispose());
         RhythmcAccountUi.register();
         WEB_SIDEBAR.register();
-        ClientLifecycleEvents.CLIENT_STOPPING.register(client->PlayTestClient.shutdown());
+        // Release both thread-local OpenAL contexts before the game's sound
+        // system shuts down. The JVM hook above is only an emergency fallback.
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client->{
+            audioEngine.close();
+            PlayTestClient.shutdown();
+        });
         HudEventOverlay.getInstance().register();
         ClientPlayNetworking.registerGlobalReceiver(SceneSettings.Open.ID, (packet, context) ->
                 context.client().execute(() -> {
@@ -327,6 +332,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             selectedPlaybackChartId = chart.id;
             selectedPlaybackBeat = currentBeat;
             chart.preciseStartBeat=null;chart.selectedStartBeat=currentBeat;
+            Workstation.startMoved(chart);
             sendCommand(client, "rhythmc_start_beat_set " + currentBeat);
             return ActionResult.FAIL;
         });
@@ -349,6 +355,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             if (CHART_ENTRY_TRANSFER.isLoading()) return;
             CHART_ENTRY_TRANSFER.clearOutsideEditor(client);
             TrackEditorClient.tick(client);
+            QuickTools.tick(client);
             TrackWheelScreen.tickBinding(client);
             if (!inEditorDimension) {
                 if (effectEditorPreviewPrepared) stopEffectEditorPreview();
@@ -423,6 +430,27 @@ public final class RhythmcMakerClient implements ClientModInitializer {
 
     static Path transferredAudio(ChartManifest chart) { return CHART_ENTRY_TRANSFER.audioFor(chart); }
 
+    static boolean playing(){return playbackSessionActive||playbackAudioRequested;}
+    static boolean chartEditing(MinecraftClient mc){
+        return isEditorDimension(mc)&&!inSceneEditor(mc)&&!playing()&&!PlayTestClient.active()&&!effectEditorPreviewPrepared;
+    }
+    static void updateRegion(){
+        var mc=MinecraftClient.getInstance();
+        var chart=ClientChartAccess.activeChart();
+        if(!playing()||chart==null||mc.player==null)return;
+        var d=Workstation.data(chart);
+        boolean loop=Workstation.looping(chart);
+        if((loop||(!effectEditorPreviewPrepared&&d.out!=null))&&d.valid(chart)){
+            double start=cn.qingtianxiaoyu.rhythmcmaker.chart.Authoring.time(chart,Math.max(0,d.start(chart)-(loop?d.lead:0)));
+            double end=cn.qingtianxiaoyu.rhythmcmaker.chart.Authoring.time(chart,d.end(chart));
+            audioEngine.region(new cn.qingtianxiaoyu.rhythmcmaker.chart.playback.PlaybackRegion(mc.player.getUuid(),chart.id,start,end,d.gap,loop));
+        }else audioEngine.region(null);
+    }
+    static double navigatorBeat(){
+        var chart=ClientChartAccess.activeChart();
+        if(chart==null)return 0;
+        return playing()?cn.qingtianxiaoyu.rhythmcmaker.chart.Authoring.fromTime(chart,audioEngine.seconds()):Workstation.playerBeat(chart);
+    }
     static void startConfiguredPlayback() {
         MinecraftClient client = MinecraftClient.getInstance();
         syncPlaybackPreference();
@@ -450,6 +478,12 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         selectedPlaybackBeat = startBeat;
         playbackStartBeatIndex = startBeat;
         playbackStartBeat = activeChart == null ? 0.0 : activeChart.playbackStart(startBeat);
+        if(activeChart!=null){
+            var region=Workstation.data(activeChart);
+            boolean loop=Workstation.looping(activeChart);
+            if(region.in!=null||loop)playbackStartBeat=Math.max(0,region.start(activeChart)-(loop?region.lead:0));
+            startBeat=playbackStartBeatIndex=Math.max(1,(int)Math.floor(playbackStartBeat)+1);
+        }
         playbackStartSeconds = activeChart == null ? 0.0 : PlaybackCoordinates.songTimeAtBeat(activeChart, ChartTiming.prepare(activeChart), playbackStartBeat);
         audioTiming = AudioPlaybackTiming.at(0L, playbackStartSeconds, playbackPitchRate());
         playbackTimingProfile = null;
@@ -493,6 +527,10 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         if (!effectEditorPreviewPrepared) prepareEffectEditorPreview();
         if (!effectEditorPreviewPrepared || !EditorStageCamera.beforePlay()) return;
         boolean resuming = effectEditorPlaybackPaused;
+        if(Workstation.looping(chart)&&!resuming){
+            var range=Workstation.data(chart);
+            seekEffectEditorPreview(Math.max(0,range.start(chart)-range.lead));
+        }
         flushEffectEditorPreviewSeek();
         startEffectEditorPlayback(effectEditorPlayheadBeat);
         HudEventOverlay.getInstance().showToast(resuming ? "继续预览" : "播放预览",
@@ -621,6 +659,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         playbackTimingProfile = ChartTiming.prepare(chart);
         playbackStartSeconds = PlaybackCoordinates.songTimeAtBeat(chart, playbackTimingProfile, playbackStartBeat);
         if (effectEditorPlaybackPaused) {
+            updateRegion();
             playbackStartSeconds = audioEngine.seconds();
             audioEngine.seek(playbackStartSeconds, true, playbackPitchRate());
             audioTiming = AudioPlaybackTiming.at(0L, playbackStartSeconds, playbackPitchRate());
@@ -796,6 +835,10 @@ public final class RhythmcMakerClient implements ClientModInitializer {
         return audioClockStarted || playbackTransportActive ? audioSeconds : playbackStartSeconds;
     }
 
+    static void profileFrame(java.util.UUID owner){
+        cn.qingtianxiaoyu.rhythmcmaker.client.playback.PlaybackProfile.frame(owner,
+                PlayTestClient.active()?PlayTestClient.profileSeconds():audioEngine.isPlaying()?audioEngine.seconds():Double.NaN);
+    }
     private static double currentPlaybackSongTime() {
         return selectPlaybackSongTime(audioTiming.started(), playbackSessionActive || playbackAudioRequested
                 || playbackPaused || audioEngine.isPlaying(), audioEngine.seconds(), playbackStartSeconds);
@@ -898,6 +941,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
             syncSelectedPlaybackBeat(chart);
             selectedPlaybackBeat = Math.max(1, Math.min(Math.max(1, chart.beatCount), selectedPlaybackBeat + (vertical > 0.0 ? 1 : -1)));
             if(chart.selectedStartBeat!=selectedPlaybackBeat){chart.preciseStartBeat=null;chart.selectedStartBeat=selectedPlaybackBeat;}
+            Workstation.startMoved(chart);
         }
         return true;
     }
@@ -1140,6 +1184,7 @@ public final class RhythmcMakerClient implements ClientModInitializer {
                 pendingPlaybackCommand = "rhythmc_effect_preview_resume";
             }
             long request = ++audioLoadRequest;
+            updateRegion();
             audioEngine.open(audio, playbackStartSeconds, playbackPitchRate(),
                     ClientChartAccess.config().musicVolumeMultiplier, true).whenComplete((ignored, failure) -> {
                 if (failure != null) {

@@ -24,6 +24,30 @@ public final class RhythmcMakerConfig {
     public double noteJudgementVolumeMultiplier = 1.0;
     public String playbackMode = "formal";
     public double playbackPitchPercent = 100.0;
+    public WaveOptions waveform = new WaveOptions();
+    public int snapshotMinutes=5;
+    public int snapshotCount=30;
+    public int snapshotDaily=14;
+    public int snapshotMiB=1024;
+    public int pathBeats=4;
+    public int wheelKey=258;
+    public String wheelOrder="0,1,2,3,4,5,6,7";
+
+    public static final class WaveOptions {
+        public boolean enabled;
+        public int side=2, distance=64, color=0xffffd46a;
+        public boolean bands;
+        public float height=1, alpha=.75f, gap=.5f;
+        public WaveOptions copy(){
+            var w=new WaveOptions();
+            w.enabled=enabled;w.bands=bands;w.side=Math.clamp(side,0,2);w.color=color;
+            w.distance=Math.clamp(distance,16,128);
+            w.height=Float.isFinite(height)?Math.clamp(height,.1f,3):1;
+            w.alpha=Float.isFinite(alpha)?Math.clamp(alpha,.1f,1):.75f;
+            w.gap=Float.isFinite(gap)?Math.clamp(gap,0,3):.5f;
+            return w;
+        }
+    }
     public String lobbySidebarContent = "可以在设置修改此处显示内容~";
 
     public RhythmcMakerConfig() {
@@ -41,6 +65,10 @@ public final class RhythmcMakerConfig {
         draft.noteJudgementVolumeMultiplier = noteJudgementVolumeMultiplier;
         draft.playbackMode = playbackMode;
         draft.playbackPitchPercent = playbackPitchPercent;
+        draft.waveform=waveform==null?new WaveOptions():waveform.copy();
+        draft.snapshotMinutes=snapshotMinutes;draft.snapshotCount=snapshotCount;
+        draft.snapshotDaily=snapshotDaily;draft.snapshotMiB=snapshotMiB;
+        draft.pathBeats=pathBeats;draft.wheelKey=wheelKey;draft.wheelOrder=wheelOrder;
         draft.lobbySidebarContent = lobbySidebarContent;
         return draft;
     }
@@ -158,6 +186,12 @@ public final class RhythmcMakerConfig {
         playerSpeed = Double.isFinite(playerSpeed) ? Math.max(0.1, Math.min(5.0, playerSpeed)) : 1.0;
         musicVolumeMultiplier = Double.isFinite(musicVolumeMultiplier) ? Math.max(0.1, Math.min(2.0, musicVolumeMultiplier)) : 1.0;
         noteJudgementVolumeMultiplier = Double.isFinite(noteJudgementVolumeMultiplier) ? Math.max(0.1, Math.min(5.0, noteJudgementVolumeMultiplier)) : 1.0;
+        waveform=waveform==null?new WaveOptions():waveform.copy();
+        snapshotMinutes=Math.clamp(snapshotMinutes,0,120);
+        snapshotCount=Math.clamp(snapshotCount,1,200);
+        snapshotDaily=Math.clamp(snapshotDaily,0,90);
+        snapshotMiB=Math.clamp(snapshotMiB,64,16384);
+        pathBeats=Math.clamp(pathBeats,1,8);
         playbackPitchPercent = Double.isFinite(playbackPitchPercent)
                 ? Math.max(1.0, Math.min(1000.0, playbackPitchPercent))
                 : 100.0;

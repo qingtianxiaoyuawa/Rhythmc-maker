@@ -116,10 +116,11 @@ public final class ClientSceneAccess {
     }
 
     static void deleteAsync(int sceneIndex, String id, Consumer<String> success, Consumer<String> failure) {
-        runSceneTask((server, chart) -> {
-            RhythmcMaker.deleteSceneEditorFromClient(server, chart, sceneIndex, id);
-            return "场景已删除";
-        }, success, failure);
+        runSceneTask((server,chart)->RhythmcMaker.deleteSceneWithRevision(server,chart,sceneIndex,id),
+                completion->completion.whenComplete((message,error)->MinecraftClient.getInstance().execute(()->{
+                    if(error==null)success.accept(message);
+                    else failure.accept("未删除场景，请确认快照可用并刷新列表");
+                })),failure);
     }
 
     static void delete(int sceneIndex) {

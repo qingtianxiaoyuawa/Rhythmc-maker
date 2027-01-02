@@ -127,6 +127,7 @@ public final class PlayTestClient {
         var chart=book.chart;
         double beat=setup.origin()==1?chart.playbackStart(chart.selectedStartBeat):setup.beat()-1;
         double start=setup.origin()==0?0:Math.max(0,ChartTiming.prepare(chart).beatToSeconds(beat)+chart.offsetMillis/1000.0);
+        if(setup.practice()!=null)start=Authoring.time(chart,Math.max(0,setup.practice().from()-setup.practice().lead()));
         link=new PlayTest.Link(setup,chart.id,start);
         game=new PlayTest(chart,link);
         notes=HashMap.newHashMap(game.total());
@@ -205,6 +206,10 @@ public final class PlayTestClient {
         audio.pause();
         if(tail!=0)tailPause=System.nanoTime();
     }
+    static double profileSeconds(){
+        var s=current;
+        return s!=null&&s.running&&s.startedPlayback&&audio.isPlaying()?audio.seconds():Double.NaN;
+    }
     private double time(){
         if(!audio.isAtEnd())return Math.max(link.seconds,audio.seconds());
         if(tail==0)tail=System.nanoTime();
@@ -228,7 +233,8 @@ public final class PlayTestClient {
         }
         if(MC.currentScreen==null && s.link.ready && !s.paused && !s.running && s.countdown==0){
             if(!s.wasPaused)MC.player.getInventory().setSelectedSlot(0);
-            s.countdown=System.nanoTime()+1_000_000_000L;
+            s.countdown=System.nanoTime()+(s.rounds.isEmpty()||s.link.setup.practice()==null?1_000_000_000L:
+                    Math.max(1L,Math.round(s.link.setup.practice().waitSeconds()*1e9)));
         }
         if(s.running && MC.currentScreen!=null && !(MC.currentScreen instanceof PlayTestPanel)){
             if(!s.paused){s.pauseAudio();s.link.playing=false;s.wasPaused=true;s.running=false;s.countdown=0;}
@@ -248,6 +254,7 @@ public final class PlayTestClient {
         double seconds=s.running?s.time():s.link.seconds;
         var body=view();
         var camera=body;
+        int between=0;
         if(auto()){
             var player=MC.player;
             var eye=vec(player.getCameraPosVec(tickProgress));
@@ -255,6 +262,9 @@ public final class PlayTestClient {
             // Preroll is only for a fresh play. Replaying the previous second
             // here used to rewind the path and snap the view when resuming.
             double t=s.startedPlayback?seconds:seconds-(s.countdown-now)*1e-9*s.link.setup.rate();
+            if(s.running&&Double.isFinite(s.lastAimTime))
+                between=s.game.advanceAim(body,s.lastEye,eye,Math.max(s.link.start-1e-6,s.lastAimTime),t);
+            s.lastEye=eye;s.lastAimTime=t;
             var ray=s.game.steer(v,t);
             camera=new PlayTest.View(eye,body.feet(),ray);
             float yaw=(float)Math.toDegrees(Math.atan2(-ray.x,ray.z));
@@ -264,11 +274,29 @@ public final class PlayTestClient {
         }
         if(!s.running)return;
         s.link.seconds=seconds;
-        if(auto() && s.game.autoClicks(camera,seconds)>0)MC.player.swingHand(Hand.MAIN_HAND);
+        if(auto() && s.game.autoClicks(camera,seconds)+between>0)MC.player.swingHand(Hand.MAIN_HAND);
         s.game.update(body,seconds,camera);
         s.emit(camera,seconds);
-        if(s.game.hits.size()==s.game.total() && seconds>=s.game.end && audio.isAtEnd())s.stop(false,true,null);
+        var practice=s.link.setup.practice();
+        boolean done=s.game.hits.size()==s.game.total()&&seconds>=s.game.end&&(practice!=null||audio.isAtEnd());
+        if(practice!=null&&!s.ending){
+            boolean miss=practice.retryMiss()&&s.game.miss>0;
+            if(done||miss){
+                if(done||s.rounds.size()+1<practice.attempts()){
+                    s.rounds.add(done?s.game.acc():-1.);
+                    s.streak=done&&!miss&&practice.target()>0&&s.game.acc()>=practice.target()?s.streak+1:0;
+                    if(s.rounds.size()<practice.attempts()&&s.streak<practice.consecutive()){
+                        s.stop(true,false,null);return;
+                    }
+                }
+            }
+        }
+        if(done)s.stop(false,true,null);
     }
+    private Vector3d lastEye;
+    private double lastAimTime=Double.NaN;
+    private final java.util.List<Double> rounds=new java.util.ArrayList<>();
+    private int streak;
     private long pointerAt;
     private void emit(PlayTest.View view,double time){
         var opt=book.options;
@@ -329,11 +357,16 @@ public final class PlayTestClient {
                 MC.player.getInventory().setSelectedSlot(savedSlot);
                 if(MC.currentScreen instanceof PlayTestPanel)MC.setScreen(null);
                 if(error!=null){ClientChartAccess.status(error);return;}
-                if(retry){startTrial(book,link.setup);return;}
+                if(retry){
+                    startTrial(book,link.setup);
+                    if(current!=null&&link.setup.practice()!=null){current.rounds.addAll(rounds);current.streak=streak;}
+                    return;
+                }
                 if(finished){
-                    var result=book.finish(game,wasPaused);
+                    var result=book.finish(game,wasPaused,rounds);
                     var write=book.save(result);
-                    MC.setScreen(PlayTestPanel.result(book,result,write));
+                    if(link.setup.practice()==null||link.setup.practice().results())MC.setScreen(PlayTestPanel.result(book,result,write));
+                    else write.whenComplete((v,f)->MC.execute(()->Workstation.toast(f==null?"区间成绩已保存":"成绩保存失败",Workstation.number(result.acc())+"%")));
                 }
             });
         });
@@ -363,6 +396,11 @@ public final class PlayTestClient {
         deadline=System.nanoTime()+30_000_000_000L;
         MC.setScreen(null);
         return true;
+    }
+    static void locateIssue(String chartId,PlayTest.Hit hit){
+        clearLocation();locating=hit;locationChart=chartId;switched=false;
+        deadline=System.nanoTime()+30_000_000_000L;
+        MC.setScreen(null);
     }
     private static void locateTick(){
         if(locationChart==null)return;

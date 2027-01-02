@@ -13,7 +13,20 @@ public final class PlayTest {
     public static final String[] LABEL={"CRIT","FAST","LATE","NULL"};
     public static final String[] TYPES={"TAP","LOOK","HOLD","DODGE"};
     public static final double WINDOW=.220;
-    public record Setup(boolean auto,int origin,int beat,double rate,boolean basic,float speed,boolean glass) {}
+    public record Practice(double from,double until,double lead,double waitSeconds,boolean retryMiss,
+                           int attempts,double target,int consecutive,boolean results) {
+        public Practice {
+            if(!Double.isFinite(from)||!Double.isFinite(until)||from<0||until<=from)throw new IllegalArgumentException("测试区间无效");
+            lead=Authoring.finite(lead,128);waitSeconds=Authoring.finite(waitSeconds,60);
+            attempts=Math.clamp(attempts,1,1000);target=Authoring.finite(target,100);consecutive=Math.clamp(consecutive,1,1000);
+        }
+        public boolean includes(double beat){return beat>=from&&beat<until;}
+    }
+    public record Setup(boolean auto,int origin,int beat,double rate,boolean basic,float speed,boolean glass,Practice practice) {
+        public Setup(boolean auto,int origin,int beat,double rate,boolean basic,float speed,boolean glass){
+            this(auto,origin,beat,rate,basic,speed,glass,null);
+        }
+    }
     /** Only immutable values cross threads. The server publishes the current stage center. */
     public static final class Link {
         public final Setup setup;
@@ -125,10 +138,12 @@ public final class PlayTest {
         prepareHolds(chart);
         score=new PlaybackScore(chart,link.setup.speed);
         notes=chart.notes.stream().filter(n->n!=null && !n.visualOnly && n.type>=0 && n.type<4 && n.id!=null
-                && Double.isFinite(n.beat) && (link.setup.origin==0 || score.secondsAt(n.beat)>=link.start-1e-6))
+                && Double.isFinite(n.beat) && (link.setup.practice!=null?link.setup.practice.includes(n.beat):
+                link.setup.origin==0 || score.secondsAt(n.beat)>=link.start-1e-6))
                 .sorted(Comparator.comparingDouble(n->n.beat)).toList();
         times=notes.stream().mapToDouble(n->score.secondsAt(n.beat)).toArray();
-        end=Math.max(chart.durationSeconds,notes.isEmpty()?0:times[times.length-1]+.221);
+        double tail=notes.isEmpty()?0:times[times.length-1]+WINDOW+.001;
+        end=Math.max(link.setup.practice==null?chart.durationSeconds:Authoring.time(chart,link.setup.practice.until()),tail);
     }
     private static Vector3d world(Point c,Vector3f offset,double dy){
         return new Vector3d(c.x()+offset.x,c.y()+offset.y+dy,c.z()-offset.z);
@@ -152,15 +167,17 @@ public final class PlayTest {
         return contacts[slot];
     }
     public Target target(Note n,double seconds){
-        double beat=score.beatAt(seconds);
+        return atBeat(n,score.beatAt(seconds),score,link.center);
+    }
+    public static Target atBeat(Note n,double beat,PlaybackScore score,Point origin){
         var track=score.track(n.trackId).poseAt(beat);
         var pose=NotePlaybackPose.sample(n,track,score.entrance(n,beat),score.travel(n.trackId,beat,n.beat));
-        var visual=world(link.center,pose.offset(),n.type==2?-.5:.5);
+        var visual=world(origin,pose.offset(),n.type==2?-.5:.5);
         var center=n.type<2?new Vector3d(visual):visual;
         var normal=new Vector3d(track.rotation().transform(new Vector3f(0,0,1))).normalize();
         var u=new Vector3d(normal).cross(Math.abs(normal.y)>.99?new Vector3d(1,0,0):new Vector3d(0,1,0)).normalize();
         var v=new Vector3d(u).cross(normal).normalize();
-        var plane=world(link.center,track.noteOffset(0,0,0,0),.5);
+        var plane=world(origin,track.noteOffset(0,0,0,0),.5);
         if(n.type<2)center.fma(new Vector3d(plane).sub(center).dot(normal),normal);
         double w=.15,h=.15;
         for(int i=0;i<3;i++){
@@ -186,6 +203,7 @@ public final class PlayTest {
         lastTime=now;
     }
     public Note click(View view,double now){
+        if(link.setup.practice!=null&&now<score.secondsAt(link.setup.practice.from))return null;
         for(int i=first;i<notes.size() && times[i]<=now+WINDOW+1e-8;i++){
             var n=notes.get(i);
             if(n.type!=0 || link.judged.contains(n.id) || now-times[i]>WINDOW+1e-8)continue;
@@ -201,19 +219,22 @@ public final class PlayTest {
     }
     /** Only aimed judgements use the interpolated camera. Foot/body checks stay physical. */
     public void update(View view,double now,View camera){
+        update(view,now,camera,false);
+    }
+    private void update(View view,double now,View camera,boolean aimOnly){
         for(int i=first;i<notes.size() && times[i]<=now+1e-8;){
             int stop=i+1;
             while(stop<notes.size() && Math.abs(notes.get(stop).beat-notes.get(i).beat)<1e-6)stop++;
             boolean look=false,hold=false;
             for(int k=i;k<stop;k++){
                 var n=notes.get(k);
-                if(link.judged.contains(n.id))continue;
+                if((aimOnly&&n.type>=2)||link.judged.contains(n.id))continue;
                 if(n.type==1 && !look)look=contactTarget(k,now).contains(camera);
                 if(n.type==2 && !hold)hold=Math.abs(target(n,now).point.x-view.eye.x)<=.65;
             }
             for(int k=i;k<stop;k++){
                 var n=notes.get(k);
-                if(link.judged.contains(n.id))continue;
+                if((aimOnly&&n.type>=2)||link.judged.contains(n.id))continue;
                 double late=now-times[k];
                 if(late>WINDOW+1e-8){
                     hit(k,MISS,now,switch(n.type){
@@ -252,6 +273,52 @@ public final class PlayTest {
             }
         }
         return count;
+    }
+    // Limit late frames by actual work, including disjoint chord contacts. A
+    // long audio advance over a rest is inexpensive and must not discard the
+    // first notes after the rest. Manual movement is evaluated on live frames.
+    private static final int MAX_AIM_STEPS=64;
+    public int advanceAim(View body,Vector3d priorEye,Vector3d eye,double previous,double now){
+        if(!link.setup.auto||priorEye==null||now<=previous||!Double.isFinite(now-previous)||!priorEye.isFinite()||!eye.isFinite())return 0;
+        int clicks=0,steps=0;
+        double sampled=previous;
+        for(int i=first;i<times.length && times[i]<now-1.e-7 && steps<MAX_AIM_STEPS;){
+            int start=i;
+            double at=times[i];
+            boolean aimed=false,tap=false;
+            do{
+                var note=notes.get(i++);
+                if(note.type<2&&!link.judged.contains(note.id)){
+                    aimed=true;
+                    tap|=note.type==0;
+                }
+            }while(i<times.length&&Math.abs(at-times[i])<1e-8);
+            if(!aimed)continue;
+            if(at>sampled+1e-8){
+                clicks+=sampleContact(body,priorEye,eye,previous,now,at);
+                sampled=at;steps++;
+            }
+            if(!tap||cameraPath==null||steps>=MAX_AIM_STEPS)continue;
+            double split=cameraPath.splitTime(i,at);
+            if(split<=sampled+1e-8||split>=now-1e-7||i<times.length&&split>=times[i])continue;
+            for(int k=start;k<i;k++){
+                var note=notes.get(k);
+                if(note.type==0&&!link.judged.contains(note.id)){
+                    clicks+=sampleContact(body,priorEye,eye,previous,now,split);
+                    sampled=split;steps++;
+                    break;
+                }
+            }
+        }
+        return clicks;
+    }
+    private int sampleContact(View body,Vector3d priorEye,Vector3d eye,double previous,double now,double at){
+        var pos=priorEye.lerp(eye,(at-previous)/(now-previous),new Vector3d());
+        var view=new View(pos,body.feet,body.aim);
+        var camera=new View(pos,body.feet,steer(view,at));
+        int clicks=autoClicks(camera,at);
+        update(body,at,camera,true);
+        return clicks;
     }
     public boolean dueTap(double now){
         for(int i=first;i<notes.size() && times[i]<=now+1e-8;i++)

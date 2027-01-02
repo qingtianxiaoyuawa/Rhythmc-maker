@@ -245,6 +245,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             savingTempo=false;
             if(state.progress()>=0 && state.revision()!=tempoBaseRevision && tempoPanel.matches(TrackEditorClient.tempos)){
                 tempoBaseRevision=state.revision();
+                tempoPanel.acknowledged();
                 tempoPanel.open(TrackEditorClient.tempos);
                 playhead=cn.qingtianxiaoyu.rhythmcmaker.chart.ChartTiming.prepare(TrackEditorClient.tempos,120).secondsToBeat(savedSeconds);
                 message="全谱 BPM 已保存";
@@ -260,6 +261,8 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
             boolean confirmed = TrackEditorClient.tracks.stream().filter(t -> submitted.containsKey(t.id))
                     .filter(t -> json.toJsonTree(t).equals(submitted.get(t.id))).count() == submitted.size();
             if (confirmed && state.progress() == 100 && state.revision() != revision) {
+                for(var entry:submitted.entrySet())EditSessions.saved("轨道 "+entry.getKey(),entry.getValue(),
+                        undo.getOrDefault(entry.getKey(),new java.util.ArrayDeque<>()),redo.getOrDefault(entry.getKey(),new java.util.ArrayDeque<>()));
                 drafts.clear(); undo.clear(); redo.clear(); dirty = false; message = "";
                 if (closeAfterSave) { super.close(); return; }
                 if(enterAfterSave){revision=state.revision();loadDraft();openTempo();}
@@ -283,6 +286,13 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
                 .findFirst().map(ChartTrackRules::copy).orElse(null);
         if (draft != null) name.set(draft.name == null ? "" : draft.name);
         reloadPoints();
+        if(draft!=null&&!dirty&&!undo.containsKey(draft.id)&&!redo.containsKey(draft.id)){
+            int steps=EditSessions.restore("轨道 "+draft.id,new com.google.gson.Gson().toJsonTree(draft),
+                    undo.computeIfAbsent(draft.id,id->new java.util.ArrayDeque<>()),redo.computeIfAbsent(draft.id,id->new java.util.ArrayDeque<>()));
+            while(steps<0&&hasHistory(undo)){restore(undo,redo);steps++;}
+            while(steps>0&&hasHistory(redo)){restore(redo,undo);steps--;}
+            if(EditSessions.tempoRequested()&&!tempoOpen)openTempo();
+        }
     }
 
     private final imgui.ImVec2 measuredText = new imgui.ImVec2();
@@ -899,6 +909,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         return cn.qingtianxiaoyu.rhythmcmaker.chart.EditorSongRange.canvas(chart,length);
     }
 
+    private final WaveStrip waveform=new WaveStrip();
     private void renderTimeline(boolean interactive) {
         timelineFocused = ImGui.isWindowFocused();
         if (RhythmcMakerClient.isEffectEditorPlaybackRequested()) {
@@ -919,12 +930,23 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         }
         if (ImGui.isItemHovered()) ImGui.setTooltip("1%–1000%，离开输入框时应用；与特效编辑器共用音高设置。");
         ImGui.sameLine(); ImGui.text("%");
+        if(ImGui.getWindowContentRegionMaxX()-ImGui.getCursorPosX()>650)ImGui.sameLine();
         ImGui.text(beatLabel(timelineHead(), divisions));
         float left = ImGui.getCursorScreenPosX(), top = ImGui.getCursorScreenPosY();
         float width = Math.max(1, ImGui.getContentRegionAvailX());
         float axis = left + Math.min(240, width * .24f) + TimelineDot.HIT;
         float right = Math.max(axis + 1, left + width - TimelineDot.HIT);
         float header = 34, height = Math.max(TimelineDot.ROW, ImGui.getTextLineHeight() + 15), category = 21, footer = 22;
+        var audioChart=ClientChartAccess.activeChart();
+        double extent=dragging==null?maxBeat():dragTotal;
+        float space=ImGui.getContentRegionAvailY();
+        if(space<155)header=26;
+        float waveRoom=space-header-footer-(tempoOpen?34:Math.min(height+category,46))-ImGui.getStyle().getItemSpacingY();
+        waveform.timeline(audioChart,axis-left,right-left,waveRoom,
+                range.left()*extent,(range.left()+range.span())*extent,timelineHead(),
+                b->tempoOpen?tempoPanel.sourceBeat(b):b,b->tempoOpen?tempoPanel.draftBeat(b):b,
+                this::seek,(focus,wheel)->range.zoom(focus,wheel,extent*divisions),interactive);
+        top=ImGui.getCursorScreenPosY();
         float bottom = top + Math.max(header + 1, ImGui.getContentRegionAvailY() - footer);
         float rowsTop = top + header;
         int contentHeight = (int) (height * ROWS.length + category * GROUPS.length);
@@ -1303,6 +1325,7 @@ final class TrackEditorScreen extends Screen implements TrackPreviewScreen {
         int key = input.key(), mods = input.modifiers();
         boolean control = (mods & GLFW.GLFW_MOD_CONTROL) != 0;
         boolean shift = (mods & GLFW.GLFW_MOD_SHIFT) != 0;
+        if(Workstation.key(input,ClientChartAccess.activeChart(),playhead,b->seek(tempoOpen?tempoPanel.draftBeat(b):b)))return true;
         if(tempoOpen){
             if(control&&key==GLFW.GLFW_KEY_S){saveTempo(false);return true;}
             if(tempoPanel.key(key,control,shift,timelineHead()))return true;

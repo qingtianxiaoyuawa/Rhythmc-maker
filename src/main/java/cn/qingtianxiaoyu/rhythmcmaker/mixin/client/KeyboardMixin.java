@@ -20,7 +20,8 @@ abstract class KeyboardMixin {
                     || options.pickItemKey.matchesKey(input)))callback.cancel();
             return;
         }
-        if (cn.qingtianxiaoyu.rhythmcmaker.client.TrackGuideRenderer.key(action,input)
+        if (cn.qingtianxiaoyu.rhythmcmaker.client.QuickTools.key(action,input)
+                || cn.qingtianxiaoyu.rhythmcmaker.client.TrackGuideRenderer.key(action,input)
                 || cn.qingtianxiaoyu.rhythmcmaker.client.StyleClient.key(action,input)
                 || cn.qingtianxiaoyu.rhythmcmaker.client.RegionClient.key(window, action, input) || RhythmcMakerClient.handleFlightSpeedKey(window, action, input)) callback.cancel();
     }

@@ -57,6 +57,7 @@ public final class ChartManifest {
     public String dimensionId;
     /** Persisted playback start beat for this chart. */
     public int selectedStartBeat = 1;
+    public Authoring authoring = new Authoring();
     /** Optional zero-based sub-beat retained by Maker after tempo changes. HUD markers remain integer. */
     public Double preciseStartBeat;
     public double playbackStart(int index) {

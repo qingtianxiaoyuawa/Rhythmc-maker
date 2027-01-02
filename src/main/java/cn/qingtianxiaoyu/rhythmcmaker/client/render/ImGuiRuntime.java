@@ -268,6 +268,7 @@ public final class ImGuiRuntime {
 
     public static synchronized void endFrame() {
         if (!frameOpen) return;
+        HudEventOverlay.getInstance().timelineNotice();
         ImGui.render();
         frameOpen = false;
         drawDataPending = true;

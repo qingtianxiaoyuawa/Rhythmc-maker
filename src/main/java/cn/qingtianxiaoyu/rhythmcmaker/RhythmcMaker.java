@@ -1,6 +1,7 @@
 package cn.qingtianxiaoyu.rhythmcmaker;
 
 import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartManifest;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.RevisionStore;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.CanvasPicture;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.editor.PictureTrack;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.NoteEditRules;
@@ -38,6 +39,8 @@ import cn.qingtianxiaoyu.rhythmcmaker.client.playback.PotionDurationAtSeek;
 import cn.qingtianxiaoyu.rhythmcmaker.client.playback.PlaybackFrameScheduler;
 import cn.qingtianxiaoyu.rhythmcmaker.client.playback.PlaybackDemandProfile;
 import cn.qingtianxiaoyu.rhythmcmaker.client.playback.PlaybackDiagnostics;
+import cn.qingtianxiaoyu.rhythmcmaker.client.playback.PlaybackProfile;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.ChartInspection;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.playback.CaptionFrames;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.playback.TrackGuides;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.playback.StageNotePool;
@@ -382,6 +385,8 @@ public final class RhythmcMaker implements ModInitializer {
             TRACK_SWITCHES.values().forEach(EditorTrackSwitch::release);
             TRACK_SWITCHES.clear();
             flushChartPersistence(server);
+            for(var state:CHART_CACHE_BY_ID.values())endRevisions(state);
+            RevisionStore.drain();
             for (UUID playerId : Set.copyOf(PLAYBACK_CHUNK_TICKETS_BY_PLAYER.keySet())) releasePlaybackChunkTickets(server, playerId);
         });
         ServerLifecycleEvents.SERVER_STOPPED.register(RhythmcMaker::releaseServerState);
@@ -459,6 +464,13 @@ public final class RhythmcMaker implements ModInitializer {
             processScrollJudgementSessions(server);
             processPlaybackSessions(server);
             long tick = server.getTicks();
+            if(tick%100==0&&config.snapshotMinutes>0)for(String id:Set.copyOf(ACTIVE_CHARTS.values())){
+                var state=CHART_CACHE_BY_ID.get(id);
+                if(state!=null&&state.versions!=null&&state.revision!=state.versionRevision
+                        &&System.nanoTime()-state.versionTime>=TimeUnit.MINUTES.toNanos(config.snapshotMinutes)
+                        &&!TRACK_SAVES.contains(id)&&!hasChartSceneWork(id)&&!ACTIVE_SCENE_CHARTS.containsValue(id)
+                        &&PENDING_HOLD_GROUPS.isEmpty()&&NOTE_SLIDER_DRAGS.isEmpty())checkpoint(state,"自动快照",false);
+            }
             if (tick - lastAutosaveTick < ticksForSeconds(config.autosaveIntervalSeconds)) return;
             lastAutosaveTick = server.getTicks();
             synchronizeChartNoteDisplays(server);
@@ -477,8 +489,11 @@ public final class RhythmcMaker implements ModInitializer {
             Integer activeScene = ACTIVE_SCENE_EDITORS.get(serverPlayer.getUuid());
             if (editingBlocks(serverPlayer.getUuid()) || SCENE_CAPTURE_PENDING.contains(serverPlayer.getUuid())) return ActionResult.FAIL;
             if (serverPlayer.getStackInHand(hand).isOf(REGION_EDITOR_ITEM)) return ActionResult.FAIL;
-            if (activeScene != null) return chart != null && chart.id.equals(ACTIVE_SCENE_CHARTS.get(serverPlayer.getUuid()))
-                    && insideActiveScene(serverPlayer, target, activeScene, chart) ? ActionResult.PASS : ActionResult.FAIL;
+            if(activeScene!=null){
+                if(chart==null||!chart.id.equals(ACTIVE_SCENE_CHARTS.get(serverPlayer.getUuid()))||!insideActiveScene(serverPlayer,target,activeScene,chart))return ActionResult.FAIL;
+                observeScene(serverPlayer,serverWorld,chart,target);
+                return ActionResult.PASS;
+            }
             ItemStack stack = serverPlayer.getStackInHand(hand);
             ItemStack mainHandStack = serverPlayer.getMainHandStack();
             PendingHoldGroup pendingHold = PENDING_HOLD_GROUPS.get(serverPlayer.getUuid());
@@ -509,6 +524,7 @@ public final class RhythmcMaker implements ModInitializer {
             invalidateTrackSnapUndo(serverPlayer.getUuid());
             try { saveChart(serverWorld.getServer(), chart); } catch (IOException ignored) { }
             updateNoteWorldRepresentation(serverWorld, chart, note, note.x, note.y, note.z, note.type);
+            noteChange(serverPlayer.getUuid(),chart,"放置 "+PlayTest.TYPES[type],List.of(),List.of(note));
             return ActionResult.SUCCESS;
         });
         UseItemCallback.EVENT.register((player, world, hand) -> {
@@ -529,8 +545,10 @@ public final class RhythmcMaker implements ModInitializer {
             Integer activeScene = ACTIVE_SCENE_EDITORS.get(serverPlayer.getUuid());
             if (serverPlayer.getMainHandStack().isOf(REGION_EDITOR_ITEM)) return false;
             if (editingBlocks(serverPlayer.getUuid()) || SCENE_CAPTURE_PENDING.contains(serverPlayer.getUuid()) || hasPlaybackSession(player.getUuid())) return false;
-            if (activeScene != null) return chart != null && chart.id.equals(ACTIVE_SCENE_CHARTS.get(serverPlayer.getUuid()))
-                    && insideActiveScene(serverPlayer, pos, activeScene, chart);
+            if(activeScene!=null){
+                if(chart==null||!chart.id.equals(ACTIVE_SCENE_CHARTS.get(serverPlayer.getUuid()))||!insideActiveScene(serverPlayer,pos,activeScene,chart))return false;
+                observeScene(serverPlayer,serverWorld,chart,pos);return true;
+            }
             if (chart == null) return false;
             if (!isNoteBlock(state.getBlock())) return false;
             return containsNote(chart, serverWorld, pos);
@@ -572,7 +590,9 @@ public final class RhythmcMaker implements ModInitializer {
                 setPlayerSpawn(player, server.getOverworld(), CHARTER_SPAWN);
             }
             if (server != stoppingServer) saveActiveChart(server, player);
-            ACTIVE_CHARTS.remove(player.getUuid());
+            String leaving=ACTIVE_CHARTS.remove(player.getUuid());
+            if(leaving!=null&&!ACTIVE_CHARTS.containsValue(leaving)&&server!=stoppingServer)
+                endRevisions(CHART_CACHE_BY_ID.get(leaving));
             ACTIVE_CHART_LANES.remove(player.getUuid());
             TRACK_SNAP_UNDOS.remove(player.getUuid());
             SELECTED_START_BEATS.remove(player.getUuid());
@@ -987,13 +1007,13 @@ public final class RhythmcMaker implements ModInitializer {
         PENDING_PLAYER_SETUP.clear(); PENDING_EDITOR_ENTRIES.clear(); DIMENSION_TRAVEL_READY.clear();
         CHART_CACHE_BY_WORLD.clear(); CHART_CACHE_BY_ID.clear();
         TRACK_SWITCHES.clear(); TRACK_REVISIONS.clear(); TRACK_SAVES.clear();
-        TEMPO_SAVES.clear(); TRACK_INITIALIZED.clear(); BUILT_STYLES.clear();
+        TEMPO_SAVES.clear(); RESTORING.clear(); TRACK_INITIALIZED.clear(); BUILT_STYLES.clear();
         TRACK_SNAP_UNDOS.clear(); TRACK_SNAP_UNDO_INVALIDATIONS.clear();
         TRACK_SNAP_TASKS.clear(); TRACK_SNAP_UNDO_TASKS.clear();
         PLAYBACK_SESSIONS.clear(); SCROLL_JUDGEMENT_SESSIONS.clear();
         STAGE_FOOTPRINTS.clear(); STAGE_RESERVES.clear(); EFFECT_PREVIEW_PLAYERS.clear();
         PLAYBACK_CHUNK_TICKETS_BY_PLAYER.clear(); PLAYBACK_CHUNK_TICKET_REFERENCES.clear();
-        CaptionFrames.clear(); TrackGuides.clear(); stageTitle = null;
+        CaptionFrames.clear(); TrackGuides.clear(); PlaybackProfile.clear(); stageTitle = null;
         EDITOR_TRACK_ADJUSTMENTS.clear(); EDITOR_TRACK_ADJUSTMENT_NOTICES.clear();
         SAVED_HOTBARS.clear(); SAVED_PLAYBACK_HOTBARS.clear(); SAVED_SCENE_INVENTORIES.clear();
         REGIONS.clear(); REGION_SCENES.clear(); ACTIVE_SCENE_EDITORS.clear(); ACTIVE_SCENE_CHARTS.clear();
@@ -1080,6 +1100,7 @@ public final class RhythmcMaker implements ModInitializer {
     private static void loadEntryChart(MinecraftServer server, PendingEditorEntry entry) throws IOException {
         if (entry.handshake.awaitingAck()) return;
         if (entry.chart == null) {
+            if(RESTORING.contains(entry.chartId))throw new IOException("正在恢复工程快照，请稍后重试");
             entry.chart = cachedChart(server, entry.chartId);
             if (entry.chart == null) throw new IOException("找不到谱面");
             entry.chart.trackLength = calculateTrackLength(entry.chart);
@@ -1301,6 +1322,7 @@ public final class RhythmcMaker implements ModInitializer {
         markSelectedStartBeat(editor, entry.chart, beat);
         prepareEditorPlayer(server, entry.player, editor);
         ACTIVE_CHARTS.put(entry.player.getUuid(), entry.chartId);
+        beginRevisions(server,entry.player,entry.chartId);
         ACTIVE_CHART_LANES.put(entry.player.getUuid(), laneCount(entry.chart));
         SELECTED_START_BEATS.put(entry.player.getUuid(), beat);
         entry.handshake.advance();
@@ -1416,6 +1438,8 @@ public final class RhythmcMaker implements ModInitializer {
             try {
                 ChartManifest chart = cachedChart(source.getServer(), chartId);
                 if (chart != null) {
+                    if(java.util.Collections.frequency(ACTIVE_CHARTS.values(),chartId)==1)
+                        endRevisions(CHART_CACHE_BY_ID.get(chartId));
                     chart.lastEdited = LocalDateTime.now().format(LAST_EDITED_FORMAT);
                     saveChart(source.getServer(), chart);
                     queueChartSave(source.getServer(), CHART_CACHE_BY_ID.get(chart.id));
@@ -1425,6 +1449,8 @@ public final class RhythmcMaker implements ModInitializer {
             }
         }
         releaseStageReserve(player.getUuid());
+        clearRegion(player.getUuid());
+        invalidateTrackSnapUndo(player.getUuid());
         ACTIVE_CHARTS.remove(player.getUuid());
         ACTIVE_CHART_LANES.remove(player.getUuid());
         SELECTED_START_BEATS.remove(player.getUuid());
@@ -1437,7 +1463,7 @@ public final class RhythmcMaker implements ModInitializer {
         if (chart == null || !(player.getEntityWorld() instanceof ServerWorld world) || !isEditorWorld(world)) return 0;
         chart.offsetMillis = Math.max(-60000L, Math.min(60000L, milliseconds));
         try {
-            saveChart(source.getServer(), chart);
+            saveMetadataOnly(source.getServer(), chart);
             refreshNoteDisplays(world, chart);
         } catch (IOException ignored) {
             return 0;
@@ -1580,6 +1606,7 @@ public final class RhythmcMaker implements ModInitializer {
             return 1;
         }
         TrackSnapTask task = new TrackSnapTask(player, chart, world, original);
+        checkpoint(CHART_CACHE_BY_ID.get(chart.id),"全谱吸附前",false);
         TRACK_SNAP_TASKS.put(player.getUuid(), task);
         beginSceneOperation(player.getUuid(), "正在吸附音符");
         sendEditorHud(player, Kind.SNAP, 0, "0 / " + task.total + " 个音符");
@@ -1644,6 +1671,7 @@ public final class RhythmcMaker implements ModInitializer {
             }
             TRACK_SNAP_UNDOS.put(playerId, new TrackSnapUndo(task.chart.id, task.original, snappedNoteIds));
             refreshNoteDisplays(task.world, task.chart);
+            noteLog(playerId,task.chart).recordSnap(task.original,task.chart.notes,CHART_CACHE_BY_ID.get(task.chart.id).revision);
             finishTrackOperation(server, playerId, Kind.SNAP, true, "修改 " + task.changed.size() + " 个，移除重复 " + task.removed.size() + " 个");
         } catch (IOException | RuntimeException exception) {
             task.chart.notes = task.original;
@@ -1700,6 +1728,7 @@ public final class RhythmcMaker implements ModInitializer {
             saveChartSynchronously(server, task.chart);
             TRACK_SNAP_UNDOS.remove(playerId);
             refreshNoteDisplays(task.world, task.chart);
+            noteLog(playerId,task.chart).snappedBack(CHART_CACHE_BY_ID.get(task.chart.id).revision);
             finishTrackOperation(server, playerId, Kind.UNDO, true, "已恢复吸附前的音符");
         } catch (IOException | RuntimeException exception) {
             finishTrackOperation(server, playerId, Kind.UNDO, false, "撤销未完成，请查看日志");
@@ -1761,6 +1790,47 @@ public final class RhythmcMaker implements ModInitializer {
             state.dirty = true;
         }
     }
+    public static void updateAuthoring(MinecraftServer server, UUID owner, String id, cn.qingtianxiaoyu.rhythmcmaker.chart.Authoring data) throws IOException {
+        if(!server.isOnThread() || id==null || !id.equals(ACTIVE_CHARTS.get(owner)))throw new IOException("当前谱面已切换");
+        if(TEMPO_SAVES.contains(id))throw new IOException("请等待 BPM 更新完成");
+        var current=cachedChart(server,id);
+        if(current==null||current.partialSnapshot)throw new IOException("谱面尚未就绪");
+        current.authoring=cn.qingtianxiaoyu.rhythmcmaker.chart.Authoring.copy(data);
+        saveMetadataOnly(server,current);
+    }
+
+    // Only call for edits that leave the active chart's notes and timing intact.
+    // Unknown writes must still invalidate history through RegionNotes.plan().
+    private static void saveMetadataOnly(MinecraftServer server, ChartManifest chart) throws IOException {
+        var state = cacheChart(server, chart);
+        if (state == null || state.chart != chart) throw new IOException("谱面已切换");
+        long before = state.revision;
+        saveChart(server, chart);
+        advanceMetadataHistory(chart, before, state.revision);
+    }
+
+    private static CompletableFuture<Void> persistMetadataOnly(MinecraftServer server, ChartManifest chart) throws IOException {
+        saveMetadataOnly(server, chart);
+        var state = CHART_CACHE_BY_ID.get(chart.id);
+        queueChartSave(server, state);
+        synchronized (state) { return state.saveCompletion; }
+    }
+
+    private static void advanceMetadataHistory(ChartManifest chart,long before,long after){
+        if(after!=before+1)return;
+        String prefix=chart.id+"/track/";
+        for(var session:REGIONS.values())for(var e:session.tracks.entrySet()){
+            if(e.getKey().startsWith(prefix))e.getValue().advanceUnchanged(before,after);
+        }
+    }
+    public static CompletableFuture<Void> flushEditor(MinecraftServer server,UUID owner,String chartId){
+        var player=server.getPlayerManager().getPlayer(owner);
+        if(player==null||chartId==null||!chartId.equals(activeChart(player)))return CompletableFuture.failedFuture(new IOException("谱面已切换"));
+        var state=CHART_CACHE_BY_ID.get(chartId);
+        if(state==null||state.chart.partialSnapshot||TEMPO_SAVES.contains(chartId))return CompletableFuture.failedFuture(new IOException("谱面未就绪"));
+        queueChartSave(server,state);
+        synchronized(state){return state.saveCompletion;}
+    }
     public static void saveCurrentChart(MinecraftServer server, ServerPlayerEntity player) { saveActiveChart(server, player); }
     public static void updateChart(MinecraftServer server, ChartManifest chart) throws IOException {
         CachedChartState state = cacheChart(server, chart);
@@ -1787,7 +1857,7 @@ public final class RhythmcMaker implements ModInitializer {
         metadata.bpm = current.bpm;
         metadata.bpms = current.bpms;
         ChartStorage.applyMetadata(metadata, current);
-        return updateChartAndWaitForPersistence(server, current);
+        return persistMetadataOnly(server, current);
     }
 
     public static String activeChart(ServerPlayerEntity player) { return ACTIVE_CHARTS.get(player.getUuid()); }
@@ -1806,7 +1876,7 @@ public final class RhythmcMaker implements ModInitializer {
         if (TEMPO_SAVES.contains(current.id)) throw new IOException("全谱 BPM 正在更新");
         current.effects = effects;
         current.effectEditorLayout = layout;
-        return updateChartAndWaitForPersistence(server, current);
+        return persistMetadataOnly(server, current);
     }
     public static void invalidateChart(String chartId) {
         if (chartId == null || chartId.isBlank()) return;
@@ -1818,7 +1888,7 @@ public final class RhythmcMaker implements ModInitializer {
     }
 
     public static boolean isChartImporting(String chartId) {
-        return chartId != null && IMPORTING_CHARTS.contains(chartId);
+        return chartId != null && (IMPORTING_CHARTS.contains(chartId)||RESTORING.contains(chartId));
     }
 
     public static String chartSceneImportFailure(String chartId) {
@@ -1937,16 +2007,27 @@ public final class RhythmcMaker implements ModInitializer {
         if (chart == null || !chart.dimensionId.equals(world.getRegistryKey().getValue().getPath())) return 0;
         var note = chart.notes.stream().filter(candidate -> onActiveTrack(chart, candidate) && noteId.equals(candidate.id)).findFirst().orElse(null);
         if (note == null || note.visualOnly) return 0;
+        if (note.animationDelayBeats == delay && note.animationDisabled == disabled) return 1;
+        var before = copyNote(note);
         note.animationDelayBeats = delay;
         note.animationDisabled = disabled;
         invalidateTrackSnapUndo(player.getUuid());
         try { updateChart(server, chart); }
         catch (IOException failure) { LOGGER.warn("Could not persist note entrance", failure); return 0; }
+        recordNoteEdit(player.getUuid(), chart, note, "修改音符入场", List.of(before), List.of(note));
         sendEditorFeedback(player, Text.literal("音符入场设置已更新"));
         return 1;
     }
 
-    private record NoteSliderDrag(ServerWorld world, ChartManifest chart, String noteId) {}
+    private record NoteSliderDrag(ServerWorld world, ChartManifest chart, String noteId,
+                                  List<ChartManifest.Note> before) {}
+
+    private static void recordNoteEdit(UUID owner, ChartManifest chart, ChartManifest.Note note, String label,
+                                       List<ChartManifest.Note> before, List<ChartManifest.Note> after) {
+        var drag = NOTE_SLIDER_DRAGS.get(owner);
+        if (drag == null || drag.chart() != chart || !drag.noteId().equals(note.id))
+            noteChange(owner, chart, label, before, after);
+    }
 
     private static int beginNoteSliderDrag(ServerPlayerEntity player, String noteId) {
         if (!(player.getEntityWorld() instanceof ServerWorld world) || !isEditorWorld(world)
@@ -1956,10 +2037,10 @@ public final class RhythmcMaker implements ModInitializer {
         if (chart == null || chart.notes == null) return 0;
         var note = chart.notes.stream().filter(candidate -> onActiveTrack(chart, candidate) && noteId.equals(candidate.id)).findFirst().orElse(null);
         if (!cn.qingtianxiaoyu.rhythmcmaker.common.note.NoteEditingModel.getInstance().canEdit(chart, note)) return 0;
-        var drag = new NoteSliderDrag(world, chart, noteId);
-        if (drag.equals(NOTE_SLIDER_DRAGS.get(player.getUuid()))) return 1;
+        var drag = NOTE_SLIDER_DRAGS.get(player.getUuid());
+        if (drag != null && drag.world() == world && drag.chart() == chart && drag.noteId().equals(noteId)) return 1;
         finishNoteSliderDrag(player.getUuid());
-        NOTE_SLIDER_DRAGS.put(player.getUuid(), drag);
+        NOTE_SLIDER_DRAGS.put(player.getUuid(), new NoteSliderDrag(world, chart, noteId, editedNoteSnapshot(chart, note)));
         updateNoteWorldRepresentation(world, chart, note, note);
         return 1;
     }
@@ -1968,7 +2049,11 @@ public final class RhythmcMaker implements ModInitializer {
         NoteSliderDrag drag = NOTE_SLIDER_DRAGS.remove(playerId);
         if (drag == null) return 0;
         var note = drag.chart().notes.stream().filter(candidate -> candidate != null && drag.noteId().equals(candidate.id)).findFirst().orElse(null);
-        if (note != null) updateNoteWorldRepresentation(drag.world(), drag.chart(), note, note);
+        if (note != null) {
+            updateNoteWorldRepresentation(drag.world(), drag.chart(), note, note);
+            if (drag.chart().id.equals(ACTIVE_CHARTS.get(playerId)) && onActiveTrack(drag.chart(), note))
+                noteChange(playerId, drag.chart(), "拖动音符参数", drag.before(), editedNoteSnapshot(drag.chart(), note));
+        }
         return 1;
     }
 
@@ -1993,6 +2078,7 @@ public final class RhythmcMaker implements ModInitializer {
         CachedChartState state = cacheChart(world.getServer(), chart);
         synchronized (state) { state.revision++; state.dirty = true; }
         queueChartSave(world.getServer(), state);
+        recordNoteEdit(player.getUuid(), chart, note, "修改音符", previous, current);
         sendEditorFeedback(player, Text.literal("音符已更新"));
         return 1;
     }
@@ -2006,6 +2092,7 @@ public final class RhythmcMaker implements ModInitializer {
         if (chart == null || chart.notes == null || (type < 0 || type > 3)) return 0;
         ChartManifest.Note note = chart.notes.stream().filter(candidate -> onActiveTrack(chart, candidate) && noteId.equals(candidate.id)).findFirst().orElse(null);
         if (note == null || note.type == type || note.holdGroup >= 0) return 0;
+        var before = copyNote(note);
         int oldType = note.type;
         double oldX = note.x;
         double oldY = note.y;
@@ -2016,6 +2103,7 @@ public final class RhythmcMaker implements ModInitializer {
         CachedChartState state = cacheChart(source.getServer(), chart);
         synchronized (state) { state.revision++; state.dirty = true; }
         queueChartSave(source.getServer(), state);
+        recordNoteEdit(player.getUuid(), chart, note, "修改音符类型", List.of(before), List.of(note));
         sendEditorFeedback(player, Text.literal("音符类型已改为 " + noteTypeName(type)));
         return 1;
     }
@@ -2080,6 +2168,7 @@ public final class RhythmcMaker implements ModInitializer {
         synchronized (state) { state.revision++; state.dirty = true; }
         queueChartSave(source.getServer(), state);
         updateChartTotalBeats(chart);
+        noteChange(player.getUuid(),chart,removed.size()>1?"删除 HOLD 组":"删除音符",removed,List.of());
         return removed.size();
     }
 
@@ -2165,6 +2254,7 @@ public final class RhythmcMaker implements ModInitializer {
         CachedChartState state = cacheChart(world.getServer(), chart);
         synchronized (state) { state.revision++; state.dirty = true; }
         queueChartSave(world.getServer(), state);
+        if(pending!=null)noteChange(player.getUuid(),chart,"放置 HOLD 组",List.of(),HoldGroupRules.members(chart,trackId,note.holdGroup));
         return ActionResult.SUCCESS;
     }
 
@@ -2313,7 +2403,7 @@ public final class RhythmcMaker implements ModInitializer {
                     var server = world.getServer();
                     TRACK_SAVES.add(chart.id);
                     try {
-                        updateChartAndWaitForPersistence(server, chart).whenComplete((unused, failure) -> server.execute(() -> {
+                        persistMetadataOnly(server, chart).whenComplete((unused, failure) -> server.execute(() -> {
                             TRACK_SAVES.remove(chart.id);
                             if (failure == null) {
                                 TRACK_REVISIONS.merge(chart.id, 1, Integer::sum);
@@ -2322,7 +2412,7 @@ public final class RhythmcMaker implements ModInitializer {
                             } else {
                                 chart.tracks = previousTracks;
                                 chart.speedEvents = previousSpeed;
-                                try { saveChart(server, chart); } catch (IOException error) {
+                                try { saveMetadataOnly(server, chart); } catch (IOException error) {
                                                                     LOGGER.warn(
                                                                             "Could not mark chart"
                                                                                 + " for retry",
@@ -2342,7 +2432,9 @@ public final class RhythmcMaker implements ModInitializer {
             }
             TRACK_REVISIONS.merge(chart.id, 1, Integer::sum);
             for (var other : world.getPlayers()) invalidateTrackSnapUndo(other.getUuid());
-            updateChart(world.getServer(), chart);
+            if (request.action() == TrackEditorPackets.Action.CREATE || request.action() == TrackEditorPackets.Action.COPY)
+                persistMetadataOnly(world.getServer(), chart);
+            else updateChart(world.getServer(), chart);
             sendTrackState(world, chart, 100, "轨道已更新", true);
         } catch (IOException | RuntimeException | com.mojang.brigadier.exceptions.CommandSyntaxException failure) {
             String reason = failure instanceof IllegalArgumentException && failure.getMessage() != null
@@ -2375,6 +2467,7 @@ public final class RhythmcMaker implements ModInitializer {
         }
         closeIdleTrackPreviews(world);
         var server = world.getServer();
+        checkpoint(state,"修改 BPM 前",false);
         TEMPO_SAVES.add(chart.id);
         TRACK_SAVES.add(chart.id);
         sendTrackState(world, chart, 0, "正在重算全谱 BPM", false);
@@ -2768,7 +2861,7 @@ public final class RhythmcMaker implements ModInitializer {
                 if (!task.initial && !task.rollback) {
                     // A selection changes neither the definitions nor the cached note index.
                     // Let periodic persistence snapshot the chart off the switch completion path.
-                    saveChart(task.world.getServer(), task.chart);
+                    saveMetadataOnly(task.world.getServer(), task.chart);
                     var cached = CHART_CACHE_BY_ID.get(task.chart.id);
                     if (cached != null) synchronized (cached) {
                         cached.trackFootprint = task.footprint;
@@ -2889,6 +2982,79 @@ public final class RhythmcMaker implements ModInitializer {
         return chart != null && ((chart.tracks != null && !chart.tracks.isEmpty())
                 || (chart.notes != null && !chart.notes.isEmpty())
                 || (chart.effects != null && !chart.effects.isEmpty()));
+    }
+
+    private static final Set<String> RESTORING=ConcurrentHashMap.newKeySet();
+    private static void beginRevisions(MinecraftServer server,ServerPlayerEntity player,String id){
+        var state=CHART_CACHE_BY_ID.get(id);
+        if(state==null||state.versions!=null)return;
+        try{
+            var store=new RevisionStore(ChartStorage.chartDirectoryPath(server,id));
+            state.versions=store;state.versionRevision=state.revision;state.versionTime=System.nanoTime();
+            RevisionStore.async(store::enter).whenCompleteAsync((crash,error)->{
+                if(state.versions!=store||!id.equals(activeChart(player)))return;
+                if(error!=null)player.sendMessage(Text.literal("无法启用自动快照，请检查存档目录。"),false);
+                else if(crash)player.sendMessage(Text.literal("上次编辑未正常结束，可在「谱面菜单 → 工程管理 → 工程快照」恢复副本。"),false);
+            },server);
+        }catch(IOException e){LOGGER.warn("Cannot open Maker snapshots",e);}
+    }
+    private static CompletableFuture<RevisionStore.Entry> checkpoint(CachedChartState state,String label,boolean manual){
+        if(state==null||state.versions==null)return CompletableFuture.completedFuture(null);
+        var store=state.versions;long revision=state.revision;
+        var chart=copyChart(state.chart);
+        var policy=RevisionStore.Policy.of(config);
+        state.versionTime=System.nanoTime();
+        return RevisionStore.async(()->store.capture(chart,label,manual,policy)).whenComplete((done,failure)->{
+            if(failure!=null)LOGGER.warn("Cannot save Maker snapshot",failure);
+            else if(state.versions==store)state.versionRevision=revision;
+        });
+    }
+    private static void endRevisions(CachedChartState state){
+        if(state==null||state.versions==null)return;
+        var store=state.versions;
+        var last=state.revision==state.versionRevision?CompletableFuture.completedFuture(null):checkpoint(state,"退出编辑",false);
+        state.versions=null;
+        RevisionStore.async(()->{if(!last.isCompletedExceptionally())store.close();return null;})
+                .exceptionally(f->{LOGGER.warn("Cannot close Maker snapshots",f);return null;});
+    }
+    public enum VersionAction{LIST,CREATE,PIN,UNPIN,COPY,RESTORE}
+    public static CompletableFuture<RevisionStore.Listing> versions(MinecraftServer server,UUID owner,String id,
+            VersionAction action,String value) throws Exception{
+        if(!server.isOnThread())throw new IllegalStateException("server thread");
+        var player=server.getPlayerManager().getPlayer(owner);
+        var state=CHART_CACHE_BY_ID.get(id);
+        if(player==null||!id.equals(activeChart(player))||state==null||state.versions==null||RESTORING.contains(id))
+            throw new IOException("工程已切换或快照目录不可用");
+        var store=state.versions;
+        if(action==VersionAction.RESTORE||action==VersionAction.CREATE){
+            requireFreeSceneEditor(id);
+            if(isEditorOperationBusy(owner)||PENDING_HOLD_GROUPS.containsKey(owner)||TRACK_SAVES.contains(id)
+                 ||NOTE_SLIDER_DRAGS.containsKey(owner)||trackSwitchBusy(player)||hasPlaybackSession(owner))
+                throw new IOException("请先结束编辑、播放与后台操作");
+        }
+        if(action==VersionAction.CREATE)
+            return checkpoint(state,value,true).thenCompose(v->RevisionStore.async(store::list));
+        if(action==VersionAction.RESTORE){
+            if(state.saving||java.util.Collections.frequency(ACTIVE_CHARTS.values(),id)!=1)
+                throw new IOException("请等待保存完成，或让其他玩家离开当前谱面");
+            var policy=RevisionStore.Policy.of(config);
+            if(returnHub(player.getCommandSource())!=1)throw new IOException("无法安全返回大厅");
+            RESTORING.add(id);
+            return state.saveCompletion.thenCompose(v->RevisionStore.async(()->{
+                store.restore(value,policy);
+                return store.list();
+            })).whenCompleteAsync((result,error)->{
+                RESTORING.remove(id);
+                if(error==null)invalidateChart(id);
+                if(server.getPlayerManager().getPlayer(owner)!=player)return;
+                player.sendMessage(Text.literal(error==null?"已恢复工程，原进度已保存为「恢复前」快照。":"无法恢复，请检查快照或选择「恢复为副本」。"),false);
+            },server);
+        }
+        return RevisionStore.async(()->{
+            if(action==VersionAction.COPY)store.copy(value);
+            if(action==VersionAction.PIN||action==VersionAction.UNPIN)store.pin(value,action==VersionAction.PIN);
+            return store.list();
+        });
     }
 
     public static ChartManifest activeChartSnapshot(MinecraftServer server, String chartId) {
@@ -3102,6 +3268,9 @@ public final class RhythmcMaker implements ModInitializer {
         private volatile boolean dirty;
         private boolean saving;
         private long writingRevision = -1;
+        private volatile RevisionStore versions;
+        private volatile long versionRevision;
+        private long versionTime;
         private ChartStorage.Writer writer;
         private NoteTargetIndex noteTargetIndex;
         private TrackNoteFootprint trackFootprint;
@@ -3238,7 +3407,7 @@ public final class RhythmcMaker implements ModInitializer {
         SELECTED_START_BEATS.put(player.getUuid(), selected);
         chart.selectedStartBeat = selected;
         chart.preciseStartBeat = null;
-        try { saveChart(server, chart); } catch (IOException ignored) { return 0; }
+        try { saveMetadataOnly(server, chart); } catch (IOException ignored) { return 0; }
         restoreSelectedStartBeat(world, chart, previous);
         markSelectedStartBeat(world, chart, selected);
         sendEditorHud(player, Kind.START_BEAT, 100, "Beat " + selected);
@@ -3261,7 +3430,7 @@ public final class RhythmcMaker implements ModInitializer {
         SELECTED_START_BEATS.put(player.getUuid(), selectedBeat);
         chart.selectedStartBeat = selectedBeat;
         chart.preciseStartBeat = null;
-        try { saveChart(source.getServer(), chart); } catch (IOException ignored) { return 0; }
+        try { saveMetadataOnly(source.getServer(), chart); } catch (IOException ignored) { return 0; }
         restoreSelectedStartBeat(world, chart, previous);
         markSelectedStartBeat(world, chart, selectedBeat);
         sendEditorHud(player, Kind.START_BEAT, 100, "Beat " + selectedBeat);
@@ -3290,7 +3459,7 @@ public final class RhythmcMaker implements ModInitializer {
             sendEditorFeedback(player, Text.literal("谱面没有这么长awa~"));
             return 0;
         }
-        double targetZ = PlaybackCoordinates.editorWorldZAtBeat(chart, ChartTiming.secondsToBeat(chart, requestedSeconds));
+        double targetZ = PlaybackCoordinates.editorWorldZAtBeat(chart, PlaybackCoordinates.beatAtSongTime(chart, ChartTiming.prepare(chart),requestedSeconds));
         player.teleport(world, player.getX(), player.getY(), targetZ, Set.of(), player.getYaw(), player.getPitch(), false);
         sendEditorFeedback(player, Text.literal("已传送至 " + String.format(Locale.ROOT, "%.2f", requestedSeconds) + " 秒"));
         return 1;
@@ -4250,6 +4419,23 @@ public final class RhythmcMaker implements ModInitializer {
         }
     }
 
+    public static CompletableFuture<String> deleteSceneWithRevision(MinecraftServer server,String id,int index,String expectedId) throws IOException {
+        if(!server.isOnThread())throw new IOException("请在服务器线程删除场景");
+        var state=CHART_CACHE_BY_ID.get(id);
+        if(state==null||state.versions==null||RESTORING.contains(id))throw new IOException("工程或快照目录不可用");
+        requireFreeSceneEditor(id);
+        long revision=state.revision;
+        var current=state.versions;
+        return checkpoint(state,"删除场景前",true).thenApplyAsync(entry->{
+            try{
+                if(entry==null||state!=CHART_CACHE_BY_ID.get(id)||state.revision!=revision||state.versions!=current)
+                    throw new IOException("工程已变化，请刷新后再删除");
+                deleteSceneEditorFromClient(server,id,index,expectedId);
+                return "场景已删除，删除前版本可恢复为副本";
+            }catch(IOException ex){throw new java.util.concurrent.CompletionException(ex);}
+        },server);
+    }
+
     public static void deleteSceneEditorFromClient(MinecraftServer server, String chartId, int index) throws IOException {
         deleteSceneEditorFromClient(server, chartId, index, null);
     }
@@ -4518,12 +4704,133 @@ public final class RhythmcMaker implements ModInitializer {
     private static final Map<UUID,RegionSession> REGIONS = new ConcurrentHashMap<>();
     private static final Map<UUID,SceneEditStorage.Scene> REGION_SCENES = new ConcurrentHashMap<>();
     private static final class RegionSession {
-        final RegionNotes notes=new RegionNotes();
+        RegionNotes notes=new RegionNotes();
+        final Map<String,RegionNotes> tracks=new java.util.HashMap<>();
+        final Map<BlockPos,BlockState> nativeBefore=new java.util.LinkedHashMap<>();
+        RegionTool.Bounds nativeBounds;
+        ServerWorld nativeWorld;
+        int remaining;
+        boolean undo;
+        String travelScope;
+        java.util.function.Consumer<String> done;
+        long action;
+        RegionTool.Command request;
+        java.util.function.Consumer<RegionTool.Feedback> reply;
+        void flushNative(){
+            if(nativeWorld==null)return;
+            blocks.recordVanilla(nativeWorld,nativeBounds,nativeBefore);
+            nativeBefore.clear();nativeWorld=null;
+        }
+        void switchTo(String next){
+            if(scope.equals(next))return;
+            flushNative();
+            if(!scope.isEmpty()&&!scope.substring(0,scope.indexOf('/')).equals(next.substring(0,next.indexOf('/'))))tracks.clear();
+            scope=next;blocks.resetHistory();
+            notes=tracks.computeIfAbsent(scope,k->new RegionNotes());
+        }
         final RegionTool.Parts incoming=new RegionTool.Parts();
         final RegionBlocks blocks=new RegionBlocks();
         final Map<String,RegionNotes.Clip> presets=new java.util.LinkedHashMap<>();
         String scope="";
         long serial,readSerial;int ticks;boolean preview;
+    }
+    private static RegionNotes noteLog(UUID owner,ChartManifest c){
+        var session=REGIONS.computeIfAbsent(owner,k->new RegionSession());
+        session.switchTo(c.id+"/track/"+activeNoteTrack(c));
+        return session.notes;
+    }
+    private static void noteChange(UUID owner,ChartManifest c,String label,List<ChartManifest.Note> before,List<ChartManifest.Note> after){
+        var state=CHART_CACHE_BY_ID.get(c.id);
+        if(state==null||PENDING_HOLD_GROUPS.containsKey(owner)&&after.stream().anyMatch(n->n==PENDING_HOLD_GROUPS.get(owner).head()))return;
+        noteLog(owner,c).record(label,before,after,state.revision);
+    }
+    private static void observeScene(ServerPlayerEntity player,ServerWorld world,ChartManifest chart,BlockPos target){
+        UUID id=player.getUuid();var sc=REGION_SCENES.get(id);
+        if(sc==null)return;
+        var session=REGIONS.computeIfAbsent(id,k->new RegionSession());
+        session.switchTo(chart.id+"/scene/"+sc.index);
+        session.nativeBounds=new RegionTool.Bounds(new RegionTool.Point(sceneMinX(sc),sceneMinY(sc),sceneMinZ(sc)),
+                new RegionTool.Point(sceneMaxX(sc),sceneMaxY(sc),sceneMaxZ(sc)),0,0,-1,session.scope);
+        session.nativeWorld=world;
+        for(var p:BlockPos.iterate(target.add(-1,-1,-1),target.add(1,1,1)))
+            if(session.nativeBounds.inside(p.getX(),p.getY(),p.getZ()))session.nativeBefore.putIfAbsent(p.toImmutable(),world.getBlockState(p));
+    }
+    public static CompletableFuture<ChartInspection.Report> inspect(MinecraftServer server,String id) throws IOException{
+        if(!server.isOnThread())throw new IllegalStateException("server thread");
+        var state=CHART_CACHE_BY_ID.get(id);if(state==null)throw new IOException("谱面已关闭");
+        var c=copyChart(state.chart);var folder=ChartStorage.chartDirectoryPath(server,id);
+        int track=activeNoteTrack(c);
+        return CompletableFuture.supplyAsync(()->ChartInspection.inspect(c,folder,track));
+    }
+    public static void removeDuplicates(MinecraftServer server,UUID owner,String chartId,int track,int count,
+            java.util.function.Consumer<String> reply){
+        if(!server.isOnThread())throw new IllegalStateException("server thread");
+        var player=server.getPlayerManager().getPlayer(owner);var state=CHART_CACHE_BY_ID.get(chartId);
+        if(player==null||state==null||!chartId.equals(activeChart(player))||state.versions==null
+                ||!(player.getEntityWorld() instanceof ServerWorld world)||activeNoteTrack(state.chart)!=track||
+                !isEditorWorld(world)||isEditorOperationBusy(owner)||ACTIVE_SCENE_EDITORS.containsKey(owner)||trackSwitchBusy(player)
+                ||hasPlaybackSession(owner)||isChartImporting(chartId)||TRACK_SAVES.contains(chartId)||PENDING_HOLD_GROUPS.containsKey(owner)
+                ||NOTE_SLIDER_DRAGS.containsKey(owner)||hasPendingEditorTrackDisplayWork(world.getRegistryKey())){
+            reply.accept("当前谱面或轨道已变化，请重新检查");return;
+        }
+        var chart=state.chart;long revision=state.revision;
+        var removed=ChartInspection.duplicates(chart,track);
+        if(removed.isEmpty()||removed.size()!=count){reply.accept("重复项已变化，请重新检查");return;}
+        checkpoint(state,"清理重复音符前",true).whenCompleteAsync((entry,error)->{
+            if(error!=null||entry==null){reply.accept("未能创建快照，未移除音符");return;}
+            if(server.getPlayerManager().getPlayer(owner)!=player||player.getEntityWorld()!=world||state!=CHART_CACHE_BY_ID.get(chartId)
+                    ||chart!=state.chart||!chartId.equals(activeChart(player))||revision!=state.revision||trackSwitchBusy(player)
+                    ||isEditorOperationBusy(owner)||TRACK_SAVES.contains(chartId)||hasPlaybackSession(owner)||ACTIVE_SCENE_EDITORS.containsKey(owner)
+                    ||PENDING_HOLD_GROUPS.containsKey(owner)||NOTE_SLIDER_DRAGS.containsKey(owner)||hasPendingEditorTrackDisplayWork(world.getRegistryKey())){
+                reply.accept("工程在确认期间有变动，未移除音符");return;
+            }
+            var plan=new cn.qingtianxiaoyu.rhythmcmaker.chart.NoteChanges.Plan(removed,Map.of());
+            var staged=new ChartManifest();staged.notes=chart.notes;plan.apply(staged);
+            var job=new NoteProjection(revision,plan,new TrackNoteFootprint(staged),success->{
+                if(success)noteLog(owner,chart).record("清理完全重复音符",removed.values(),List.of(),state.revision);
+                reply.accept(success?"已移除 "+removed.size()+" 个重复音符，可撤销":"轨道刷新失败，已恢复");
+            });
+            var changed=new ChartManifest();changed.notes=new java.util.ArrayList<>(removed.values());
+            TRACK_SWITCHES.put(world.getRegistryKey(),new EditorTrackSwitch(world,chart,track,track,trackFootprint(chart),false,job,
+                    new TrackNoteFootprint(changed).chunks(track,track,false)));
+            sendTrackState(world,chart,0,"",false);
+        },server);
+    }
+    public record HistoryView(String scope,List<RegionNotes.Row> entries){}
+    public static HistoryView history(MinecraftServer server,UUID id){
+        if(!server.isOnThread())throw new IllegalStateException("server thread");
+        var player=server.getPlayerManager().getPlayer(id);
+        var c=player==null?null:loadActiveChart(player,server);
+        if(c==null)return new HistoryView("",List.of());
+        var sc=ACTIVE_SCENE_EDITORS.get(id);
+        var session=REGIONS.computeIfAbsent(id,k->new RegionSession());
+        String key=c.id+(sc==null?"/track/"+activeNoteTrack(c):"/scene/"+sc);
+        if(session.blocks.busy()&&!key.equals(session.scope))return new HistoryView("",List.of());
+        session.switchTo(key);session.flushNative();
+        return new HistoryView(key,sc==null?session.notes.rows():session.blocks.rows());
+    }
+    public static void moveHistory(MinecraftServer server,UUID owner,boolean undo,int steps,HistoryView expected,java.util.function.Consumer<String> callback){
+        if(!server.isOnThread())throw new IllegalStateException("server thread");
+        var state=history(server,owner);var player=server.getPlayerManager().getPlayer(owner);
+        if(state.scope.isBlank()||player==null||expected!=null&&!expected.equals(state)){callback.accept("编辑环境已变化，请刷新历史");return;}
+        var session=REGIONS.get(owner);
+        if(session.request!=null||session.remaining>0||steps<1||steps>200){callback.accept("请等待上一次操作完成");return;}
+        if(state.entries.stream().filter(e->e.undone()!=undo).count()<steps){callback.accept(undo?"没有可撤销的操作":"没有可重做的操作");return;}
+        session.remaining=steps;session.undo=undo;session.done=callback;session.travelScope=state.scope;
+        nextHistory(player,session);
+    }
+    private static void nextHistory(ServerPlayerEntity player,RegionSession s){
+        var settings=new RegionTool.Settings();
+        settings.op=s.undo?RegionTool.Op.UNDO:RegionTool.Op.REDO;
+        var req=new RegionTool.Command(--s.action,s.travelScope,false,RegionTool.JSON.toJson(settings));
+        s.request=req;
+        s.reply=answer->{
+            s.request=null;s.reply=null;
+            if(!answer.applied||--s.remaining==0){
+                var done=s.done;s.done=null;s.remaining=0;done.accept(answer.applied?(s.undo?"已撤销":"已重做"):answer.message);
+            }
+        };
+        handleRegion(player,req);
     }
     private static void clearRegion(UUID id) {
         var session=REGIONS.remove(id);
@@ -4539,7 +4846,14 @@ public final class RhythmcMaker implements ModInitializer {
         ServerPlayNetworking.registerGlobalReceiver(RegionTool.Command.ID,(packet,context)->
             context.server().execute(()->handleRegion(context.player(),packet)));
         ServerTickEvents.END_SERVER_TICK.register(server->REGIONS.forEach((id,session)->{
-            if(!session.blocks.busy())return;
+            session.flushNative();
+            if(!session.blocks.busy()){
+                if(session.remaining>0&&session.request==null){
+                    var target=server.getPlayerManager().getPlayer(id);
+                    if(target!=null&&!trackSwitchBusy(target))nextHistory(target,session);
+                }
+                return;
+            }
             var player=server.getPlayerManager().getPlayer(id);
             var scene=REGION_SCENES.get(id);
             if(player==null || scene==null || !Integer.valueOf(scene.index).equals(ACTIVE_SCENE_EDITORS.get(id))
@@ -4555,6 +4869,8 @@ public final class RhythmcMaker implements ModInitializer {
         }));
     }
     private static void regionReply(ServerPlayerEntity player,RegionTool.Command request,RegionTool.Feedback feedback){
+        var session=REGIONS.get(player.getUuid());
+        if(session!=null&&session.request==request&&session.reply!=null){session.reply.accept(feedback);return;}
         if(ServerPlayNetworking.canSend(player,RegionTool.Reply.ID))
             RegionTool.Parts.send(RegionTool.JSON.toJson(feedback),90000,
                     part->ServerPlayNetworking.send(player,new RegionTool.Reply(request.serial(),part)));
@@ -4572,7 +4888,7 @@ public final class RhythmcMaker implements ModInitializer {
             if(json==null)return;
             var s=RegionTool.JSON.fromJson(json,RegionTool.Settings.class);s.check();
             RegionTool.require(s.op!=RegionTool.Op.STACK && s.op!=RegionTool.Op.GENERATE && s.op!=RegionTool.Op.REGENERATE,"操作已移除");
-            if(!player.getMainHandStack().isOf(REGION_EDITOR_ITEM) && s.op!=RegionTool.Op.INFO){
+            if(session.request!=req&&!player.getMainHandStack().isOf(REGION_EDITOR_ITEM) && s.op!=RegionTool.Op.INFO){
                 f.message="请手持区域编辑器";regionReply(player,req,f);return;
             }
             var server=world.getServer();var chart=loadActiveChart(player,server);
@@ -4598,8 +4914,9 @@ public final class RhythmcMaker implements ModInitializer {
             RegionTool.require(req.scope().equals(scope),"编辑环境已变化，请重新选区");
             if(!session.scope.equals(scope)){
                 RegionTool.require(!session.blocks.busy(),"正在处理场景");
-                session.scope=scope;session.notes.reset();session.blocks.resetHistory();
+                session.switchTo(scope);
             }
+            session.flushNative();
             session.readSerial=req.serial();
             if(s.op==RegionTool.Op.CANCEL){
                 session.serial=req.serial();session.preview=false;
@@ -4666,6 +4983,7 @@ public final class RhythmcMaker implements ModInitializer {
                         +(f.out>0?" · 越界 "+f.out:"")+(f.clash>0?" · 撞位 "+f.clash:"");
             }
             if(req.preview() || plan==null){f.applied=!req.preview();complete.accept(f);return;}
+            if(s.op==RegionTool.Op.DELETE||f.replaced>0||f.changed>=128)checkpoint(state,"区域"+s.op.label+"前",false);
             var staged=new ChartManifest();staged.notes=chart.notes;plan.apply(staged);
             f.selected=RegionNotes.countSelected(staged,f.bounds,s);
             var changes=new ChartManifest();changes.notes=new java.util.ArrayList<>(plan.before().values());
@@ -4705,6 +5023,7 @@ public final class RhythmcMaker implements ModInitializer {
         ServerPlayerEntity player = source.getPlayerOrThrow();
         PlaybackSession session = PLAYBACK_SESSIONS.get(player.getUuid());
         if (!Double.isFinite(songSeconds)) return 0;
+        if(cn.qingtianxiaoyu.rhythmcmaker.chart.playback.PlaybackRegion.sample(player.getUuid(),activeChart(player))!=null)return 1;
         if (session != null && session.formal) {
             double target = Math.clamp(songSeconds, 0.0, session.endSeconds);
             if (session.runtime.reconcile(target, System.nanoTime())) session.rebuildAtSongTime(player, target);
@@ -5259,6 +5578,21 @@ public final class RhythmcMaker implements ModInitializer {
                 session.trialPrimed=true;
             }
             if (!session.runtime.hasStarted(nowNanos)) continue;
+            if(session.trial==null&&session.runtime.isRunning()){
+                var sample=cn.qingtianxiaoyu.rhythmcmaker.chart.playback.PlaybackRegion.sample(player.getUuid(),session.chart.id);
+                if(sample!=null){
+                    if(session.window==sample.region()&&session.pass!=sample.cycle()){
+                        session.loopReset=true;
+                        try{
+                            double edge=sample.region().from();
+                            session.rebuildAtSongTime(player,Math.nextDown(edge));
+                            session.runtime.resetEvents(edge);
+                        }finally{session.loopReset=false;}
+                    }
+                    session.window=sample.region();session.pass=sample.cycle();
+                    session.runtime.rebase(sample.seconds(),nowNanos);
+                }else session.window=null;
+            }
             // Scrubbing a frozen stage samples visuals, without consuming or sounding due notes.
             boolean frozenPreview = session.editorReturnPreview != null && !session.runtime.isRunning();
             var runtimeStep = frozenPreview ? null : session.runtime.advance(
@@ -5306,6 +5640,8 @@ public final class RhythmcMaker implements ModInitializer {
                 // Match the target pose to the interpolation horizon. A frozen preview has no lead.
                 displaySongTime = frozenPreview ? songTime : session.runtime.displaySeconds(nowNanos, session.noteHorizon());
                 session.frameBeat = session.score.beatAt(displaySongTime);
+                var path = TrackGuides.requestedPath(session.ownerId);
+                if(path!=null)path.samplePath(session.notes,session.score,session.judgeCenter,session.currentPlaybackBeat,config.pathBeats);
                 var guides = TrackGuides.requested(session.ownerId);
                 if (guides != null) {
                     double nextBeat = session.runtime.isRunning()
@@ -5336,6 +5672,10 @@ public final class RhythmcMaker implements ModInitializer {
                 session.restoreVisibleNotes(songTime, lastBeat);
                 session.lastVisibilityBeat = session.currentPlaybackBeat;
             }
+            int visible=session.displays.size();
+            if(!session.holdDisplays.isEmpty())for(var list:session.holdDisplays.values())visible+=list.size();
+            session.profile.sample(session.currentPlaybackBeat,songTime,nowNanos,session.runtime.isRunning(),visible,
+                    session.textDisplays.size(),session.notePool.size()+session.textDisplayPool.size(),session.diagnostics);
             if (session.trial==null && songTime >= session.endSeconds) {
                 if (session.editorReturnPreview == null) stopPlayback(server, player, session.formal);
                 else if (session.runtime.isRunning()) session.runtime.seekPaused(session.endSeconds);
@@ -5361,6 +5701,12 @@ public final class RhythmcMaker implements ModInitializer {
             }
             long nowNanos = System.nanoTime();
             if (!session.runtime.isRunning() || !session.runtime.hasStarted(nowNanos)) continue;
+            var sample=cn.qingtianxiaoyu.rhythmcmaker.chart.playback.PlaybackRegion.sample(player.getUuid(),session.chart.id);
+            if(sample!=null){
+                if(session.window==sample.region()&&session.pass!=sample.cycle())session.runtime.resetEvents(sample.region().from());
+                session.window=sample.region();session.pass=sample.cycle();
+                session.runtime.rebase(sample.seconds(),nowNanos);
+            }else session.window=null;
             var runtimeStep = session.runtime.advance(
                     nowNanos, PLAYBACK_MAX_PRELOADS_PER_TICK, PLAYBACK_MAX_PRELOADS_PER_TICK);
             double songTime = runtimeStep.sourceSeconds();
@@ -5948,6 +6294,8 @@ public final class RhythmcMaker implements ModInitializer {
         }
     }
     private static final class ScrollJudgementSession {
+        private cn.qingtianxiaoyu.rhythmcmaker.chart.playback.PlaybackRegion window;
+        private long pass;
         private final ServerWorld world;
         private final ChartManifest chart;
         private final PlaybackScore score;
@@ -6112,6 +6460,9 @@ public final class RhythmcMaker implements ModInitializer {
         return value!=null && value.owner().equals(player)?value:null;
     }
     private static final class PlaybackSession {
+        private cn.qingtianxiaoyu.rhythmcmaker.chart.playback.PlaybackRegion window;
+        private boolean loopReset;
+        private long pass;
         private final PlayTest.Link trial;
         private int savedSlot;
         private boolean wasFlying,couldFly,trialPrimed;
@@ -6199,6 +6550,7 @@ public final class RhythmcMaker implements ModInitializer {
         private PlaybackScore score;
         private PlaybackApproach approach;
         private final PlaybackDiagnostics diagnostics = new PlaybackDiagnostics();
+        private final PlaybackProfile profile;
         private boolean sceneChanged;
         private String activeSceneId = "";
         private final boolean trackOnly;
@@ -6285,10 +6637,10 @@ public final class RhythmcMaker implements ModInitializer {
             clearEditorFireworks();
             // queueArenaScene coalesces requests when the target actually changes.
             // Cancelling a queued scene here also cancels same-scene seeks.
-            if(editorReturnPreview==null)cancelPlaybackSceneImports(this);
+            if(editorReturnPreview==null&&!loopReset)cancelPlaybackSceneImports(this);
             // A pause/seek inside the editor keeps matching note entities alive. The next
             // visibility pass removes only notes outside the sampled range or the new filter.
-            if(editorReturnPreview==null){
+            if(editorReturnPreview==null&&!loopReset){
                 for (var display : displays.values()) recycle(display);
                 displays.clear();
                 clearHoldDisplays();
@@ -6304,7 +6656,7 @@ public final class RhythmcMaker implements ModInitializer {
             hitNotes.clear();
             // The editor resets its note scheduler to lowerBound(corrected). Notes before
             // this time cannot become due, so there is no need to reinsert the whole prefix.
-            if(editorReturnPreview==null)for (ChartManifest.Note note : notes) {
+            if(editorReturnPreview==null&&!loopReset)for (ChartManifest.Note note : notes) {
                 if (noteTimes.getOrDefault(note.id, Double.POSITIVE_INFINITY) < corrected) hitNotes.add(note.id);
             }
             rebuildPersistentEffectState(player, corrected);
@@ -6342,7 +6694,7 @@ public final class RhythmcMaker implements ModInitializer {
                 else worldTime=TimeFade.wrap(openingTime(chart.initialTime,originalWorldTimeOfDay));
             }
             if(editorReturnPreview==null) {
-                clearTextDisplays();
+                if(!loopReset)clearTextDisplays();
                 clearGlowTeam();
             }
             clearHiddenNoteFilter();
@@ -6587,6 +6939,7 @@ public final class RhythmcMaker implements ModInitializer {
         private PlaybackSession(UUID ownerId, ServerWorld world, double returnX, double returnY, double returnZ, float returnYaw, float returnPitch, ChartManifest chart, double startSeconds, long startNanos, String mode, double rate, java.util.List<net.minecraft.entity.effect.StatusEffectInstance> originalStatusEffects, PlayTest.Link trial) {
             this.trial=trial;
             this.ownerId = ownerId;
+            this.profile=new PlaybackProfile(chart.id,ownerId);
             this.world = world;
             this.returnX = returnX;
             this.returnY = returnY;
@@ -6799,7 +7152,7 @@ public final class RhythmcMaker implements ModInitializer {
             }
         }
         private boolean visible(ChartManifest.Note note, double seconds, double travel) {
-            if(trial!=null && trial.judged.contains(note.id))return false;
+            if(trial!=null && (trial.judged.contains(note.id)||trial.setup.practice()!=null&&!trial.setup.practice().includes(note.beat)))return false;
             return editorReturnPreview == null ? score.playbackVisible(note, seconds, travel)
                     : score.stageVisible(note, seconds, travel, score.appearDistance());
         }
@@ -7898,6 +8251,7 @@ public final class RhythmcMaker implements ModInitializer {
         invalidateTrackSnapUndo(player.getUuid());
         try {
             saveChart(world.getServer(), chart);
+            noteChange(player.getUuid(),chart,holdGroup?"删除 HOLD 组":"删除音符",removed,List.of());
             if (holdGroup && !removed.isEmpty() && ServerPlayNetworking.canSend(player, EditorDeletionNotice.ID)) {
                 ServerPlayNetworking.send(player, new EditorDeletionNotice(EditorDeletionNotice.Target.HOLD, removed.size()));
             }
@@ -8163,7 +8517,8 @@ public final class RhythmcMaker implements ModInitializer {
         boolean validSlot = swap != null || isValidNotePosition(currentPosition, chart, refresh == null ? -1 : refresh.trackLength);
         BlockState existing = needsDisplay && !validSlot ? Blocks.AIR.getDefaultState() : world.getBlockState(currentPosition);
         boolean occupiedEditorDecoration = validSlot && !existing.isAir() && !isNoteBlock(existing.getBlock());
-        boolean dragging = swap == null && NOTE_SLIDER_DRAGS.containsValue(new NoteSliderDrag(world, chart, note.id));
+        boolean dragging = swap == null && NOTE_SLIDER_DRAGS.values().stream().anyMatch(drag -> drag.world() == world
+                    && drag.chart() == chart && drag.noteId().equals(note.id));
         boolean currentUsesDisplay = needsDisplay || occupiedEditorDecoration || dragging;
         boolean samePosition = previousPosition.equals(currentPosition);
         if (!previousUsesDisplay && (currentUsesDisplay || !samePosition)
@@ -8249,7 +8604,7 @@ public final class RhythmcMaker implements ModInitializer {
         chart.noteDisplayCleanupTrackLength = Math.max(Math.max(0, previousTrackLength), Math.max(chart.trackLength, previousCleanupTrackLength));
         chart.noteDisplayCleanupLaneCount = Math.max(Math.max(EditorTrackLayout.MIN_LANE_COUNT, previousLaneCount), Math.max(laneCount(chart), previousCleanupLaneCount));
         try {
-            saveChart(world.getServer(), chart);
+            saveMetadataOnly(world.getServer(), chart);
             return nextRevision;
         } catch (IOException exception) {
             chart.noteDisplayRevision = previousRevision;
@@ -8385,7 +8740,7 @@ public final class RhythmcMaker implements ModInitializer {
         chart.editorTrackBuiltLaneCount = lanes;
         chart.editorTrackBuiltDivisionsPerBeat = divisions;
         chart.editorTrackBuiltHeight = EditorTrackLayout.of(chart).trackHeight();
-        try { updateChart(server, chart); }
+        try { persistMetadataOnly(server, chart); }
         catch (IOException exception) { LOGGER.warn("Failed to persist completed editor track for chart {}", chart.id, exception); }
     }
 

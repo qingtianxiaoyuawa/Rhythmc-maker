@@ -130,7 +130,7 @@ public final class ClientChartAccess {
 
     static void setActiveChart(ChartManifest chart) {
         if (chart != null) synchronizeServer(MinecraftClient.getInstance().getServer());
-        if (chart == null || activeChart == null || !java.util.Objects.equals(chart.id, activeChart.id)) clearPendingLayout();
+        if (chart == null || activeChart == null || !java.util.Objects.equals(chart.id, activeChart.id)) { clearPendingLayout(); Workstation.reset(); }
         refreshGeneration++;
         completedRefresh = null;
         lastRefreshRequest = null;
@@ -339,7 +339,7 @@ public final class ClientChartAccess {
         pendingLayoutExpiresAtNanos = 0L;
     }
 
-    static void disconnect() { synchronizeServer(null); }
+    static void disconnect() { Workstation.reset(); synchronizeServer(null); }
 
     private static void synchronizeServer(MinecraftServer server) {
         if (server != null && activeChartServer == server) return;

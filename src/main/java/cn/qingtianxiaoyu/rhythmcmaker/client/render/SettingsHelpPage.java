@@ -32,6 +32,12 @@ final class SettingsHelpPage {
     private static final Section[] KEYS={
         new Section("制谱时",
             new Entry("H","打开设置。"),
+            new Entry("快捷工具键（默认 Tab）","短按打开最近使用的工具，长按选择，松开确认。在制谱器设置可更改。"),
+            new Entry("Ctrl + M / Alt + ← 或 →","添加书签 / 跳至相邻书签。"),
+            new Entry("Ctrl + Z / Ctrl + Y","撤销 / 重做当前环境的操作。Ctrl + S 保存谱面。"),
+            new Entry("手持播放物品时 Shift + 右键","打开播放设置，按住 Shift 拖动波形设置区间。"),
+            new Entry("I / O / L","播放时设入点、设出点、切换循环。Shift + L 清除区间。"),
+            new Entry("X / Alt + X","正式播放时切换轨道轮廓 / 判定路径。"),
             new Entry("按住 B","有多条轨道时打开轨道轮盘。滚轮翻页，松开切换，Esc 取消。"),
             new Entry("左 Alt + 滚轮","调整播放起点。向上增加一拍，向下减少一拍。"),
             new Entry("左 Alt + 右键方块","把人物所在拍设为播放起点。"),

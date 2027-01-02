@@ -16,7 +16,35 @@ public final class RegionBlocks {
     // Do not let water, gravity or redstone mutate the next section before it is validated.
     private static final int WRITE_FLAGS=Block.NOTIFY_LISTENERS|Block.FORCE_STATE_AND_SKIP_CALLBACKS_AND_DROPS;
     private static final BlockState AIR=Blocks.AIR.getDefaultState();
-    private record History(SceneGrid before,SceneGrid after,Map<Integer,net.minecraft.nbt.NbtCompound> entities) {}
+    private record History(SceneGrid before,SceneGrid after,Map<Integer,net.minecraft.nbt.NbtCompound> entities,String label,long date) {}
+    public java.util.List<cn.qingtianxiaoyu.rhythmcmaker.chart.RegionNotes.Row> rows(){
+        var result=new ArrayList<cn.qingtianxiaoyu.rhythmcmaker.chart.RegionNotes.Row>();
+        for(var i=undo.descendingIterator();i.hasNext();){var e=i.next();result.add(new cn.qingtianxiaoyu.rhythmcmaker.chart.RegionNotes.Row(e.label,e.date,e.before.size(),false));}
+        for(var e:redo)result.add(new cn.qingtianxiaoyu.rhythmcmaker.chart.RegionNotes.Row(e.label,e.date,e.before.size(),true));
+        return List.copyOf(result);
+    }
+    private void remember(History entry){
+        undo.push(entry);redo.clear();
+        while(undo.size()>1 && (undo.size()>200 || undo.stream().mapToLong(item->(long)item.before.allocated()+item.after.allocated()).sum()>32_000_000L))undo.removeLast();
+    }
+    public void recordVanilla(ServerWorld world, Bounds b, Map<BlockPos,BlockState> original){
+        if(busy()||original.isEmpty())return;
+        SceneGrid before=null,after=null;
+        var entities=new HashMap<Integer,net.minecraft.nbt.NbtCompound>();
+        for(var e:original.entrySet()){
+            var pos=e.getKey();var old=e.getValue();var next=world.getBlockState(pos);
+            if(old==next||!inside(b,pos))continue;
+            // Never reconstruct a container from its block type alone.
+            if(old.hasBlockEntity()){resetHistory();return;}
+            if(before==null){before=new SceneGrid(b);after=new SceneGrid(b);}
+            int index=before.index(pos);before.set(index,old);after.set(index,next);
+            if(next.hasBlockEntity()){
+                var entity=world.getBlockEntity(pos);
+                if(entity!=null)entities.put(index,entity.createNbt(world.getRegistryManager()));
+            }
+        }
+        if(before!=null)remember(new History(before,after,entities,"场景方块",System.currentTimeMillis()));
+    }
     private final Deque<History> undo=new ArrayDeque<>(),redo=new ArrayDeque<>();
     public record Structure(Building card,List<String> palette,int[] cells) {}
     private Structure clipboard,preset;
@@ -337,8 +365,7 @@ public final class RegionBlocks {
                     if(s.op==Op.UNDO)redo.push(undo.pop());
                     else if(s.op==Op.REDO)undo.push(redo.pop());
                     else {
-                        undo.push(new History(before,desired,entities));redo.clear();
-                        while(undo.size()>1 && (undo.size()>20 || undo.stream().mapToLong(item->(long)item.before.allocated()+item.after.allocated()).sum()>40_000_000L))undo.removeLast();
+                        remember(new History(before,desired,entities,s.op.label,System.currentTimeMillis()));
                     }
                 }
                 f.applied=true;

@@ -52,7 +52,7 @@ public final class StageFlight {
     static boolean key(KeyInput input) {
         if (!EditorStageCamera.active()) return false;
         int key = input.key();
-        if (key == GLFW.GLFW_KEY_B || TrackGuideRenderer.shortcut(input)) return false;
+        if (key == GLFW.GLFW_KEY_B || TrackGuideRenderer.shortcut(input)||TrackGuideRenderer.pathShortcut(input)) return false;
         if (key >= GLFW.GLFW_KEY_1 && key <= GLFW.GLFW_KEY_4
                 && (input.modifiers() & GLFW.GLFW_MOD_CONTROL) != 0 && !ImGui.getIO().getWantTextInput()) {
             speed(key - GLFW.GLFW_KEY_1);
