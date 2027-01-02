@@ -76,7 +76,7 @@ public final class TrackPoints {
 
     private static List<Point> decode(TrackEventChannel ch, List<NumEvent> events, boolean unit, int division) {
         List<Point> result = new ArrayList<>();
-        boolean authored = !events.isEmpty() && events.getFirst().pointDivision != null;
+        boolean authored = hasPointMetadata(events);
         if (authored) {
             for (var e : events) {
                 var p = new Point(ch, e.startBeat, e.startValue, e.easingType, e.pointDivision);
@@ -222,6 +222,26 @@ public final class TrackPoints {
         }
         commit(changed);
         return changed;
+    }
+
+    private static boolean hasPointMetadata(List<NumEvent> events) {
+        return events != null && !events.isEmpty() && events.getFirst() != null
+                && events.getFirst().pointDivision != null;
+    }
+
+    /** Older RMCD files can omit the gap flag even on a complete editor point lane.
+     * Use the same validity rules as the editor. Never infer coverage from a lone
+     * zero-length raw segment, an incomplete lane or an overlapping legacy track. */
+    public static boolean continuesSpeed(Track track) {
+        if (track == null) return false;
+        if (track.unitSpeedInGaps) return true;
+        if (!hasPointMetadata(track.speedEvents)) return false;
+        try {
+            ChartTrackRules.validatedEvents(SPEED, track.speedEvents);
+            return true;
+        } catch (IllegalArgumentException invalid) {
+            return false;
+        }
     }
 
     public static List<NumEvent> through(List<NumEvent> events, double horizon) {

@@ -229,7 +229,10 @@ public final class LosslessPasses {
                 e.props.put("targetOpacity", 4);
             }
         }
-        String glow = "WHITE";
+        // The opening state is still separate from the event stream at this pass.
+        InitialState opening = ir.meta == null ? InitialState.NONE
+                : InitialState.fromJson(ir.meta.getJSONObject(InitialState.KEY));
+        String glow = Objects.requireNonNullElse(opening.glowColor(), "WHITE");
         String hide = "[]|[]";
         List<ExportIr.IrEffect> kept = new ArrayList<>(ir.effects.size());
         for (ExportIr.IrEffect e : ir.effects) {

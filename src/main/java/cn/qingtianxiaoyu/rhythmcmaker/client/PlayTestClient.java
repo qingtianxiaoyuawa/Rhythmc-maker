@@ -7,6 +7,9 @@ import cn.qingtianxiaoyu.rhythmcmaker.client.PlayTestRecords.*;
 import cn.qingtianxiaoyu.rhythmcmaker.common.chart.TrackEditorPackets;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.screen.ConfirmScreen;
+import net.minecraft.text.Text;
+import net.minecraft.util.Util;
 import net.minecraft.client.render.entity.state.DisplayEntityRenderState;
 import net.minecraft.entity.decoration.DisplayEntity;
 import cn.qingtianxiaoyu.rhythmcmaker.common.note.NoteGeometry;
@@ -58,7 +61,39 @@ public final class PlayTestClient {
         return detail==null ? new ChartMenuScreen() : detail.panel();
     }
 
+    // A fault inside a native swap-buffers overlay terminates the JVM before
+    // Java can handle it. Query only this process, never load or unload the DLL.
+    private static boolean recordingOverlayPresent() {
+        if (Util.getOperatingSystem() != Util.OperatingSystem.WINDOWS) return false;
+        try {
+            return com.sun.jna.platform.win32.Kernel32.INSTANCE.GetModuleHandle("n_overlay.x64.dll") != null;
+        } catch (LinkageError | RuntimeException unavailable) {
+            return false;
+        }
+    }
+
     static void start(PlayTestRecords book,PlayTest.Setup setup){
+        if (active() || MC.player == null || MC.getServer() == null) return;
+        if (setup.auto() && recordingOverlayPresent()) {
+            warnRecordingOverlay(book, setup);
+            return;
+        }
+        startTrial(book, setup);
+    }
+
+    private static void warnRecordingOverlay(PlayTestRecords book, PlayTest.Setup setup) {
+        var parent = MC.currentScreen;
+        var server = MC.getServer();
+        MC.setScreen(new ConfirmScreen(proceed -> {
+            if (MC.getServer() != server || MC.player == null) return;
+            MC.setScreen(parent);
+            if (proceed) startTrial(book, setup);
+        }, Text.literal("检测到录屏悬浮层"),
+                Text.literal("AQ_Record 的游戏悬浮层可能导致画面刷新时崩溃。建议先保存，关闭游戏捕获和悬浮层，重启 Minecraft 后再使用 Auto Play。"),
+                Text.literal("仍然开始"), Text.literal("返回")));
+    }
+
+    private static void startTrial(PlayTestRecords book,PlayTest.Setup setup){
         if(active() || MC.player==null || MC.getServer()==null)return;
         if(!RhythmcMakerClient.canEditTracks(MC)){ClientChartAccess.status("请等待当前编辑操作完成");return;}
         var currentChart=ClientChartAccess.resolveActiveChart();
@@ -294,7 +329,7 @@ public final class PlayTestClient {
                 MC.player.getInventory().setSelectedSlot(savedSlot);
                 if(MC.currentScreen instanceof PlayTestPanel)MC.setScreen(null);
                 if(error!=null){ClientChartAccess.status(error);return;}
-                if(retry){start(book,link.setup);return;}
+                if(retry){startTrial(book,link.setup);return;}
                 if(finished){
                     var result=book.finish(game,wasPaused);
                     var write=book.save(result);

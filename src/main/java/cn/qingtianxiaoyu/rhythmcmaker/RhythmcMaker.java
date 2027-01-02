@@ -7,6 +7,7 @@ import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.NoteEditRules;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.NoteEditingSnapshot;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.NoteTargetIndex;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.ChartTrackRules;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.TrackPoints;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.PlayTest;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.editing.TrackNoteFootprint;
 import cn.qingtianxiaoyu.rhythmcmaker.common.chart.TrackEditorPackets;
@@ -37,6 +38,7 @@ import cn.qingtianxiaoyu.rhythmcmaker.client.playback.PotionDurationAtSeek;
 import cn.qingtianxiaoyu.rhythmcmaker.client.playback.PlaybackFrameScheduler;
 import cn.qingtianxiaoyu.rhythmcmaker.client.playback.PlaybackDemandProfile;
 import cn.qingtianxiaoyu.rhythmcmaker.client.playback.PlaybackDiagnostics;
+import cn.qingtianxiaoyu.rhythmcmaker.chart.playback.CaptionFrames;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.playback.StageNotePool;
 import cn.qingtianxiaoyu.rhythmcmaker.chart.playback.StageNoteFrame;
 import cn.qingtianxiaoyu.rhythmcmaker.client.playback.DisplayPose;
@@ -45,6 +47,7 @@ import cn.qingtianxiaoyu.rhythmcmaker.client.playback.TextDisplayBootstrap;
 import cn.qingtianxiaoyu.rhythmcmaker.client.playback.TextDisplayEventFold;
 import cn.qingtianxiaoyu.rhythmcmaker.client.playback.PlaybackHotbarLayout;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.EffectPayload;
+import cn.qingtianxiaoyu.rhythmcmaker.common.effect.GlowColors;
 import cn.qingtianxiaoyu.rhythmcmaker.common.effect.WeatherOptions;
 import cn.qingtianxiaoyu.rhythmcmaker.common.importing.ChartImportProgress;
 import cn.qingtianxiaoyu.rhythmcmaker.common.chart.ChartEntryAck;
@@ -989,7 +992,7 @@ public final class RhythmcMaker implements ModInitializer {
         PLAYBACK_SESSIONS.clear(); SCROLL_JUDGEMENT_SESSIONS.clear();
         STAGE_FOOTPRINTS.clear(); STAGE_RESERVES.clear(); EFFECT_PREVIEW_PLAYERS.clear();
         PLAYBACK_CHUNK_TICKETS_BY_PLAYER.clear(); PLAYBACK_CHUNK_TICKET_REFERENCES.clear();
-        stageCaptionIds.clear(); stageTitle = null;
+        CaptionFrames.clear(); stageTitle = null;
         EDITOR_TRACK_ADJUSTMENTS.clear(); EDITOR_TRACK_ADJUSTMENT_NOTICES.clear();
         SAVED_HOTBARS.clear(); SAVED_PLAYBACK_HOTBARS.clear(); SAVED_SCENE_INVENTORIES.clear();
         REGIONS.clear(); REGION_SCENES.clear(); ACTIVE_SCENE_EDITORS.clear(); ACTIVE_SCENE_CHARTS.clear();
@@ -5501,10 +5504,6 @@ public final class RhythmcMaker implements ModInitializer {
         if (value == null || value.isJsonNull()) return fallback;
         try { return value.getAsLong(); } catch (RuntimeException ignored) { return fallback; }
     }
-    private static Formatting effectFormatting(JsonObject effect, String key, Formatting fallback) {
-        Formatting formatting = Formatting.byName(effectString(effect, key, "white").toLowerCase(java.util.Locale.ROOT));
-        return formatting == null || !formatting.isColor() ? fallback : formatting;
-    }
     private static int parseEffectColor(String value) {
         String normalized = value == null ? "" : value.trim();
         if (normalized.isBlank()) return 0xB77BFF;
@@ -6045,6 +6044,9 @@ public final class RhythmcMaker implements ModInitializer {
     }
     private static final class PlaybackTextDisplayEntity extends DisplayEntity.TextDisplayEntity {
         private int resetTick;
+        private int releasedTick;
+        private String captionToken;
+        private boolean spawned;
 
         // As in Reborn's GpTextDisplay, keep all pieces of a picture at one lighting
         // origin. Individual positions live in their transforms, including during interpolation.
@@ -6091,9 +6093,7 @@ public final class RhythmcMaker implements ModInitializer {
 
     /** Immutable integrated-client HUD sample. Fade time uses the playhead, never the GUI tick counter. */
     public record StageTitle(UUID owner,Text title,Text subtitle,double start,int fadeIn,int stay,int fadeOut){}
-    // The integrated client only receives identifiers. Never share server entities or their render data.
-    private static final Map<Integer,String> stageCaptionIds=new java.util.concurrent.ConcurrentHashMap<>();
-    public static String stageCaptionId(int entityId){return stageCaptionIds.get(entityId);}
+    public static String stageCaptionId(int entityId){return CaptionFrames.stageId(entityId);}
     private static volatile StageTitle stageTitle;
     public static StageTitle stageTitle(UUID player){
         var value=stageTitle;
@@ -6126,9 +6126,16 @@ public final class RhythmcMaker implements ModInitializer {
         private int noteHorizon(){
             return editorReturnPreview==null?StageNoteFrame.MOVEMENT_TICKS:runtime.isPaused()?0:1;
         }
+        private JsonObject maskAt(double seconds) {
+            var entry = stageMasks.floorEntry(seconds + 1e-8);
+            if (entry != null) return entry.getValue();
+            // A stationary track may already be in view during positive audio offset.
+            // Only a mask at beat zero defines the opening visibility, never a later cue.
+            var first = stageMasks.firstEntry();
+            return first != null && first.getKey() == score.secondsAt(0) ? first.getValue() : null;
+        }
         private void syncStageMask(double seconds){
-            var entry=stageMasks.floorEntry(seconds+1e-8);
-            var mask=entry==null?null:entry.getValue();
+            var mask=maskAt(seconds);
             if(mask==activeMask)return;
             clearHiddenNoteFilter();
             if(mask!=null)updateHiddenNotes(mask);
@@ -6240,6 +6247,7 @@ public final class RhythmcMaker implements ModInitializer {
         private final Map<String, java.util.List<DisplayEntity.BlockDisplayEntity>> holdDisplays = new java.util.HashMap<>();
         private final Map<String, PlaybackTextDisplayEntity> textDisplays = new java.util.HashMap<>();
         private final java.util.ArrayDeque<PlaybackTextDisplayEntity> textDisplayPool;
+        private final java.util.ArrayDeque<PlaybackTextDisplayEntity> pendingSpawns = new java.util.ArrayDeque<>();
         private final Map<String, CaptionSeed> pendingCaptions = new java.util.HashMap<>();
         private static final int MAX_IDLE_CAPTIONS = 64;
         private final Map<String, double[]> textDisplayAnchors = new java.util.HashMap<>();
@@ -6304,13 +6312,12 @@ public final class RhythmcMaker implements ModInitializer {
                     latest.put(type.equals("CHANGE_ARENA")?"ARENA":type,index);
             }
             var latestStateIndexes=Set.copyOf(latest.values());
+            observerGlowColor = initialGlowFormatting(chart.initialGlowColor);
             if(editorReturnPreview==null){
                 resetWorldTime(player);
                 resetWorldWeather();
-                observerGlowColor=Formatting.WHITE;
                 if(!trackOnly)applyInitialChartState();
             }else{
-                observerGlowColor=initialGlowFormatting(chart.initialGlowColor==null?"":chart.initialGlowColor.trim());
                 if(!latest.containsKey("WEATHER")){
                     var initial=chart.initialWeather==null?null:WeatherOptions.parse(chart.initialWeather.trim().toUpperCase(java.util.Locale.ROOT));
                     if(initial==null || !initial.configured())resetWorldWeather();
@@ -6327,6 +6334,7 @@ public final class RhythmcMaker implements ModInitializer {
                 clearGlowTeam();
             }
             clearHiddenNoteFilter();
+            if (!latest.containsKey("HIDE_NOTES")) updateHiddenNotes(maskAt(targetSeconds));
             judgeFrameColor = SceneManifest.DEFAULT_FRAME_COLOR;
             resetChartPotionEffects(player);
             for (int index : stateEvents) {
@@ -6471,7 +6479,7 @@ public final class RhythmcMaker implements ModInitializer {
                 boolean distanceChanged = chart.tracks.size() != draft.tracks.size();
                 for (var next : draft.tracks) {
                     var previous = ChartTrackRules.find(chart, next.id);
-                    if (previous == null || previous.unitSpeedInGaps != next.unitSpeedInGaps ||
+                    if (previous == null || TrackPoints.continuesSpeed(previous) != TrackPoints.continuesSpeed(next) ||
                             cn.qingtianxiaoyu.rhythmcmaker.chart.playback.EditorSpeedCoverage.changed(previous.speedEvents,next.speedEvents)) {
                         distanceChanged = true;
                         break;
@@ -6525,13 +6533,13 @@ public final class RhythmcMaker implements ModInitializer {
                     }
                     case "HIDE_NOTES" -> {
                         clearHiddenNoteFilter();
-                        if (last != null) updateHiddenNotes(last);
+                        updateHiddenNotes(maskAt(seconds));
                         applyVisualState();
                     }
                     case "GLOW_COLOR" -> {
                         if (last != null) applyGlowColor(last);
                         else {
-                            observerGlowColor = initialGlowFormatting(chart.initialGlowColor == null ? "" : chart.initialGlowColor);
+                            observerGlowColor = initialGlowFormatting(chart.initialGlowColor);
                             if (glowTeams.containsKey(1)) glowTeams.get(1).setColor(observerGlowColor);
                             updateGlowTeam();
                         }
@@ -6869,7 +6877,10 @@ public final class RhythmcMaker implements ModInitializer {
             return team;
         }
         private void applyGlowColor(JsonObject effect) {
-            observerGlowColor = effectFormatting(effect, "color", Formatting.WHITE);
+            String value = effectString(effect, "color", "WHITE").strip();
+            // Existing effects may explicitly request the two legacy-only colors.
+            observerGlowColor = "RED".equalsIgnoreCase(value) ? Formatting.RED
+                    : "AQUA".equalsIgnoreCase(value) ? Formatting.AQUA : initialGlowFormatting(value);
             Team observerTeam = glowTeams.get(1);
             if (observerTeam != null && observerTeam.getColor()!=observerGlowColor) observerTeam.setColor(observerGlowColor);
             updateGlowTeam();
@@ -7105,10 +7116,6 @@ public final class RhythmcMaker implements ModInitializer {
                 world.setTimeOfDay(time);
                 broadcastWorldTime(world, time, world.getGameRules().getValue(GameRules.ADVANCE_TIME));
             }
-            String glow = chart.initialGlowColor == null ? "" : chart.initialGlowColor.trim();
-            if (!glow.isEmpty() && !glow.equals("不设置")) {
-                observerGlowColor = initialGlowFormatting(glow);
-            }
             applyInitialWeather();
         }
         private void applyInitialWeather() {
@@ -7122,14 +7129,9 @@ public final class RhythmcMaker implements ModInitializer {
                         Integer.MAX_VALUE, option.precipitating(), option.thunder());
             }
         }
-        private Formatting initialGlowFormatting(String value) {
-            return switch (value) {
-                case "黑" -> Formatting.BLACK; case "蓝" -> Formatting.BLUE; case "绿" -> Formatting.GREEN;
-                case "青" -> Formatting.AQUA; case "红" -> Formatting.RED; case "紫" -> Formatting.DARK_PURPLE;
-                case "橙" -> Formatting.GOLD; case "浅灰" -> Formatting.GRAY; case "灰", "深灰" -> Formatting.DARK_GRAY;
-                case "亮蓝" -> Formatting.BLUE; case "亮绿" -> Formatting.GREEN; case "粉" -> Formatting.LIGHT_PURPLE;
-                case "黄" -> Formatting.YELLOW; case "白" -> Formatting.WHITE; default -> Formatting.WHITE;
-            };
+        private static Formatting initialGlowFormatting(String value) {
+            String code = GlowColors.code(value);
+            return code == null ? Formatting.WHITE : Formatting.valueOf(code);
         }
         private void applyTime(ServerPlayerEntity player, JsonObject effect) {
             long time = TimeFade.wrap(effectLong(effect, "time", effectLong(effect, "timeOfDay", effectLong(effect, "worldTime", effectLong(effect, "value", world.getTimeOfDay())))));
@@ -7283,6 +7285,9 @@ public final class RhythmcMaker implements ModInitializer {
                     // Reset logical channels independently of the live entity. A blank base
                     // may gain glyphs later in this same sample. Never publish a blank frame.
                     retainedCaption=textDisplays.remove(id);
+                    var previous = sampledCaptions.get(id);
+                    if (retainedCaption != null && (previous == null || previous.displayIndex() != state.displayIndex()))
+                        retainedCaption.captionToken = null;
                     removeCaption(id);
                 }
                 try {
@@ -7330,11 +7335,14 @@ public final class RhythmcMaker implements ModInitializer {
         }
         private void clearTextDisplays() {
             sampledCaptions=Map.of();
-            if(editorReturnPreview!=null)textDisplays.values().forEach(d->stageCaptionIds.remove(d.getId()));
-            for (DisplayEntity.TextDisplayEntity display : textDisplays.values()) display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED);
+            for (var display : textDisplays.values()) {
+                CaptionFrames.end(display.getId());
+                display.discard();
+            }
             textDisplays.clear();
             textDisplayPool.forEach(display -> display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED));
             textDisplayPool.clear();
+            pendingSpawns.clear();
             pendingCaptions.clear();
             textDisplayAnchors.clear();
             textDisplayLastPoses.clear();
@@ -7352,7 +7360,23 @@ public final class RhythmcMaker implements ModInitializer {
             }
             // Static captions (including baked picture primitives) have no
             // per-frame pose work. Expiries must still run while paused.
-            if (textDisplayTracks.isEmpty()) return;
+            if (!textDisplayTracks.isEmpty()) updateCaptionPoses(songTime, displaySeconds, updatePoses);
+            // A base, all of its same-tick edits and track sync must reach the
+            // client together. Never show the initial text before its seek sample.
+            while (!pendingSpawns.isEmpty()) {
+                var display = pendingSpawns.removeFirst();
+                if (display.isRemoved()) continue;
+                if (world.spawnEntity(display)) {
+                    display.spawned = true;
+                    diagnostics.recordGeneratedEntity();
+                } else {
+                    CaptionFrames.end(display.getId());
+                    display.discard();
+                    textDisplays.values().remove(display);
+                }
+            }
+        }
+        private void updateCaptionPoses(double songTime, double displaySeconds, boolean updatePoses) {
             double beat = updatePoses ? score.beatAt(displaySeconds) : 0;
             long poseUpdateId = ++textDisplayPoseUpdateId;
             for (var iterator = textDisplayTracks.entrySet().iterator(); iterator.hasNext();) {
@@ -7431,7 +7455,10 @@ public final class RhythmcMaker implements ModInitializer {
         }
 
         private static void writeGlyphs(DisplayEntity.TextDisplayEntity display, String value, JsonObject text) {
-            display.setText(coloredText(value, textDisplayColor(text)));
+            Text glyphs = coloredText(value, textDisplayColor(text));
+            if (display instanceof PlaybackTextDisplayEntity live)
+                glyphs = CaptionFrames.stamp(glyphs, live.captionToken);
+            display.setText(glyphs);
             display.setInvisible(value.isBlank() || display.getTextOpacity() == 0);
         }
 
@@ -7456,7 +7483,13 @@ public final class RhythmcMaker implements ModInitializer {
                 retainedCaption=null;
                 textDisplays.put(id,display);
             }
-            if (display == null || display.isRemoved()) display = acquireTextDisplay(id, position);
+            if (display != null && display.isRemoved()) {
+                CaptionFrames.end(display.getId());
+                display = null;
+            }
+            if (display == null) display = acquireTextDisplay(id);
+            if (display.captionToken == null || !bootstrap)
+                display.captionToken = CaptionFrames.begin(display.getId(), editorReturnPreview == null ? null : id);
             ensureEffectPreviewDisplayRange(display);
             seed.write(display, value, text);
             display.setGlowing(seed.glow);
@@ -7519,57 +7552,49 @@ public final class RhythmcMaker implements ModInitializer {
                 removeCaption(id);
             }
         }
-        private PlaybackTextDisplayEntity acquireTextDisplay(String id, double[] initialPosition) {
+        private PlaybackTextDisplayEntity acquireTextDisplay(String id) {
             boolean picture=CanvasPicture.part(id);
-            PlaybackTextDisplayEntity display = textDisplayPool.pollFirst();
-            if (display == null || display.isRemoved()) {
+            // Metadata and movement are separate packets. Never collapse the blank
+            // snapshot and the next assignment into one tick, even on a dense cut.
+            int tick = world.getServer().getTicks();
+            PlaybackTextDisplayEntity display = null;
+            while (!textDisplayPool.isEmpty() && tick - textDisplayPool.getFirst().releasedTick >= 2) {
+                var candidate = textDisplayPool.removeFirst();
+                if (!candidate.isRemoved()) {
+                    display = candidate;
+                    break;
+                }
+            }
+            if (display == null) {
                 diagnostics.recordPoolMiss();
-                display = createTextDisplay(initialPosition,picture);
+                display = new PlaybackTextDisplayEntity(world);
+                display.addCommandTag("rhythmc_effect:" + ownerId + ":" + chart.id);
+                pendingSpawns.addLast(display);
             } else {
                 diagnostics.recordPoolHit();
-                display.setInterpolationDuration(0);
-                display.setInvisible(true);
-                display.setText(Text.empty());
-                display.picture=picture;
-                setTextDisplayTransform(judgeCenter, display, initialPosition, new double[]{0.0, 0.0, 0.0}, new double[]{1.0, 1.0, 1.0});
             }
-            display.setBackground(0);
-            display.resetTick = world.getServer().getTicks();
-            display.setGlowing(false);
-            display.setDisplayFlags((byte)0);
-            display.setTeleportDuration(0);
+            display.picture = picture;
             textDisplays.put(id, display);
-            if(editorReturnPreview!=null)stageCaptionIds.put(display.getId(),id);
-            return display;
-        }
-        private PlaybackTextDisplayEntity createTextDisplay(double[] initialPosition,boolean picture) {
-            PlaybackTextDisplayEntity display = new PlaybackTextDisplayEntity(world);
-            display.picture=picture;
-            display.addCommandTag("rhythmc_effect:" + ownerId + ":" + chart.id);
-            setTextDisplayTransform(judgeCenter, display, initialPosition, new double[]{0.0, 0.0, 0.0}, new double[]{1.0, 1.0, 1.0});
-            display.setText(Text.empty());
-            display.setTextOpacity((byte) 0);
-            display.setInvisible(true);
-            display.setBillboardMode(DisplayEntity.BillboardMode.FIXED);
-            display.setInterpolationDuration(0);
-            world.spawnEntity(display);
-            diagnostics.recordGeneratedEntity();
             return display;
         }
         private void releaseTextDisplay(PlaybackTextDisplayEntity display) {
-            stageCaptionIds.remove(display.getId());
+            CaptionFrames.end(display.getId());
+            display.captionToken = null;
             if (display.isRemoved()) return;
             // A paused client may otherwise keep drawing the pooled entity until
             // the next metadata update. In-range captions are retained by ID above.
-            if ((editorReturnPreview!=null && runtime.isPaused()) || textDisplayPool.size() >= MAX_IDLE_CAPTIONS) {
+            if (!display.spawned || (editorReturnPreview!=null && runtime.isPaused()) || textDisplayPool.size() >= MAX_IDLE_CAPTIONS) {
                 display.remove(net.minecraft.entity.Entity.RemovalReason.DISCARDED);
                 return;
             }
             display.setInvisible(true);
+            display.setGlowing(false);
+            display.setDisplayFlags((byte) 0);
             display.setText(Text.empty());
             display.setTextOpacity((byte) 0);
-            display.setInterpolationDuration(0);
+            smoothText(display, 0);
             display.setBackground(0);
+            display.releasedTick = world.getServer().getTicks();
             textDisplayPool.addLast(display);
             diagnostics.recordRecycledEntity();
         }

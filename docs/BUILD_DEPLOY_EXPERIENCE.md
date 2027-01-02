@@ -1281,3 +1281,53 @@ gradlew.bat --offline --build-cache --console=plain deploy --continue 通过（4
 - 209专项 · 最终构建日志共 82 行 Regression 任务头，按任务名去重共 81 项，无跳过。构建中途 remapJar 尚在写入，曾观察到通用 Zstd 包，构建结束后重验 Windows 版 22,774,383 字节，SHA-256 52845bc90900fefb7d966de04774dc717ee4cd15900da82c6a49caf8f13608ad，与旧版比较保留全部 43 个 Zstd 文件及其他 17 个依赖。受管目录前后 313 项一致。已核对实例日志 2.4.208，检测到占用，备份清单保留 10 份。占用替换脚本 tools/deployment/replace-2.4.209-20270102-120321.ps1，配套 .marker.json 与 .log，进程 44724，12:03:48 起等待最多 7200 秒。
 
 - 209专项 · 隔离实机 audio209final，1440×810，游戏退出码 0。连续跳转、实体存活、往返、画布提交及 GL 清理通过。
+
+- 210专项 · 上次待替换 2.4.209 已生效。后台日志 12:08:12 done，实例 JAR 22,774,383 字节、元数据 2.4.209 与 SHA-256 52845BC90900FEFB7D966DE04774DC717EE4CD15900DA82C6A49CAF8F13608AD 均复核通过，已移除对应完成标记。
+
+
+- 210专项 · gradlew.bat --offline --build-cache --console=plain firstPlaybackRegression trackTempoRegression textDisplayPlaybackRegression captionLifecycleRegression makerProjectRegression，BUILD FAILED in 39s，退出码 1。
+首次新回归在编译器入口误用编辑源 eventType 字段，被 RmccReadBack 拒绝。用 RMCC 的 effectType 更正新测试数据。
+
+- 210专项 · gradlew.bat --offline --build-cache --console=plain firstPlaybackRegression trackTempoRegression textDisplayPlaybackRegression captionLifecycleRegression makerProjectRegression，BUILD SUCCESSFUL in 35s，退出码 0。
+
+- 210专项 · Original210 原包只读回归，退出码 1。
+
+- 210专项 · Java 启动参数文件改用 936 承载中文类路径。Original210 原谱和运行谱回归退出码 0。
+
+- 210专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa.gradle runClient -PqaRun=src1 -PqaW=1000 -PqaH=600，BUILD FAILED in 34s，退出码 1。
+
+
+- 210专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa.gradle runClient -PqaRun=src2 -PqaW=1000 -PqaH=600，BUILD FAILED in 6m 45s，退出码 1。
+
+- 210专项 · 隔离 src1 因 Loom 的进程工作目录与游戏目录不同被探针拒绝，改由 FabricLoader 获取实际游戏目录。src2 原包首播录到渲染 2947 次、复用 74 次、拒绝过期缓存 252 次、未见旧文字通过。发现 740ms 前奏内第 4 轨先可见，调整第 0 拍隐藏状态。失败探针退出在测试世界关服阶段停留 4 分钟以上，核对专属进程、启动时间、父进程及多次 shutdown 栈后结束该隔离进程。
+
+- 210专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa.gradle firstPlaybackRegression qaProdJar runClient -PqaRun=src3 -PqaW=1000 -PqaH=600，BUILD SUCCESSFUL in 2m 28s，退出码 0。
+
+- 210专项 · 首播基线 bf25691。原版 1.21.11 的 DisplayEntity.tick 在客户端刷新文字缓存，DisplayEntityRenderer 子类在 super 后复制 getData，核对 Yarn 对应本地类。原始包 076d6712… 的五轨 2131 处逐点、487 节点、RMCD 重读与重导对照最大误差 2.28e-13 格。src3 隔离世界首播、回跳、仅轨道和清理通过。3027 次有效文字提取，74 次重用、205 次过期缓存被拦，残留 0。第 0 拍前 LOOK 队伍深青，4 轨 60 拍前隐藏、60.015 已出现。包的 initial=true 在安装时按现有规则变 false，开场 ID 仍指原场景，首进 r1、frameBlocks=0 未变化。
+
+- 210专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa.gradle qaProdJar runClient -PqaRun=hello1 -PqaW=1152 -PqaH=648，BUILD SUCCESSFUL in 3m 43s，退出码 0。
+
+- 210专项 · Hello (BPM) 2021 同次 JVM hs_err_pid44616 的 RenderSystem.flipFrame 访问异常，系统事件 1000、1001 与 WER 指向同 PID 的 AQ_Record 1.7.6 n_overlay.x64.dll，另载入 graphics-hook64 和 nvspcap64，无法仅据此锁定首次故障地址。测试世界 hello1 120 BPM、12 分、143.777959 秒静音时钟，Auto Play 共判定 4503 个，GL 错误 0、完成成绩 1 条。
+
+- 210专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa.gradle qaProdJar firstPlaybackRegression playTestRegression autoAimRegression captionJudgementRegression studioPlaybackRegression，BUILD SUCCESSFUL in 43s，退出码 0。
+
+- 210专项 · gradlew.bat --offline --build-cache --console=plain firstPlaybackRegression captionLifecycleRegression playbackFlowRegression，BUILD SUCCESSFUL in 43s，退出码 0。
+
+
+- 210专项 · gradlew.bat --offline --build-cache --console=plain bumpPatchVersion verifyMakerDistribution deploy -PmakerWindows=true audioFormatSupportRegression playbackHotbarRegression，BUILD SUCCESSFUL in 9m 14s，退出码 0。
+
+- 210专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa.gradle qaProdJar，BUILD SUCCESSFUL in 10s，退出码 0。
+- 210专项 · Windows 成品核对 2.4.210，82 个不同 Regression 任务通过，无跳过，313 个受管目录前后相同。verify.py 核 ZIP CRC、元数据、18 个依赖、模板、Windows DLL、成品不含探针和测试。单独 remap 隔离探针后发行包 SHA-256 未变。
+- 210专项 · python -B -X utf8 game210.py srcfinal 1152 648，使用 Java 21.0.3 与 PCL 实例库、16 个附加模组和隔离探针，退出码 0。
+- 210专项 · srcfinal 成品原工程首播 2034 事件、487 源节点、82 个可编辑片段，前奏与实物队伍深青，轨 4 在 60.052 拍采样已解除隐藏，第 3 轨 64→65 前进 12 格。有效文字采样 2829，复用 74，拒绝旧缓存 170，过期放行 0。60、64 拍跳播、回前奏、仅轨道与结束清理通过，剩余实体 0。
+- 210专项 · python -B -X utf8 game210.py barefinal 1152 648，使用 Java 21.0.3 与 PCL 实例库、16 个附加模组和隔离探针，退出码 0。
+- 210专项 · barefinal 仅运行谱首播 1874 事件，文字有效采样 3522，复用 74，拒绝 243，过期放行与残留均 0。60/64 拍跳转和回跳、仅轨道均通过。独立世界本机 RMCD 对照显示原工程每拍 4 分、运行谱新导入沿用设置每拍 12 分，编辑层 HOLD 补间格数不同。两者移除纯显示补间后均为 487 个节点，轨道、拍点（6 位小数）、类型完全相同。
+- 210专项 · python -B -X utf8 game210.py hellolocalstress 1152 648，使用 Java 21.0.3 与 PCL 实例库、16 个附加模组和隔离探针，退出码 0。
+- 210专项 · hellolocalstress 使用同目录 5874554 字节 MP3 副本，120 BPM、12 分、粒子 3。Auto Play 143.777959 秒、4503/4503 判定、成绩 1 条、2932 次 GL 检查零异常，悬浮层未载入，模拟提示 Esc 取消通过。探针额外观测到 1 次检查后到分行结束前失效，无法证明该帧已显示。增补绘制提交前复查，需同版本重打包，禁止再次 bump。
+
+- 210专项 · gradlew.bat --offline --build-cache --console=plain -I .local-workspace/tmp/qa210/qa.gradle qaProdJar firstPlaybackRegression captionLifecycleRegression textDisplayPlaybackRegression studioPlaybackRegression playTestRegression verifyMakerDistribution -PmakerWindows=true，BUILD SUCCESSFUL in 1m 8s，退出码 0。
+- 210专项 · python -B -X utf8 game210.py srcinject 1152 648，使用 Java 21.0.3 与 PCL 实例库、16 个附加模组和隔离探针，退出码 0。
+- 210专项 · Yarn 1.21.11 的父类 render 先检查 displayRenderState 与 canRender，后再提交文字与背景。加入提交前复核后，srcinject 全新世界强制使快照在提取后过期 29 次，实际进入原版文字提交 2954 次，强制过期放行 0、自然过期放行 0、退出残留 0。原包完整首播复用 74 次，常规提取阶段拦截 181 次。单独的验证模组和测试存档均在本机隔离目录。
+- 210专项 · python -B -X utf8 game210.py hellolocalstressfinal 1152 648，使用 Java 21.0.3 与 PCL 实例库、16 个附加模组和隔离探针，退出码 0。
+- 210专项 · hellolocalstressfinal 成品第二次本地 MP3 全曲结束 143.777959 秒，4503/4503 个判定、成绩 1 条、2954 个 GL 样本零异常，文字进入提交 2483 次、过期 0，提取时拦截 413 次。两次都未加载录屏悬浮层，模拟风险提示 Esc 返回有效。尚未验证实际载入 AQ_Record 时稳定性，未操作用户录屏软件，未启动独立 Paper 端。
+- 210专项 · 部署核验通过。Rhythmc 3.0 上次启动加载 2.4.209，部署前按规则归档至 backups/releases，维护十份清单。2.4.210 构建与实例 mods 下的 Windows 成品均为 22,780,428 字节、元数据版本一致，SHA-256 43611c01eb693e5c457772832068f1831b444342b1e4798e4796713083fc51ef。旧包移除成功。仅新增回归任务到 check，未改变现有编辑界面布局。

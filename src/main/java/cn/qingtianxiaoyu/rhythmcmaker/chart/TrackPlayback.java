@@ -79,7 +79,7 @@ public final class TrackPlayback {
 
         Prepared(ChartManifest.Track track, List<ChartManifest.SpeedEvent> legacySpeedEvents, ChartTiming.Prepared timing) {
             var preparedSpeed = events(track == null ? null : track.speedEvents, legacySpeedEvents);
-            unitSpeedInGaps = track != null && track.unitSpeedInGaps;
+            unitSpeedInGaps = cn.qingtianxiaoyu.rhythmcmaker.chart.editing.TrackPoints.continuesSpeed(track);
             if (unitSpeedInGaps)
                 preparedSpeed =
                         cn.qingtianxiaoyu.rhythmcmaker.chart.playback.EditorSpeedCoverage.through(
